@@ -42,7 +42,8 @@
 //                                         lines are passed straight through to the
 //                                         flash, so the board's USB port can program
 //                                         it: GPIO 3 (CSB) -> 39, 4 (SCK) -> 40,
-//                                         2 (SDI) -> 41, and 42 (IO1) -> 1 (SDO)
+//                                         2 (SDI) -> 41, and 42 (IO1) -> 1 (SDO,
+//                                         driven only while GPIO 3 is low)
 //   23      top     P1[12]                header pin
 //   24-35   left    P0[0..11]             header pins
 //   1-4     right   P0[12..15]            also the FTDI's SPI lines: leave as inputs
@@ -388,7 +389,11 @@ assign gpio_ib_mode_sel[0] = gpio_loopback_zero[0];
 assign gpio_vtrip_sel[0]   = gpio_loopback_zero[0];
 assign gpio_slow_sel[0]    = gpio_loopback_zero[0];
 assign gpio_holdover[0]    = gpio_loopback_zero[0];
-`OF_PT_OUT(1, pad_gpio_port0_o[12], pad_gpio_port0_i[12], pad_gpio_port0_z[12], flash_do)
+// GPIO 1, P0[12], or the flash's data out to the FTDI while FLASH_PROG is high.
+// The FTDI drives this net itself whenever it is not in SPI mode, so the pad
+// then drives only while the FTDI selects the flash (its CSB low), as a
+// flash's own data output does.
+`OF_GPIO(1, 3'd5, (flash_prog ? flash_do : pad_gpio_port0_o[12]), pad_gpio_port0_i[12], (flash_prog ? ftdi_csb : pad_gpio_port0_z[12]))
 `OF_PT_IN(2, pad_gpio_port0_o[13], pad_gpio_port0_i[13], pad_gpio_port0_z[13])
 `OF_PT_IN(3, pad_gpio_port0_o[14], pad_gpio_port0_i[14], pad_gpio_port0_z[14])
 `OF_PT_IN(4, pad_gpio_port0_o[15], pad_gpio_port0_i[15], pad_gpio_port0_z[15])

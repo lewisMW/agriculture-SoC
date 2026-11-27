@@ -235,8 +235,23 @@ module nanosoc_chip_pads (
       end
     end
   endtask
-  task ft_start; begin ft_csb = 1'b0; #(`OF_FT_HALF_NS); end endtask
-  task ft_stop;  begin #(`OF_FT_HALF_NS) ft_csb = 1'b1; #(2 * `OF_FT_HALF_NS); end endtask
+  // GPIO 1 carries the flash's data to the USB chip. On the board that chip
+  // drives the same net itself whenever it is not in SPI mode, so the pad may
+  // drive only while the USB chip selects the flash (GPIO 3 low). Checked half
+  // a clock after every change of the select, when the path has settled.
+  integer    ft_oe_n = 0, ft_oe_bad = 0;
+  task ft_oe_check (input want_oeb);
+    begin
+      ft_oe_n = ft_oe_n + 1;
+      if (gpio_oeb[1] !== want_oeb) begin
+        ft_oe_bad = ft_oe_bad + 1;
+        if (ft_oe_bad <= 4)
+          $display("[OPENFRAME] ERROR: GPIO 1's oeb is %b with FLASH_PROG high and the USB chip's select %b at %0t", gpio_oeb[1], ft_csb, $time);
+      end
+    end
+  endtask
+  task ft_start; begin ft_csb = 1'b0; #(`OF_FT_HALF_NS); ft_oe_check(1'b0); end endtask
+  task ft_stop;  begin #(`OF_FT_HALF_NS) ft_csb = 1'b1; #(2 * `OF_FT_HALF_NS); ft_oe_check(1'b1); end endtask
 
   initial begin
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) of_fl[ft_i] = 8'hxx;
@@ -244,6 +259,7 @@ module nanosoc_chip_pads (
     ft_n = 0;
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) if (of_fl[ft_i] !== 8'hxx) ft_n = ft_i + 1;
     #500;
+    ft_oe_check(1'b1);              // FLASH_PROG high, the flash not yet selected
     // the part's identity, read through the chip
     ft_start; ft_byte(8'h9F); ft_byte(8'h00); ft_a = ft_rx; ft_byte(8'h00); ft_a = {ft_a[7:0], ft_rx}; ft_byte(8'h00); ft_a = {ft_a[15:0], ft_rx}; ft_stop;
     if (ft_a[23:0] === 24'hEF4016) $display("[OPENFRAME] flash identity through the chip: %06h", ft_a[23:0]);
@@ -266,6 +282,8 @@ module nanosoc_chip_pads (
     ft_stop;
     if (ft_bad == 0 && ft_n > 0) $display("[OPENFRAME] flash written and read back through the chip: %0d bytes, %0d page programs, at %0t", ft_n, u_flash.programs, $time);
     else $display("[OPENFRAME] ERROR: flash written through the chip: %0d of %0d bytes read back wrong", ft_bad, ft_n);
+    if (ft_oe_bad == 0) $display("[OPENFRAME] GPIO 1 drove only while the USB chip selected the flash: %0d checks", ft_oe_n);
+    else $display("[OPENFRAME] ERROR: GPIO 1's driver was in the wrong state at %0d of %0d checks", ft_oe_bad, ft_oe_n);
     // the USB chip lets go, the strap falls: the chip starts
     ft_drv = 1'b0;
     of_prog = 1'b0; #20 of_prog_drv = 1'b0;
