@@ -13,7 +13,9 @@
  *   2. copies a program from the board's SPI flash into the instruction memory,
  *      if the flash holds one (the header below) and nothing says not to;
  *   3. clears REMAP, which puts the instruction memory at address 0, and starts
- *      the program there, as the SoC Labs boot loader does.
+ *      the program there, as the SoC Labs boot loader does. Before that it
+ *      waits until UART2 has sent the last line: a program that sets UART2 up
+ *      again in its first instructions would cut it.
  *
  * The flash is the development board's (GPIO 39-42, 36, 37), read through port
  * pins: P1[8] CSB, P1[9] CLK, P1[10] IO0 (to the flash), P1[11] IO1 (from it),
@@ -23,11 +25,8 @@
  * Flash contents, from address 0, words little-endian (mkflashimg.py):
  *   +0   0x434F534E  ("NSOC")
  *   +4   n           image length in bytes: a multiple of 4, 8 .. OF_IMEM_BYTES
- *   +8   sum         over the image's words w in turn: s = 0, s = 3s + w
- *                    (modulo 2^32). Each word's weight depends on its place:
- *                    unlike a plain sum this one changes when words or pages
- *                    change places, and like one it always changes when one
- *                    word does
+ *   +8   sum         the CRC-32 of the image's n bytes (the one zlib, PNG and
+ *                    Ethernet use; see crc32_word below)
  *   +12  ~n          the length again, inverted
  *   +16  the image: what goes to 0x20000000 (vector table first)
  *
@@ -39,8 +38,11 @@
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
  *     well, before it sets the reset bit, so that its program is the one that
- *     starts. Memory powers up with arbitrary contents, which match this
- *     word once in four thousand million times.
+ *     starts. The ROM writes 0 there when it has used it: the word counts for
+ *     one reset, and the next reset by the pin or by FLASH_PROG reads the flash
+ *     again even if the program never wrote to that address. Memory powers up
+ *     with arbitrary contents, which match this word once in four thousand
+ *     million times.
  * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
  * is copied again, whatever else is set: the instruction memory is RAM, the
  * program may have damaged its own image (a write through a null pointer
@@ -56,26 +58,39 @@
  * which it found. Bit 0 (SYSRESETREQ) is left alone: programs read it, and
  * set or not it only ever keeps the instruction memory as it is.
  *
- * A header that is not there (a blank flash reads all ones) leaves the
- * instruction memory as it is. What it holds may be a program that a host or
- * a debugger loaded, or, after power-on, nothing at all. The ROM starts it
- * only if its first two words look like a vector table (vectors_ok below): a
- * stack pointer in the data memory's address range and a Thumb entry address
- * inside the instruction memory. The same test applies where the copy is
- * skipped (the two cases above): a table that fails it is not started but
- * replaced from the flash, if the flash has a program. A program copied from
- * the flash with the right sum is started without the test.
- * With nothing to start the ROM stops, as it does after a wrong sum (below),
- * with the instruction memory at address 0 (REMAP cleared), where a debugger
- * expects it. A debugger then loads a program and resets with SYSRESETREQ; a
- * host loads one over the host link and resets with ADP's reset bit.
+ * What the instruction memory holds is started only if its first two words
+ * look like a vector table (vectors_ok below): a stack pointer in the data
+ * memory's address range and a Thumb entry address inside the instruction
+ * memory. That holds where the copy is skipped (the two cases above: a table
+ * that fails is not started but replaced from the flash, if the flash has a
+ * program) and where the flash has no image (a blank flash reads all ones):
+ * the memory may then hold a program that a host or a debugger loaded, or,
+ * after power-on, nothing at all.
  *
- * A header that is there with a wrong sum has overwritten the instruction
- * memory with something that is not the program. The whole read is tried
- * FLASH_TRIES times (a header that is not there as well: it may have been
- * misread); a try that ends with the right sum starts the program. After
- * that the ROM stops, and says so again every STOP_WAIT turns of a loop
- * (about 0.12 s at 10 MHz), so that a terminal opened later shows it too.
+ * The copy itself keeps to that rule. From its first write until it has
+ * succeeded, word 0 of the instruction memory is 0, which is no stack
+ * pointer: a copy that a reset interrupts, or one whose sum turns out wrong,
+ * leaves a memory that no later reset can start, whatever the reset's kind.
+ * The sum is checked twice: over the words as they come from the flash, and,
+ * when that is right, over the words read back from the instruction memory
+ * once all are written. A memory that did not take the program is found
+ * here, not by the program. Only then is word 0 written, and read back.
+ *
+ * The flash is read up to FLASH_TRIES times, TRY_WAIT apart (20 ms at
+ * 10 MHz: a flash that is still busy with the last page written to it
+ * answers nothing, which looks like no image), until a copy succeeds. A wrong
+ * sum prints "flash: BAD SUM" or "memory: BAD SUM" each time.
+ *
+ * With nothing to start, the ROM stops: it clears REMAP, so that the
+ * instruction memory is at address 0 as it is when a program runs, and prints
+ * the reason again every STOP_WAIT (0.12 s at 10 MHz), so that a terminal
+ * opened later shows it too:
+ *   "flash: BAD SUM, stopped"    an image whose sum was wrong each time
+ *   "memory: BAD SUM, stopped"   the memory did not hold what was written
+ *   "flash: no image, memory: no program, stopped"
+ * To go on from there: a debugger halts the processor, loads a program at
+ * address 0 and resets with SYSRESETREQ; a host loads one over the host link
+ * at 0x20000000, writes the skip word and sets ADP's reset bit.
  *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
