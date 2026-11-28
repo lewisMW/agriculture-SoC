@@ -7,28 +7,49 @@
 ### vertical met4 straps across the whole block and nothing on met5: the grid's
 ### met5 stripes run over them and drop a via on every strap they cross, and the
 ### grid's own met4 stripes stop at each block. The ADC macro gets a block
-### ring; its vdda1/vssa1 come from the frame's pins beside it, its vdd from the
-### vccd1 grid, and its reference from the top-edge pad analog_io[15], on that
-### port's own net.
+### ring; its supply and ground, vdda and vssa, are on the frame's second 1.8 V
+### rail, vccd2/vssd2, and its reference comes from the top-edge pad
+### analog_io[15], on that port's own net.
 
 ### Global connections
-connect_global_net vccd -type pg_pin -pin_base_name VPWR -inst_base_name *
-connect_global_net vccd -type pg_pin -pin_base_name VPB  -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VGND -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VNB  -inst_base_name *
-# the macro, by its full name (-inst_base_name only matches leaf names). vdd, vss and
-# vdda repeat what the powered netlist and the UPF already say; vref moves from the
+connect_global_net vccd1 -type pg_pin -pin_base_name VPWR -inst_base_name *
+connect_global_net vccd1 -type pg_pin -pin_base_name VPB  -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VGND -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VNB  -inst_base_name *
+# the macro, by its full name (-inst_base_name only matches leaf names). vdda (the
+# whole macro, the comparator too) and vssa (its only ground, and its substrate)
+# repeat what the powered netlist and the UPF already say; vref moves from the
 # UPF's ADC_VREF net onto the pad's net, which needs both override options.
-connect_global_net vccd -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_name
-connect_global_net vssa1 -type pg_pin -pin_base_name vss  -single_inst $sar_afe_name
-connect_global_net vdda1 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_name
+foreach {_n _is} {vccd2 is_power vssd2 is_ground} {
+    if {![get_db [get_db nets $_n] .$_is]} {
+        error "power_plan.tcl: $_n is not a [string range $_is 3 end] net here: the UPF must give it that function, and config.tcl's power_nets/ground_nets should list it"
+    }
+}
+connect_global_net vccd2 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_name
+connect_global_net vssd2 -type pg_pin -pin_base_name vssa -single_inst $sar_afe_name
 connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $sar_afe_name -override -netlist_override
-foreach {_pin _net} [list vdd vccd1 vss vssa1 vdda vdda1 vref $vref_net] {
+# The macro's supply pins and their nets. The check goes by the macro's LEF, not by
+# this list alone: every pin the LEF marks POWER or GROUND (the database's
+# pg_base_pins, which also holds any pg_pin of the .lib) has to be in the list and
+# on its net, and every pin in the list has to be such a pin. A supply pin that the
+# macro gains, loses or renames stops the flow here instead of being left
+# unconnected. (That a wire reaches each of them is checked at the end.)
+set adc_supply [dict create vdda vccd2 vssa vssd2 vref $vref_net]
+set _lef_pins [get_db $sar_afe_inst .base_cell.pg_base_pins.base_name]
+foreach _pin $_lef_pins {
+    if {![dict exists $adc_supply $_pin]} {
+        error "power_plan.tcl: the ADC macro's LEF has a supply pin '$_pin' that this plan does not connect (it knows: [dict keys $adc_supply])"
+    }
+}
+dict for {_pin _net} $adc_supply {
+    if {[lsearch -exact $_lef_pins $_pin] < 0} {
+        error "power_plan.tcl: the ADC macro's LEF has no POWER or GROUND pin '$_pin' (it has: $_lef_pins)"
+    }
     set _is [get_db [get_db $sar_afe_inst .pg_pins -if ".base_name == $_pin"] .net.name]
     if {$_is ne $_net} { error "power_plan.tcl: the ADC macro's $_pin is on '$_is', not on $_net" }
 }
 if {[get_db [get_db ports $vref_net] .net.name] ne $vref_net} { error "power_plan.tcl: port $vref_net is not on its own net" }
-puts "power_plan.tcl: ADC macro supplies: vdd vccd1, vss vssa1, vdda vdda1, vref $vref_net (with its port)"
+puts "power_plan.tcl: ADC macro supplies: $adc_supply (vref with its port)"
 
 ### Core rings, exactly where the template has them (the connection blocks' vias
 ### land on the right-hand vertical segments at x 3122.62-3142.62 and 3145.02-3165.02)
@@ -65,8 +86,37 @@ set_db add_stripes_allow_jog { padcore_ring  block_ring }
 set_db add_stripes_skip_via_on_pin {  standardcell }
 set_db add_stripes_skip_via_on_wire_shape {  noshape   }
 
+# DO the ADC first.
+### The ADC macro: block ring (innermost first), then its pins to the ring
+deselect_obj -all
+select_obj [get_db insts $sar_afe_name]
+# (net lists as plain strings: these commands do not strip the braces Tcl puts round a
+# name with brackets in it)
+set adc_ring_nets [list $vref_net vssd2 vccd2]
+add_rings -nets [join $adc_ring_nets] -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
+deselect_obj -all
+# TODO I think it's just the -block_pin all taking effect here.ddd
+# I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
+route_special -connect {block_pin} -inst $sar_afe_name -nets [join $adc_ring_nets] -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
+
+### The stripe blockage (used by add_stripes below). The ADC's box is the block ring
+### as add_rings drew it and 4 um more, which is what the 2 um rings had to their
+### box of 20 um round the macro. The 20 um rings reach 71.6 um from the macro: a
+### 20 um box lets the grid's met4 stripes run on through the ring's met4 sides.
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
-set _adc_blockage [list [expr {$_ax1-20}] [expr {$_ay1-20}] [expr {$_ax2+20}] [expr {$_ay2+20}]]
+set _rb [list $_ax1 $_ay1 $_ax2 $_ay2]
+set _nring 0
+foreach _w [get_db [get_db nets $adc_ring_nets] .special_wires -if {.shape == blockring}] {
+    lassign [lindex [get_db $_w .rect] 0] _x1 _y1 _x2 _y2
+    lassign $_rb _bx1 _by1 _bx2 _by2
+    set _rb [list [expr {min($_bx1,$_x1)}] [expr {min($_by1,$_y1)}] [expr {max($_bx2,$_x2)}] [expr {max($_by2,$_y2)}]]
+    incr _nring
+}
+if {$_nring < 4 * [llength $adc_ring_nets]} {
+    error "power_plan.tcl: $_nring block-ring segments round the ADC macro, expected [expr {4 * [llength $adc_ring_nets]}]"
+}
+puts "power_plan.tcl: the ADC's block ring ($_nring segments) reaches $_rb"
+set _adc_blockage [list [expr {[lindex $_rb 0]-4}] [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
 set power_stripes_blockage {}
 foreach _m [of_mem_insts] {
     lappend power_stripes_blockage {*}[get_db $_m .place_halo_bbox]
@@ -76,19 +126,6 @@ puts "power_plan.tcl: met4 stripe blockage: $power_stripes_blockage"
 puts "power_plan.tcl: met5 stripe blockage: $_adc_blockage"
 set power_stripes_blockage_str [join [list $power_stripes_blockage]]
 set power_stripes_blockage_m5_str [join [list [list $_adc_blockage]]]
-
-# DO the ADC first.
-### The ADC macro: block ring (innermost first), then its pins to the ring
-deselect_obj -all
-select_obj [get_db insts $sar_afe_name]
-# (net lists as plain strings: these commands do not strip the braces Tcl puts round a
-# name with brackets in it)
-# TODO the VCCD1 ring can be removed in the future, once the SAR removes the unneeded vdd net.
-add_rings -nets "$vref_net vssa1 vdda1" -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
-deselect_obj -all
-# TODO I think it's just the -block_pin all taking effect here.ddd
-# I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
-route_special -connect {block_pin} -inst $sar_afe_name -nets "vssa1 vdda1 $vref_net" -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
 
 # a block-ring segment of a net: side left/right -> the vertical met4 segment with
 # the smallest/largest x; side top -> the horizontal met5 segment with the largest y
@@ -109,28 +146,105 @@ set _die_x2 [lindex [lindex [get_db current_design .bbox] 0] 2]
 set _die_y2 [lindex [lindex [get_db current_design .bbox] 0] 3]
 
 
-### The frame's analog pins to the ADC ring. Pin geometry from the template DEF.
-# vdda1: right-edge pin, met3, y 3882.03-3905.93. On met3 only across the core ring
-# to just inside the core (x 3112.5), then up to met5 and on met5 to the ring's right
-# side. A met3 strap all the way would block the rail via stacks (met1-met4) of the
-# ~9 rows it lies on and leave their rails floating; met5 at y 3882.03-3898.43 lies
-# between the grid's horizontal stripes (vssd1 to 3876.43, vccd1 from 3900.43).
-
-lassign [blockring_seg vdda1 right] _rx1 _ry1 _rx2 _ry2
-create_shape -net vdda1 -layer met3 -rect [list 3112.5 3882.03 $_die_x2 3905.93] -shape stripe -status fixed
-#create_shape -net vdda1 -layer met5 -rect [list $_rx1 3882.03 3121.5 3898.43] -shape stripe -status fixed
-create_shape -net vdda1 -layer met5 -rect [list $_rx1 3882.03 3121.5 3898.43] -shape stripe -status fixed
-# (both shapes run horizontally here, which ViaGen only accepts with -orthogonal_only 0)
-update_power_vias -add_vias 1 -orthogonal_only 0 -nets vdda1 -area [list [list 3112.5 3882.03 3121.5 3898.43]] -bottom_layer met3 -top_layer met5
-if {[llength [get_db [get_db nets vdda1] .special_vias -if {.via_def.name == M3M4*}]] == 0} { error "power_plan.tcl: no met3-met4 via on the vdda1 entry" }
-update_power_vias -add_vias 1 -nets vdda1 -area [list [list $_rx1 3882.03 $_rx2 3898.43]] -bottom_layer met4 -top_layer met5
-puts "power_plan.tcl: vdda1: met3 from the pin to x 3112.5, met5 to the ring's right side x $_rx1-$_rx2"
-# vssa1: top-edge pin, met3, x 2717.71-2741.61, straight down to the ring's top side
-lassign [blockring_seg vssa1 top] _rx1 _ry1 _rx2 _ry2
-if {$_rx1 > 2731.0 || $_rx2 < 2741.61} { error "power_plan.tcl: the vssa1 pin (x 2717.71-2741.61) is not above the ADC's vssa1 ring (x $_rx1-$_rx2)" }
-create_shape -net vssa1 -layer met3 -rect [list 2717.71 $_ry1 2741.61 $_die_y2] -shape stripe -status fixed
-update_power_vias -add_vias 1 -nets vssa1 -area [list [list 2717.71 $_ry1 2741.61 $_ry2]] -bottom_layer met3 -top_layer met5
-puts "power_plan.tcl: vssa1: met3 from the pin down to the ring's top side y $_ry1-$_ry2"
+### The ring's supplies from the frame. Pin geometry from the template DEF.
+# vccd2/vssd2. The frame has this rail on the left edge only, as two pads, each with
+# three met3 pins: the pad's own net on the outer two and the other net, for the
+# pad's clamp, on the middle one (sky130_ef_io__vccd/vssd_lvc_clamped3_pad):
+#   vccd2 pad   y 4349.82-4373.82 vccd2   4375.27-4398.58 vssd2   4400.07-4424.02 vccd2
+#   vssd2 pad   y 1993.81-2017.81 vssd2   2019.31-2042.57 vccd2   2044.07-2068.02 vssd2
+# Outside the wrapper the frame joins each middle pin to the other pad only by a thin
+# met5 line (about 4 um by 2.3 mm, some 16 ohm; read off the frame's layout in
+# review, not measured here). So each net is taken from its own pad, on that pad's
+# two outer pins: vccd2 at the top, vssd2 2.3 mm further down the edge. The middle
+# pins are joined to the same wires, each pin by a strap of its own: metal laid
+# across the three pins of one pad would short the rail. The macro is in
+# the top right corner, so both nets cross the die: on met5, 20 um wide, each in the
+# free 24 um between two sets of the grid's horizontal stripes (set k covers
+# y 60.43+40k to 76.43+40k, and met5 carries nothing but the grid), then down to the
+# ring on met4 in the free 24 um between two sets of vertical stripes (x 55.25+40k to
+# 71.25+40k), left of the macro, where route_special has drawn nothing. vssd2 first
+# comes 2.4 mm up the left margin on met4, in the first such band: no memory block
+# is nearer than x 180. Every wire is 2 um from the stripes beside it. The met3 of a
+# pin ends where its met4 begins: under the grid's met4 stripes a met3 strap takes
+# the place of the rails' via stacks (the vssd2 pins' met3 does so under the first
+# set, for some nine rows each).
+proc grid_band {layer k} {
+    set lo [expr {($layer eq "met4" ? 71.25 : 76.43) + 40.0 * $k + 2.0}]
+    return [list [expr {round($lo * 1000) / 1000.0}] [expr {round(($lo + 20.0) * 1000) / 1000.0}]]
+}
+proc feed_wire {net layer x1 y1 x2 y2} {
+    create_shape -net $net -layer $layer -rect [list $x1 $y1 $x2 $y2] -shape stripe -status fixed
+}
+# vias where two wires of the net cross in the box. ViaGen leaves a crossing empty
+# rather than break a rule, so they are counted.
+proc feed_via {net lo hi x1 y1 x2 y2} {
+    update_power_vias -add_vias 1 -nets $net -area [list [list $x1 $y1 $x2 $y2]] -bottom_layer $lo -top_layer $hi
+    set pat [expr {$lo eq "met3" ? "M3M4*" : "M4M5*"}]
+    set n 0
+    foreach v [get_db [get_db nets $net] .special_vias] {
+        lassign [lindex [get_db $v .point] 0] vx vy
+        if {$vx > $x1 && $vx < $x2 && $vy > $y1 && $vy < $y2 && [string match $pat [get_db $v .via_def.name]]} { incr n }
+    }
+    if {$n == 0} { error "power_plan.tcl: no $lo-$hi via of $net in $x1 $y1 $x2 $y2" }
+}
+set _die_x1 [lindex [lindex [get_db current_design .bbox] 0] 0]
+lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the core ring's vccd1 side (to x 44.02) and the first met4 stripe (from 55.25)
+lassign [grid_band met4 0]   _sx1 _sx2   ;# vssd2 up the left margin, x 73.25-93.25
+lassign [grid_band met5 107] _cy1 _cy2   ;# vccd2 across, y 4358.43-4378.43
+lassign [grid_band met5 108] _sy1 _sy2   ;# vssd2 across, y 4398.43-4418.43
+lassign [grid_band met4 65]  _cd1 _cd2   ;# vccd2 down, x 2673.25-2693.25
+lassign [grid_band met4 66]  _sd1 _sd2   ;# vssd2 down, x 2713.25-2733.25
+# Each drop has to come down left of the macro (2 um at least: nothing of
+# route_special's is there), not left of its own ring's left side (the rings further
+# out are 4.8 um beyond that) and onto its ring's top side; the rings further in end
+# 4.8 um below that. These hold for the macro where floorplan.tcl puts it.
+foreach {_n _d1 _d2} [list vccd2 $_cd1 $_cd2 vssd2 $_sd1 $_sd2] {
+    lassign [blockring_seg $_n left] _lx1 _ly1 _lx2 _ly2
+    lassign [blockring_seg $_n top]  _tx1 _ty1 _tx2 _ty2
+    if {$_d1 < $_lx1 || $_d1 < $_tx1 || $_d2 > $_ax1 - 2.0 || $_ty2 > $_cy1 - 20.0} {
+        error "power_plan.tcl: the $_n drop at x $_d1-$_d2 does not fit the ADC's $_n ring (left side from x $_lx1, top side $_tx1 $_ty1 $_tx2 $_ty2, macro from x $_ax1): the macro or the ring has moved"
+    }
+}
+# vccd2: both pins of its pad on met3 to x 54.13, joined on met4; met5 from there to
+# the drop. The drop ends on the ring's left side, also met4 (the two overlap over at
+# least 10 um of width; the ring's own corner vias go on to its met5 top side).
+lassign [blockring_seg vccd2 left] _lx1 _ly1 _lx2 _ly2
+lassign [blockring_seg vccd2 top]  _tx1 _ty1 _tx2 _ty2
+if {min($_cd2,$_lx2) - max($_cd1,$_lx1) < 10.0} { error "power_plan.tcl: the vccd2 drop (x $_cd1-$_cd2) overlaps the ring's left side (x $_lx1-$_lx2) by less than 10 um" }
+foreach {_y1 _y2} {4349.82 4373.82 4400.07 4424.02} { feed_wire vccd2 met3 $_die_x1 $_y1 $_ex2 $_y2 }
+feed_wire vccd2 met4 $_ex1 4349.82 $_ex2 4424.02
+feed_wire vccd2 met5 $_ex1 $_cy1 $_cd2 $_cy2
+feed_wire vccd2 met4 $_cd1 $_ty1 $_cd2 $_cy2
+foreach {_y1 _y2} {4349.82 4373.82 4400.07 4424.02} { feed_via vccd2 met3 met4 $_ex1 $_y1 $_ex2 $_y2 }
+feed_via vccd2 met4 met5 $_ex1 $_cy1 $_ex2 $_cy2
+feed_via vccd2 met4 met5 $_cd1 $_cy1 $_cd2 $_cy2
+puts "power_plan.tcl: vccd2: met3 from its pad's two pins, met5 y $_cy1-$_cy2 across to x $_cd2, met4 x $_cd1-$_cd2 down onto the ring's left side (to y $_ly2)"
+# vssd2: both pins of its pad, and the vccd2 pad's clamp pin, on met3 to the met4 in
+# the left margin; met5 from its top end to the drop; the drop onto the ring's top side.
+lassign [blockring_seg vssd2 top] _tx1 _ty1 _tx2 _ty2
+set _vssd2_pins {1993.81 2017.81 2044.07 2068.02 4375.27 4398.58}
+foreach {_y1 _y2} $_vssd2_pins { feed_wire vssd2 met3 $_die_x1 $_y1 $_sx2 $_y2 }
+feed_wire vssd2 met4 $_sx1 1993.81 $_sx2 $_sy2
+feed_wire vssd2 met5 $_sx1 $_sy1 $_sd2 $_sy2
+feed_wire vssd2 met4 $_sd1 $_ty1 $_sd2 $_sy2
+foreach {_y1 _y2} $_vssd2_pins { feed_via vssd2 met3 met4 $_sx1 $_y1 $_sx2 $_y2 }
+feed_via vssd2 met4 met5 $_sx1 $_sy1 $_sx2 $_sy2
+feed_via vssd2 met4 met5 $_sd1 $_sy1 $_sd2 $_sy2
+feed_via vssd2 met4 met5 $_sd1 $_ty1 $_sd2 $_ty2
+puts "power_plan.tcl: vssd2: met3 from three pins, met4 x $_sx1-$_sx2 up the left margin, met5 y $_sy1-$_sy2 across to x $_sd2, met4 x $_sd1-$_sd2 down onto the ring's top side (y $_ty1-$_ty2)"
+# The sixth pin, vccd2 in the middle of the vssd2 pad (y 2019.31-2042.57): the
+# supply side of that pad's clamp, which the frame joins to the vccd2 pad by its
+# thin line only. It carries none of the ADC's current. It is joined to the vccd2
+# wire across the top so that this pad's clamp, too, is across the rail through
+# 20 um of metal, as the template's connection blocks do for vccd1/vssd1, and so
+# that every pin of the rail is wired in this database: met3 to the second band of
+# the left margin (passing under the vssd2 riser, which is met4), met4 from there up.
+lassign [grid_band met4 1] _cx1 _cx2   ;# x 113.25-133.25
+feed_wire vccd2 met3 $_die_x1 2019.31 $_cx2 2042.57
+feed_wire vccd2 met4 $_cx1 2019.31 $_cx2 $_cy2
+feed_via vccd2 met3 met4 $_cx1 2019.31 $_cx2 2042.57
+feed_via vccd2 met4 met5 $_cx1 $_cy1 $_cx2 $_cy2
+puts "power_plan.tcl: vccd2: the clamp pin of the vssd2 pad joined on met4 x $_cx1-$_cx2"
 # The reference (net analog_io[15], see config.tcl): the pad's pin is met2,
 # x 2981.80-2982.44, at the top edge, exactly above the macro's right-hand vref pin.
 # A 2.4 um met2 strap (the widest that keeps clear of the neighbouring pad-control
@@ -196,11 +310,134 @@ puts "power_plan.tcl: $_rails rail segments, $_v1 rail via stacks to the met4 gr
 if {$_v1 < $_rails} { error "power_plan.tcl: only $_v1 via stacks for $_rails rail segments" }
 
 ### Checks, as in the chip-level plan
-set _li1 [get_db [get_db nets [list vccd1 vssd1 vdda1 vssa1 $vref_net]] .special_wires -if {.layer.name == li1}]
+set _li1 [get_db [get_db nets [concat {vccd1 vssd1} $adc_ring_nets]] .special_wires -if {.layer.name == li1}]
 if {[llength $_li1]} {
   error "power_plan.tcl: [llength $_li1] power wires on li1, e.g. [get_db [lindex $_li1 0] .net.name] [get_db [lindex $_li1 0] .rect]"
 }
 puts "power_plan.tcl: no power wires on li1"
+# One piece per supply. Sign-off LVS joins the frame's supplies by name, so it cannot
+# tell a wired pin from an open one, nor notice a missing wire or via; this has to.
+# For each of the ADC's supply nets the special wires and vias must form a single
+# connected piece, and on it must lie every pin of the net on the frame's boundary
+# and every port of the macro's supply pin (the LEF gives a supply pin one PORT per
+# strap, and the straps of a pin need not be joined inside the macro).
+proc pg_touch {la a lb b} {
+    if {$la ne $lb} { return 0 }
+    lassign $a x1 y1 x2 y2
+    lassign $b p1 q1 p2 q2
+    return [expr {$x1 <= $p2 + 0.001 && $x2 >= $p1 - 0.001 && $y1 <= $q2 + 0.001 && $y2 >= $q1 - 0.001}]
+}
+# The pieces of a net: its special wires and the bottom and top pads of its special
+# vias, each as {layer rect}, grouped by what touches on a layer or is one via.
+proc pg_pieces {net} {
+    set nodes {}
+    set link {}
+    foreach w [get_db [get_db nets $net] .special_wires] {
+        lappend nodes [list [get_db $w .layer.name] [lindex [get_db $w .rect] 0]]
+    }
+    foreach v [get_db [get_db nets $net] .special_vias] {
+        set first [llength $nodes]
+        foreach r [get_db $v .bottom_rects] { lappend nodes [list [get_db $v .via_def.bottom_layer.name] $r] }
+        foreach r [get_db $v .top_rects]    { lappend nodes [list [get_db $v .via_def.top_layer.name] $r] }
+        for {set i [expr {$first + 1}]} {$i < [llength $nodes]} {incr i} { lappend link $first $i }
+    }
+    set n [llength $nodes]
+    for {set i 0} {$i < $n} {incr i} { set p($i) $i }
+    for {set i 0} {$i < $n} {incr i} {
+        lassign [lindex $nodes $i] la ra
+        for {set j [expr {$i + 1}]} {$j < $n} {incr j} {
+            lassign [lindex $nodes $j] lb rb
+            if {[pg_touch $la $ra $lb $rb]} { lappend link $i $j }
+        }
+    }
+    foreach {i j} $link {
+        while {$p($i) != $i} { set i $p($i) }
+        while {$p($j) != $j} { set j $p($j) }
+        if {$i != $j} { set p($j) $i }
+    }
+    for {set i 0} {$i < $n} {incr i} {
+        set r $i
+        while {$p($r) != $r} { set r $p($r) }
+        lappend piece($r) [lindex $nodes $i]
+    }
+    set out {}
+    foreach r [array names piece] { lappend out $piece($r) }
+    return $out
+}
+if {[get_db $sar_afe_inst .orient] ne "r0"} { error "power_plan.tcl: the ADC macro is not placed r0, which the supply-pin check assumes" }
+lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ox _oy
+foreach _net $adc_ring_nets {
+    set _pieces [pg_pieces $_net]
+    if {[llength $_pieces] != 1} {
+        set _d {}
+        foreach _p $_pieces { lappend _d "[llength $_p] shapes with [lindex $_p 0]" }
+        error "power_plan.tcl: the special wires and vias of $_net are in [llength $_pieces] separate pieces, not one: [join $_d {; }]"
+    }
+    set _piece [lindex $_pieces 0]
+    # what has to lie on it: {description {layer rect layer rect ...}}, one entry per
+    # pin of the frame and per port of the macro's pin
+    set _must {}
+    foreach _pp [get_db [get_db ports $_net] .physical_pins] {
+        set _alt {}
+        foreach _ls [get_db $_pp .layer_shapes] {
+            foreach _r [get_db $_ls .shapes.rect] { lappend _alt [get_db $_ls .layer.name] $_r }
+        }
+        lappend _must [list "the frame's pin of $_net" $_alt]
+    }
+    set _nframe [llength $_must]
+    dict for {_pin _pnet} $adc_supply {
+        if {$_pnet ne $_net} continue
+        foreach _pp [get_db [get_db $sar_afe_inst .base_cell.pg_base_pins -if ".base_name == $_pin"] .physical_pins] {
+            set _alt {}
+            foreach _ls [get_db $_pp .layer_shapes] {
+                foreach _r [get_db $_ls .shapes.rect] {
+                    lassign $_r _x1 _y1 _x2 _y2
+                    lappend _alt [get_db $_ls .layer.name] [list [expr {$_x1 + $_ox}] [expr {$_y1 + $_oy}] [expr {$_x2 + $_ox}] [expr {$_y2 + $_oy}]]
+                }
+            }
+            lappend _must [list "port [get_db $_pp .port_number] of the ADC macro's $_pin" $_alt]
+        }
+    }
+    if {$_nframe == 0 || [llength $_must] == $_nframe} { error "power_plan.tcl: $_net: $_nframe pins on the frame's boundary and [expr {[llength $_must] - $_nframe}] ports on the macro found; there must be both" }
+    foreach _m $_must {
+        lassign $_m _what _alt
+        set _hit 0
+        foreach {_ly _r} $_alt {
+            foreach _nd $_piece {
+                if {[pg_touch $_ly $_r [lindex $_nd 0] [lindex $_nd 1]]} { set _hit 1; break }
+            }
+            if {$_hit} break
+        }
+        if {!$_hit} { error "power_plan.tcl: $_what, $_alt, is not reached by the special wires of $_net" }
+    }
+    puts "power_plan.tcl: $_net: one connected piece ([llength $_piece] wires and via pads) with $_nframe pins of the frame and [expr {[llength $_must] - $_nframe}] ports of the macro on it"
+}
+# The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, or of
+# another of the ADC's supplies, within the spacing for wide metal (0.4 um on met3
+# and met4, 1.6 um on met5) of a wire of one of the ADC's supply nets. A stripe that
+# the blockage does not stop is caught here, not only by sign-off DRC.
+foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
+    set _adc {}
+    set _all {}
+    foreach _n [concat $adc_ring_nets {vccd1 vssd1}] {
+        foreach _w [get_db [get_db nets $_n] .special_wires -if ".layer.name == $_ly"] {
+            set _e [list $_n {*}[lindex [get_db $_w .rect] 0]]
+            lappend _all $_e
+            if {[lsearch -exact $adc_ring_nets $_n] >= 0} { lappend _adc $_e }
+        }
+    }
+    foreach _a $_adc {
+        lassign $_a _an _p1 _q1 _p2 _q2
+        foreach _b $_all {
+            lassign $_b _bn _r1 _s1 _r2 _s2
+            if {$_an eq $_bn} continue
+            if {$_r1 < $_p2 + $_sp && $_r2 > $_p1 - $_sp && $_s1 < $_q2 + $_sp && $_s2 > $_q1 - $_sp} {
+                error "power_plan.tcl: $_ly: $_bn wire {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire {$_p1 $_q1 $_p2 $_q2}"
+            }
+        }
+    }
+    puts "power_plan.tcl: $_ly: [llength $_adc] wires of the ADC's supplies, no other net's wire within $_sp um"
+}
 # every DFFRAM strap must be fed: at least one via4 per strap and net would be
 # strap count x stripe count; require a via on each net for each block and report
 foreach _m [of_mem_insts] {
@@ -220,8 +457,11 @@ foreach _m [of_mem_insts] {
 ### The supply nets are finished here. Each also has a port (the frame's pin), and
 ### NanoRoute otherwise "connects" that port with a minimum-width signal wire to the
 ### nearest rail: 44 um of 0.14 um met1 from the vccd1 and vssd1 pins, across the
-### connection block. skip_routing is stored in the database.
-foreach _n [concat $power_nets $ground_nets] {
+### connection block. skip_routing is stored in the database. (config.tcl's lists,
+### and the ADC's rail whether it is in them or not: vccd2 and vssd2 have three pins
+### each on the left edge.)
+set _skip [lsort -unique [concat $power_nets $ground_nets $adc_ring_nets]]
+foreach _n $_skip {
     set_db [get_db nets $_n] .skip_routing true
 }
-puts "power_plan.tcl: skip_routing on [concat $power_nets $ground_nets]"
+puts "power_plan.tcl: skip_routing on $_skip"
