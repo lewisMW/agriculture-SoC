@@ -125,7 +125,11 @@ module sarlogic (
 				// depending on trm value
 				sCal : begin
 					if(cal_itt == 7) begin // after 7 iterations
-						if (cal_count > 7) begin // if comp out is too low, add offset
+						// Keep the trial bit when comp was 1 in most of the 7 samples
+						// (cal_count ends below 7). comp = 1 means the vinp side still
+						// wins; raising trima (trimb is its complement) lowers that side
+						// in the sar_afe comparator, so the bit is still needed.
+						if (cal_count < 7) begin
 							trim_val <= trim_val | trim_mask;
 						end
 						trim_mask <= trim_mask >> 1;
@@ -140,9 +144,9 @@ module sarlogic (
 						cal_count <= 7;
 					end else begin
 						if (comp) begin
-							cal_count <= cal_count - 1; // no offset needed
+							cal_count <= cal_count - 1; // vinp side won: a vote to keep the bit
 						end else begin
-							cal_count <= cal_count + 1; // offset might be needed
+							cal_count <= cal_count + 1; // vinn side won: a vote to drop it
 						end
 						cal_itt <= cal_itt + 1; // adding iterations
 					end
