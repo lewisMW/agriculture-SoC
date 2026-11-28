@@ -58,8 +58,8 @@
 //                   for an unused OpenFrame pad)
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
-// held low for 16 more edges of the clock (the frame's pads pass no clock
-// while its power-on reset is active).
+// held low for 64 more edges of the clock (the frame's pads may pass no clock
+// while its power-on reset is active, and TEST and SE need time to settle).
 // porb_h, por_l, resetb_h, gpio_in_h, mask_rev and analog_noesd_io are left
 // unconnected.
 // Supplies: vccd1/vssd1 are the core 1.8 V rails (VDD/VSS of the chip flow);
@@ -484,20 +484,29 @@ assign gpio_holdover[39]    = gpio_loopback_zero[39];
 // as well: its release starts the chip from the flash it has just had written.
 wire nrst_raw = resetb_l & porb_l & ~flash_prog;
 
-// The chip's reset is held for 16 edges of the pad clock after that. While the
-// frame's power-on reset is active its pads pass nothing, the clock included,
-// so with the reset pad high the first clock edge arrives as the reset is
-// released; nanosoc_chip_cfg needs eight edges with its reset low to flush the
-// shift registers it decodes the pin configuration from (they have no reset),
-// and without them it takes the BIST configuration from most power-up states.
+// The chip's reset is held for NRST_HOLD edges of the pad clock after that.
+// While the frame's power-on reset is active its pads may pass nothing, the
+// clock included, so with the reset pad high the first clock edge may arrive
+// as the reset is released; nanosoc_chip_cfg needs eight edges with its reset
+// low to flush the shift registers it decodes the pin configuration from (they
+// have no reset), and without them it takes the BIST configuration from most
+// power-up states.
+// The hold is also the time the TEST and SE pads have to reach their level:
+// while the pads were off they floated, and a pad that floated high is brought
+// down by its 5 kohm pull-down only once the pads are on. nanosoc_chip_cfg
+// takes the system configuration when TEST is low from NRST_HOLD - 3 clock
+// edges after the release (sim/of_por_mon.sv): 61 edges, 6.1 us at the
+// board's 10 MHz and 1.8 us at the 30 ns clock the chip is timed for, against
+// 0.3 us for the pull into 50 pF (1.2 RC to reach 0.3 of the supply).
 // A shift register, cleared asynchronously and filled with ones by the clock:
 // each stage's only input is the stage before, so a release at any moment of a
 // running clock (the reset pad, FLASH_PROG) or a short first clock pulse can
 // upset the first stage at most, and the stages after it take that up.
-reg [15:0] nrst_hold;
+localparam NRST_HOLD = 64;
+reg [NRST_HOLD-1:0] nrst_hold;
 always @(posedge pad_clk_i or negedge nrst_raw)
-  if (!nrst_raw) nrst_hold <= 16'h0000;
-  else           nrst_hold <= {nrst_hold[14:0], 1'b1};
-assign pad_nrst_i = nrst_hold[15];
+  if (!nrst_raw) nrst_hold <= {NRST_HOLD{1'b0}};
+  else           nrst_hold <= {nrst_hold[NRST_HOLD-2:0], 1'b1};
+assign pad_nrst_i = nrst_hold[NRST_HOLD-1];
 
 endmodule

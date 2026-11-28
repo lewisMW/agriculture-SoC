@@ -550,8 +550,8 @@ module nanosoc_chip_pads (
   integer p, of_bad;
   initial begin
     @(posedge NRST);
-    // past the wrapper's reset hold (16 clocks) and nanosoc_chip_cfg's own (8)
-    repeat (40) @(posedge CLK);
+    // past the wrapper's reset hold (64 clocks) and nanosoc_chip_cfg's own (8)
+    repeat (100) @(posedge CLK);
     #1;
     of_bad = 0;
     for (p = 0; p < 44; p = p + 1) begin : chk
