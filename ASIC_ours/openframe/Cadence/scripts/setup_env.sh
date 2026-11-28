@@ -8,23 +8,14 @@
 _SETUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export REPO_ROOT="$(cd "$_SETUP_DIR/../../../.." && pwd)"
 
-# of_git_state: "<commit> <dirty> <branch>" of the checkout the flow runs in.
-#   commit  git rev-parse HEAD, or "unknown" where there is no repository
-#   dirty   1 if a tracked file differs from that commit (or there is no
-#           repository), else 0. Untracked files do not count: every build leaves
-#           some (nanosoc/autoconfig, the flow's own products), and a new source
-#           file only reaches the build through a tracked file list.
-#   branch  the branch name, or "detached"
-# Used below, by run_flow.sh for the stamps it writes, and by
-# ../../signoff/run_stream_out.sh. Plain commands only: the machine's own git is
-# 1.8.3 (no `git -C`, no `git branch --show-current`).
-of_git_state () {
-    ( cd "$REPO_ROOT" 2>/dev/null || { echo "unknown 1 unknown"; exit 0; }
-      _c=$(git rev-parse HEAD 2>/dev/null) || { echo "unknown 1 unknown"; exit 0; }
-      _b=$(git symbolic-ref --short -q HEAD 2>/dev/null) || _b=detached
-      if [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then _d=0; else _d=1; fi
-      echo "$_c $_d $_b" )
-}
+# of_git_state: "<commit> <dirty> <branch>" of the checkout the flow runs in;
+# of_same_inputs A B: are the build's inputs the same in commits A and B?
+# Both are ../../signoff/git_state.sh, which says what counts as an input, how a
+# usable git is found (the machine's own 1.8.3 cannot read a linked worktree:
+# set OF_GIT if none is found) and what "dirty" means. Used below, by run_flow.sh
+# for the stamps it writes, and by ../../signoff/run_stream_out.sh.
+of_git_state ()   { "$REPO_ROOT/ASIC_ours/openframe/signoff/git_state.sh"; }
+of_same_inputs () { "$REPO_ROOT/ASIC_ours/openframe/signoff/git_state.sh" same "$1" "$2"; }
 
 # Genus/Innovus live in DDI221; check_cpf in 1_synthesis.tcl shells out to
 # Conformal, so CONFRML241 must be on PATH too or the stage aborts (RCLP-202).

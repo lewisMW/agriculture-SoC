@@ -5,7 +5,26 @@ set EXTCLK "clk";
 set SWDCLK "swdclk";
 set_units -time ns;
 set_units -capacitance pF;
-set EXTCLK_PERIOD 30.0;
+# 40 ns (25 MHz). AWAITING THE PROJECT LEAD'S CONFIRMATION: it was 30 ns up to and
+# including the 19 Nov build. Re-timed with the sign-off margins, that build
+# does not meet 30 ns: the slow view goes from +0.094 ns to -1.532 ns once the
+# 5 % derates are on, 52 endpoints, and the hold repair leaves alone any path
+# whose setup fails. The paths are the half-cycle ones into the memory blocks'
+# address pins (the blocks take the address on the falling edge: up to 4.2 ns of
+# setup at the pin, a 14.1 ns path). On 19 Nov they fitted 15 ns only because the
+# tool had skewed the memories' clocks 3.25 ns late, which is what made hold at
+# the same blocks a race. At 40 ns the half cycle is 20 ns, and
+#   - with the memory clocks level with the flops' the path has 15.8 ns: it fits
+#     with the derates on (14.8 ns) and needs no useful skew;
+#   - with the memory clocks brought EARLY by the blocks' internal clock delay
+#     (3.0 ns, cts_setup.tcl: what their hold wants) it has 12.8 ns, about 2 ns
+#     short for the path as it was built. The tool then has to shorten the path
+#     or give part of the advance back as skew; 50 ns would leave 3 ns to spare
+#     with the full advance. One of the two has to give: this period, or the
+#     advance (OF_MEM_PID_SCALE, cts_setup.tcl).
+# The board's clock is 100 ns, so either way the chip is constrained at least
+# twice as fast as it will be run. OF_CLK_PERIOD (below) tries another value.
+set EXTCLK_PERIOD 40.0;
 # OF_CLK_PERIOD (environment, ns) overrides the period for a trial run; it has to be
 # set for synthesis and for every place-and-route stage alike.
 if {[info exists ::env(OF_CLK_PERIOD)]} { set EXTCLK_PERIOD $::env(OF_CLK_PERIOD) }
@@ -23,13 +42,25 @@ set SWDCLK_PERIOD [expr 4*$EXTCLK_PERIOD];
 #     openlane/openframe_project_wrapper/signoff.sdc; their place-and-route file
 #     uses 0.8 ns as a repair margin, OpenLane's default is 0.25 ns).
 #   setup 0.1 ns: the same source. Here it is period jitter of the board's
-#     oscillator and of the 3 ns clock tree. The clock is constrained at 30 ns
-#     and the board supplies 100 ns, so more than this would only make the build
-#     harder without making the chip safer.
+#     oscillator and of the 3 ns clock tree. The clock is constrained well
+#     inside the 100 ns the board supplies (EXTCLK_PERIOD above), so more than
+#     this would only make the build harder without making the chip safer.
 #   between clk and swdclk (two pins, two sources): both jitters, 0.2 ns. Those
 #     paths are multicycle (below).
+#   hold at the memory blocks, 0.5 ns: 0.4 ns more than anywhere else, for every
+#     check against a block's CLK pin. That is where hold is tightest and the
+#     models are least sure: a block wants its data held 1 to 3 ns after the CLK
+#     pin at the slow corner (its storage is clocked through a tree of its own),
+#     and whatever padding makes up for that is delay cells racing clock buffers.
+#     From ff to ss the library's delay cell (clkdlybuf4s50) slows by 2.45, its
+#     clock buffers by 2.7, its flops by 3.2: about a tenth apart, and on 19 Nov
+#     it was 4 ns of one against 4 ns of the other, hence 0.4 ns. (The clock
+#     tree is now told about the blocks' inside delay, cts_setup.tcl, which
+#     takes most of that race away; the margin stays.) A pin's uncertainty takes
+#     the place of the clock's there, so the figure is the whole 0.5 ns.
 set SETUP_UNCERTAINTY 0.1
 set HOLD_UNCERTAINTY  0.1
+set HOLD_UNCERTAINTY_MEMORY 0.5
 set INTER_CLOCK_UNCERTAINTY 0.2
 
 # gpio 38 is CLK, gpio 20 is SWDCK (see ../../rtl/openframe_project_wrapper.v)
@@ -73,6 +104,17 @@ set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
 # and clk1hz (which had none)
 set_clock_uncertainty -setup $SETUP_UNCERTAINTY [all_clocks]
 set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
+# ... and the memory blocks' own (the prebuilt blocks are DFFRAM..., the
+# compiler-built ones RAM...; OF_MEM is the flow's switch between them)
+set mem_ref "DFFRAM*"
+if {[info exists ::env(OF_MEM)] && [string match compiler_* $::env(OF_MEM)]} { set mem_ref "RAM*" }
+set mem_cells [get_cells -quiet -hierarchical -filter "ref_name =~ $mem_ref"]
+if {[sizeof_collection $mem_cells] < 4} {
+    error "constraints.sdc: expected the memory blocks ($mem_ref), found [sizeof_collection $mem_cells] of them"
+}
+set mem_clk_pins {}
+foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
+set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
 # switches) and trima[4:0], trimb[4:0] (the comparator trim). The macro's
@@ -82,11 +124,11 @@ set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
 # later: one period of the system clock at the fastest divider setting, 100 ns
 # on the board's clock. That half period is all the DAC has to settle in, and
 # whatever the digital path takes comes out of it. 15 ns bounds the digital part
-# to 15 % of it, and the 27 arrivals to within 15 ns of each other; it is half
-# the 30 ns clock this file constrains, the same budget the comparator's
-# decision gets on its way back. (The check is from the launching clock edge, so
-# where the tool counts the clock's insertion delay in it, about 4 ns of the
-# 15 are that.) Not scaled with EXTCLK_PERIOD: the requirement is the DAC's, in ns.
+# to 15 % of it, and the 27 arrivals to within 15 ns of each other. (The check is
+# from the launching clock edge, so where the tool counts the clock's insertion
+# delay in it, about 4 ns of the 15 are that; on the 19 Nov database the pins
+# had 11.3 to 12.5 ns of slack against it.) Not scaled with EXTCLK_PERIOD: the
+# requirement is the DAC's, in ns.
 set ADC_DAC_MAX_DELAY 15.0
 set adc_ctl_pins [get_pins [list ${sar_adc_p}u_afe/sample ${sar_adc_p}u_afe/ctlp\[*\] ${sar_adc_p}u_afe/ctln\[*\] \
                                  ${sar_adc_p}u_afe/trima\[*\] ${sar_adc_p}u_afe/trimb\[*\]]]
@@ -158,13 +200,18 @@ set_input_transition 0.5 [get_ports {gpio_in[38] gpio_in[20]}]
 # OE_N 0.025 pF, the configuration pins 0.005 to 0.033 pF; the frame's wire from
 # this block's pin to the pad is on top.
 #   early 0.005 pF: the lightest pad pin and no wire.
-#   late 0.19 pF: five times the heaviest pad pin. It is the load of ChipFoundry's
-#     sign-off file for the wrapper (signoff_user_project_wrapper.sdc: 0.19 pF;
-#     signoff.sdc: 0.04 pF). Their place-and-route file uses 0.5 to 1.0 pF as a
-#     repair margin, which here would put a buf_8 on each of the 572 outputs;
-#     raise this one number if the frame's wires turn out longer than assumed.
+#   late 0.075 pF: the heaviest pad pin (OUT, 0.037 pF) and as much again for the
+#     frame's wire to it (about 250 um of met2 or met3). ChipFoundry's sign-off
+#     file for this frame has 0.04 pF, the pad pin alone (signoff.sdc); their
+#     wrapper file 0.19 pF and their place-and-route file 0.5 to 1.0 pF are
+#     repair margins. The figure also matters for what it makes the tool build:
+#     0.075 pF is within what a flop (0.10 pF) or a buf_1 (0.081 pF) may drive at
+#     the slow corner, so no output driver is upsized for it; 0.19 pF is beyond
+#     buf_1 and at buf_2's limit (0.199 pF) and would upsize the driver of each
+#     of the 572 outputs, and 0.5 pF would put a buf_8 there. Raise this one
+#     number if the frame's wires turn out longer than assumed.
 set of_out_ports [get_ports {gpio_out[*] gpio_oeb[*] gpio_inp_dis[*] gpio_ib_mode_sel[*] gpio_vtrip_sel[*] gpio_slow_sel[*] gpio_holdover[*] gpio_analog_en[*] gpio_analog_sel[*] gpio_analog_pol[*] gpio_dm2[*] gpio_dm1[*] gpio_dm0[*]}]
 set_load -min 0.005 $of_out_ports
-set_load -max 0.19  $of_out_ports
+set_load -max 0.075 $of_out_ports
 set_max_capacitance 3 [all_outputs]
 set_max_fanout 10 [all_inputs]

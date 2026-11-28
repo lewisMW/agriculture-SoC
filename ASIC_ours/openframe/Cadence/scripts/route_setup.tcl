@@ -5,6 +5,20 @@ source ../scripts/dont_use.tcl
 source ../../signoff/timing_margins.tcl
 of_timing_margins route
 
+### Every clock propagated, the generated ones included. Clock-tree synthesis
+### leaves sar_clk and clk1hz ideal (the 19 Nov sign-off database still had them
+### so: the tool reports "converted from ideal to propagated mode", TCLCMD-1126,
+### when it is told), and an ideal clock is timed as if it had no tree. The
+### route stage optimises, and the sign-off stage signs off, with all of them
+### propagated.
+set_interactive_constraint_modes [get_db constraint_modes .name]
+set_propagated_clock [all_clocks]
+
+### what clock-tree synthesis did at the memory blocks' clock pins (cts_setup.tcl)
+if {[catch {report_pin_insertion_delays -out_file $REPORT_DIR/pin_insertion_delays_04.rpt} _e]} {
+    puts "route_setup.tcl: report_pin_insertion_delays: $_e"
+}
+
 ### Hold margin. Hold was optimised to exactly zero, and the routing that follows
 ### the last optimisation pass moved the worst path a few ps either way: four runs
 ### ended at -7, -5, -3 and +4 ps. 50 ps of target slack keeps the result positive.

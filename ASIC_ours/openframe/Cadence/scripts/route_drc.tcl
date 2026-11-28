@@ -14,13 +14,13 @@
 # power via can land on a routed signal after the fact.
 #
 # Timing here is what the chip is signed off with (../../signoff/timing_margins.tcl
-# and ../inputs/constraints.sdc have the numbers and their reasons): parasitics
-# extracted again with the extraction technology file at the highest effort the
-# tool will run, crosstalk-aware delays, 5 % early / late derates with the shared
-# clock path's pessimism removed, 0.1 ns of clock uncertainty, setup in the slow
-# and typical views, hold in five views (fast at -40 C and 100 C, typical, slow at
-# 100 C and -40 C). The stage before optimised with the same margins; if its
-# extraction was coarser, this is where the difference shows and is repaired.
+# and ../inputs/constraints.sdc have the numbers and their reasons): every clock
+# propagated, 5 % early / late derates with the shared clock path's pessimism
+# removed, 0.1 ns of clock uncertainty (0.5 ns for hold at the memory blocks),
+# setup in the slow and typical views, hold in five views (fast at -40 C and
+# 100 C, typical, slow at 100 C and -40 C). The wires are extracted as they were
+# on 19 Nov, from the LEF's capacitance table at effort low: timing_margins.tcl
+# says why, and what that leaves uncovered.
 #
 # The stage ends with one line, "route_drc.tcl: SIGNOFF PASS" or "... SIGNOFF FAIL:
 # <why>", the same in ../reports/signoff_summary_06_signoff.txt, and a stamp beside
@@ -28,7 +28,7 @@
 # that ../../signoff/run_stream_out.sh reads. It fails when a check could not be
 # run or its report is missing, when DRC or antenna violations remain, when
 # setup or hold slack is negative in any view, and when the tool has warned that a
-# generated clock lost its source latency (TA-1018). The database is written either way, so that a
+# generated clock lost its source latency. The database is written either way, so that a
 # failure can be looked at. Nothing of an earlier run survives: this stage's
 # reports are moved to ../reports/previous and the old database to
 # ${block_name}_signoff.prev before anything else happens.
@@ -55,9 +55,18 @@ set_multi_cpu_usage -local_cpu 8
 read_db ${block_name}_route
 source $env(SOCLABS_ASIC_FLOW_DIR)/Cadence/procs.tcl
 
-# the sign-off margins: analysis mode, derates, extraction engine and effort
+# the sign-off margins: analysis mode and derates
 source ../../signoff/timing_margins.tcl
 of_timing_margins signoff
+# Every clock propagated. Clock-tree synthesis leaves the generated clocks
+# (sar_clk, clk1hz) ideal, and the 19 Nov database was signed off that way; the
+# route stage now sets them too (route_setup.tcl). How many the tool had to
+# convert here is in the summary: 0 on a database of the current flow.
+set n_ideal0 0; catch { set n_ideal0 [get_message -id TCLCMD-1126 -count] }
+set_interactive_constraint_modes [get_db constraint_modes .name]
+set_propagated_clock [all_clocks]
+set n_ideal 0; catch { set n_ideal [expr {[get_message -id TCLCMD-1126 -count] - $n_ideal0}] }
+puts "route_drc.tcl: clocks converted from ideal to propagated here: $n_ideal"
 
 # The frame's pins reach 2 um beyond the die edge by design (template DEF): not a
 # violation here.
@@ -200,44 +209,55 @@ foreach {_v _x} $hold_slacks  { if {$_v ne "ALL" && $_x < 0} { lappend signoff_f
 # whose views are the old two would otherwise pass on what it never looked at
 set n_hold_views [expr {[llength $hold_slacks]/2 - 1}]
 if {$n_hold_views < 5} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 5" }
-# TA-1018: the timer could not trace a generated clock (sar_clk, sar_clkc, clk1hz)
-# back to its source in some view and used a source latency of 0: every hold
-# number of that clock in that view is then wrong. Seen during post-CTS hold
-# repair on 19 Nov; it must not happen on the routed design.
+# The timer's warning that it could not trace a generated clock (sar_clk, sar_clkc,
+# clk1hz) back to its source in some view and used a source latency of 0: every
+# hold number of that clock in that view is then wrong. Seen during post-CTS hold
+# repair on 19 Nov; it must not happen on the routed design. (The message's
+# number is put together here so that this script's own text, which the tool
+# echoes into the log, cannot be taken for the warning.)
+set _ta_id "TA-[expr {1000 + 18}]"
 set n_ta1018 0
-catch { set n_ta1018 [get_message -id TA-1018 -count] }
-if {$n_ta1018 > 0} { lappend signoff_fail "TA-1018 issued $n_ta1018 times: a generated clock lost its source latency" }
+catch { set n_ta1018 [get_message -id $_ta_id -count] }
+if {$n_ta1018 > 0} { lappend signoff_fail "$_ta_id issued $n_ta1018 times: a generated clock lost its source latency" }
 
-# ---- the database, with one view per role active --------------------------------
-# Everything above was analysed in two setup and five hold views. Three scripts
-# that read this database (../../signoff/io_timing.tcl, ../../sim/write_sim_netlist.tcl,
-# ir_drop.tcl) find "slow", "typical" and "fast" by which views are active for
-# setup, for both, and for hold, taking the first match in the tool's own order;
-# with four hold-only views "fast" could come out as a slow one, and the
-# fast-corner SDF of the gate-level simulation would then hold slow delays. So the
-# database is saved with one view per role: slow setup, typical, and the cold
-# fast view for hold. The numbers of all the views are in the reports and in
-# the stamp; signoff/hold_whatif.tcl shows how to time the database in all of
-# them again.
-set _hold_all [get_db [get_db analysis_views -if {.is_hold}] .name]
-if {[lsearch -exact $_hold_all cold_analysis_view_hold] >= 0} {
-    set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
-                      -hold  {cold_analysis_view_hold typical_analysis_view}
-    puts "route_drc.tcl: saved with hold views cold_analysis_view_hold, typical_analysis_view active (analysed: $_hold_all)"
-}
+# ---- the database -----------------------------------------------------------------
+# Saved with every view still active: a view's clock latencies are kept only
+# while it is active, and one switched on again later is timed without them.
+# (Three scripts that read this database pick "slow", "typical" and "fast" by
+# position among the active views and have to name them instead: see the .mmmc.)
 write_db ${block_name}_signoff
 
 # ---- the result, in the log, in the reports and beside the database ---------------
 set _result [expr {[llength $signoff_fail] ? "FAIL" : "PASS"}]
+# The commit and whether the build's inputs are as committed: asked of git now, by
+# ../../signoff/git_state.sh, not taken from the environment (which only says
+# what was true when somebody last set it up). Then what the earlier stages'
+# stamps in ../outputs say, as they are: the stream-out compares them.
 set _commit unknown; set _dirty 1
-if {[info exists ::env(OF_GIT_COMMIT)]} { set _commit $::env(OF_GIT_COMMIT) }
-if {[info exists ::env(OF_GIT_DIRTY)]}  { set _dirty  $::env(OF_GIT_DIRTY) }
-set _lines [list "db=${block_name}_signoff" "commit=$_commit" "dirty=$_dirty" \
+if {![catch {exec ../../signoff/git_state.sh 2>/dev/null} _g]} {
+    set _g [lindex [split [string trim $_g] "\n"] end]
+    if {[llength $_g] == 3} { lassign $_g _commit _dirty }
+}
+set _allow 0
+if {[info exists ::env(OF_ALLOW_DIRTY)] && $::env(OF_ALLOW_DIRTY) ne "0" && $::env(OF_ALLOW_DIRTY) ne ""} { set _allow 1 }
+set _stages {}
+foreach _st {1_synth 2_place 3_cts 4_route} {
+    set _v "none"
+    if {[file exists $OUT_DIR/stamp_$_st.txt]} {
+        set fh [open $OUT_DIR/stamp_$_st.txt r]; set _txt [read $fh]; close $fh
+        set _v {}
+        foreach _k {commit dirty allow_dirty} {
+            if {[regexp -line "^$_k=(.*)\$" $_txt -> _x]} { lappend _v $_x } else { lappend _v ? }
+        }
+    }
+    lappend _stages "stage_$_st=[join $_v { }]"
+}
+set _lines [list "db=${block_name}_signoff" "commit=$_commit" "dirty=$_dirty" "allow_dirty=$_allow" {*}$_stages \
     "time=[clock seconds]" "date=[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S %z}]" \
     "drc=$n" "antenna=$n_ant" "setup_wns=$ws" "hold_wns=$wh" \
     "setup_views=[slack_line $setup_slacks]" "hold_views=[slack_line $hold_slacks]" \
-    "extraction_effort=$signoff_effort" "extraction_tech=[file tail [of_qrc_tech]]" \
-    "derate=$OF_DERATE" "ta1018=$n_ta1018" \
+    "extraction_effort=$signoff_effort" "extraction_tech=[expr {[of_qrc_tech] eq "" ? "LEF capacitance table" : [of_qrc_tech]}]" \
+    "derate=$OF_DERATE" "generated_clock_latency_warnings=$n_ta1018" "clocks_made_propagated_here=$n_ideal" \
     "checks=[string tolower $_result]" "why=[join $signoff_fail {; }]"]
 foreach _f [list $REPORT_DIR/signoff_summary_06_signoff.txt ${block_name}_signoff.stamp] {
     set fh [open $_f w]; puts $fh [join $_lines "\n"]; close $fh
