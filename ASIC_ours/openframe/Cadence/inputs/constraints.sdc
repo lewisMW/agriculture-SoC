@@ -10,16 +10,33 @@ set EXTCLK_PERIOD 30.0;
 # set for synthesis and for every place-and-route stage alike.
 if {[info exists ::env(OF_CLK_PERIOD)]} { set EXTCLK_PERIOD $::env(OF_CLK_PERIOD) }
 set SWDCLK_PERIOD [expr 4*$EXTCLK_PERIOD];
-set CLK_ERROR 0.001; #50ppm crystal uncertainty
-set INTER_CLOCK_UNCERTAINTY 0.01
+
+# Clock uncertainty, applied to every clock once they are all defined (below).
+# It used to be 0.001 ns for setup and hold alike ("50 ppm crystal": a frequency
+# tolerance, which is not an uncertainty between two edges).
+#   hold 0.1 ns: a hold check is between two arrivals of the SAME clock edge, so
+#     this is not jitter; it is margin for what the timing model gets wrong about
+#     the skew between two branches of a tree with 3.1 to 3.5 ns of insertion
+#     delay, on top of the derates of ../../signoff/timing_margins.tcl. A hold
+#     failure cannot be repaired on the bench. 0.1 ns is what ChipFoundry's
+#     sign-off constraints for this frame use (openframe_user_project,
+#     openlane/openframe_project_wrapper/signoff.sdc; their place-and-route file
+#     uses 0.8 ns as a repair margin, OpenLane's default is 0.25 ns).
+#   setup 0.1 ns: the same source. Here it is period jitter of the board's
+#     oscillator and of the 3 ns clock tree. The clock is constrained at 30 ns
+#     and the board supplies 100 ns, so more than this would only make the build
+#     harder without making the chip safer.
+#   between clk and swdclk (two pins, two sources): both jitters, 0.2 ns. Those
+#     paths are multicycle (below).
+set SETUP_UNCERTAINTY 0.1
+set HOLD_UNCERTAINTY  0.1
+set INTER_CLOCK_UNCERTAINTY 0.2
 
 # gpio 38 is CLK, gpio 20 is SWDCK (see ../../rtl/openframe_project_wrapper.v)
 set CLK_PORT   [get_ports {gpio_in[38]}]
 set SWDCK_PORT [get_ports {gpio_in[20]}]
 create_clock -name "$EXTCLK" -period "$EXTCLK_PERIOD" -waveform "0 [expr $EXTCLK_PERIOD/2]" $CLK_PORT
 create_clock -name "$SWDCLK" -period "$SWDCLK_PERIOD" -waveform "0 [expr $SWDCLK_PERIOD/2]" $SWDCK_PORT
-set_clock_uncertainty $CLK_ERROR [get_clocks $EXTCLK]
-set_clock_uncertainty $CLK_ERROR [get_clocks $SWDCLK]
 set_clock_uncertainty -setup $INTER_CLOCK_UNCERTAINTY -rise_from [get_clocks $SWDCLK] -rise_to [get_clocks $EXTCLK]
 set_clock_uncertainty -setup $INTER_CLOCK_UNCERTAINTY -rise_from [get_clocks $EXTCLK] -rise_to [get_clocks $SWDCLK]
 
@@ -51,6 +68,32 @@ if {[sizeof_collection $clk1hz_q] != 1} {
 create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
 set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
     -group [get_clocks [list $EXTCLK sar_clk sar_clkc]]
+
+# the uncertainty, on every clock: clk, swdclk and the generated sar_clk, sar_clkc
+# and clk1hz (which had none)
+set_clock_uncertainty -setup $SETUP_UNCERTAINTY [all_clocks]
+set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
+
+# The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
+# switches) and trima[4:0], trimb[4:0] (the comparator trim). The macro's
+# library gives them no timing check, so nothing bounded their delay or how far
+# apart they arrive. sarlogic's flops change them just after a rising edge of
+# sar_clk and the comparator decides on the falling edge, half a sar_clk period
+# later: one period of the system clock at the fastest divider setting, 100 ns
+# on the board's clock. That half period is all the DAC has to settle in, and
+# whatever the digital path takes comes out of it. 15 ns bounds the digital part
+# to 15 % of it, and the 27 arrivals to within 15 ns of each other; it is half
+# the 30 ns clock this file constrains, the same budget the comparator's
+# decision gets on its way back. (The check is from the launching clock edge, so
+# where the tool counts the clock's insertion delay in it, about 4 ns of the
+# 15 are that.) Not scaled with EXTCLK_PERIOD: the requirement is the DAC's, in ns.
+set ADC_DAC_MAX_DELAY 15.0
+set adc_ctl_pins [get_pins [list ${sar_adc_p}u_afe/sample ${sar_adc_p}u_afe/ctlp\[*\] ${sar_adc_p}u_afe/ctln\[*\] \
+                                 ${sar_adc_p}u_afe/trima\[*\] ${sar_adc_p}u_afe/trimb\[*\]]]
+if {[sizeof_collection $adc_ctl_pins] != 27} {
+    error "constraints.sdc: expected 27 control pins on ${sar_adc_p}u_afe, found [sizeof_collection $adc_ctl_pins]"
+}
+set_max_delay $ADC_DAC_MAX_DELAY -to $adc_ctl_pins
 
 # SWD <-> system clock crossings are multicycle, as in the chip-level constraints
 set_multicycle_path 2 -setup -end -from [get_clocks $SWDCLK] -to [get_clocks $EXTCLK]
@@ -89,5 +132,39 @@ set_false_path -setup -through [get_nets soc_scan_mode]
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [remove_from_collection [remove_from_collection [get_ports {gpio_in[*]}] $CLK_PORT] $SWDCK_PORT]
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {resetb_l porb_l}]
 set_output_delay -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {gpio_out[*] gpio_oeb[*]}]
+
+# What is on the other side of the pins: the frame's gpiov2 pads. The file had
+# neither a transition on the inputs (so the tool assumed ideal, zero-rise-time
+# edges) nor a load on the outputs (so it assumed none).
+#
+# Inputs are driven by a pad's input buffer (its IN pin). From the PDK's pad
+# library (sky130_ef_io__gpiov2_pad_wrapped), IN's transition does not depend on
+# the edge at the pad, only on the load: 0.05-0.06 ns into 10 fF at ff -40 C,
+# 0.25 ns into 0.1 pF and 0.6-0.8 ns into 0.4 pF at ss 100 C.
+#   early (hold) 0.05 ns: the fastest edge the pad can make.
+#   late (setup) 1.19 ns: ChipFoundry's figure for this frame (openframe_user_project,
+#     openlane/openframe_project_wrapper/signoff.sdc: 1.0 to 1.19 ns), slower than
+#     the pad library gives for any load below 0.7 pF. Their minimum of 1.0 ns
+#     is not used for the early side: a slow edge is the optimistic one for hold.
+# The two clock pins get one value for both sides, 0.5 ns (the pad at the slow
+# corner into about 0.3 pF): the same edge launches and captures, so two values
+# would only add a difference at the root of the clock tree for the pessimism
+# removal to take out again.
+set of_in_ports [get_ports {gpio_in[*] resetb_l porb_l por_l mask_rev[*] gpio_loopback_one[*] gpio_loopback_zero[*]}]
+set_input_transition -min 0.05 $of_in_ports
+set_input_transition -max 1.19 $of_in_ports
+set_input_transition 0.5 [get_ports {gpio_in[38] gpio_in[20]}]
+# Outputs drive pad inputs. Pin capacitances in the same library: OUT 0.037 pF,
+# OE_N 0.025 pF, the configuration pins 0.005 to 0.033 pF; the frame's wire from
+# this block's pin to the pad is on top.
+#   early 0.005 pF: the lightest pad pin and no wire.
+#   late 0.19 pF: five times the heaviest pad pin. It is the load of ChipFoundry's
+#     sign-off file for the wrapper (signoff_user_project_wrapper.sdc: 0.19 pF;
+#     signoff.sdc: 0.04 pF). Their place-and-route file uses 0.5 to 1.0 pF as a
+#     repair margin, which here would put a buf_8 on each of the 572 outputs;
+#     raise this one number if the frame's wires turn out longer than assumed.
+set of_out_ports [get_ports {gpio_out[*] gpio_oeb[*] gpio_inp_dis[*] gpio_ib_mode_sel[*] gpio_vtrip_sel[*] gpio_slow_sel[*] gpio_holdover[*] gpio_analog_en[*] gpio_analog_sel[*] gpio_analog_pol[*] gpio_dm2[*] gpio_dm1[*] gpio_dm0[*]}]
+set_load -min 0.005 $of_out_ports
+set_load -max 0.19  $of_out_ports
 set_max_capacitance 3 [all_outputs]
 set_max_fanout 10 [all_inputs]
