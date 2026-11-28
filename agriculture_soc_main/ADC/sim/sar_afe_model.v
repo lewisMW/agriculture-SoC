@@ -70,9 +70,8 @@ module sar_afe #(
     parameter real    TRST      = 0.3      // ns, clk fall -> both outputs high
 )(
 `ifdef USE_POWER_PINS
-    inout  wire       vdd,
-    inout  wire       vss,
     inout  wire       vdda,
+    inout  wire       vssa,
     inout  wire       vref,
 `endif
     input  wire       vinp,     // ignored (see "Input")

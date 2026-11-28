@@ -65,13 +65,29 @@
 // so valid is high for one sar_clk period (2*N clk cycles).
 //
 // Supplies
-//   vdd/vss/vdda/vref exist with USE_POWER_PINS (powered netlists, as for the
-//   sky130 cells and the sar_afe port list) and in the AMS flow (SAR_AMS),
-//   where sar_ams_shim supplies the SPICE-bound macro. Plain RTL simulation and
-//   synthesis have neither; the physical flow connects the macro's supply pins
-//   with connect_global_net. vdda is the macro's analog supply for the
-//   bootstrapped switches; vref is the CDAC reference (Hee's bit-driver
-//   inverters), a pin of its own so it can be decoupled on its own.
+//   The macro has three supply pins and no others: vdda (1.8 V analog supply:
+//   the bootstrapped switches AND the comparator), vssa (its only ground, and
+//   its substrate) and vref (the CDAC reference, the bit-driver inverters'
+//   supply; a pin of its own so it can be decoupled on its own). On the chip
+//   vdda is the frame's vccd2, vssa its vssd2 and vref the net of pad 15. The
+//   comparator latch's two standard cells are on the core rail like all other
+//   logic (vccd1/vssd1), so outp/outn cross from vccd2 to vccd1 and clk,
+//   sample, ctlp/ctln, trima/trimb the other way; both rails are 1.8 V.
+//
+//   How the supplies reach the macro: NOT through this module's ports.
+//   Synthesis and plain RTL simulation read this file without USE_POWER_PINS
+//   and without SAR_AMS, so the module has no supply ports and the u_afe
+//   instance no supply connections; the power intent (connect_supply_net on
+//   <u_afe>/vdda, vssa, vref) and connect_global_net in the power plan connect
+//   the macro's pins, and the powered netlist Innovus writes then carries
+//   them. The ports below exist only
+//     - with SAR_AMS (the mixed-signal flow): vdda/vssa/vref, driven by
+//       sar_ams_shim for the SPICE-bound macro;
+//     - with USE_POWER_PINS (a simulation of this RTL with powered cell
+//       models): those three, and vdd/vss for the latch's standard cells.
+//       Whatever instantiates sar_adc must then drive all five: the macro's
+//       behavioural model stops the simulation when it is clocked without
+//       vdda = 1, vssa = 0 and vref = 1.
 //
 // Analog inputs
 //   vinp/vinn go straight to the macro and carry no logic. In the chip they
@@ -83,7 +99,7 @@
 //   plusargs and ignores these wires.
 // -----------------------------------------------------------------------------
 
-// Supply pins: powered netlists, or the AMS flow (see "Supplies" above).
+// The macro's supply pins: powered simulation, or the AMS flow (see "Supplies" above).
 `ifdef USE_POWER_PINS
   `define SAR_ADC_PG
 `elsif SAR_AMS
@@ -95,10 +111,13 @@ module sar_adc #(
                             // clk_div port is 0
     parameter DIV_BITS = 8  // width of clk_div, sample_div and the divider
 )(
-`ifdef SAR_ADC_PG
-    inout  wire       vdd,
+`ifdef USE_POWER_PINS
+    inout  wire       vdd,      // core rail: the comparator latch's two cells
     inout  wire       vss,
-    inout  wire       vdda,     // macro analog supply: sampling switches
+`endif
+`ifdef SAR_ADC_PG
+    inout  wire       vdda,     // macro supply: sampling switches and comparator
+    inout  wire       vssa,     // macro ground and substrate
     inout  wire       vref,     // macro CDAC reference: bit-driver inverters
 `endif
     input  wire       clk,      // PCLK
@@ -199,9 +218,8 @@ module sar_adc #(
     // ------------------------------------------------------------------------
     sar_afe u_afe (
 `ifdef SAR_ADC_PG
-        .vdd    (vdd),
-        .vss    (vss),
         .vdda   (vdda),
+        .vssa   (vssa),
         .vref   (vref),
 `endif
         .vinp   (vinp),
