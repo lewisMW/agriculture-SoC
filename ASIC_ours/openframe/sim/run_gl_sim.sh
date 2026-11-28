@@ -9,8 +9,8 @@
 #   TESTNAME       a test in nanosoc_tech/testcodes (default hello)
 #   sdf            annotate the netlist's delays (default: unit-delay cells, no timing),
 #                  at the corner SDF_CORNER names: slow (default), typical or fast.
-#                  The testbench's clock is then 30 ns, the period the design is
-#                  constrained to (CLK_HALF_NS=15; the variable also works without
+#                  The testbench's clock is then 50 ns, the period the design is
+#                  constrained to (CLK_HALF_NS=25; the variable also works without
 #                  sdf). The testbench's own generator is fixed at 20 ns, so a copy
 #                  of the testbench with that one delay changed is made in the run
 #                  directory. Timing violations are reported but do not corrupt state
@@ -314,7 +314,7 @@ if [ "$MODE" = sdf ]; then
     # the SDF names instances by hierarchy; the netlist is flat (see sdf_flat_names.py)
     # (with MEM_GATES the blocks' own entries are left out: their delays come from their SDF)
     python3 "$SD/sdf_flat_names.py" "$NET/$TOP.sim.sdf" "$OPENFRAME_GL_RUN/$TOP.sim.flat.sdf" ${MEM_GATES:+'^DFFRAM[0-9]+x32$'} || exit 2
-    CLK_HALF_NS="${CLK_HALF_NS:-15}"
+    CLK_HALF_NS="${CLK_HALF_NS:-25}"
     XOPTS="${XRUN_OPTS--nonotifier}"
 else
     DEFS="$DEFS +define+FUNCTIONAL +define+UNIT_DELAY=#1"

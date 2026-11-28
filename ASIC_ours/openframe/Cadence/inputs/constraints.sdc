@@ -5,7 +5,7 @@ set EXTCLK "clk";
 set SWDCLK "swdclk";
 set_units -time ns;
 set_units -capacitance pF;
-# 40 ns (25 MHz). AWAITING THE PROJECT LEAD'S CONFIRMATION: it was 30 ns up to and
+# 50 ns (20 MHz). AWAITING THE PROJECT LEAD'S CONFIRMATION: it was 30 ns up to and
 # including the 19 Nov build. Re-timed with the sign-off margins, that build
 # does not meet 30 ns: the slow view goes from +0.094 ns to -1.532 ns once the
 # 5 % derates are on, 52 endpoints, and the hold repair leaves alone any path
@@ -13,18 +13,19 @@ set_units -capacitance pF;
 # address pins (the blocks take the address on the falling edge: up to 4.2 ns of
 # setup at the pin, a 14.1 ns path). On 19 Nov they fitted 15 ns only because the
 # tool had skewed the memories' clocks 3.25 ns late, which is what made hold at
-# the same blocks a race. At 40 ns the half cycle is 20 ns, and
-#   - with the memory clocks level with the flops' the path has 15.8 ns: it fits
-#     with the derates on (14.8 ns) and needs no useful skew;
-#   - with the memory clocks brought EARLY by the blocks' internal clock delay
-#     (3.0 ns, cts_setup.tcl: what their hold wants) it has 12.8 ns, about 2 ns
-#     short for the path as it was built. The tool then has to shorten the path
-#     or give part of the advance back as skew; 50 ns would leave 3 ns to spare
-#     with the full advance. One of the two has to give: this period, or the
-#     advance (OF_MEM_PID_SCALE, cts_setup.tcl).
-# The board's clock is 100 ns, so either way the chip is constrained at least
-# twice as fast as it will be run. OF_CLK_PERIOD (below) tries another value.
-set EXTCLK_PERIOD 40.0;
+# the same blocks a race. The memory clocks are now brought EARLY by the blocks'
+# internal clock delay (3.0 ns, cts_setup.tcl: what their hold wants), which
+# takes that much from the half cycle:
+#   - at 40 ns the half cycle is 20 ns and the path has 12.8 ns with the full
+#     advance, about 2 ns short (it fits only with the memory clocks level with
+#     the flops', 15.8 ns, which gives the hold protection up);
+#   - at 50 ns it has 17.8 ns, 3 ns to spare with the full advance. A trial
+#     build of 28 Nov closed at 50 ns with the full advance: set-up +0.25 ns in
+#     the slow view with the derates on, hold positive in all five views.
+# The board's clock is 100 ns, so the chip is still constrained twice as fast
+# as it will be run. OF_CLK_PERIOD (below) tries another value; 40 ns needs
+# OF_MEM_PID_SCALE (cts_setup.tcl) reduced with it.
+set EXTCLK_PERIOD 50.0;
 # OF_CLK_PERIOD (environment, ns) overrides the period for a trial run; it has to be
 # set for synthesis and for every place-and-route stage alike.
 if {[info exists ::env(OF_CLK_PERIOD)]} { set EXTCLK_PERIOD $::env(OF_CLK_PERIOD) }
