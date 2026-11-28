@@ -38,11 +38,11 @@
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
  *     well, before it sets the reset bit, so that its program is the one that
- *     starts. The ROM writes 0 there when it has used it: the word counts for
- *     one reset, and the next reset by the pin or by FLASH_PROG reads the flash
- *     again even if the program never wrote to that address. Memory powers up
- *     with arbitrary contents, which match this word once in four thousand
- *     million times.
+ *     starts. The ROM writes 0 there whenever it finds the word, used or
+ *     not: it counts for the one reset after which it is found, and the next
+ *     reset by the pin or by FLASH_PROG reads the flash again even if the
+ *     program never wrote to that address. Memory powers up with arbitrary
+ *     contents, which match this word once in four thousand million times.
  * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
  * is copied again, whatever else is set: the instruction memory is RAM, the
  * program may have damaged its own image (a write through a null pointer
@@ -73,8 +73,12 @@
  * leaves a memory that no later reset can start, whatever the reset's kind.
  * The sum is checked twice: over the words as they come from the flash, and,
  * when that is right, over the words read back from the instruction memory
- * once all are written. A memory that did not take the program is found
- * here, not by the program. Only then is word 0 written, and read back.
+ * once all are written and the last of them has left what stands in front
+ * of the memory (set_word0 below: a read of the word written last is not
+ * answered by the memory). A memory that did not take the program is found
+ * here, not by the program. Only then is word 0 written, moved on to the
+ * memory in the same way and compared with what the memory returns; if that
+ * differs, word 0 is made 0 again, in the memory too.
  *
  * The flash is read up to FLASH_TRIES times, TRY_WAIT apart (20 ms at
  * 10 MHz: a flash that is still busy with the last page written to it
@@ -91,6 +95,12 @@
  * To go on from there: a debugger halts the processor, loads a program at
  * address 0 and resets with SYSRESETREQ; a host loads one over the host link
  * at 0x20000000, writes the skip word and sets ADP's reset bit.
+ *
+ * The stack is the top of the data memory's first kilobyte (of_boot.ld): at
+ * most 100 bytes, 0x3000039C to 0x300003FF, are overwritten at every reset
+ * (the deepest path is the one that stops: 64 bytes for main, 16 for stop,
+ * 20 for say). Of the rest of the data memory the ROM reads the first word,
+ * and writes it only to clear the skip word.
  *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
@@ -126,7 +136,11 @@
 #define WAKE_WAIT   100u        /* the flash's wake-up time: 40 us at 10 MHz (it needs 3) */
 #define TRY_WAIT    50000u      /* between two reads of the flash: 20 ms at 10 MHz */
 #define STOP_WAIT   300000u     /* between two stop messages: 0.12 s at 10 MHz */
-#define UART2_WAIT  1600u       /* two UART2 characters (5,200 cycles at any OF_CLK_HZ) and a fifth more */
+/* 25 of UART2's bit times, which are OF_CLK_HZ / 38400 clock cycles each: two
+ * characters, the bit that may pass before the first one starts, and four to
+ * spare. It is a number of clock cycles, as UART2's divider is: right at any
+ * clock frequency, for the OF_CLK_HZ this ROM is built with. */
+#define UART2_WAIT  (25u * (OF_CLK_HZ / 38400u) / 4u)
 
 /* n turns of a four-cycle loop; n is not 0 */
 static void __attribute__((naked, noinline)) pause(uint32_t n __attribute__((unused)))
