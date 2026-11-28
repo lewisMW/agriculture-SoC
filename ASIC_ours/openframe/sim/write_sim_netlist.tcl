@@ -30,14 +30,24 @@ set setup_views [get_db [get_db analysis_views -if {.is_setup}] .name]
 set hold_views  [get_db [get_db analysis_views -if {.is_hold}] .name]
 puts "SIM_NETLIST views: setup=$setup_views hold=$hold_views"
 set typ {}; set slow {}; set fast {}
-foreach v $setup_views { if {[lsearch -exact $hold_views $v] >= 0} { set typ $v } }
+# the flow's own names first (openframe_project_wrapper.mmmc has five hold views,
+# two of them at the slow corner, so the order of the lists must not decide);
+# the rules after that are for a database of the earlier flow
+if {[lsearch -exact $setup_views typical_analysis_view] >= 0 && [lsearch -exact $hold_views typical_analysis_view] >= 0} { set typ typical_analysis_view }
+if {[lsearch -exact $setup_views default_analysis_view_setup] >= 0} { set slow default_analysis_view_setup }
+if {[lsearch -exact $hold_views cold_analysis_view_hold] >= 0}      { set fast cold_analysis_view_hold }
+if {$typ eq ""} { foreach v $setup_views { if {[lsearch -exact $hold_views $v] >= 0} { set typ $v } } }
 foreach v $setup_views { if {$v ne $typ && $slow eq ""} { set slow $v } }
 foreach v $hold_views  { if {$v ne $typ && $fast eq ""} { set fast $v } }
 if {$slow eq ""} { set slow [lindex $setup_views 0] }
 if {$fast eq ""} { set fast [lindex $hold_views 0] }
 if {$typ  eq ""} { set typ $slow }
 puts "SIM_NETLIST sdf triplets: min=$fast typ=$typ max=$slow"
-if {[catch {write_sdf -min_view $fast -typical_view $typ -max_view $slow -recompute_delaycal $OUT/$TOP.sim.sdf} e]} {
+# -no_derate: the flow's views carry sign-off derates (5 % early and late); with
+# them the file's min would be 5 % faster than the fast library and its max 5 %
+# slower than the slow one, on every cell and wire alike, which is a margin for
+# the timer and not a delay for a simulator
+if {[catch {write_sdf -min_view $fast -typical_view $typ -max_view $slow -recompute_delaycal -no_derate $OUT/$TOP.sim.sdf} e]} {
     puts "SIM_NETLIST_WARNING: write_sdf failed: $e"
 }
 set fh [open $OUT/SIM_NETLIST_OK w]; puts $fh "[clock format [clock seconds]] $DB"; close $fh

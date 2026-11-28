@@ -18,10 +18,17 @@ read_db $DB
 set_interactive_constraint_modes [get_db constraint_modes .name]
 set_propagated_clock [all_clocks]
 
-# slow = the setup view that is not also a hold view; fast = the hold view that is not also a setup view
+# slow and fast by the flow's own names (openframe_project_wrapper.mmmc). There
+# are five hold views, two of them at the slow corner, so the order of the lists
+# must not decide which one is "fast": it is the cold one, the fastest corner.
+# The rule after that is for a database of the earlier flow, which had one of
+# each: slow = the setup view that is not also a hold view, fast = the hold view
+# that is not also a setup view.
 set sv [get_db [get_db analysis_views -if {.is_setup}] .name]
 set hv [get_db [get_db analysis_views -if {.is_hold}] .name]
 set slow ""; set fast ""
+if {[lsearch -exact $sv default_analysis_view_setup] >= 0} { set slow default_analysis_view_setup }
+if {[lsearch -exact $hv cold_analysis_view_hold] >= 0}     { set fast cold_analysis_view_hold }
 foreach v $sv { if {[lsearch -exact $hv $v] < 0 && $slow eq ""} { set slow $v } }
 foreach v $hv { if {[lsearch -exact $sv $v] < 0 && $fast eq ""} { set fast $v } }
 if {$slow eq "" || $fast eq ""} { puts "IO_TIMING_ERROR: no slow or fast view (setup: $sv; hold: $hv)"; exit 1 }
