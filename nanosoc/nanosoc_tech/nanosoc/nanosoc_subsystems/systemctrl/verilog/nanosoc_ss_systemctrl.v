@@ -208,13 +208,13 @@ module nanosoc_ss_systemctrl #(
         .uart1_rxd        (    ),
         .uart1_txd        (1'b1),
         .uart1_txen       (1'b1),
-        .uart2_rxd        (uart2_rxd),
+        .uart2_rxd        (    ), // from the pad inputs, below
         .uart2_txd        (uart2_txd),
         .uart2_txen       (uart2_txen),
 
         // Timer
-        .timer0_extin     (timer0_extin),
-        .timer1_extin     (timer1_extin),
+        .timer0_extin     (    ), // from the pad inputs, below
+        .timer1_extin     (    ), // from the pad inputs, below
 
         // IO Ports
         .p0_in            ( ), // was (p0_in) now from pad inputs),
@@ -249,6 +249,14 @@ module nanosoc_ss_systemctrl #(
         // .SWCLKTCK         ( ), //SWCLKTCK),
         // .TDO              ( )     // Not needed if serial-wire debug is used
     );
+
+    // UART2's receive data and the timers' external inputs come from the pad
+    // inputs, like the GPIO's. The pin mux takes them from its own p1_in, which
+    // since the pads moved out of it is only what the port itself drives (1
+    // where it does not drive; left open above), so they never saw the pads.
+    assign uart2_rxd    = P1_IN[4];
+    assign timer0_extin = P1_IN[8];
+    assign timer1_extin = P1_IN[9];
     
     // -------------------------------
     // SYSIO Region Instantiation
