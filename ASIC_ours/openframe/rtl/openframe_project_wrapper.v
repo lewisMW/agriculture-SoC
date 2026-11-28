@@ -16,7 +16,10 @@
 // and IO1, and 43 to the LED; the rest reach header pins only.
 //   38      bottom  CLK                   the board's clock generator (10 MHz)
 //   5, 6    right   P1[4], P1[5]          UART2 RXD / TXD (with P1[7] high): the
-//                                         board's USB UART; HOSTIO4 data 1, 2 otherwise
+//                                         board's USB UART; HOSTIO4 data 1, 2 otherwise.
+//                                         While GPIO 5 is UART2 RXD and the chip does
+//                                         not drive it, it has the pad's pull-up: the
+//                                         receiver idles with nothing connected.
 //   0       right   P1[0]                 the host link's FT1248 MISO, an input (low:
 //                                         the host has data), or HOSTIO4 req1, an
 //                                         output. While the chip does not drive it
@@ -47,7 +50,10 @@
 //   23      top     P1[12]                header pin
 //   24-35   left    P0[0..11]             header pins
 //   1-4     right   P0[12..15]            also the FTDI's SPI lines: leave as inputs
-//                                         while the FTDI is in use
+//                                         while the FTDI is in use. GPIO 3 (the FTDI's
+//                                         CSB) has the pad's pull-up while the chip
+//                                         does not drive it: the FTDI drives it only
+//                                         in SPI mode.
 //   43      bottom  P1[15]                the board's LED
 //   18, 19  top     TEST, SE              inputs with the pad's pull-down: low unless driven
 //   20, 21  top     SWDCK (pull-down), SWDIO     header pins
@@ -58,8 +64,8 @@
 //                   for an unused OpenFrame pad)
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
-// held low for 16 more edges of the clock (the frame's pads pass no clock
-// while its power-on reset is active).
+// held low for 64 more edges of the clock (the frame's pads may pass no clock
+// while its power-on reset is active, and TEST and SE need time to settle).
 // porb_h, por_l, resetb_h, gpio_in_h, mask_rev and analog_noesd_io are left
 // unconnected.
 // Supplies: vccd1/vssd1 are the core 1.8 V rails (VDD/VSS of the chip flow);
@@ -368,6 +374,28 @@ wire flash_do = pad_gpio_port1_i[11];   // GPIO 42, the flash's IO1
 // a port pad that is an input while FLASH_PROG is high
 `define OF_PT_IN(IDX, PO, PI, PZ)       `OF_GPIO(IDX, 3'd5, PO, PI, (flash_prog | PZ))
 
+// A port pad that has the pad's pull-up while PU is 1: drive mode 111, the weak
+// one (5 kohm to either rail), with the output value 1 and the driver enabled,
+// as GPIO 0 and 39 have it. Whatever drives the pad from the board overrides
+// it, and supplies 0.66 mA while it holds the pad low. While PU is 0 the pad
+// has the bidirectional setting (drive mode 110) and OEBV is its oeb. PU must
+// be 0 while the chip drives the pad.
+`define OF_GPIO_PU(IDX, OUTV, INV, OEBV, PU) \
+  assign INV                   = gpio_in[IDX]; \
+  assign gpio_dm2[IDX]         = gpio_loopback_one[IDX]; \
+  assign gpio_dm1[IDX]         = gpio_loopback_one[IDX]; \
+  assign gpio_dm0[IDX]         = PU; \
+  assign gpio_out[IDX]         = (PU) | (OUTV); \
+  assign gpio_oeb[IDX]         = OEBV; \
+  assign gpio_inp_dis[IDX]     = gpio_loopback_zero[IDX]; \
+  assign gpio_analog_en[IDX]   = gpio_loopback_zero[IDX]; \
+  assign gpio_analog_sel[IDX]  = gpio_loopback_zero[IDX]; \
+  assign gpio_analog_pol[IDX]  = gpio_loopback_zero[IDX]; \
+  assign gpio_ib_mode_sel[IDX] = gpio_loopback_zero[IDX]; \
+  assign gpio_vtrip_sel[IDX]   = gpio_loopback_zero[IDX]; \
+  assign gpio_slow_sel[IDX]    = gpio_loopback_zero[IDX]; \
+  assign gpio_holdover[IDX]    = gpio_loopback_zero[IDX];
+
 // right edge
 // GPIO 0, P1[0]. In HOSTIO4 mode the chip drives it (request 1); in FT1248 mode it
 // is MISO, an input that is low when the host has data, and with no host connected
@@ -397,9 +425,22 @@ assign gpio_holdover[0]    = gpio_loopback_zero[0];
 // flash's own data output does.
 `OF_GPIO(1, 3'd5, (flash_prog ? flash_do : pad_gpio_port0_o[12]), pad_gpio_port0_i[12], (flash_prog ? ftdi_csb : pad_gpio_port0_z[12]))
 `OF_PT_IN(2, pad_gpio_port0_o[13], pad_gpio_port0_i[13], pad_gpio_port0_z[13])
-`OF_PT_IN(3, pad_gpio_port0_o[14], pad_gpio_port0_i[14], pad_gpio_port0_z[14])
+// GPIO 3, P0[14], or the FTDI's CSB while FLASH_PROG is high. The FTDI drives
+// this net only while a programming tool has it in SPI mode, and with
+// FLASH_PROG high the flash's select (GPIO 39) and GPIO 1's driver follow this
+// pad. So it has the pad's pull-up whenever the chip does not drive it, which
+// with FLASH_PROG high is always: an undriven select reads "not selected".
+wire ftdi_csb_pu = flash_prog | pad_gpio_port0_z[14];
+`OF_GPIO_PU(3, pad_gpio_port0_o[14], pad_gpio_port0_i[14], gpio_loopback_zero[3], ftdi_csb_pu)
 `OF_PT_IN(4, pad_gpio_port0_o[15], pad_gpio_port0_i[15], pad_gpio_port0_z[15])
-`OF_P1(5, 4)
+// GPIO 5, P1[4]. With the mode strap high it is UART2 RXD, which nothing
+// drives while the board's USB serial port is not in use: it then has the
+// pad's pull-up whenever the chip does not drive it, so that the receiver sees
+// an idle line. With the strap low it is a host-link data line that changes
+// direction with the traffic, and is left exactly as it was (the drive mode
+// then never changes).
+wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
+`OF_GPIO_PU(5, pad_gpio_port1_o[4], pad_gpio_port1_i[4], (pad_gpio_port1_z[4] & ~pad_gpio_port1_i[7]), u2_rxd_pu)
 `OF_P1(6, 5)
 `OF_P1(7, 1)
 `OF_P1(8, 2)
@@ -484,20 +525,29 @@ assign gpio_holdover[39]    = gpio_loopback_zero[39];
 // as well: its release starts the chip from the flash it has just had written.
 wire nrst_raw = resetb_l & porb_l & ~flash_prog;
 
-// The chip's reset is held for 16 edges of the pad clock after that. While the
-// frame's power-on reset is active its pads pass nothing, the clock included,
-// so with the reset pad high the first clock edge arrives as the reset is
-// released; nanosoc_chip_cfg needs eight edges with its reset low to flush the
-// shift registers it decodes the pin configuration from (they have no reset),
-// and without them it takes the BIST configuration from most power-up states.
+// The chip's reset is held for NRST_HOLD edges of the pad clock after that.
+// While the frame's power-on reset is active its pads may pass nothing, the
+// clock included, so with the reset pad high the first clock edge may arrive
+// as the reset is released; nanosoc_chip_cfg needs eight edges with its reset
+// low to flush the shift registers it decodes the pin configuration from (they
+// have no reset), and without them it takes the BIST configuration from most
+// power-up states.
+// The hold is also the time the TEST and SE pads have to reach their level:
+// while the pads were off they floated, and a pad that floated high is brought
+// down by its 5 kohm pull-down only once the pads are on. nanosoc_chip_cfg
+// takes the system configuration when TEST is low from NRST_HOLD - 3 clock
+// edges after the release (sim/of_por_mon.sv): 61 edges, 6.1 us at the
+// board's 10 MHz and 1.8 us at the 30 ns clock the chip is timed for, against
+// 0.3 us for the pull into 50 pF (1.2 RC to reach 0.3 of the supply).
 // A shift register, cleared asynchronously and filled with ones by the clock:
 // each stage's only input is the stage before, so a release at any moment of a
 // running clock (the reset pad, FLASH_PROG) or a short first clock pulse can
 // upset the first stage at most, and the stages after it take that up.
-reg [15:0] nrst_hold;
+localparam NRST_HOLD = 64;
+reg [NRST_HOLD-1:0] nrst_hold;
 always @(posedge pad_clk_i or negedge nrst_raw)
-  if (!nrst_raw) nrst_hold <= 16'h0000;
-  else           nrst_hold <= {nrst_hold[14:0], 1'b1};
-assign pad_nrst_i = nrst_hold[15];
+  if (!nrst_raw) nrst_hold <= {NRST_HOLD{1'b0}};
+  else           nrst_hold <= {nrst_hold[NRST_HOLD-2:0], 1'b1};
+assign pad_nrst_i = nrst_hold[NRST_HOLD-1];
 
 endmodule
