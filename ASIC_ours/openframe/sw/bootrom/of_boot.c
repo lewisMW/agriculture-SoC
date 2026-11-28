@@ -219,6 +219,30 @@ static uint32_t fl_word(void) { return __builtin_bswap32(fl_shift(0, 32)); }
 static void fl_deselect(void) { P1_SET(FL_CSB | FL_CLK, FL_CSB); }
 static void fl_select(void)   { P1_SET(FL_CSB | FL_CLK, 0u); }
 
+/* The image's sum is the CRC-32 that zlib, PNG and Ethernet use (polynomial
+ * 0xEDB88320, least significant bit first, start and final value inverted),
+ * over the image's bytes in the flash's order: one little-endian word at a
+ * time here. crc is the running value, not inverted; the result is the same.
+ * In C: crc ^= w; 32 times: crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320 : crc >> 1.
+ * Written out, because it runs 32 times for every word copied and again for
+ * every word read back: 7 or 8 cycles a bit, 250 a word (the flash takes 1,144
+ * a word). The mnemonics are the 16-bit ones that set the flags. */
+static uint32_t __attribute__((naked, noinline)) crc32_word(uint32_t crc __attribute__((unused)),
+                                                             uint32_t w __attribute__((unused)))
+{
+    __asm volatile ("   eor  r0, r1\n"
+                    "   ldr  r1, 3f\n"
+                    "   mov  r2, #32\n"
+                    "1: lsr  r0, r0, #1\n"
+                    "   bcc  2f\n"
+                    "   eor  r0, r1\n"
+                    "2: sub  r2, #1\n"
+                    "   bne  1b\n"
+                    "   bx   lr\n"
+                    "   .align 2\n"
+                    "3: .word 0xEDB88320\n");
+}
+
 /*  1: a program was copied, and the memory holds it
  *  0: no image in the flash; the instruction memory was not touched
  * -1: an image whose sum is wrong as read from the flash
@@ -230,7 +254,7 @@ static void fl_select(void)   { P1_SET(FL_CSB | FL_CLK, 0u); }
 static int flash_load(void)
 {
     volatile uint32_t *dst = (volatile uint32_t *)IMEM_BASE;
-    uint32_t n, sum, w, w0 = 0, acc = 0, i;
+    uint32_t n, sum, w, w0 = 0, crc, i;
     int r = 0;
 
     P1_SET(FL_OUTS, FL_CSB | FL_IO2 | FL_IO3);  /* levels first, then drive */
@@ -243,23 +267,24 @@ static int flash_load(void)
     (void)fl_shift(0x03000000u, 32);                        /* read from address 0 */
     w   = fl_word();
     n   = fl_word();
-    sum = fl_word();
+    sum = ~fl_word();
     if (w == OF_BOOT_MAGIC && fl_word() == ~n && n >= 8u && n <= OF_IMEM_BYTES && (n & 3u) == 0) {
         n /= 4u;
+        crc = ~0u;
         for (i = 0; i < n; i++) {
             w = fl_word();
-            acc = acc * 3u + w;
+            crc = crc32_word(crc, w);
             if (i == 0) { w0 = w; w = 0; }
             dst[i] = w;
         }
         r = -1;
-        if (acc == sum) {
+        if (crc == sum) {
             /* the same sum over what the memory now holds, once every word has
              * been written (a write that landed on another address shows too) */
-            acc = w0;
-            for (i = 1; i < n; i++) acc = acc * 3u + dst[i];
+            crc = crc32_word(~0u, w0);
+            for (i = 1; i < n; i++) crc = crc32_word(crc, dst[i]);
             r = -2;
-            if (acc == sum) {
+            if (crc == sum) {
                 dst[0] = w0;
                 if (dst[0] == w0) r = 1;
                 else dst[0] = 0;
