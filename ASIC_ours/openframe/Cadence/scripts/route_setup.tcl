@@ -1,8 +1,16 @@
 source ../scripts/dont_use.tcl
 
+### Sign-off margins (../../signoff/timing_margins.tcl): derates, pessimism
+### removal, and the extraction effort for the optimisation after routing.
+source ../../signoff/timing_margins.tcl
+of_timing_margins route
+
 ### Hold margin. Hold was optimised to exactly zero, and the routing that follows
 ### the last optimisation pass moved the worst path a few ps either way: four runs
 ### ended at -7, -5, -3 and +4 ps. 50 ps of target slack keeps the result positive.
+### (This is the optimiser's aim, so that the result lands above zero; the margin
+### for variation is the 0.1 ns of hold uncertainty in constraints.sdc and the
+### derates above, which every hold number already includes.)
 set_db opt_hold_target_slack 0.05
 ### Setup margin, for the same reason: three builds ended at +18, +3 and -11 ps
 ### on the half-cycle path into a memory block's address pins (the blocks take the

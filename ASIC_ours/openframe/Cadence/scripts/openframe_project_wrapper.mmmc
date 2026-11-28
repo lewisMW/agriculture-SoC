@@ -1,5 +1,7 @@
 
 source ../scripts/config.tcl
+# the sign-off margins' values and procedures (extraction file, effort, derates)
+source ../../signoff/timing_margins.tcl
 
 set io_max_libs [list \
 ]
@@ -9,29 +11,126 @@ set io_typical_libs [list \
 set io_min_libs [list \
 ]
 
+#------------------------------------------------------------------------------
+# Corners and views. Setup is analysed in two views, hold in five:
+#
+#   view                          cells            setup hold  library set
+#   default_analysis_view_setup   ss 100 C 1.60 V    x         default_libset_max
+#   slow_analysis_view_hold       ss 100 C 1.60 V          x   default_libset_max
+#   slowcold_analysis_view_hold   ss -40 C 1.60 V          x   slowcold_libset_max
+#   typical_analysis_view         tt 100 C 1.80 V    x     x   typical_libset
+#   default_analysis_view_hold    ff 100 C 1.95 V          x   default_libset_min
+#   cold_analysis_view_hold       ff -40 C 1.95 V          x   cold_libset_min
+#
+# Hold at the cold fast corner: sky130_fd_sc_hd is up to 7 % faster at -40 C than
+# at 100 C (ff, 1.95 V; 17 % for a NAND2), and the 19 Nov build's worst hold slack
+# was 0.049 ns at 100 C.
+# Hold at the slow corner: a memory block's data-in hold time grows from 0.5-0.8 ns
+# (fast) to 1.0-2.3 ns (slow), a factor of up to 3, and the clock buffers slow
+# down by 2.7, but the delay cells that pad the data (clkdlybuf4s50) only by 2.5;
+# and the clock tree is skewed late at the memories to meet the half-cycle address
+# setup. A hold path that just passes at the fast corner can fail at the slow one.
+#
+# What exists at each corner, and what does not:
+#   standard cells   every corner above (the PDK also has ss/ff at other voltages)
+#   DFFRAM512x32     ss_100C_1v60, tt_025C_1v80, ff_n40C_1v95, each for the block's
+#                    own min, nominal and max wire corner. No ff 100 C, no ss -40 C.
+#   DFFRAM256x32,    Slowest / Typical / Fastest files from an older run, again for
+#   DFFRAM128x32     min, nominal and max wires. All state 1.60 V, 100 C in their
+#                    headers; their check times do differ like ss / tt / ff
+#                    (data-in hold 1.7-2.3, 1.0-1.2, 0.7-0.8 ns), their clock-to-
+#                    output delays hardly. No better files exist: MISSING.
+#   sar_afe (ADC)    ss_100C_1v60, tt (25 and 100 C), ff_100C_1v95. No -40 C file:
+#                    MISSING. Its only arcs are clk -> outp/outn, estimates scaled
+#                    per corner, and it has no setup or hold check of its own.
+#   pads             not in this block: the frame's. (The PDK has the gpiov2 pad at
+#                    ff_ff_n40C_1v95_5v50 and at ss corners, for a pin budget.)
+# So the two -40 C views take the files of the nearest corner where there is no
+# -40 C one: slowcold has the standard cells at ss -40 C and every macro at
+# ss 100 C; cold has the cells and DFFRAM512x32 at ff -40 C, the two small
+# memories' Fastest files and the ADC macro's ff 100 C file.
+#
+# The memories' wire corner. For a hold check at a memory's inputs the block's
+# max-wire file is the pessimistic one (its internal clock path is longer: data-in
+# hold 0.61 ns against 0.48 ns for DFFRAM512x32 at ff -40 C), for its outputs the
+# min-wire file (but clock-to-output is 2.5 ns or more everywhere). The cold view
+# uses the max-wire files; the 100 C fast view keeps the min-wire ones, so both are
+# covered. The slow views use the max-wire files.
+#
+# Three scripts pick views by role, not by name (signoff/io_timing.tcl,
+# sim/write_sim_netlist.tcl, ir_drop.tcl): "slow" is the setup view that is not a
+# hold view, "typical" the view that is both, "fast" the first hold view that is
+# not a setup view, in whatever order the tool lists them (a restored database
+# listed the last-made view first). With four hold-only views that last pick can
+# land on a slow one. So the slow hold views are views of their own (the slow
+# setup view stays setup-only), and route_drc.tcl, once every check and report
+# is done, saves the sign-off database with one view per role active: slow
+# setup, typical, and cold_analysis_view_hold as the one hold-only view.
+# Re-timing that database in all five hold views needs set_analysis_view again
+# (signoff/hold_whatif.tcl does it).
+#------------------------------------------------------------------------------
+
+# a memory block's fast file for the cold view: max wires (see above)
+proc of_dffram_cold_lib {macro} {
+    global dffram_dir of_mem
+    set d max_ff_n40C_1v95
+    if {$of_mem ne "prebuilt"}      { return $dffram_dir/$macro/lib/$d/${macro}__$d.lib }
+    if {$macro eq "DFFRAM512x32"}   { return $dffram_dir/timing/lib/$d/${macro}__$d.lib }
+    return $dffram_dir/timing/lib/max/$macro.Fastest.lib
+}
+set DFFRAM_LIBS_COLD {}
+foreach _m $dffram_macros { lappend DFFRAM_LIBS_COLD [of_dffram_cold_lib $_m] }
+
+# Every file has to be there: a missing library must stop the build here, with
+# its name, not turn into a view the tool cannot time.
+set SC_LIB_SLOW     ${sc_lib_dir}/sky130_fd_sc_hd__ss_100C_1v60.lib
+set SC_LIB_SLOWCOLD ${sc_lib_dir}/sky130_fd_sc_hd__ss_n40C_1v60.lib
+set SC_LIB_TYPICAL  ${sc_lib_dir}/sky130_fd_sc_hd__tt_100C_1v80.lib
+set SC_LIB_FAST     ${sc_lib_dir}/sky130_fd_sc_hd__ff_100C_1v95.lib
+set SC_LIB_COLD     ${sc_lib_dir}/sky130_fd_sc_hd__ff_n40C_1v95.lib
+set AFE_LIB_SLOW    ${sar_afe_dir}/sar_afe__ss_100C_1v60.lib
+set AFE_LIB_TYPICAL ${sar_afe_dir}/sar_afe__tt_100C_1v80.lib
+set AFE_LIB_FAST    ${sar_afe_dir}/sar_afe__ff_100C_1v95.lib
+foreach _l [concat $DFFRAM_LIBS_SLOW $DFFRAM_LIBS $DFFRAM_LIBS_FAST $DFFRAM_LIBS_COLD \
+        [list $SC_LIB_SLOW $SC_LIB_SLOWCOLD $SC_LIB_TYPICAL $SC_LIB_FAST $SC_LIB_COLD $AFE_LIB_SLOW $AFE_LIB_TYPICAL $AFE_LIB_FAST]] {
+    if {![file exists $_l]} { error "openframe_project_wrapper.mmmc: no timing library $_l" }
+}
 
 # sar_afe (the ADC's analog front-end macro) has one .lib per corner of this
 # file, matched to the standard cells' corner (ASIC_ours/macros/sar_afe/README.md).
-# .lib per corner, matched to the gpiov2 pads' corners).
 create_library_set -name default_libset_max\
    -timing\
-    [list ${sc_lib_dir}/sky130_fd_sc_hd__ss_100C_1v60.lib \
+    [list $SC_LIB_SLOW \
     {*}$DFFRAM_LIBS_SLOW \
-    ${sar_afe_dir}/sar_afe__ss_100C_1v60.lib \
+    $AFE_LIB_SLOW \
     {*}$io_max_libs ]
+
+create_library_set -name slowcold_libset_max\
+   -timing\
+    [list $SC_LIB_SLOWCOLD \
+    {*}$DFFRAM_LIBS_SLOW \
+    $AFE_LIB_SLOW \
+    {*}$io_max_libs ]
+
+create_library_set -name cold_libset_min\
+   -timing\
+    [list $SC_LIB_COLD \
+    {*}$DFFRAM_LIBS_COLD \
+    $AFE_LIB_FAST \
+    {*}$io_min_libs ]
 
 create_library_set -name default_libset_min\
    -timing\
-    [list ${sc_lib_dir}/sky130_fd_sc_hd__ff_100C_1v95.lib \
+    [list $SC_LIB_FAST \
     {*}$DFFRAM_LIBS_FAST \
-    ${sar_afe_dir}/sar_afe__ff_100C_1v95.lib \
+    $AFE_LIB_FAST \
     {*}$io_min_libs ]
 
 create_library_set -name typical_libset\
    -timing\
-    [list ${sc_lib_dir}/sky130_fd_sc_hd__tt_100C_1v80.lib \
+    [list $SC_LIB_TYPICAL \
     {*}$DFFRAM_LIBS \
-    ${sar_afe_dir}/sar_afe__tt_100C_1v80.lib \
+    $AFE_LIB_TYPICAL \
     {*}$io_typical_libs ]
 
 create_timing_condition -name default_mapping_tc_2\
@@ -40,23 +139,52 @@ create_timing_condition -name default_mapping_tc_1\
    -library_sets [list default_libset_max]
 create_timing_condition -name typical_mapping\
    -library_sets [list typical_libset]
+create_timing_condition -name cold_mapping_tc\
+   -library_sets [list cold_libset_min]
+create_timing_condition -name slowcold_mapping_tc\
+   -library_sets [list slowcold_libset_max]
 
-# got the qrcTechFile from https://github.com/stineje/sky130_cds
-# there's two, but there are the same
-create_rc_corner -name default_rc_corner\
-   -pre_route_res 1\
-   -post_route_res 1\
-   -pre_route_cap 1\
-   -post_route_cap 1\
-   -post_route_cross_cap 1\
-   -pre_route_clock_res 0\
-   -pre_route_clock_cap 0
-   # apparently the same info already exists in the techfile, so I might be
-   # able to get away without including this.
-   #-pre_route_clock_cap 0\
-   #-qrc_tech ${sky130_dir}/qrcTechFile
-
-
+#------------------------------------------------------------------------------
+# RC corners. One, from the extraction technology file of the Cadence SKY130 PDK
+# ($SKY130/quantus/extraction/typical/qrcTechFile; ../../signoff/timing_margins.tcl,
+# of_qrc_tech). Until now the wires were extracted from the LEF's capacitance
+# table: area and fringe capacitance to ground only, 4 ohm for every via, at
+# effort low, which the tool itself says is not for sign-off (IMPEXT-2523).
+# With the technology file the pre-route estimate and the post-route engines
+# (effort medium and high, see timing_margins.tcl) use the real stack, and
+# coupling capacitance exists for the crosstalk-aware delays.
+#
+# The PDK has only this typical file: there is no min or max wire corner to give
+# the views. The open PDK's min and max technology LEFs put the spread of wire
+# resistance at -16 to -26 % and +16 to +33 % (met1 to met5) and give none for
+# capacitance. That spread is not modelled as corners here; the 5 % derate of
+# timing_margins.tcl applies to net delays as well as cell delays.
+# OF_QRC_TECH=none (environment) goes back to the LEF table, for a tool that
+# cannot use the file; this file then says so in the stage's log.
+#------------------------------------------------------------------------------
+set _qrc [of_qrc_tech]
+if {$_qrc ne ""} {
+    puts "openframe_project_wrapper.mmmc: extraction technology file $_qrc"
+    create_rc_corner -name default_rc_corner\
+       -pre_route_res 1\
+       -post_route_res 1\
+       -pre_route_cap 1\
+       -post_route_cap 1\
+       -post_route_cross_cap 1\
+       -pre_route_clock_res 0\
+       -pre_route_clock_cap 0\
+       -qrc_tech $_qrc
+} else {
+    puts "openframe_project_wrapper.mmmc: NO extraction technology file (OF_QRC_TECH=none): wires from the LEF capacitance table"
+    create_rc_corner -name default_rc_corner\
+       -pre_route_res 1\
+       -post_route_res 1\
+       -pre_route_cap 1\
+       -post_route_cap 1\
+       -post_route_cross_cap 1\
+       -pre_route_clock_res 0\
+       -pre_route_clock_cap 0
+}
 
 create_delay_corner -name default_delay_corner_max\
    -timing_condition {default_mapping_tc_1}\
@@ -76,11 +204,20 @@ create_delay_corner -name typical_delay_corner\
    -timing_condition typical_mapping\
    -rc_corner default_rc_corner
 
+create_delay_corner -name cold_delay_corner_min\
+   -timing_condition cold_mapping_tc\
+   -rc_corner default_rc_corner
+
+create_delay_corner -name slowcold_delay_corner_max\
+   -timing_condition slowcold_mapping_tc\
+   -rc_corner default_rc_corner
+
 create_constraint_mode -name default_constraint_mode\
    -sdc_files\
     [list ../inputs/constraints.sdc]
 
 create_analysis_view -name default_analysis_view_setup -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
+create_analysis_view -name cold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner cold_delay_corner_min
 create_analysis_view -name default_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner default_delay_corner_min
 
 create_analysis_view -name typical_analysis_view_setup -constraint_mode default_constraint_mode -delay_corner default_delay_corner_ocv
@@ -88,4 +225,10 @@ create_analysis_view -name typical_analysis_view_hold -constraint_mode default_c
 
 create_analysis_view -name typical_analysis_view -constraint_mode default_constraint_mode -delay_corner typical_delay_corner
 
-set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] -hold [list default_analysis_view_hold typical_analysis_view]
+create_analysis_view -name slow_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
+create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
+
+# The first setup view and the first hold view are the tool's default views.
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] \
+                  -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
+                               slow_analysis_view_hold slowcold_analysis_view_hold]

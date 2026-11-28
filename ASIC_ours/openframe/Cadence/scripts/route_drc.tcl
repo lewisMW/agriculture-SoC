@@ -1,5 +1,7 @@
 #------------------------------------------------------------------------------------
-# Post-route DRC check and repair, on the routed and filled design (run_flow.sh stage 5).
+# The sign-off stage (run_flow.sh stage 5): post-route DRC check and repair on the
+# routed and filled design, then timing with the sign-off settings, repaired if it
+# does not hold, then the final checks and reports.
 #
 # 4_pnr_route.tcl repairs DRCs twice, but before its last opt_design passes and the
 # fillers, and nothing checked the database that is handed on: the 23 Sep chip went
@@ -11,12 +13,22 @@
 # It only touches regular (signal) routing: no route_special or add_stripes here, so no
 # power via can land on a routed signal after the fact.
 #
+# Timing here is what the chip is signed off with (../../signoff/timing_margins.tcl
+# and ../inputs/constraints.sdc have the numbers and their reasons): parasitics
+# extracted again with the extraction technology file at the highest effort the
+# tool will run, crosstalk-aware delays, 5 % early / late derates with the shared
+# clock path's pessimism removed, 0.1 ns of clock uncertainty, setup in the slow
+# and typical views, hold in five views (fast at -40 C and 100 C, typical, slow at
+# 100 C and -40 C). The stage before optimised with the same margins; if its
+# extraction was coarser, this is where the difference shows and is repaired.
+#
 # The stage ends with one line, "route_drc.tcl: SIGNOFF PASS" or "... SIGNOFF FAIL:
 # <why>", the same in ../reports/signoff_summary_06_signoff.txt, and a stamp beside
 # the database (${block_name}_signoff.stamp: the commit, and checks=pass or fail)
 # that ../../signoff/run_stream_out.sh reads. It fails when a check could not be
-# run or its report is missing, when DRC or antenna violations remain, and when
-# setup or hold slack is negative. The database is written either way, so that a
+# run or its report is missing, when DRC or antenna violations remain, when
+# setup or hold slack is negative in any view, and when the tool has warned that a
+# generated clock lost its source latency (TA-1018). The database is written either way, so that a
 # failure can be looked at. Nothing of an earlier run survives: this stage's
 # reports are moved to ../reports/previous and the old database to
 # ${block_name}_signoff.prev before anything else happens.
@@ -42,6 +54,10 @@ set signoff_fail {}
 set_multi_cpu_usage -local_cpu 8
 read_db ${block_name}_route
 source $env(SOCLABS_ASIC_FLOW_DIR)/Cadence/procs.tcl
+
+# the sign-off margins: analysis mode, derates, extraction engine and effort
+source ../../signoff/timing_margins.tcl
+of_timing_margins signoff
 
 # The frame's pins reach 2 um beyond the die edge by design (template DEF): not a
 # violation here.
@@ -78,29 +94,39 @@ for {set pass 1} {$n > 0 && $pass <= 3} {incr pass} {
     set n $m
 }
 
-# Timing after the rerouting. The last optimisation pass of 4_pnr_route.tcl ends
-# within a few ps of its target and rerouting moves the worst paths; if either
-# check is not met here, optimise once more and repair what that disturbs.
-proc worst_slack {side} {
-    set p [report_timing -collection -$side -max_paths 1]
-    if {[sizeof_collection $p] == 0} { return 0.0 }
-    return [get_property $p slack]
+# ---- timing with the sign-off settings --------------------------------------------
+# Extract again, explicitly, at the effort asked for (of_extract falls back from
+# the integrated Quantus engine to TQuantus if the tool cannot run the first, and
+# says so). The last optimisation pass of 4_pnr_route.tcl ends within a few ps of
+# its target, rerouting moves the worst paths, and that stage may have extracted
+# at a lower effort: if setup or hold is not met in every view here, optimise
+# again, twice at most, and repair what that disturbs.
+proc slack_line {pairs} {
+    set t {}; foreach {v x} $pairs { lappend t "$v [format %.3f $x]" }; return [join $t {, }]
 }
-set ws [worst_slack late]; set wh [worst_slack early]
-puts "route_drc.tcl: worst setup slack $ws ns, worst hold slack $wh ns"
-if {$ws < 0 || $wh < 0} {
+set signoff_effort [of_extract]
+# the optimiser's aims, as in route_setup.tcl: land a little above zero
+set_db opt_hold_target_slack 0.05
+set_db opt_setup_target_slack 0.1
+set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+puts "route_drc.tcl: setup slack per view (ns): [slack_line $setup_slacks]"
+puts "route_drc.tcl: hold slack per view (ns):  [slack_line $hold_slacks]"
+for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $hold_slacks ALL] < 0)} {incr pass} {
     opt_design -post_route -setup -hold
-    set n [drc_count $REPORT_DIR/drc_06_post_opt.rpt]
+    set n [drc_count $REPORT_DIR/drc_06_post_opt$pass.rpt]
     if {$n > 0} {
         delete_routes -regular_wire_with_drc
         route_design -global_detail
     }
-    puts "route_drc.tcl: after one more optimisation pass: setup [worst_slack late] ns, hold [worst_slack early] ns"
     # The fillers are already in, and the pass leaves the sites free where it
     # made a cell smaller: a gap of one or two sites between n-wells, which
     # check_drc does not look at and ChipFoundry's deck does (MR_nwell.SP.1).
     add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
-        -prefix FILLOPT -fill_gap -power_domain PD_TOP
+        -prefix FILLOPT$pass -fill_gap -power_domain PD_TOP
+    set signoff_effort [of_extract]
+    set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+    puts "route_drc.tcl: after optimisation pass $pass: setup [slack_line $setup_slacks]"
+    puts "route_drc.tcl: after optimisation pass $pass: hold  [slack_line $hold_slacks]"
 }
 # free sites left in the rows (the report lists them; none is expected between cells)
 check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt
@@ -147,15 +173,58 @@ if {[catch {check_process_antenna -out_file $REPORT_DIR/antenna_06_signoff.rpt} 
 }
 puts "route_drc.tcl: process antenna violations: [expr {$n_ant < 0 ? "not checked" : $n_ant == 0 ? "none" : "about $n_ant"}]"
 
-# timing after any rerouting
+# ---- timing, as it is left -----------------------------------------------------
+# The flow's own end-of-step reports (timing_06_signoff_late/early.rep, power, qor;
+# its timing summary comes out with one table only, see of_signoff_reports), then
+# the sign-off set, which writes timing_summary_06_signoff.rep again with the
+# setup, hold and design-rule tables per view, and adds
+#   timing_check_06_signoff.rep      check_timing -verbose
+#   timing_coverage_06_signoff.rep   report_analysis_coverage
+#   timing_clocks_06_signoff.rep     report_clocks, with the uncertainties
+#   timing_derate_06_signoff.rep     the derates in force
+#   timing_groups_06_signoff_{late,early}.rep   20 paths per path group, full clock
+#   timing_memories_06_signoff.rep   hold and setup at the memories' Di0, A0, EN0
+#                                    and WE0 pins, view by view
 if {[catch {report_end_step 06_signoff $REPORT_DIR} _e]} {
-    puts "route_drc.tcl: the timing reports failed: $_e"
-    lappend signoff_fail "the timing reports could not be written"
+    puts "route_drc.tcl: the flow's end-of-step reports failed: $_e"
+    lappend signoff_fail "the end-of-step reports could not be written"
 }
-set ws [worst_slack late]; set wh [worst_slack early]
-if {$ws < 0} { lappend signoff_fail "setup slack $ws ns" }
-if {$wh < 0} { lappend signoff_fail "hold slack $wh ns" }
+foreach _r [of_signoff_reports $REPORT_DIR 06_signoff] { lappend signoff_fail "$_r could not be written" }
+set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+set ws [dict get $setup_slacks ALL]; set wh [dict get $hold_slacks ALL]
+puts "route_drc.tcl: final setup slack per view (ns): [slack_line $setup_slacks]"
+puts "route_drc.tcl: final hold slack per view (ns):  [slack_line $hold_slacks]"
+foreach {_v _x} $setup_slacks { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "setup slack [format %.3f $_x] ns in $_v" } }
+foreach {_v _x} $hold_slacks  { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "hold slack [format %.3f $_x] ns in $_v" } }
+# hold has to have been analysed in the fast, cold and slow views: a database
+# whose views are the old two would otherwise pass on what it never looked at
+set n_hold_views [expr {[llength $hold_slacks]/2 - 1}]
+if {$n_hold_views < 5} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 5" }
+# TA-1018: the timer could not trace a generated clock (sar_clk, sar_clkc, clk1hz)
+# back to its source in some view and used a source latency of 0: every hold
+# number of that clock in that view is then wrong. Seen during post-CTS hold
+# repair on 19 Nov; it must not happen on the routed design.
+set n_ta1018 0
+catch { set n_ta1018 [get_message -id TA-1018 -count] }
+if {$n_ta1018 > 0} { lappend signoff_fail "TA-1018 issued $n_ta1018 times: a generated clock lost its source latency" }
 
+# ---- the database, with one view per role active --------------------------------
+# Everything above was analysed in two setup and five hold views. Three scripts
+# that read this database (../../signoff/io_timing.tcl, ../../sim/write_sim_netlist.tcl,
+# ir_drop.tcl) find "slow", "typical" and "fast" by which views are active for
+# setup, for both, and for hold, taking the first match in the tool's own order;
+# with four hold-only views "fast" could come out as a slow one, and the
+# fast-corner SDF of the gate-level simulation would then hold slow delays. So the
+# database is saved with one view per role: slow setup, typical, and the cold
+# fast view for hold. The numbers of all the views are in the reports and in
+# the stamp; signoff/hold_whatif.tcl shows how to time the database in all of
+# them again.
+set _hold_all [get_db [get_db analysis_views -if {.is_hold}] .name]
+if {[lsearch -exact $_hold_all cold_analysis_view_hold] >= 0} {
+    set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
+                      -hold  {cold_analysis_view_hold typical_analysis_view}
+    puts "route_drc.tcl: saved with hold views cold_analysis_view_hold, typical_analysis_view active (analysed: $_hold_all)"
+}
 write_db ${block_name}_signoff
 
 # ---- the result, in the log, in the reports and beside the database ---------------
@@ -166,6 +235,9 @@ if {[info exists ::env(OF_GIT_DIRTY)]}  { set _dirty  $::env(OF_GIT_DIRTY) }
 set _lines [list "db=${block_name}_signoff" "commit=$_commit" "dirty=$_dirty" \
     "time=[clock seconds]" "date=[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S %z}]" \
     "drc=$n" "antenna=$n_ant" "setup_wns=$ws" "hold_wns=$wh" \
+    "setup_views=[slack_line $setup_slacks]" "hold_views=[slack_line $hold_slacks]" \
+    "extraction_effort=$signoff_effort" "extraction_tech=[file tail [of_qrc_tech]]" \
+    "derate=$OF_DERATE" "ta1018=$n_ta1018" \
     "checks=[string tolower $_result]" "why=[join $signoff_fail {; }]"]
 foreach _f [list $REPORT_DIR/signoff_summary_06_signoff.txt ${block_name}_signoff.stamp] {
     set fh [open $_f w]; puts $fh [join $_lines "\n"]; close $fh

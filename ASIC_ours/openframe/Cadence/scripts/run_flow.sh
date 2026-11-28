@@ -7,6 +7,13 @@
 # Reference result (10 Nov 2026): setup WNS +0.239 ns, hold WNS +0.112 ns,
 # 26,088 logic instances, check_drc clean apart from the 6 frame-pin markers
 # (see ../../README.md). About 10 min of synthesis and 20 min of place and route.
+# That result predates the sign-off margins: from the clock tree on, the design is
+# now optimised and signed off with on-chip-variation derates, 0.1 ns of clock
+# uncertainty, wires extracted with the PDK's extraction technology file, and
+# hold in five views, cold and slow corners included
+# (../../signoff/timing_margins.tcl, openframe_project_wrapper.mmmc and
+# ../inputs/constraints.sdc say what and why). Expect more hold buffers, a longer
+# run, and smaller slack numbers that mean more.
 #
 # Every stage runs an EDA tool that needs a licence; a VPN drop shows up as an
 # immediate licence failure, and the script stops rather than running the next
@@ -103,6 +110,17 @@ begin_stage () {
     echo "=== $1 starting $(date +%H:%M:%S) (commit ${OF_GIT_COMMIT:0:10}$([ "$OF_GIT_DIRTY" = 0 ] || echo ', tracked files MODIFIED')) ==="
 }
 
+# The extraction technology file the .mmmc will ask for (timing_margins.tcl,
+# of_qrc_tech): better to find it missing now than after synthesis.
+if [ "${1:-}" != synth ] && [ "${OF_QRC_TECH:-}" != none ]; then
+    QRC="${OF_QRC_TECH:-${SKY130:+$SKY130/quantus/extraction/typical/qrcTechFile}}"
+    if [ -z "$QRC" ] || [ ! -f "$QRC" ]; then
+        echo "=== NOT STARTED: no extraction technology file (${QRC:-SKY130 and OF_QRC_TECH are not set}) ==="
+        echo "    Set SKY130 to the Cadence SKY130 PDK, or OF_QRC_TECH to the file; OF_QRC_TECH=none"
+        echo "    builds with the LEF's capacitance table instead, which is not a sign-off extraction."
+        exit 1
+    fi
+fi
 if [ "${1:-}" != synth ]; then
     [ "$BUILD_COMMIT" != unknown ] || refuse "this is not a git checkout, so the build cannot be tied to a commit"
     [ "$BUILD_DIRTY" = 0 ] || refuse "tracked files are modified"
@@ -214,6 +232,23 @@ for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
         # route_drc.tcl's last line says whether every check passed
         grep -a -q "^route_drc.tcl: SIGNOFF PASS" "$LOGS/$name.log" || fail "$name" "$LOGS/$name.log"
     fi
+    # TA-1018: the timer could not trace a generated clock (sar_clk, sar_clkc, clk1hz)
+    # to its source in some view and timed it with no source latency. It happened
+    # during post-CTS hold repair on 19 Nov; on a routed design it means the hold
+    # numbers of those clocks in that view are wrong, so the stage fails.
+    case "$name" in 4_route|5_drc)
+        if grep -a -q "TA-1018" "$LOGS/$name.log"; then
+            echo "$name: TA-1018, a generated clock was timed without its source latency:"
+            grep -a "TA-1018" "$LOGS/$name.log" | cut -c1-240 | sort | uniq -c | head -6
+            fail "$name" "$LOGS/$name.log"
+        fi ;;
+    esac
+    # The extraction that timed this stage. The margins ask for the extraction
+    # technology file at effort high (medium if the tool cannot run that); "low"
+    # after routing means the stage's optimiser saw the coarse parasitics, and only
+    # the sign-off stage's own extraction and repair stand behind the result.
+    grep -a -o "extraction engine '[a-z_]*' at effort level '[a-z]*'" "$LOGS/$name.log" | sort | uniq -c \
+        | sed "s/^ *\([0-9]*\) /    $name: \1 x /"
     write_stamp "$OUT/stamp_$name.txt" "$name"
     echo "=== $name done $(date +%H:%M:%S) ==="
     # Each stage writes its own database in this directory: openframe_project_wrapper_place,
