@@ -23,12 +23,27 @@ connect_global_net vccd1 -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_
 connect_global_net vssa1 -type pg_pin -pin_base_name vss  -single_inst $sar_afe_name
 connect_global_net vdda1 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_name
 connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $sar_afe_name -override -netlist_override
-foreach {_pin _net} [list vdd vccd1 vss vssa1 vdda vdda1 vref $vref_net] {
+# The macro's supply pins and their nets. The check goes by the macro's LEF, not by
+# this list alone: every pin the LEF marks POWER or GROUND has to be in the list and
+# on its net, and every pin in the list has to be such a pin of the LEF. A supply pin
+# that the macro gains, loses or renames stops the flow here instead of being left
+# unconnected. (That a wire reaches each of them is checked at the end.)
+set adc_supply [dict create vdd vccd1 vss vssa1 vdda vdda1 vref $vref_net]
+set _lef_pins [get_db $sar_afe_inst .base_cell.pg_base_pins.base_name]
+foreach _pin $_lef_pins {
+    if {![dict exists $adc_supply $_pin]} {
+        error "power_plan.tcl: the ADC macro's LEF has a supply pin '$_pin' that this plan does not connect (it knows: [dict keys $adc_supply])"
+    }
+}
+dict for {_pin _net} $adc_supply {
+    if {[lsearch -exact $_lef_pins $_pin] < 0} {
+        error "power_plan.tcl: the ADC macro's LEF has no POWER or GROUND pin '$_pin' (it has: $_lef_pins)"
+    }
     set _is [get_db [get_db $sar_afe_inst .pg_pins -if ".base_name == $_pin"] .net.name]
     if {$_is ne $_net} { error "power_plan.tcl: the ADC macro's $_pin is on '$_is', not on $_net" }
 }
 if {[get_db [get_db ports $vref_net] .net.name] ne $vref_net} { error "power_plan.tcl: port $vref_net is not on its own net" }
-puts "power_plan.tcl: ADC macro supplies: vdd vccd1, vss vssa1, vdda vdda1, vref $vref_net (with its port)"
+puts "power_plan.tcl: ADC macro supplies: $adc_supply (vref with its port)"
 
 ### Core rings, exactly where the template has them (the connection blocks' vias
 ### land on the right-hand vertical segments at x 3122.62-3142.62 and 3145.02-3165.02)
@@ -218,6 +233,41 @@ if {[llength $_li1]} {
   error "power_plan.tcl: [llength $_li1] power wires on li1, e.g. [get_db [lindex $_li1 0] .net.name] [get_db [lindex $_li1 0] .rect]"
 }
 puts "power_plan.tcl: no power wires on li1"
+# Every supply pin of the ADC macro has a special wire on it. The LEF gives a supply
+# pin one PORT per strap, and the straps of a pin need not be joined inside the
+# macro, so each port is checked: a special wire of the pin's net, on the layer of
+# one of the port's shapes, that touches or overlaps that shape.
+if {[get_db $sar_afe_inst .orient] ne "r0"} { error "power_plan.tcl: the ADC macro is not placed r0, which the supply-pin check assumes" }
+lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ox _oy
+foreach _bp [get_db $sar_afe_inst .base_cell.pg_base_pins] {
+    set _pin [get_db $_bp .base_name]
+    set _net [dict get $adc_supply $_pin]
+    set _wires {}
+    foreach _w [get_db [get_db nets $_net] .special_wires] {
+        lappend _wires [list [get_db $_w .layer.name] {*}[lindex [get_db $_w .rect] 0]]
+    }
+    set _ports [get_db $_bp .physical_pins]
+    foreach _port $_ports {
+        set _hit 0
+        foreach _ls [get_db $_port .layer_shapes] {
+            set _ly [get_db $_ls .layer.name]
+            foreach _r [get_db $_ls .shapes.rect] {
+                lassign $_r _x1 _y1 _x2 _y2
+                foreach _w $_wires {
+                    lassign $_w _wl _p1 _q1 _p2 _q2
+                    if {$_wl eq $_ly && $_p1 <= $_x2 + $_ox + 0.001 && $_p2 >= $_x1 + $_ox - 0.001
+                                     && $_q1 <= $_y2 + $_oy + 0.001 && $_q2 >= $_y1 + $_oy - 0.001} { set _hit 1; break }
+                }
+                if {$_hit} break
+            }
+            if {$_hit} break
+        }
+        if {!$_hit} {
+            error "power_plan.tcl: no special wire of $_net reaches port [get_db $_port .port_number] of the ADC macro's $_pin (LEF shapes [get_db $_port .layer_shapes.shapes.rect], macro origin $_ox $_oy)"
+        }
+    }
+    puts "power_plan.tcl: ADC macro $_pin on $_net: a special wire on each of its [llength $_ports] ports"
+}
 # The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, or of
 # another of the ADC's supplies, within the spacing for wide metal (0.4 um on met3
 # and met4, 1.6 um on met5) of a wire of one of the ADC's supply nets. A stripe that
