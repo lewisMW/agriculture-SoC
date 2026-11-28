@@ -226,6 +226,14 @@ set _die_y2 [lindex [lindex [get_db current_design .bbox] 0] 3]
 # pin ends where its met4 begins: under the grid's met4 stripes a met3 strap takes
 # the place of the rails' via stacks (the vssd2 pins' met3 does so under the first
 # set, for some nine rows each).
+# By squares (technology LEF) the metal drawn here is 4.3 ohm for vccd2 and 10.0 ohm
+# for vssd2, about 8.5 with the frame's line sharing the riser's current. Estimated
+# in review, not simulated: the macro takes some 35 pC a conversion (about 15 uA at
+# the fastest back-to-back rate), which makes 10 to 20 mV of ground rise for
+# nanoseconds at the DAC's steps, before any decision, and about 5 mV of common mode
+# at the comparator's strobe, against an LSB of 14 mV. If a mixed-signal run with
+# 10 ohm and 5 nH in the ground return says that is too much, the remedy is a second
+# vssd2 riser, in the third band of the left margin (x 153.25-173.25).
 proc grid_band {layer k} {
     global _pdn_area _g_width _g_space _g_pitch _g_off
     # the far edge of set k (71.25 + 40 k on met4, 76.43 + 40 k on met5), and 2 um on
