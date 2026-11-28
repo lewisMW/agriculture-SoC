@@ -51,8 +51,19 @@
  * flash's. The program therefore never sees those two bits; the ROM says
  * which it found. Bit 0 (SYSRESETREQ) is left alone: programs read it, and
  * set or not it only ever keeps the instruction memory as it is.
- * A header that is not there (a blank flash reads all ones) leaves things as
- * they are: the ROM starts whatever the instruction memory holds, as before.
+ * A header that is not there (a blank flash reads all ones) leaves the
+ * instruction memory as it is. What it holds may be a program that a host or
+ * a debugger loaded, or, after power-on, nothing at all. The ROM starts it
+ * only if its first two words look like a vector table (vectors_ok below): a
+ * stack pointer in the data memory's address range and a Thumb entry address
+ * inside the instruction memory. The same test applies where the copy is
+ * skipped (the two cases above): a table that fails it is not started but
+ * replaced from the flash, if the flash has a program. A program copied from
+ * the flash with the right sum is started without the test.
+ * With nothing to start the ROM stops, as it does after a wrong sum (below),
+ * with the instruction memory at address 0 (REMAP cleared), where a debugger
+ * expects it. A debugger then loads a program and resets with SYSRESETREQ; a
+ * host loads one over the host link and resets with ADP's reset bit.
  * A header that is there with a wrong sum has overwritten the instruction
  * memory with something that is not the program. The whole read is tried
  * FLASH_TRIES times (a header that is not there as well: it may have been
@@ -145,11 +156,15 @@ static uint32_t say(uint32_t ch, const char *s)
 
 /* The end: the same line for ever, on every channel that was in use at the
  * start (a host may have connected since), with a pause in between. Debug
- * access and the host link's memory access go on working meanwhile. */
+ * access and the host link's memory access go on working meanwhile, and the
+ * instruction memory is at address 0, as it is when a program runs: that is
+ * where a debugger loads a program linked for address 0. (This code runs at
+ * the ROM's own address, 0x10000000, and does not depend on REMAP.) */
 static void __attribute__((noreturn)) stop(uint32_t ch, const char *s)
 {
     uint32_t n;
 
+    CMSDK_SYSCON->REMAP = 0;
     for (;;) {
         (void)say(ch, s);
         for (n = STOP_WAIT; n != 0; n--) __asm volatile ("nop");
@@ -216,6 +231,22 @@ static int flash_load(void)
 }
 
 /* ------------------------------------------------------------------- start */
+/* Do the first two words of the instruction memory look like a vector table?
+ * The stack pointer: a multiple of 4 in the data memory's address range (the
+ * whole range the memory answers in, 0x30000000 to 0x3FFFFFFF: the SoC Labs
+ * linker script puts the stack above the 1 kbyte that is there, and such a
+ * program runs because addresses wrap). The entry: odd (Thumb) and below
+ * OF_IMEM_BYTES, at the instruction memory's address 0 or 0x20000000.
+ * Erased, cleared or random memory fails this; so does a table whose first
+ * word a stray write has replaced with anything but such an address. */
+static uint32_t vectors_ok(void)
+{
+    uint32_t sp = ((volatile uint32_t *)IMEM_BASE)[0];
+    uint32_t pc = ((volatile uint32_t *)IMEM_BASE)[1] & ~IMEM_BASE;
+
+    return (sp & 0xF0000003u) == DMEM_BASE && (pc & 1u) != 0 && pc < OF_IMEM_BYTES;
+}
+
 /* the program's stack pointer and entry point are its first two words */
 static void __attribute__((naked, noreturn)) start_program(void)
 {
@@ -246,9 +277,9 @@ int main(void)
         if (rst & RST_LOCKUP)   ch = say(ch, "reset: lockup\n");
     }
 
-    if (rst == RST_SYSRESETREQ)
+    if (rst == RST_SYSRESETREQ && vectors_ok())
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP)
+    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok())
         ch = say(ch, "flash: skipped, host\n");
     else {
         for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
@@ -257,7 +288,10 @@ int main(void)
         }
         if (r > 0) ch = say(ch, "flash: loaded\n");
         else if (bad) stop(ch0, "flash: BAD SUM, stopped\n");    /* the instruction memory was overwritten */
-        else ch = say(ch, "flash: no image\n");
+        else {
+            ch = say(ch, "flash: no image\n");
+            if (!vectors_ok()) stop(ch0, "flash: no image, memory: no program, stopped\n");
+        }
     }
 
     (void)say(ch, "REMAP->IMEM0\n");
