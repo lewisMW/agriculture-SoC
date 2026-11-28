@@ -359,7 +359,7 @@ static void __attribute__((naked, noreturn)) start_program(void)
 
 int main(void)
 {
-    uint32_t ch, ch0, rst, t, bad = 0;
+    uint32_t ch, ch0, rst, skip, t, bad = 0;
     int r = 0;
 
     ch0 = stdio_init();
@@ -370,6 +370,12 @@ int main(void)
         for (;;) ;
     }
 
+    /* The host's skip word counts for the reset after which it is found, whatever
+     * that reset was and whatever comes of it: left in place it would make some
+     * later reset skip the flash. */
+    skip = (*(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP);
+    if (skip) *(volatile uint32_t *)DMEM_BASE = 0;
+
     rst = CMSDK_SYSCON->RSTINFO;
     if (rst & (RST_WATCHDOG | RST_LOCKUP)) {
         CMSDK_SYSCON->RSTINFO = rst & (RST_WATCHDOG | RST_LOCKUP);  /* write 1 to clear */
@@ -379,10 +385,9 @@ int main(void)
 
     if (rst == RST_SYSRESETREQ && vectors_ok())
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok()) {
-        *(volatile uint32_t *)DMEM_BASE = 0;    /* used: it counts for this reset only */
+    else if (rst == 0 && skip && vectors_ok())
         ch = say(ch, "flash: skipped, host\n");
-    } else {
+    else {
         for (t = FLASH_TRIES; ; ) {
             r = flash_load();
             if (r < 0) {
