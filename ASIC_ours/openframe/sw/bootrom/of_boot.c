@@ -28,16 +28,29 @@
  *   +16  the image: what goes to 0x20000000 (vector table first)
  *
  * The copy is skipped
- *   - after a reset the system itself asked for (SYSCON RSTINFO not 0: a
- *     debugger's or the program's SYSRESETREQ, the watchdog, lockup): the
- *     instruction memory still holds its program, which a debugger may just
- *     have loaded;
+ *   - after a reset that a debugger or the program asked for with SYSRESETREQ
+ *     and nothing else (SYSCON RSTINFO is exactly 1): the instruction memory
+ *     still holds its program, which a debugger may just have loaded;
  *   - when the first word of the data memory, 0x30000000, is OF_BOOT_SKIP:
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
  *     well, before it lets the reset go, so that its program is the one that
  *     starts. Memory powers up with arbitrary contents, which match this
  *     word once in four thousand million times.
+ * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
+ * is copied again, whatever else is set: the instruction memory is RAM, the
+ * program may have damaged its own image (a write through a null pointer
+ * lands on the vector table), and restarting that image would fail the same
+ * way for ever. The skip word does not count then either.
+ *
+ * RSTINFO (nanosoc_sysctrl.v) is cleared by the power-on reset only (the reset
+ * pin and FLASH_PROG are that reset too), sets a bit for every cause since,
+ * and clears the bits written as 1. The ROM clears the watchdog and lockup
+ * bits once it has read them: left set, they would make every later reset
+ * look like a watchdog's, and a debugger's program would be replaced by the
+ * flash's. The program therefore never sees those two bits; the ROM says
+ * which it found. Bit 0 (SYSRESETREQ) is left alone: programs read it, and
+ * set or not it only ever keeps the instruction memory as it is.
  * A header that is not there (a blank flash reads all ones) leaves things as
  * they are: the ROM starts whatever the instruction memory holds, as before.
  * A header that is there with a wrong sum stops here, with a message: the
@@ -63,6 +76,10 @@
 #define OF_BOOT_SKIP  0x50494B53u   /* "SKIP" */
 #define IMEM_BASE     0x20000000u
 #define DMEM_BASE     0x30000000u
+/* SYSCON RSTINFO: why the system was reset, since the last power-on reset */
+#define RST_SYSRESETREQ 1u          /* the program or a debugger asked */
+#define RST_WATCHDOG    2u
+#define RST_LOCKUP      4u          /* only when the program enabled it (RESETOP) */
 
 /* ---------------------------------------------------------------- messages */
 #define CH_STREAM   1u          /* the stream port takes characters */
@@ -183,7 +200,7 @@ static void __attribute__((naked, noreturn)) start_program(void)
 
 int main(void)
 {
-    uint32_t ch;
+    uint32_t ch, rst;
     int r;
 
     ch = stdio_init();
@@ -194,9 +211,16 @@ int main(void)
         for (;;) ;
     }
 
-    if (CMSDK_SYSCON->RSTINFO != 0)
+    rst = CMSDK_SYSCON->RSTINFO;
+    if (rst & (RST_WATCHDOG | RST_LOCKUP)) {
+        CMSDK_SYSCON->RSTINFO = rst & (RST_WATCHDOG | RST_LOCKUP);  /* write 1 to clear */
+        if (rst & RST_WATCHDOG) ch = say(ch, "reset: watchdog\n");
+        if (rst & RST_LOCKUP)   ch = say(ch, "reset: lockup\n");
+    }
+
+    if (rst == RST_SYSRESETREQ)
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (*(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP)
+    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP)
         ch = say(ch, "flash: skipped, host\n");
     else {
         r = flash_load();
