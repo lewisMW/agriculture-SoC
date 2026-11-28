@@ -1,92 +1,260 @@
 // =====================================================================
-// of_board_mon.sv -- the development board's USB serial port, for a simulation
-// of the chip as it sits on the board (run_uart2_rx.sh).
+// of_board_mon.sv -- the development board, for run_board_sim.sh: a second top
+// module beside the SoC Labs testbench (xrun -top of_board_mon -top nanosoc_tb).
 //
-// A second top module beside the SoC Labs testbench, which is left as it is.
-// It reaches the testbench's pad nets only, so it works on the RTL and on a
-// netlist alike.
-//   - The board: the mode strap P1[7] (GPIO 11) high, which selects FT1248 +
-//     UART2, and nothing on the host link (its data line P1[2] and its "host
-//     has data" line P1[0] idle high), so nothing the chip sends to the stream
-//     port is taken.
-//   - UART2's transmit pad, P1[5] (GPIO 6), is decoded at the boot ROM's 260
-//     clocks a bit and every line is printed as it is, so the boot ROM's and
-//     the program's messages appear in the log as they do with a host.
-//   - On the line "of_uart2_rx_test: send" it drives four frames (55 AA 31 C3,
-//     8 data bits, no parity, one stop bit) on UART2's receive pad, P1[4]
-//     (GPIO 5). Until then the pad idles high.
-//   - The character 0x04 ends the simulation.
+// The SoC Labs testbench is a host. It ties the mode strap low (HOSTIO4), takes
+// every character the chip sends to the stream port, pulls every other port
+// pin up, and loops UART2's output back to its input. All the other
+// simulations here run that way. The board is different: the strap is high
+// (FT1248 + UART2), there is no host on the header pins, and what a program
+// prints is seen only if it comes out of UART2, the board's USB serial port.
+//
+// This module puts the testbench's pads in the board's situation and listens
+// where the board listens. The testbench and the frame model are not changed:
+//   - each pad of P1[7:0] (the strap, the host link, UART2) is forced to what
+//     it would be on the board: the chip's output while the chip drives it,
+//     else what the board puts there, else the pad's own pull, else FLOAT;
+//   - a 38,400 baud receiver on UART2's transmit pad (GPIO 6) writes what it
+//     gets to logs/board_uart2.log and, a line at a time, to the run log;
+//   - the host link's pads are watched: transfers begun and transfers finished;
+//   - the run ends when the program has printed OF_BOARD_LINES lines after the
+//     boot ROM's last one, or has been silent for OF_BOARD_SILENT_MS.
+// run_board_sim.sh makes the verdict from the "[BOARD]" lines.
+//
+// Defines: OF_BOARD_LINES=<n>      program lines that end the run (default 5);
+//          OF_BOARD_SILENT_MS=<n>  silence that ends it, in ms of the board's
+//                                  time, counted once the program has started
+//                                  (default 30);
+//          OF_BOARD_FLOAT=<0|1>    what a floating pin reads (default 1). 0 is
+//                                  also what a pull-down on GPIO 8 would give.
+// With OF_RTL_SIM it also counts the program's writes to UART2 and to the
+// stream port (wires at the top of the SoC Labs system level), to say why a
+// program is silent.
 // =====================================================================
 `timescale 1ns/1ps
 
 module of_board_mon;
-  localparam integer CLKS_PER_BIT = 260;   // sw/bootrom/of_boot.c: OF_CLK_HZ / 38400
+`define BRD_TB   nanosoc_tb
+`define BRD_PADS nanosoc_tb.u_nanosoc_chip_pads
+`ifndef OF_BOARD_LINES
+`define OF_BOARD_LINES 5
+`endif
+`ifndef OF_BOARD_SILENT_MS
+`define OF_BOARD_SILENT_MS 30
+`endif
+`ifndef OF_BOARD_FLOAT
+`define OF_BOARD_FLOAT 1
+`endif
 
-  // the board: strap high, no host
+  // ------------------------------------------------------------ the board
+  // ChipFoundry's development board as the chip's pads see it. This is the one
+  // place that says so: change it here.
+  //   GPIO 38       the oscillator, 10 MHz
+  //   GPIO 6        to the USB chip's serial input, through a buffer: UART2's
+  //                 TXD. The port is opened at 38,400 baud
+  //   GPIO 5        from the USB chip's serial output, through a buffer: high
+  //                 while nothing is typed (UART2's RXD)
+  //   GPIO 1-4      the USB chip's own lines: the chip must leave them inputs
+  //                 unless FLASH_PROG (GPIO 14) is high
+  //   GPIO 39       the flash's select: a pull-up on the board
+  //   GPIO 0, 7-35  header pins and nothing else: NO pull-up and no pull-down
+  //                 on the board. A pin the chip does not drive is at the level
+  //                 of the pad's own pull where the pad map gives it one (up:
+  //                 0 and 11; down: 14, 18, 19, 20) and floats where it has
+  //                 none. That includes GPIO 8, the host link's data line
+  // Modelled here: P1[7:0], which is the strap, the host link and UART2. The
+  // other port pins stay as the testbench has them, pulled up, though the
+  // header pins among them float on the board too: a program must not rely on
+  // the level of a pin that nothing drives.
+  localparam real  BOARD_CLK_NS = 100.0;
+  localparam real  BOARD_BAUD   = 38400.0;
+  localparam [0:0] FLOAT        = `OF_BOARD_FLOAT;      // what a floating pin reads
+
+  // P1[7:0] and what the board has on each: NONE, or HIGH (driven high)
+  localparam integer NONE = 0, HIGH = 1;
+  //                                    P1[0] P1[1] P1[2] P1[3] P1[4] P1[5] P1[6] P1[7]
+  localparam integer P1_GPIO  [0:7] = '{0,    7,    8,    9,    5,    6,    10,   11  };
+  localparam integer P1_BOARD [0:7] = '{NONE, NONE, NONE, NONE, HIGH, NONE, NONE, NONE};
+
+  // ------------------------------------------- the pads in that situation
+  // what each frame pad does, as openframe_gpio_pad_model has it
+  wire [43:0] oeb = `BRD_PADS.gpio_oeb, out = `BRD_PADS.gpio_out;
+  wire [43:0] dm2 = `BRD_PADS.gpio_dm2, dm1 = `BRD_PADS.gpio_dm1, dm0 = `BRD_PADS.gpio_dm0;
+  wire [43:0] pad_drv, pad_pull;
+  genvar g;
+  generate
+    for (g = 0; g < 44; g = g + 1) begin : g_pad
+      wire [2:0] dm = {dm2[g], dm1[g], dm0[g]};
+      assign pad_pull[g] = (oeb[g] === 1'b0) && (dm === 3'b111);
+      assign pad_drv[g]  = (oeb[g] === 1'b0) && (dm !== 3'b000) && (dm !== 3'b001) && (dm !== 3'b111);
+    end
+    for (g = 0; g < 8; g = g + 1) begin : g_p1
+      localparam integer N = P1_GPIO[g];
+      wire level = pad_drv[N]            ? out[N]    // the chip drives the pin
+                 : (P1_BOARD[g] == HIGH) ? 1'b1      // the board does
+                 : pad_pull[N]           ? out[N]    // the pad's own pull-up or pull-down
+                 :                         FLOAT;    // nothing does
+      initial force `BRD_TB.P1[g] = level;
+      if (P1_BOARD[g] == HIGH) begin : g_drv
+        always @(posedge pad_drv[N])
+          $display("[BOARD] ERROR: the chip drives GPIO %0d, which the board drives, at %0t", N, $time);
+      end
+    end
+  endgenerate
+  always @(pad_drv[4:1])
+    if (`BRD_TB.NRST === 1'b1 && `BRD_PADS.gpio_in[14] !== 1'b1 && pad_drv[4:1] !== 4'b0)
+      $display("[BOARD] ERROR: the chip drives the USB chip's lines (GPIO 4-1: %b) at %0t", pad_drv[4:1], $time);
+
+  // the testbench's clock against the board's: a simulation at another period
+  // is the board with time scaled, and the receiver's bit time scales with it
+  realtime t_ck, clk_ns;
+  real     bit_ns, scale;
   initial begin
-    force nanosoc_tb.P1[7] = 1'b1;
-    force nanosoc_tb.P1[2] = 1'b1;
-    force nanosoc_tb.P1[0] = 1'b1;
-    $display("[BOARD] mode strap (GPIO 11) high, no host on the host link");
+    repeat (4) @(posedge `BRD_TB.CLK);          // the testbench's first periods are irregular
+    t_ck = $realtime;
+    @(posedge `BRD_TB.CLK) clk_ns = $realtime - t_ck;
+    scale  = clk_ns / BOARD_CLK_NS;
+    bit_ns = (1.0e9 / BOARD_BAUD) * scale;
+    $display("[BOARD] board mode: strap (GPIO 11) by the pad's own pull-up, no host, floating pins read %b; UART2 receiver %0.0f baud", FLOAT, BOARD_BAUD);
+    if (scale == 1.0) $display("[BOARD] clock %0.0f ns, the board's 10 MHz", clk_ns);
+    else              $display("[BOARD] clock %0.0f ns: the board's is %0.0f ns, so time is scaled, the receiver's bit time with it", clk_ns, BOARD_CLK_NS);
+    @(posedge `BRD_TB.NRST);
+    #(2 * clk_ns) $display("[BOARD] the mode strap reads %b (1: FT1248 + UART2)", `BRD_PADS.gpio_in[11]);
+    if (`BRD_PADS.gpio_in[11] !== 1'b1) $display("[BOARD] ERROR: the mode strap is not high");
   end
 
-  // one bit, from the testbench's clock
-  realtime bit_ns = 0;
-  initial begin : measure
-    realtime t0;
-    @(posedge nanosoc_tb.NRST);
-    @(posedge nanosoc_tb.CLK) t0 = $realtime;
-    @(posedge nanosoc_tb.CLK) bit_ns = CLKS_PER_BIT * ($realtime - t0);
-  end
+  // ------------------------------------------------- the USB serial port
+  wire      txd = `BRD_TB.P1[5];        // GPIO 6
+  integer   fd, i;
+  integer   n_chars = 0, n_frame = 0, prog_chars = 0, prog_lines = 0;
+  reg       rom_done = 1'b0;            // the boot ROM has handed over to the program
+  reg [7:0] ch;
+  string    line = "";
+  realtime  t_last = 0, t_flash = 0;
 
-  // UART2 RXD: the board's serial port to the chip. Drives the pad (the
-  // testbench loops TXD back onto it in this mode: the force takes that off).
-  reg u2_rxd = 1'b1;
-  initial force nanosoc_tb.P1[4] = u2_rxd;
-
-  task send (input [7:0] c);
-    integer b;
+  task take (input [7:0] c);
     begin
-      u2_rxd = 1'b0; #(bit_ns);
-      for (b = 0; b < 8; b = b + 1) begin u2_rxd = c[b]; #(bit_ns); end
-      u2_rxd = 1'b1; #(2 * bit_ns);
+      n_chars = n_chars + 1;
+      t_last  = $realtime;
+      if (rom_done) prog_chars = prog_chars + 1;
+      $fwrite(fd, "%c", c);
+      if (c == 8'h0A) begin
+        $fflush(fd);
+        if (rom_done) begin
+          $display("[BOARD] UART2 prog: %s", line);
+          prog_lines = prog_lines + 1;
+        end else begin
+          $display("[BOARD] UART2 rom : %s", line);
+          // of_boot.c: after its "flash: " line (unless that says it stopped) the
+          // ROM prints "REMAP->IMEM0" and starts the program
+          if (line == "REMAP->IMEM0") rom_done = 1'b1;
+          else if (line.len() > 7 && line.substr(0, 6) == "flash: " && line.substr(7, 7) != "B") t_flash = $realtime;
+        end
+        line = "";
+      end
+      else if (line.len() > 160) ;        // rubbish: the raw log has it all
+      else if (c >= 8'h20 && c < 8'h7F) line = {line, $sformatf("%c", c)};
+      else if (c != 8'h0D) line = {line, $sformatf("<%02h>", c)};
     end
   endtask
 
-  // UART2 TXD: the chip to the board's serial port
-  wire      u2_txd = nanosoc_tb.P1[5];
-  reg [7:0] ch;
-  integer   i, n_frame_err = 0;
-  string    line = "";
-  event     send_now;
-  always begin
-    @(negedge u2_txd);
-    if (bit_ns > 0) begin
+  initial begin
+    fd = $fopen("logs/board_uart2.log", "w");
+    @(posedge `BRD_TB.NRST);
+    wait (txd === 1'b1);                // the pin floats until the boot ROM hands it to UART2
+    forever begin
+      @(negedge txd);
       #(bit_ns / 2.0);
-      if (u2_txd === 1'b0) begin
-        for (i = 0; i < 8; i = i + 1) begin #(bit_ns); ch[i] = u2_txd; end
+      if (txd === 1'b0) begin           // a start bit
+        for (i = 0; i < 8; i = i + 1) begin #(bit_ns) ch[i] = txd; end
         #(bit_ns);
-        if (u2_txd !== 1'b1) begin
-          n_frame_err = n_frame_err + 1;
-          $display("[BOARD] ERROR: framing error on UART2 TXD at %0t (data %02h)", $time, ch);
-          wait (u2_txd === 1'b1);
-        end else if (ch == 8'h04) begin
-          $display("[BOARD] end-of-test character on UART2 at %0t", $time);
-          $finish;
-        end else if (ch == 8'h0A) begin
-          $display("%s", line);
-          if (line == "of_uart2_rx_test: send") -> send_now;
-          line = "";
-        end else if (ch >= 8'h20 && ch < 8'h7F) line = {line, string'(ch)};
-        else line = {line, $sformatf("<%02h>", ch)};
+        if (txd === 1'b1 && ^ch !== 1'bx) take(ch);
+        else begin
+          n_frame = n_frame + 1;
+          t_last  = $realtime;
+          if (n_frame <= 3)
+            $display("[BOARD] ERROR: UART2 framing error at %0t (bits %b, stop bit %b): not %0.0f baud for this clock", $time, ch, txd, BOARD_BAUD);
+          if (n_frame == 20) begin
+            $display("[BOARD] end: 20 framing errors on UART2");
+            $finish;
+          end
+          wait (txd === 1'b1);
+        end
       end
     end
   end
 
+  // ----------------------------------------------- the host link, no host
+  // FT1248: select on GPIO 9 (P1[3]), clock on GPIO 7 (P1[1]), data on GPIO 8,
+  // the host's answer on GPIO 0. A transfer of a character is 16 clocks; one
+  // the chip abandons at the host's answer is 9.
+  integer ft_begun = 0, ft_done = 0, ft_ck = 0, ft_short = 0;
+  always @(negedge `BRD_TB.P1[3]) if (`BRD_TB.NRST === 1'b1) begin ft_begun = ft_begun + 1; ft_ck = 0; end
+  always @(posedge `BRD_TB.P1[1]) if (`BRD_TB.P1[3] === 1'b0) ft_ck = ft_ck + 1;
+  always @(posedge `BRD_TB.P1[3]) if (`BRD_TB.NRST === 1'b1 && ft_begun > 0) begin
+    if (ft_ck >= 16) ft_done = ft_done + 1;
+    else ft_short = ft_ck;              // clocks of the last one abandoned
+  end
+
+`ifdef OF_RTL_SIM
+  // ------------------------------- RTL only: where the program's characters go
+`define BRD_SYS `BRD_PADS.u_openframe.u_nanosoc_chip.u_system
+  reg        dp_v = 1'b0, dp_w;
+  reg [31:0] dp_a;
+  integer    u2_wr = 0, sp_wr = 0, sp_poll = 0;
+  wire       prog = (`BRD_SYS.SYSIO_REMAP_CTRL === 1'b0) && (`BRD_TB.NRST === 1'b1);
+  always @(posedge `BRD_SYS.SYS_HCLK) if (`BRD_SYS.SYSIO_HREADY === 1'b1) begin
+    if (dp_v && prog) begin
+      if      ( dp_w && dp_a == 32'h40006000) u2_wr = u2_wr + 1;                   // UART2 data
+      else if ( dp_w && dp_a == 32'h4000E000) begin sp_wr = sp_wr + 1; sp_poll = 0; end  // stream port data
+      else if (!dp_w && dp_a == 32'h4000E004) sp_poll = sp_poll + 1;               // stream port status
+    end
+    dp_v <= (`BRD_SYS.SYSIO_HSEL === 1'b1) && (`BRD_SYS.SYSIO_HTRANS[1] === 1'b1);
+    dp_a <= `BRD_SYS.SYSIO_HADDR;
+    dp_w <= `BRD_SYS.SYSIO_HWRITE;
+  end
+`endif
+
+  // ---------------------------------------------------------- end of run
+  always @(prog_lines) if (prog_lines == `OF_BOARD_LINES) begin
+    #(12.0 * bit_ns) $display("[BOARD] end: the program has printed %0d lines", prog_lines);
+    $finish;
+  end
+  // A program that sets UART2 up again at once cuts the ROM's last line short
+  // (UartStdOutInit() does): the program has started 20 character times after
+  // the "flash: " line at the latest.
   initial begin
-    @(send_now);
-    #(3 * bit_ns);
-    $display("[BOARD] sending 55 AA 31 C3 on UART2 RXD (GPIO 5) at %0t", $time);
-    send(8'h55); send(8'hAA); send(8'h31); send(8'hC3);
+    wait (t_flash != 0);
+    #(200.0 * bit_ns);
+    if (!rom_done) begin
+      $display("[BOARD] UART2 rom : %s   <- cut short (a program that sets UART2 up again at once does this)", line);
+      line = "";
+      rom_done = 1'b1;
+    end
+  end
+  initial begin
+    wait (rom_done);
+    forever begin
+      #(10.0 * bit_ns);
+      if ($realtime - t_last > `OF_BOARD_SILENT_MS * 1.0e6 * scale) begin
+        $display("[BOARD] end: UART2 has been silent for %0d ms", `OF_BOARD_SILENT_MS);
+        $finish;
+      end
+    end
+  end
+
+  final begin
+    $display("[BOARD] UART2: %0d characters, %0d framing errors; from the program: %0d characters, %0d lines",
+             n_chars, n_frame, prog_chars, prog_lines);
+    if (line != "") $display("[BOARD] UART2 unfinished line: %s", line);
+    if (ft_begun == ft_done) $display("[BOARD] host link: %0d transfers begun, %0d finished", ft_begun, ft_done);
+    else $display("[BOARD] host link: %0d transfers begun, %0d finished (16 clocks or more); the last one abandoned had %0d clocks",
+                  ft_begun, ft_done, ft_short);
+`ifdef OF_RTL_SIM
+    $display("[BOARD] program: wrote %0d characters to UART2 and %0d to the stream port, and has read the stream port's status %0d times since",
+             u2_wr, sp_wr, sp_poll);
+`endif
+    if (!rom_done) $display("[BOARD] the boot ROM did not get as far as starting the program");
+    $fclose(fd);
   end
 endmodule

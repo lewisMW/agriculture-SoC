@@ -12,13 +12,30 @@
  *
  * Usage: #include "../sensing_print.h"  then  sp_str("x="); sp_hex(v); sp_nl();
  * All static-inline so unused ones are dropped; safe to include in every test.
+ *
+ * UartPutc is the host link's stream port: right for the simulations, where a
+ * host takes the characters. A program that runs on the development board on
+ * its own has no host: there UartPutc prints nothing and never returns.
+ * Such a program defines SENSING_PRINT_BOARD_UART and includes
+ * ASIC_ours/openframe/sw/board_uart.h before this file (and calls
+ * board_uart_init() where a test calls UartStdOutInit()): the helpers then
+ * print on UART2, the board's USB serial port. Without the define nothing
+ * here changes.
  */
 #include <stdint.h>
+#ifdef SENSING_PRINT_BOARD_UART
+#ifndef BOARD_UART_H
+#error "SENSING_PRINT_BOARD_UART: include board_uart.h before sensing_print.h"
+#endif
+#define SP_PUTC(c) board_uart_putc((char)(c))
+#else
 #include "uart_stdout.h"   /* UartPutc */
+#define SP_PUTC(c) UartPutc((unsigned char)(c))
+#endif
 
-static inline void sp_str(const char *s) { while (*s) UartPutc((unsigned char)*s++); }
-static inline void sp_ch(char c)         { UartPutc((unsigned char)c); }
-static inline void sp_nl(void)           { UartPutc('\n'); }
+static inline void sp_str(const char *s) { while (*s) SP_PUTC(*s++); }
+static inline void sp_ch(char c)         { SP_PUTC(c); }
+static inline void sp_nl(void)           { SP_PUTC('\n'); }
 
 static inline void sp_hex(uint32_t v)
 {
@@ -26,7 +43,7 @@ static inline void sp_hex(uint32_t v)
     sp_str("0x");
     for (i = 28; i >= 0; i -= 4) {
         unsigned d = (v >> i) & 0xF;
-        UartPutc((unsigned char)(d < 10 ? ('0' + d) : ('A' + d - 10)));
+        SP_PUTC(d < 10 ? ('0' + d) : ('A' + d - 10));
     }
 }
 
@@ -34,9 +51,9 @@ static inline void sp_dec(uint32_t v)
 {
     char b[11];
     int i = 0;
-    if (v == 0) { UartPutc('0'); return; }
+    if (v == 0) { SP_PUTC('0'); return; }
     while (v) { b[i++] = (char)('0' + (v % 10)); v /= 10; }
-    while (i--) UartPutc((unsigned char)b[i]);
+    while (i--) SP_PUTC(b[i]);
 }
 
 /* Convenience: "<label><hex value>\n" */

@@ -8,7 +8,7 @@
 #                  wrapper's RTL
 #
 # run_gl_sim.sh with FLASH=boot and the test program
-# ../sw/testcodes/of_uart2_rx_test, with of_board_mon.sv as a second top
+# ../sw/testcodes/of_uart2_rx_test, with of_uart2_rx_mon.sv as a second top
 # module: it is the board (strap, no host), prints what the chip sends on
 # UART2's transmit pad (GPIO 6) and drives four serial frames on its receive
 # pad (GPIO 5). Passes when the boot ROM prints "flash: loaded" and the
@@ -20,7 +20,7 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,18p' "$0"; exit 2; }
 if [ -n "${2:-}" ]; then NET="$2"; else NET=-; export RTL=1; fi
 FLASH=boot SMALL_SW=1 MAKE_ARGS="PROJ_SW_DIR=$SD/../sw/testcodes" TIMEOUT_NS="${TIMEOUT_NS:-60000000}" \
-XRUN_OPTS="$SD/of_board_mon.sv -top of_board_mon" "$SD/run_gl_sim.sh" "$NET" "$1" of_uart2_rx_test
+XRUN_OPTS="$SD/of_uart2_rx_mon.sv -top of_uart2_rx_mon" "$SD/run_gl_sim.sh" "$NET" "$1" of_uart2_rx_test
 RC=$?
 RL="$(cd "$1" && pwd)/of_uart2_rx_test/logs/run_of_uart2_rx_test.log"
 [ -f "$RL" ] && grep -a -E "^\[BOARD\]|^received:" "$RL"

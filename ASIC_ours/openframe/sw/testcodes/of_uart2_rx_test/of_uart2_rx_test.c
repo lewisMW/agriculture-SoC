@@ -7,7 +7,7 @@
  * flash. The boot ROM has left UART2 at its own baud rate (260 clocks a bit)
  * with the transmitter on P1[5]. This program turns the receiver on as well,
  * asks for four characters with the line "of_uart2_rx_test: send", and reports
- * what it received. The simulation's monitor (sim/of_board_mon.sv) drives the
+ * what it received. The simulation's monitor (sim/of_uart2_rx_mon.sv) drives the
  * four frames on the pad when it sees that line.
  *
  * Everything is printed on UART2 itself: with no host the stream port, which
