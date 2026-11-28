@@ -156,16 +156,22 @@ module nanosoc_chip_pads (
   // The testbench's own pull-ups and pull-downs (pull strength) override these.
   // They stand for the board: a pad nothing drives must not float into the logic.
   // P1[8], the flash's select, gets none: the board may have none, and the pad's
-  // own pull-up has to hold it (checked below).
+  // own pull-up has to hold it (checked below). Nor does P0[14], GPIO 3, the
+  // USB chip's select for the flash: that chip drives it only in SPI mode.
   genvar i;
   generate
     for (i = 0; i < 16; i = i + 1) begin : g_weak
-      pullup (weak1) (P0[i]);
+      if (i != 14) begin : g_p0
+        pullup (weak1) (P0[i]);
+      end
       if (i != 8) begin : g_p1
         pullup (weak1) (P1[i]);
       end
     end
   endgenerate
+  // GPIO 3 must never float or be unknown once the pads are on
+  always @(P0[14] or porb) #2 if (porb === 1'b1 && P0[14] !== 1'b0 && P0[14] !== 1'b1)
+    $display("[OPENFRAME] ERROR: GPIO 3 (the USB chip's select for the flash) is %b at %0t", P0[14], $time);
   // the flash's select must never float or be unknown once the supplies are up
   // (while the power-on reset is active the pads are off and nothing holds it)
   always @(P1[8]) if (porb === 1'b1 && $time > 60 && P1[8] !== 1'b0 && P1[8] !== 1'b1)
@@ -255,7 +261,7 @@ module nanosoc_chip_pads (
 `define OF_FT_HALF_NS 50
 `endif
   reg        of_prog = 1'b1, of_prog_drv = 1'b1;
-  reg        ft_drv = 1'b1, ft_csb = 1'b1, ft_sck = 1'b0, ft_sdi = 1'b0;
+  reg        ft_drv = 1'b0, ft_csb = 1'b1, ft_sck = 1'b0, ft_sdi = 1'b0;
   assign pad[14] = of_prog_drv ? of_prog : 1'bz;
   assign P0[13]  = ft_drv ? ft_sdi : 1'bz;
   assign P0[14]  = ft_drv ? ft_csb : 1'bz;
@@ -300,6 +306,14 @@ module nanosoc_chip_pads (
     ft_n = 0;
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) if (of_fl[ft_i] !== 8'hxx) ft_n = ft_i + 1;
     #500;
+    // The USB chip is not in SPI mode yet and drives none of its lines. GPIO 3's
+    // own pull-up has to keep the flash deselected and GPIO 1's driver off.
+    if (P0[14] === 1'b1 && P1[8] === 1'b1 && gpio_oeb[1] === 1'b1)
+      $display("[OPENFRAME] FLASH_PROG high with GPIO 3 undriven: it reads 1, the flash is not selected, GPIO 1 does not drive");
+    else
+      $display("[OPENFRAME] ERROR: FLASH_PROG high with GPIO 3 undriven: GPIO 3 is %b, the flash's CSB %b, GPIO 1's oeb %b", P0[14], P1[8], gpio_oeb[1]);
+    ft_drv = 1'b1;
+    #(`OF_FT_HALF_NS);
     ft_oe_check(1'b1);              // FLASH_PROG high, the flash not yet selected
     // the part's identity, read through the chip
     ft_start; ft_byte(8'h9F); ft_byte(8'h00); ft_a = ft_rx; ft_byte(8'h00); ft_a = {ft_a[7:0], ft_rx}; ft_byte(8'h00); ft_a = {ft_a[15:0], ft_rx}; ft_stop;
@@ -525,8 +539,9 @@ module nanosoc_chip_pads (
   //       2 = analog or unused (output off, input buffer off),
   //       3 = input with the pad's pull-down (weak drive of 0, input on),
   //       4 = input with the pad's pull-up (weak drive of 1, input on),
-  //       5 = GPIO 0 and 39: strong push-pull while the chip drives, the pull-up
-  //           while it does not (drive mode 110, or 111 with the output value 1)
+  //       5 = GPIO 0, 3 and 39, and GPIO 5 while the mode strap is high: strong
+  //           push-pull while the chip drives, the pull-up while it does not
+  //           (drive mode 110, or 111 with the output value 1)
   function [0:0] of_cfg_ok (input integer n, input integer kind);
     reg [2:0] dm;
     begin
@@ -559,7 +574,8 @@ module nanosoc_chip_pads (
       if (p == 38)                                           kind = 1;
       else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
       else if (p == 11)                                      kind = 4;
-      else if (p == 0 || p == 39)                            kind = 5;
+      else if (p == 0 || p == 3 || p == 39)                  kind = 5;
+      else if (p == 5)                                       kind = (gpio_in[11] === 1'b1) ? 5 : 0;
       else if ((p >= 15 && p <= 17) || p == 12 || p == 13 || p == 22) kind = 2;
       else                                                   kind = 0;
       if (!of_cfg_ok(p, kind)) begin
