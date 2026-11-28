@@ -99,11 +99,56 @@ deselect_obj -all
 # I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
 route_special -connect {block_pin} -inst $sar_afe_name -nets [join $adc_ring_nets] -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
 
+# route_special has to join every strap of the macro's supply pins to its ring at
+# each end that reaches the macro's edge. (On 19 Nov it joined one end only of each
+# 429 um strap, which leaves up to 5 ohm of 4 um met4 inside the macro.) For every
+# port of every supply pin: a met4 block wire of the pin's net, at least as wide as
+# the strap and on it, leaving the macro at the top, and one at the bottom. And no
+# block wire besides these.
+if {[get_db $sar_afe_inst .orient] ne "r0"} { error "power_plan.tcl: the ADC macro is not placed r0, which the supply-pin checks assume" }
+lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
+set _nbw 0
+set _nbw_drawn 0
+dict for {_pin _net} $adc_supply {
+    set _bws {}
+    foreach _w [get_db [get_db nets $_net] .special_wires -if {.shape == blockwire}] {
+        if {[get_db $_w .layer.name] ne "met4"} {
+            error "power_plan.tcl: route_special drew a block wire of $_net on [get_db $_w .layer.name] at [get_db $_w .rect]; met4 only is expected"
+        }
+        lappend _bws [lindex [get_db $_w .rect] 0]
+        incr _nbw_drawn
+    }
+    foreach _pp [get_db [get_db $sar_afe_inst .base_cell.pg_base_pins -if ".base_name == $_pin"] .physical_pins] {
+        foreach _r [get_db $_pp .layer_shapes.shapes.rect] {
+            lassign $_r _x1 _y1 _x2 _y2
+            set _px1 [expr {$_x1 + $_ax1}]
+            set _px2 [expr {$_x2 + $_ax1}]
+            foreach _end {top bottom} {
+                # an end counts if the strap comes within 2 um of that edge of the macro
+                if {$_end eq "top"    && $_y2 + $_ay1 < $_ay2 - 2.0} continue
+                if {$_end eq "bottom" && $_y1 > 2.0} continue
+                set _ok 0
+                foreach _b $_bws {
+                    lassign $_b _p1 _q1 _p2 _q2
+                    if {$_p1 > $_px1 + 0.001 || $_p2 < $_px2 - 0.001} continue
+                    if {$_end eq "top"    && $_q2 > $_ay2 + 1.0 && $_q1 < $_ay2} { set _ok 1 }
+                    if {$_end eq "bottom" && $_q1 < $_ay1 - 1.0 && $_q2 > $_ay1} { set _ok 1 }
+                }
+                if {!$_ok} {
+                    error "power_plan.tcl: route_special left the $_end end of the ADC macro's $_pin strap at x $_px1-$_px2 without a met4 block wire of the strap's width to the $_net ring"
+                }
+                incr _nbw
+            }
+        }
+    }
+}
+if {$_nbw_drawn != $_nbw} { error "power_plan.tcl: route_special drew $_nbw_drawn block wires at the ADC macro; $_nbw are expected, one for each end of each supply strap" }
+puts "power_plan.tcl: route_special: $_nbw_drawn block wires, all met4, one at each end of every supply strap of the ADC macro"
+
 ### The stripe blockage (used by add_stripes below). The ADC's box is the block ring
 ### as add_rings drew it and 4 um more, which is what the 2 um rings had to their
 ### box of 20 um round the macro. The 20 um rings reach 71.6 um from the macro: a
 ### 20 um box lets the grid's met4 stripes run on through the ring's met4 sides.
-lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
 set _rb [list $_ax1 $_ay1 $_ax2 $_ay2]
 set _nring 0
 foreach _w [get_db [get_db nets $adc_ring_nets] .special_wires -if {.shape == blockring}] {
@@ -175,17 +220,30 @@ proc grid_band {layer k} {
 proc feed_wire {net layer x1 y1 x2 y2} {
     create_shape -net $net -layer $layer -rect [list $x1 $y1 $x2 $y2] -shape stripe -status fixed
 }
-# vias where two wires of the net cross in the box. ViaGen leaves a crossing empty
-# rather than break a rule, so they are counted.
+# vias where two wires of the net cross in the box. ViaGen leaves a crossing empty,
+# or trims the array, rather than break a rule, so the vias and their cuts are
+# counted: there must be at least half the cuts of an array that fills the box (cut
+# size, cut spacing and the larger metal enclosure from the technology LEF: via3
+# 0.2/0.2/0.09, via4 0.8/0.8/0.31; a 20 x 20 um met4-met5 crossing takes 144 cuts).
 proc feed_via {net lo hi x1 y1 x2 y2} {
     update_power_vias -add_vias 1 -nets $net -area [list [list $x1 $y1 $x2 $y2]] -bottom_layer $lo -top_layer $hi
-    set pat [expr {$lo eq "met3" ? "M3M4*" : "M4M5*"}]
+    if {$lo eq "met3"} { set pat M3M4*; set cut 0.2; set enc 0.09 } else { set pat M4M5*; set cut 0.8; set enc 0.31 }
+    set full [expr {int(($x2 - $x1 - 2*$enc + $cut) / (2*$cut)) * int(($y2 - $y1 - 2*$enc + $cut) / (2*$cut))}]
     set n 0
+    set cuts 0
     foreach v [get_db [get_db nets $net] .special_vias] {
         lassign [lindex [get_db $v .point] 0] vx vy
-        if {$vx > $x1 && $vx < $x2 && $vy > $y1 && $vy < $y2 && [string match $pat [get_db $v .via_def.name]]} { incr n }
+        if {$vx > $x1 && $vx < $x2 && $vy > $y1 && $vy < $y2 && [string match $pat [get_db $v .via_def.name]]} {
+            incr n
+            # the cuts of this via: its cut rectangles, or rows x columns of its master, whichever says more
+            set a [llength [get_db $v .cut_rects]]
+            set b [expr {[get_db $v .via_def.cut_rows] * [get_db $v .via_def.cut_columns]}]
+            incr cuts [expr {max($a, $b)}]
+        }
     }
     if {$n == 0} { error "power_plan.tcl: no $lo-$hi via of $net in $x1 $y1 $x2 $y2" }
+    if {2 * $cuts < $full} { error "power_plan.tcl: the $lo-$hi via of $net in $x1 $y1 $x2 $y2 has $cuts cuts; an array filling the crossing has $full" }
+    puts "power_plan.tcl: $net $lo-$hi via in $x1 $y1 $x2 $y2: $cuts cuts (a full array: $full)"
 }
 set _die_x1 [lindex [lindex [get_db current_design .bbox] 0] 0]
 lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the core ring's vccd1 side (to x 44.02) and the first met4 stripe (from 55.25)
@@ -318,17 +376,19 @@ puts "power_plan.tcl: no power wires on li1"
 # One piece per supply. Sign-off LVS joins the frame's supplies by name, so it cannot
 # tell a wired pin from an open one, nor notice a missing wire or via; this has to.
 # For each of the ADC's supply nets the special wires and vias must form a single
-# connected piece, and on it must lie every pin of the net on the frame's boundary
-# and every port of the macro's supply pin (the LEF gives a supply pin one PORT per
-# strap, and the straps of a pin need not be joined inside the macro).
+# connected piece, and overlapping it must lie every pin of the net on the frame's
+# boundary and every port of the macro's supply pin (the LEF gives a supply pin one
+# PORT per strap, and the straps of a pin need not be joined inside the macro).
+# two shapes of one layer are joined if they overlap, by 0.05 um at least each way:
+# shapes that only meet at an edge or a corner do not count
 proc pg_touch {la a lb b} {
     if {$la ne $lb} { return 0 }
     lassign $a x1 y1 x2 y2
     lassign $b p1 q1 p2 q2
-    return [expr {$x1 <= $p2 + 0.001 && $x2 >= $p1 - 0.001 && $y1 <= $q2 + 0.001 && $y2 >= $q1 - 0.001}]
+    return [expr {min($x2,$p2) - max($x1,$p1) >= 0.05 && min($y2,$q2) - max($y1,$q1) >= 0.05}]
 }
 # The pieces of a net: its special wires and the bottom and top pads of its special
-# vias, each as {layer rect}, grouped by what touches on a layer or is one via.
+# vias, each as {layer rect}, grouped by what overlaps on a layer or is one via.
 proc pg_pieces {net} {
     set nodes {}
     set link {}
@@ -364,7 +424,6 @@ proc pg_pieces {net} {
     foreach r [array names piece] { lappend out $piece($r) }
     return $out
 }
-if {[get_db $sar_afe_inst .orient] ne "r0"} { error "power_plan.tcl: the ADC macro is not placed r0, which the supply-pin check assumes" }
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ox _oy
 foreach _net $adc_ring_nets {
     set _pieces [pg_pieces $_net]
