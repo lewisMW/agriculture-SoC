@@ -28,7 +28,9 @@
 //                                         nothing.
 //   7-10    right   P1[1], P1[2], P1[3],  the rest of the host link, on header pins:
 //                   P1[6]                 FT1248 clock, data, select; HOSTIO4 req2,
-//                                         ack, data 0, data 3
+//                                         ack, data 0, data 3. GPIO 8 (data / ack) has
+//                                         the pad's pull-up while the chip does not
+//                                         drive it.
 //   11      right   P1[7]                 the host-link mode strap, an input with the
 //                                         pad's pull-up: FT1248 + UART2 unless the pin
 //                                         is tied low (HOSTIO4). P1[7] cannot drive it.
@@ -443,7 +445,13 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 `OF_GPIO_PU(5, pad_gpio_port1_o[4], pad_gpio_port1_i[4], (pad_gpio_port1_z[4] & ~pad_gpio_port1_i[7]), u2_rxd_pu)
 `OF_P1(6, 5)
 `OF_P1(7, 1)
-`OF_P1(8, 2)
+// GPIO 8, P1[2]: the host link's data line (FT1248) or its acknowledge, an
+// input (HOSTIO4). Nothing is on it unless a host is wired to the header, and
+// the link samples it all the time, so it has the pad's pull-up whenever the
+// chip does not drive it: with no host the chip reads 1, "the host cannot take
+// a character", and starts no write. In FT1248 mode the drive mode of this
+// pad changes with every turn-round of the line.
+`OF_GPIO_PU(8, pad_gpio_port1_o[2], pad_gpio_port1_i[2], gpio_loopback_zero[8], pad_gpio_port1_z[2])
 `OF_P1(9, 3)
 `OF_P1(10, 6)
 // the host-link mode strap: an input with the pad's pull-up, so that it reads 1

@@ -196,11 +196,14 @@ module nanosoc_chip_pads (
 `endif
 
   // the host link and UART2: P1[7:0] (GPIO 11, the mode strap P1[7], is an input
-  // with the pad's pull-up, which the testbench's driver overrides; GPIO 0 has the
-  // pull-up while the chip does not drive it)
+  // with the pad's pull-up, which the testbench's driver overrides; GPIO 0 and
+  // GPIO 8, the data line, have the pull-up while the chip does not drive them)
 `ifdef OF_NO_HOST
   wire [7:0] of_nh;             // the host-link pads with nothing connected
-  pullup (of_nh[2]);            // the data line high: "cannot take a character"
+  // The data line gets no pull here: the board has none. Its pad's own pull-up
+  // holds it high, which the chip reads as "the host cannot take a character".
+  always @(of_nh[2] or porb) #2 if (porb === 1'b1 && of_nh[2] === 1'bz)
+    $display("[OPENFRAME] ERROR: the host link's data line (GPIO 8) floats at %0t", $time);
   `OF_PAD(u_pad0, 0, of_nh[0])  `OF_PAD(u_pad7, 7, of_nh[1])  `OF_PAD(u_pad8, 8, of_nh[2])  `OF_PAD(u_pad9, 9, of_nh[3])
   `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])    `OF_PAD(u_pad10, 10, of_nh[6])  `OF_PAD(u_pad11, 11, of_nh[7])
   // the program has started when the processor reads word 0 of the instruction
@@ -213,6 +216,8 @@ module nanosoc_chip_pads (
     wait (0);                   // only written for the pre-hardened DFFRAM blocks
 `endif
     $display("[OPENFRAME] no host: the program started at %0t (mode strap reads %b, flash reads %0d)", $time, gpio_in[11], u_flash.reads);
+    if (of_nh[2] === 1'b1) $display("[OPENFRAME] no host: the data line (GPIO 8) reads 1 with nothing attached");
+    else                   $display("[OPENFRAME] ERROR: no host: the data line (GPIO 8) is %b with nothing attached", of_nh[2]);
     #2000 $finish;
   end
 `else
@@ -539,7 +544,7 @@ module nanosoc_chip_pads (
   //       2 = analog or unused (output off, input buffer off),
   //       3 = input with the pad's pull-down (weak drive of 0, input on),
   //       4 = input with the pad's pull-up (weak drive of 1, input on),
-  //       5 = GPIO 0, 3 and 39, and GPIO 5 while the mode strap is high: strong
+  //       5 = GPIO 0, 3, 8 and 39, and GPIO 5 while the mode strap is high: strong
   //           push-pull while the chip drives, the pull-up while it does not
   //           (drive mode 110, or 111 with the output value 1)
   function [0:0] of_cfg_ok (input integer n, input integer kind);
@@ -574,7 +579,7 @@ module nanosoc_chip_pads (
       if (p == 38)                                           kind = 1;
       else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
       else if (p == 11)                                      kind = 4;
-      else if (p == 0 || p == 3 || p == 39)                  kind = 5;
+      else if (p == 0 || p == 3 || p == 8 || p == 39)        kind = 5;
       else if (p == 5)                                       kind = (gpio_in[11] === 1'b1) ? 5 : 0;
       else if ((p >= 15 && p <= 17) || p == 12 || p == 13 || p == 22) kind = 2;
       else                                                   kind = 0;
