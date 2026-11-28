@@ -23,7 +23,11 @@
  * Flash contents, from address 0, words little-endian (mkflashimg.py):
  *   +0   0x434F534E  ("NSOC")
  *   +4   n           image length in bytes: a multiple of 4, 8 .. OF_IMEM_BYTES
- *   +8   sum         the 32-bit sum of the image's words
+ *   +8   sum         over the image's words w in turn: s = 0, s = 3s + w
+ *                    (modulo 2^32). Each word's weight depends on its place:
+ *                    unlike a plain sum this one changes when words or pages
+ *                    change places, and like one it always changes when one
+ *                    word does
  *   +12  ~n          the length again, inverted
  *   +16  the image: what goes to 0x20000000 (vector table first)
  *
@@ -222,7 +226,7 @@ static int flash_load(void)
     n   = fl_word();
     sum = fl_word();
     if (w == OF_BOOT_MAGIC && fl_word() == ~n && n >= 8u && n <= OF_IMEM_BYTES && (n & 3u) == 0) {
-        for (i = 0; i < n / 4u; i++) { w = fl_word(); dst[i] = w; acc += w; }
+        for (i = 0; i < n / 4u; i++) { w = fl_word(); dst[i] = w; acc = acc * 3u + w; }
         r = (acc == sum) ? 1 : -1;
     }
     fl_deselect();
