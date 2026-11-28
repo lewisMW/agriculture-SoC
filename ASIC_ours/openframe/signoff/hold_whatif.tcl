@@ -1,7 +1,7 @@
 # =====================================================================
 # hold_whatif.tcl -- re-time a routed database with the sign-off margins,
 # without touching the layout: what do hold and setup look like once the
-# views, the uncertainty, the derates and the extraction are the ones of
+# views, the memory models, the uncertainty and the derates are the ones of
 # timing_margins.tcl, openframe_project_wrapper.mmmc and constraints.sdc?
 #
 #   innovus -stylus -no_gui -batch \
@@ -10,48 +10,70 @@
 #   (run_hold_whatif.sh does this, checks the files first and prints the summary)
 #
 # Written for the 19 Nov 2026 sign-off database, which was built before any of
-# the margins existed (two hold views, 1 ps of uncertainty, no derate, wires
-# from the LEF's capacitance table); it also re-times a database of the new
-# flow in all five hold views (that database is saved with two of them active,
-# see ../Cadence/scripts/route_drc.tcl). Nothing is optimised, moved or saved.
+# the margins existed (two hold views, 1 ps of uncertainty, no derate, generated
+# clocks ideal); it also re-times a database of the new flow. Nothing is
+# optimised, moved or saved.
 #
-# The margins go on one at a time, cheapest first, and every step's numbers are
-# written before the next one starts, so a step the tool cannot do (the
-# extraction with the technology file is the one that has never been run on
-# this design) costs only what comes after it:
-#   1 as_built     the database as it was signed off
-#   2 views        + hold at ff -40 C, ss 100 C and ss -40 C (five hold views)
-#   3 constraints  + 0.1 ns of clock uncertainty, the pins' transitions and
-#                    loads, the 15 ns limit to the ADC macro's control pins
-#   4 derates      + 5 % early / late on-chip-variation derates, with the shared
-#                    clock path's pessimism removed, crosstalk-aware delays
-#   5 extraction   + wires extracted with the extraction technology file, at the
-#                    highest effort the tool will run (high, else medium)
-#   6 rc_sens      (only with RC_SENS=1) step 5 again with every wire's
-#                    resistance at 0.8 and at 1.2 times: the spread between the
-#                    PDK's min and max technology LEFs, which has no corner
+# The margins go on one at a time and every step's numbers are written before
+# the next one starts:
+#   1 as_built     the database as it was signed off, but with every clock
+#                  propagated (the 19 Nov one had sar_clk and clk1hz ideal)
+#   2 views        + hold at ss 100 C, ff -40 C and ss -40 C (five hold views)
+#   3 models       + the extracted models of the two small memory blocks in place
+#                    of their scalar libraries, in every view (only if the wrapper
+#                    found them and the database is of the old flow)
+#   4 constraints  + 0.1 ns of clock uncertainty, 0.5 ns for hold at the memory
+#                    blocks, the pins' transitions and loads, the 15 ns limit to
+#                    the ADC macro's control pins
+#   5 derates      + 5 % early / late on-chip-variation derates, with the shared
+#                    clock path's pessimism removed
+#   then, for step 5: histograms, the 200 worst hold endpoints by kind, the
+#   memories' pins, the ADC macro's control pins, and the sign-off reports
+#   6 rc_res_0.8, rc_res_1.2   (only with RC_SENS=1) step 5 again with every wire's
+#                    resistance scaled: the spread between the PDK's min and max
+#                    technology LEFs, for which there is no corner. Extraction
+#                    stays what it is (the LEF table, effort low).
+#   7 extraction   (only if OF_QRC_TECH names an extraction technology file) step
+#                    5 with wires extracted from it. LAST, because a file the tool
+#                    rejects (the Cadence SKY130 PDK's is one) leaves the session
+#                    without parasitics: nothing is computed after this step.
+# The clock period is the database's own throughout (30 ns on 19 Nov).
+#
+# Views and clock latencies. Clock-tree synthesis gives each view that is active
+# at the time its clock latencies (the offset that keeps paths from the pins and
+# between clocks consistent with the clock tree's insertion delay); a view made
+# or activated later has none, and those paths then come out wrong by 1 to 5 ns.
+# So, for a database of the old flow:
+#   - slow hold is taken in the database's own slow view,
+#     default_analysis_view_setup, which has its latencies;
+#   - the ff -40 C and ss -40 C views have to be made here. They are given the
+#     latency file of the 100 C view of the same process corner if the database
+#     has one where it is looked for; the summary says whether it did. Borrowed
+#     latencies are off by what the clock tree differs between the two
+#     temperatures (a few per cent of 3 to 4 ns), which register-to-register
+#     paths on one clock do not see.
+# Every step is therefore reported twice per hold view: all paths, and the paths
+# launched by registers on the system clock `clk` only, which need no latency
+# and are valid in any view. Believe the second where the summary says a view's
+# latencies are borrowed or missing.
 #
 # Variables, set with -execute:
 #   DB OUT SIGNOFF_DIR   required
 #   COLD_LIBS            library files of the ff -40 C view  } needed only if the
 #   SLOWCOLD_LIBS        library files of the ss -40 C view  } database lacks them
-#   RC_SENS              1 to run step 6 (about 10 minutes more)
+#   SLOW_LIBS TYPICAL_LIBS FAST_LIBS   the three old library sets again, with the
+#                        extracted memory models: given, step 3 runs
+#   RC_SENS              1 to run step 6 (about 5 minutes more)
 #   CPUS                 threads (8)
 #
 # Output in OUT:
-#   summary.txt              one table: per step and view, worst slack, number of
-#                            failing endpoints and their sum; then the worst 200
-#                            hold endpoints by kind, the memories' pins, the ADC
-#                            macro's control pins. Written step by step.
+#   summary.txt              per step and view: worst slack, number of failing
+#                            endpoints and their sum, for all paths and for
+#                            clk-register-launched ones; then the detail of step 5
 #   steps/<step>_{hold,setup}_<view>.txt   every endpoint under the listing limit:
 #                            slack, endpoint, startpoint
-#   histogram_{hold,setup}.txt   final step: endpoints per slack bin, per view
-#   worst200_hold.txt        final step: the 200 worst hold endpoints (worst view
-#                            of each), by kind: to memories, to flops, to the ADC
-#                            macro, to output pins
-#   reports/                 final step: timing summary per view, check_timing,
-#                            analysis coverage, clocks, derates, 20 paths per
-#                            path group, the memories' pins view by view
+#   histogram_{hold,setup}.txt, worst200_hold.txt, adc_control_pins.txt
+#   reports/                 timing_margins.tcl's sign-off reports, tag "whatif"
 #   HOLD_WHATIF_DONE         written last
 # =====================================================================
 foreach v {DB OUT SIGNOFF_DIR} { if {![info exists $v]} { puts "HOLD_WHATIF_ERROR: set $v with -execute"; exit 1 } }
@@ -64,19 +86,32 @@ source $SIGNOFF_DIR/timing_margins.tcl
 set_multi_cpu_usage -local_cpu $CPUS
 read_db $DB
 set TOP [get_db current_design .name]
+set n_ideal0 0; catch { set n_ideal0 [get_message -id TCLCMD-1126 -count] }
 set_interactive_constraint_modes [get_db constraint_modes .name]
 set_propagated_clock [all_clocks]
+set n_ideal 0; catch { set n_ideal [expr {[get_message -id TCLCMD-1126 -count] - $n_ideal0}] }
 
 set SUM [open $OUT/summary.txt w]
 proc say {msg} { global SUM; puts "HOLD_WHATIF $msg"; puts $SUM $msg; flush $SUM }
 say "# hold_whatif.tcl on $DB ([clock format [clock seconds] -format {%Y-%m-%d %H:%M}])"
-say "# design $TOP; slack in ns; 'failing' counts endpoints with negative slack (at most 5000 listed)"
+say "# design $TOP; slack in ns; 'failing' counts endpoints with negative slack (at most 5000 listed per view)"
+say "# clocks the database had ideal, set propagated here: $n_ideal (count of the tool's messages; one per clock and view)"
+say "# 'clk regs' columns: only paths launched by registers on the system clock clk (valid whatever a view's clock latencies)"
 say ""
-say [format "%-12s %-5s %-30s %9s %8s %10s" step side view worst failing sum]
+say [format "%-12s %-5s %-30s %9s %8s %10s   %9s %8s" step side view worst failing sum "clk regs" failing]
 
 # ---- one step's numbers ---------------------------------------------------------
 # Every endpoint with slack under the limit, one path each: hold under 0.3 ns,
 # setup under 1 ns. Returns the worst hold slack over the views.
+proc wi_count {paths} {
+    set n 0; set sum 0.0; set worst ""
+    foreach_in_collection p $paths {
+        set s [get_property $p slack]
+        if {$worst eq "" || $s < $worst} { set worst $s }
+        if {$s < 0} { incr n; set sum [expr {$sum + $s}] }
+    }
+    return [list $worst $n $sum]
+}
 proc wi_step {step} {
     global OUT
     set worst_hold 999.0
@@ -87,21 +122,25 @@ proc wi_step {step} {
         foreach v [lsort [get_db [get_db analysis_views -if $which] .name]] {
             set paths [report_timing -collection -$side -view $v -max_paths 5000 -nworst 1 -max_slack $limit]
             set fh [open $OUT/steps/${step}_${word}_$v.txt w]
-            set n 0; set sum 0.0; set worst ""
             foreach_in_collection p $paths {
-                set s [get_property $p slack]
-                puts $fh "$s [get_property $p capturing_point_name] <- [get_property $p launching_point_name]"
-                if {$worst eq "" || $s < $worst} { set worst $s }
-                if {$s < 0} { incr n; set sum [expr {$sum + $s}] }
+                puts $fh "[get_property $p slack] [get_property $p capturing_point_name] <- [get_property $p launching_point_name]"
             }
             close $fh
+            lassign [wi_count $paths] worst n sum
             if {$worst eq ""} {
                 # nothing under the limit: the worst path, whatever it is
                 set p [report_timing -collection -$side -view $v -max_paths 1]
                 if {[sizeof_collection $p]} { set worst [get_property $p slack] } else { set worst 999.0 }
             }
-            say [format "%-12s %-5s %-30s %9.3f %8d %10.3f" $step $word $v $worst $n $sum]
-            if {$side eq "early" && $worst < $worst_hold} { set worst_hold $worst }
+            set extra ""
+            if {$side eq "early"} {
+                # the same from the system clock's registers only
+                set regs [all_registers -clock clk -clock_pins]
+                lassign [wi_count [report_timing -collection -early -view $v -from $regs -max_paths 5000 -nworst 1 -max_slack $limit]] rw rn rsum
+                if {$rw eq ""} { set extra [format "   %9s %8d" ">$limit" 0] } else { set extra [format "   %9.3f %8d" $rw $rn] }
+                if {$worst < $worst_hold} { set worst_hold $worst }
+            }
+            say "[format "%-12s %-5s %-30s %9.3f %8d %10.3f" $step $word $v $worst $n $sum]$extra"
         }
     }
     return $worst_hold
@@ -112,14 +151,24 @@ proc wi_try {what body} {
 }
 
 # ---- 1. as built -----------------------------------------------------------------
-set ok(as_built) [wi_try "as built" { wi_step as_built }]
+wi_try "as built" { wi_step as_built }
 
-# ---- 2. the cold and slow hold views -----------------------------------------------
+# ---- 2. the slow and cold hold views -----------------------------------------------
+# a view's latency file in the database, if it is where the tool's own copy has it
+proc db_latency_file {view} {
+    global DB
+    foreach pat [list $DB/*/views/$view/latency.sdc $DB/views/$view/latency.sdc $DB/*/*/views/$view/latency.sdc] {
+        set f [glob -nocomplain $pat]
+        if {[llength $f]} { return [lindex $f 0] }
+    }
+    return ""
+}
 set have [get_db analysis_views .name]
+set old_flow [expr {[lsearch -exact $have cold_analysis_view_hold] < 0}]
 wi_try "views" {
-    if {[lsearch -exact $have cold_analysis_view_hold] < 0} {
+    if {$old_flow} {
         foreach {v what} {COLD_LIBS {ff -40 C} SLOWCOLD_LIBS {ss -40 C}} {
-            if {![info exists $v]} { error "the database has no $what view: set $v" }
+            if {![info exists $v] || [llength [set $v]] == 0} { error "the database has no $what view: set $v" }
             foreach f [set $v] { if {![file exists $f]} { error "$v: no file $f" } }
         }
         create_library_set -name cold_libset_min -timing $COLD_LIBS
@@ -129,30 +178,61 @@ wi_try "views" {
         create_delay_corner -name cold_delay_corner_min -timing_condition cold_mapping_tc -rc_corner default_rc_corner
         create_delay_corner -name slowcold_delay_corner_max -timing_condition slowcold_mapping_tc -rc_corner default_rc_corner
         create_analysis_view -name cold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner cold_delay_corner_min
-        create_analysis_view -name slow_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
         create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
-        say "# views cold, slow and slowcold made here (the database is of the old flow)"
+        say "# database of the old flow. Views and their clock latencies:"
+        say "#   default_analysis_view_hold, typical_analysis_view, default_analysis_view_setup (slow; used for slow hold too): the database's own"
+        foreach {v from dc} {cold_analysis_view_hold default_analysis_view_hold cold_delay_corner_min
+                             slowcold_analysis_view_hold default_analysis_view_setup slowcold_delay_corner_max} {
+            set f [db_latency_file $from]
+            if {$f ne "" && ![catch {update_analysis_view -name $v -delay_corner $dc -latency_file $f} e]} {
+                say "#   $v (made here): BORROWED from $from; paths from pins and between clocks are approximate there"
+            } else {
+                say "#   $v (made here): NONE ([expr {$f eq "" ? "no latency file found for $from" : $e}]); only the 'clk regs' columns mean anything there"
+            }
+        }
+        set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
+                          -hold  {cold_analysis_view_hold default_analysis_view_hold typical_analysis_view default_analysis_view_setup slowcold_analysis_view_hold}
+    } else {
+        say "# database of the new flow: its five hold views, each with the latencies clock-tree synthesis gave it"
+        set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
+                          -hold  {cold_analysis_view_hold default_analysis_view_hold typical_analysis_view slow_analysis_view_hold slowcold_analysis_view_hold}
     }
-    set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
-                      -hold  {cold_analysis_view_hold default_analysis_view_hold typical_analysis_view slow_analysis_view_hold slowcold_analysis_view_hold}
     set_interactive_constraint_modes [get_db constraint_modes .name]
     set_propagated_clock [all_clocks]
     wi_step views
 }
 
-# ---- 3. the constraints' new numbers (constraints.sdc has the reasons) -----------------
+# ---- 3. the two small memory blocks' extracted models --------------------------------
+if {$old_flow && [info exists SLOW_LIBS] && [info exists TYPICAL_LIBS] && [info exists FAST_LIBS]} {
+    wi_try "models" {
+        foreach {set libs} [list default_libset_max $SLOW_LIBS typical_libset $TYPICAL_LIBS default_libset_min $FAST_LIBS] {
+            foreach f $libs { if {![file exists $f]} { error "no file $f" } }
+            update_library_set -name $set -timing $libs
+        }
+        set_interactive_constraint_modes [get_db constraint_modes .name]
+        set_propagated_clock [all_clocks]
+        say "# the memory blocks' extracted models are now in every view (step 2 already had them in the two views made here)"
+        wi_step models
+    }
+}
+
+# ---- 4. the constraints' new numbers (constraints.sdc has the reasons) -----------------
 wi_try "constraints" {
     set_clock_uncertainty -setup 0.1 [all_clocks]
     set_clock_uncertainty -hold  0.1 [all_clocks]
     set_clock_uncertainty -setup 0.2 -rise_from [get_clocks swdclk] -rise_to [get_clocks clk]
     set_clock_uncertainty -setup 0.2 -rise_from [get_clocks clk] -rise_to [get_clocks swdclk]
+    set mem_clk {}
+    foreach pat {DFFRAM* RAM*} { foreach i [get_db insts -if ".base_cell.name == $pat"] { lappend mem_clk [get_db $i .name]/CLK } }
+    if {[llength $mem_clk] < 4} { error "found [llength $mem_clk] memory blocks" }
+    set_clock_uncertainty -hold 0.5 [get_pins $mem_clk]
     set in_ports [get_ports {gpio_in[*] resetb_l porb_l por_l mask_rev[*] gpio_loopback_one[*] gpio_loopback_zero[*]}]
     set_input_transition -min 0.05 $in_ports
     set_input_transition -max 1.19 $in_ports
     set_input_transition 0.5 [get_ports {gpio_in[38] gpio_in[20]}]
     set out_ports [get_ports {gpio_out[*] gpio_oeb[*] gpio_inp_dis[*] gpio_ib_mode_sel[*] gpio_vtrip_sel[*] gpio_slow_sel[*] gpio_holdover[*] gpio_analog_en[*] gpio_analog_sel[*] gpio_analog_pol[*] gpio_dm2[*] gpio_dm1[*] gpio_dm0[*]}]
     set_load -min 0.005 $out_ports
-    set_load -max 0.19  $out_ports
+    set_load -max 0.075 $out_ports
     wi_step constraints
 }
 # the ADC macro's control pins: on their own, so that a tool that will not take a
@@ -174,33 +254,16 @@ wi_try "the 15 ns limit to the ADC macro's control pins" {
     set adc_limit 1
 }
 
-# ---- 4. derates, pessimism removal, crosstalk-aware delays -----------------------------
+# ---- 5. derates and pessimism removal -----------------------------------------------------
 wi_try "derates" {
-    of_timing_margins signoff               ;# (the extraction is still the database's own)
+    of_timing_margins signoff
     wi_step derates
 }
-
-# ---- 5. extraction with the technology file ----------------------------------------------
-set final derates
-wi_try "extraction" {
-    set qrc [of_qrc_tech]
-    if {$qrc eq ""} { error "OF_QRC_TECH=none: no technology file to extract with" }
-    update_rc_corner -name default_rc_corner -qrc_tech $qrc
-    set eff [of_extract]
-    say "# extraction: technology file $qrc, effort $eff"
-    foreach f [glob -nocomplain extLogDir/*/*.layermap.log] {
-        say "# layer map the tool made ($f; li1 must be on the file's li, met1-met5 on metal1-metal5):"
-        set fh [open $f r]; foreach l [split [read $fh] "\n"] { if {[string trim $l] ne ""} { say "#   $l" } }; close $fh
-    }
-    wi_step extraction
-    set final extraction
-}
 say ""
-say "# final step: $final[expr {$final eq "extraction" ? "" : " (THE EXTRACTION STEP DID NOT RUN: wires are still from the LEF table)"}]"
+say "# what follows is of step 5 (derates): wires from the LEF capacitance table at effort low, as the database was built"
 
-# ---- the final step in detail -------------------------------------------------------------
-# histograms
-proc histogram {side lo hi step limit} {
+# ---- step 5 in detail ------------------------------------------------------------------
+proc histogram {side lo step limit} {
     global OUT
     set which [expr {$side eq "early" ? ".is_hold" : ".is_setup"}]
     set word  [expr {$side eq "early" ? "hold" : "setup"}]
@@ -228,7 +291,7 @@ proc histogram {side lo hi step limit} {
     }
     close $fh
 }
-wi_try "histograms" { histogram early -1.0 1.0 0.05 0.5; histogram late -5.0 10.0 0.5 5.0 }
+wi_try "histograms" { histogram early -1.0 0.05 0.5; histogram late -5.0 0.5 5.0 }
 
 # the 200 worst hold endpoints, by kind
 wi_try "worst 200 hold endpoints" {
@@ -246,7 +309,7 @@ wi_try "worst 200 hold endpoints" {
     foreach e [array names worst_of] { lappend rows [list [lindex $worst_of($e) 0] $e {*}[lrange $worst_of($e) 1 end]] }
     set rows [lrange [lsort -real -index 0 $rows] 0 199]
     set fh [open $OUT/worst200_hold.txt w]
-    puts $fh "# the [llength $rows] worst hold endpoints (each in its worst view): slack kind view endpoint <- startpoint"
+    puts $fh "# the [llength $rows] worst hold endpoints (each in its worst view): slack, kind of endpoint and class of startpoint, view, endpoint <- startpoint"
     array set k_n {}; array set k_neg {}; array set k_worst {}
     foreach r $rows {
         lassign $r s e v from
@@ -254,21 +317,22 @@ wi_try "worst 200 hold endpoints" {
         if {[string first / $e] < 0} { set k "output pin" } elseif {[info exists kind_of($i)]} {
             set k $kind_of($i); if {$k eq "memory"} { set k "memory [regsub {\[.*} $pin {}]" }
         } else { set k "flop [regsub {\[.*} $pin {}]" }
-        puts $fh [format "%8.3f  %-14s %-28s %s <- %s" $s $k $v $e $from]
+        set k "$k from [of_startpoint_class $from]"
+        puts $fh [format "%8.3f  %-28s %-28s %s <- %s" $s $k $v $e $from]
         if {![info exists k_n($k)]} { set k_n($k) 0; set k_neg($k) 0; set k_worst($k) $s }
         incr k_n($k); if {$s < 0} { incr k_neg($k) }; if {$s < $k_worst($k)} { set k_worst($k) $s }
     }
     close $fh
     say ""
-    say "# the [llength $rows] worst hold endpoints by kind (worst200_hold.txt has them)"
-    say [format "%-16s %8s %8s %9s" "to" endpoints failing worst]
-    foreach k [lsort [array names k_n]] { say [format "%-16s %8d %8d %9.3f" $k $k_n($k) $k_neg($k) $k_worst($k)] }
+    say "# the [llength $rows] worst hold endpoints, by kind of endpoint and class of startpoint (worst200_hold.txt has them)"
+    say [format "%-30s %9s %8s %9s" "to ... from" endpoints failing worst]
+    foreach k [lsort [array names k_n]] { say [format "%-30s %9d %8d %9.3f" $k $k_n($k) $k_neg($k) $k_worst($k)] }
 }
 
 # hold at the memories' pins, view by view
 wi_try "memory pins" {
     say ""
-    say "# hold at the memory blocks' pins, per view"
+    say "# hold at the memory blocks' pins, per view (reports/timing_memories_whatif.rep: every pin, the startpoint classes, the CLK pins' transitions)"
     say [format "%-30s %9s %9s %9s %9s" view Di0 A0 EN0 WE0]
     foreach v [lsort [get_db [get_db analysis_views -if {.is_hold}] .name]] {
         set row {}
@@ -305,22 +369,50 @@ wi_try "ADC control pins" {
     }
 }
 
-# the constraint checks and the per-group paths
+# the constraint checks and the paths per kind of check
 wi_try "reports" {
     set bad [of_signoff_reports $OUT/reports whatif]
     say ""
     say "# reports in $OUT/reports[expr {[llength $bad] ? "; NOT written: $bad" : ""}]"
 }
-set n_ta 0; catch { set n_ta [get_message -id TA-1018 -count] }
-say "# TA-1018 (a generated clock timed without its source latency) issued $n_ta times in this session"
+set n_ta 0; catch { set n_ta [get_message -id "TA-[expr {1000 + 18}]" -count] }
+say "# the timer's warning that a generated clock was timed without its source latency: issued $n_ta times in this session"
 
-# ---- 6. how much the wire corner matters ---------------------------------------------
-if {$RC_SENS && $final eq "extraction"} {
+# ---- 6. how much the wires' resistance matters ----------------------------------------
+if {$RC_SENS} {
+    say ""
+    say "# wire resistance scaled (extraction otherwise unchanged); the 'derates' rows above are the same at 1.0"
     foreach f {0.8 1.2} {
         wi_try "wire resistance x $f" {
             update_rc_corner -name default_rc_corner -post_route_res [list $f $f $f]
             of_extract
+            set_interactive_constraint_modes [get_db constraint_modes .name]
             wi_step rc_res_$f
+        }
+    }
+    wi_try "wire resistance back to 1.0" { update_rc_corner -name default_rc_corner -post_route_res {1 1 1}; of_extract }
+}
+
+# ---- 7. extraction with a technology file, if one was named ----------------------------
+if {[of_qrc_tech] ne ""} {
+    say ""
+    say "# extraction with the technology file [of_qrc_tech] (OF_QRC_TECH). Nothing is computed after this step."
+    if {![wi_try "extraction" {
+        update_rc_corner -name default_rc_corner -qrc_tech [of_qrc_tech]
+        set eff [of_extract]
+        say "# extracted at effort $eff"
+        foreach f [glob -nocomplain extLogDir/*/*.layermap.log] {
+            say "# layer map the tool made ($f; li1 must be on the file's local interconnect, met1-met5 on its metals 1-5):"
+            set fh [open $f r]; foreach l [split [read $fh] "\n"] { if {[string trim $l] ne ""} { say "#   $l" } }; close $fh
+        }
+        wi_step extraction
+    }]} {
+        # put the RC corner back, if the tool lets it be put back
+        set ::env(OF_QRC_TECH) none
+        if {[catch { update_rc_corner -name default_rc_corner -qrc_tech {}; of_extract } e]} {
+            say "# the RC corner could not be put back on the LEF table ($e): this session has no parasitics any more"
+        } else {
+            say "# the RC corner is back on the LEF table (extraction at effort low works again)"
         }
     }
 }
@@ -328,6 +420,6 @@ if {$RC_SENS && $final eq "extraction"} {
 say ""
 say "# done [clock format [clock seconds] -format {%H:%M}]"
 close $SUM
-set fh [open $OUT/HOLD_WHATIF_DONE w]; puts $fh "[clock format [clock seconds]] $DB final=$final"; close $fh
-puts "HOLD_WHATIF_DONE $OUT final=$final"
+set fh [open $OUT/HOLD_WHATIF_DONE w]; puts $fh "[clock format [clock seconds]] $DB"; close $fh
+puts "HOLD_WHATIF_DONE $OUT"
 exit 0
