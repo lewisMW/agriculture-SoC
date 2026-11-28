@@ -107,7 +107,18 @@
 #define CH_UART2    2u          /* UART2 is on */
 #define STREAM_WAIT 20000u      /* polls of a full transmitter before giving it up */
 #define FLASH_TRIES 3u          /* reads of the flash before giving it up */
-#define STOP_WAIT   200000u     /* turns of a six-cycle loop between two stop messages */
+/* waits, in turns of pause()'s four-cycle loop */
+#define WAKE_WAIT   100u        /* the flash's wake-up time: 40 us at 10 MHz (it needs 3) */
+#define STOP_WAIT   300000u     /* between two stop messages: 0.12 s at 10 MHz */
+#define UART2_WAIT  1600u       /* two UART2 characters (5,200 cycles at any OF_CLK_HZ) and a fifth more */
+
+/* n turns of a four-cycle loop; n is not 0 */
+static void __attribute__((naked, noinline)) pause(uint32_t n __attribute__((unused)))
+{
+    __asm volatile ("1: sub  r0, #1\n"         /* the 16-bit SUBS: it sets the flags */
+                    "   bne  1b\n"
+                    "   bx   lr\n");
+}
 
 /* returns the channels in use (no variables outside the stack: nothing has
  * initialised memory, and the data memory's first word is not this program's) */
@@ -168,12 +179,10 @@ static uint32_t say(uint32_t ch, const char *s)
  * the ROM's own address, 0x10000000, and does not depend on REMAP.) */
 static void __attribute__((noreturn)) stop(uint32_t ch, const char *s)
 {
-    uint32_t n;
-
     CMSDK_SYSCON->REMAP = 0;
     for (;;) {
         (void)say(ch, s);
-        for (n = STOP_WAIT; n != 0; n--) __asm volatile ("nop");
+        pause(STOP_WAIT);
     }
 }
 
@@ -227,7 +236,7 @@ static int flash_load(void)
     CMSDK_GPIO1->OUTENABLESET = FL_OUTS;
 
     fl_select(); (void)fl_shift(0xABu, 8); fl_deselect();   /* wake the flash */
-    for (i = 0; i < 64u; i++) __asm volatile ("nop");       /* its wake-up time */
+    pause(WAKE_WAIT);
 
     fl_select();
     (void)fl_shift(0x03000000u, 32);                        /* read from address 0 */
@@ -329,7 +338,8 @@ int main(void)
         }
     }
 
-    (void)say(ch, "REMAP->IMEM0\n");
+    ch = say(ch, "REMAP->IMEM0\n");
+    if (ch & CH_UART2) pause(UART2_WAIT);       /* its last two characters are still going out */
     CMSDK_SYSCON->REMAP = 0;
     __asm volatile ("dsb\nisb\n");
     start_program();
