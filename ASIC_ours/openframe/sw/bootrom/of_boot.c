@@ -109,6 +109,7 @@
 #define FLASH_TRIES 3u          /* reads of the flash before giving it up */
 /* waits, in turns of pause()'s four-cycle loop */
 #define WAKE_WAIT   100u        /* the flash's wake-up time: 40 us at 10 MHz (it needs 3) */
+#define TRY_WAIT    50000u      /* between two reads of the flash: 20 ms at 10 MHz */
 #define STOP_WAIT   300000u     /* between two stop messages: 0.12 s at 10 MHz */
 #define UART2_WAIT  1600u       /* two UART2 characters (5,200 cycles at any OF_CLK_HZ) and a fifth more */
 
@@ -323,12 +324,14 @@ int main(void)
         *(volatile uint32_t *)DMEM_BASE = 0;    /* used: it counts for this reset only */
         ch = say(ch, "flash: skipped, host\n");
     } else {
-        for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
+        for (t = FLASH_TRIES; ; ) {
             r = flash_load();
             if (r < 0) {
                 bad |= (uint32_t)-r;
                 ch = say(ch, r == -1 ? "flash: BAD SUM\n" : "memory: BAD SUM\n");
             }
+            if (r > 0 || --t == 0) break;
+            pause(TRY_WAIT);                    /* a flash that is busy answers nothing */
         }
         if (r > 0) ch = say(ch, "flash: loaded\n");
         else if (bad & 2u) stop(ch0, "memory: BAD SUM, stopped\n");
