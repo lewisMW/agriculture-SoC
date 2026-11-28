@@ -20,11 +20,16 @@
 #
 # Run each cell's sign-off first; this script uses their outputs:
 #   ../run_lvs.sh sar_adc CELL --blackbox sarcta__C0  (CDL)
-#   ../run_pex.sh sar_adc sar_afe --blackbox sarcta__C0
+#   ../run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"
 #       (wire C, optional; the variants are sar_afe mirrored/rotated, so its
 #       extraction gives their pin capacitances too)
 # Env overrides: SKY130, CDSLIB (default ../../cds.lib), LVSROOT (default
-# ../runs/lvs), PEXROOT (../runs/pex), EXPORTROOT (../runs/export).
+# ../runs/lvs), PEXROOT (../runs/pex), EXPORTROOT (../runs/export), SCH (the
+# Spectre netlist of sar_afe's schematic: default the extraction run's
+# sar_afe.sch.scs, else the AMS flow's copy).
+# The supplies are named in one place, the table at the top of
+# export_macro.py; the export stops if the layout's pins, or the ports of a
+# netlist it reads, do not fit it.
 # Needs virtuoso, strmout, klayout and python3 on PATH (the Cadence box).
 # =====================================================================
 set -euo pipefail
@@ -39,8 +44,13 @@ LVSROOT="${LVSROOT:-$PV/runs/lvs}"
 PEXROOT="${PEXROOT:-$PV/runs/pex}"
 EXPORTROOT="${EXPORTROOT:-$PV/runs/export}"
 LAYERMAP="$SKY130/libs/sky130_fd_pr_main/sky130_fd_pr_main.layermap"
-SCH="$REPO/agriculture_soc_main/AMS/spice/sar_afe.sch.scs"   # all variants: one circuit
 PEX="$PEXROOT/sar_afe/sar_afe.pex.scs"
+# all variants: one circuit. run_pex.sh netlists the schematic next to the
+# extraction; the AMS flow keeps a copy, which can be older than the library.
+if [ -z "${SCH:-}" ]; then
+  SCH="$PEXROOT/sar_afe/sar_afe.sch.scs"
+  [ -f "$SCH" ] || SCH="$REPO/agriculture_soc_main/AMS/spice/sar_afe.sch.scs"
+fi
 
 die(){ echo "ERROR: $*" >&2; exit 2; }
 CELLS=(); OUT=""
@@ -90,3 +100,7 @@ for CELL in "${CELLS[@]}"; do
   ( cd "$OUT" && md5sum "$CELL".{gds,lef,v,cdl} "$CELL"__*.lib > "$RUN/md5.txt" )
   echo "    wrote $OUT: $(cd "$OUT" && ls "$CELL".* "$CELL"__*.lib | tr "\n" " ")"
 done
+
+echo "=== the views against each other and the supply table (check_views.py)"
+klayout -b -r "$SCRIPT_DIR/check_views.py" -rd dir="$OUT" -rd cells="${CELLS[*]}" \
+  || die "the hand-off views in $OUT disagree (see above)"
