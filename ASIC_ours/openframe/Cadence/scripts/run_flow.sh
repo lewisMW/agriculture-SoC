@@ -165,7 +165,11 @@ make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 TOOL_CHAIN=GCC 
 # board's flash), built beside the flow's outputs and read by
 # custom_hdl_file_list.tcl in place of the SoC Labs boot loader made above. The
 # project's own system/src/bootrom is left as the other flows expect it.
-{ make -C "$SD/../../sw/bootrom" OUT="$SD/../outputs/bootrom" &&
+# "check": the build must be the reviewed and simulated image, byte for byte
+# (../../sw/bootrom/of_bootrom.ref holds its sha256 and the compiler it was
+# built with); the ROM is mask ROM, and it is compiled here by whichever
+# arm-none-eabi-gcc is on PATH. A difference stops the flow before synthesis.
+{ make -C "$SD/../../sw/bootrom" OUT="$SD/../outputs/bootrom" check &&
   make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \
        BOOTROM_HEX="$SD/../outputs/bootrom/of_bootrom.hex" BOOTROM_BUILD_DIR="$SD/../outputs/bootrom" bootrom
 }                                     >> "$LOGS/00_bootrom_openframe.log" 2>&1 || fail inputs "$LOGS/00_bootrom_openframe.log"
