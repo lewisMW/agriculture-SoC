@@ -255,26 +255,29 @@ proc feed_via {net lo hi x1 y1 x2 y2} {
     set full [expr {int(($x2 - $x1 - 2*$enc + $cut) / (2*$cut)) * int(($y2 - $y1 - 2*$enc + $cut) / (2*$cut))}]
     set n 0
     set cuts 0
+    set how ""
     foreach v [get_db [get_db nets $net] .special_vias] {
         lassign [lindex [get_db $v .point] 0] vx vy
         if {$vx > $x1 && $vx < $x2 && $vy > $y1 && $vy < $y2 && [string match $pat [get_db $v .via_def.name]]} {
             incr n
-            # the cuts of this via: its cut rectangles, or rows x columns of its master, whichever says more
+            # the cuts of this via, three ways, the largest counts: its cut rectangles; rows
+            # x columns of its master; what fits in its metal pad (a trimmed array has a
+            # small pad). The first two attributes have not been seen from Innovus yet.
             set a [llength [get_db $v .cut_rects]]
             set b [expr {[get_db $v .via_def.cut_rows] * [get_db $v .via_def.cut_columns]}]
-            incr cuts [expr {max($a, $b)}]
+            set c 0
+            foreach r [get_db $v .top_rects] {
+                lassign $r p1 q1 p2 q2
+                set c [expr {max($c, int(($p2 - $p1 - 2*$enc + $cut) / (2*$cut)) * int(($q2 - $q1 - 2*$enc + $cut) / (2*$cut)))}]
+            }
+            incr cuts [expr {max($a, $b, $c)}]
+            append how " cut_rects $a, master [get_db $v .via_def.cut_rows] x [get_db $v .via_def.cut_columns], pad fits $c;"
         }
     }
     if {$n == 0} { error "power_plan.tcl: no $lo-$hi via of $net in $x1 $y1 $x2 $y2" }
-    if {2 * $cuts < $full} { error "power_plan.tcl: the $lo-$hi via of $net in $x1 $y1 $x2 $y2 has $cuts cuts; an array filling the crossing has $full" }
-    puts "power_plan.tcl: $net $lo-$hi via in $x1 $y1 $x2 $y2: $cuts cuts (a full array: $full)"
+    if {2 * $cuts < $full} { error "power_plan.tcl: the $lo-$hi via of $net in $x1 $y1 $x2 $y2 has $cuts cuts ($how); an array filling the crossing has $full" }
+    puts "power_plan.tcl: $net $lo-$hi via in $x1 $y1 $x2 $y2: $cuts cuts ($how a full array: $full)"
 }
-# Given -area, ViaGen takes the wires that pass through the box and drops vias
-# wherever those cross, inside the box or not, and as large as the crossing allows.
-# (On 28 Nov the reference's call below deleted the via of the vref block wire on
-# the ring and put a stack of another size in its place, between two vdda block
-# wires.) From here to the end of the reference's vias it is held to the box given.
-set_db generate_special_via_area_only true
 set _die_x1 [lindex [lindex [get_db current_design .bbox] 0] 0]
 lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the core ring's vccd1 side (to x 44.02) and the first met4 stripe (from 55.25)
 lassign [grid_band met4 0]   _sx1 _sx2   ;# vssd2 up the left margin, x 73.25-93.25
@@ -342,10 +345,34 @@ create_shape -net $vref_net -layer met2 -rect [list 2980.92 4705.02 2983.32 $_di
 create_shape -net $vref_net -layer met3 -rect [list 2970.92 $_ry1 2993.32 4765.02] -shape stripe -status fixed
 update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list 2980.92 4705.02 2983.32 4765.02]] -bottom_layer met2 -top_layer met3
 
-update_power_vias -add_vias 1 -nets $vref_net -area [list [list 2980.92 $_ry1 2983.32 $_ry2]] -bottom_layer met3 -top_layer met5
+# The stack onto the ring's top side is wanted on the vref block wire, in this 2.4 um
+# box. Given -area, ViaGen takes the wires that pass through the box and drops vias
+# wherever they cross, as large as the crossing allows: the met3 strap is 22.4 um
+# wide and crosses the ring over a vdda block wire on either side as well (on 28 Nov
+# the call deleted the vref block wire's via4 and put a stack of another size in
+# its place). generate_special_via_area_only holds the vias to the box. With the
+# option on, -area has to be four numbers, not a list of boxes: given a list the
+# tool says IMPPP-183 and makes no via at all. If the call leaves no stack, it is
+# made again as before, without the option; the pad clearance check further down
+# then judges what ViaGen made of it.
+set_db generate_special_via_area_only true
+if {[catch {update_power_vias -add_vias 1 -nets $vref_net -area [list 2980.92 $_ry1 2983.32 $_ry2] -bottom_layer met3 -top_layer met5} _err]} {
+    puts "power_plan.tcl: reference: the area-only via call failed: $_err"
+}
+set_db generate_special_via_area_only false
+set _nv 0
+foreach _v [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M3M4*}] {
+    lassign [lindex [get_db $_v .point] 0] _vx _vy
+    if {$_vx > 2980.92 && $_vx < 2983.32 && $_vy > $_ry1 && $_vy < $_ry2} { incr _nv }
+}
+if {$_nv == 0} {
+    puts "power_plan.tcl: reference: no met3-met4 via from the area-only call; made as before, without the option"
+    update_power_vias -add_vias 1 -nets $vref_net -area [list [list 2980.92 $_ry1 2983.32 $_ry2]] -bottom_layer met3 -top_layer met5
+} else {
+    puts "power_plan.tcl: reference: its stack onto the ring is held to the box x 2980.92-2983.32"
+}
 if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference strap to the ring" }
 puts "power_plan.tcl: reference $vref_net: met2 from the pin down to the ring's top side y $_ry1-$_ry2"
-set_db generate_special_via_area_only false
 
 
 # The grid (pattern and area: see above, before the ADC's ring)
@@ -613,7 +640,8 @@ foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
         foreach _b $_all {
             lassign $_b _bn _r1 _s1 _r2 _s2
             if {$_an eq $_bn} continue
-            if {$_r1 < $_p2 + $_sp && $_r2 > $_p1 - $_sp && $_s1 < $_q2 + $_sp && $_s2 > $_q1 - $_sp} {
+            # (0.001 um short of the spacing: shapes exactly at it are legal, and sums of decimals are not exact)
+            if {$_r1 < $_p2 + $_sp - 0.001 && $_r2 > $_p1 - $_sp + 0.001 && $_s1 < $_q2 + $_sp - 0.001 && $_s2 > $_q1 - $_sp + 0.001} {
                 error "power_plan.tcl: $_ly: $_bn wire or via pad {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire or via pad {$_p1 $_q1 $_p2 $_q2}"
             }
         }
