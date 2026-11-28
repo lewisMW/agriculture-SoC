@@ -261,6 +261,12 @@ proc feed_via {net lo hi x1 y1 x2 y2} {
     if {2 * $cuts < $full} { error "power_plan.tcl: the $lo-$hi via of $net in $x1 $y1 $x2 $y2 has $cuts cuts; an array filling the crossing has $full" }
     puts "power_plan.tcl: $net $lo-$hi via in $x1 $y1 $x2 $y2: $cuts cuts (a full array: $full)"
 }
+# Given -area, ViaGen takes the wires that pass through the box and drops vias
+# wherever those cross, inside the box or not, and as large as the crossing allows.
+# (On 28 Nov the reference's call below deleted the via of the vref block wire on
+# the ring and put a stack of another size in its place, between two vdda block
+# wires.) From here to the end of the reference's vias it is held to the box given.
+set_db generate_special_via_area_only true
 set _die_x1 [lindex [lindex [get_db current_design .bbox] 0] 0]
 lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the core ring's vccd1 side (to x 44.02) and the first met4 stripe (from 55.25)
 lassign [grid_band met4 0]   _sx1 _sx2   ;# vssd2 up the left margin, x 73.25-93.25
@@ -331,6 +337,7 @@ update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [li
 update_power_vias -add_vias 1 -nets $vref_net -area [list [list 2980.92 $_ry1 2983.32 $_ry2]] -bottom_layer met3 -top_layer met5
 if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference strap to the ring" }
 puts "power_plan.tcl: reference $vref_net: met2 from the pin down to the ring's top side y $_ry1-$_ry2"
+set_db generate_special_via_area_only false
 
 
 # The grid (pattern and area: see above, before the ADC's ring)
@@ -566,10 +573,11 @@ foreach _net $adc_ring_nets {
     }
     puts "power_plan.tcl: $_net: one connected piece ([llength $_piece] wires and via pads) with $_nframe pins of the frame and [expr {[llength $_must] - $_nframe}] ports of the macro on it"
 }
-# The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, or of
-# another of the ADC's supplies, within the spacing for wide metal (0.4 um on met3
-# and met4, 1.6 um on met5) of a wire of one of the ADC's supply nets. A stripe that
-# the blockage does not stop is caught here, not only by sign-off DRC.
+# The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, and no
+# wire or via pad of another of the ADC's supplies, within the spacing for wide metal
+# (0.4 um on met3 and met4, 1.6 um on met5) of a wire or via pad of one of the ADC's
+# supply nets. A stripe that the blockage does not stop is caught here, and so is a
+# via stack of one supply that ViaGen spreads towards another's strap.
 foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
     set _adc {}
     set _all {}
@@ -580,17 +588,29 @@ foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
             if {[lsearch -exact $adc_ring_nets $_n] >= 0} { lappend _adc $_e }
         }
     }
+    foreach _n $adc_ring_nets {
+        foreach _v [get_db [get_db nets $_n] .special_vias] {
+            foreach {_side _rects} {bottom_layer bottom_rects top_layer top_rects} {
+                if {[get_db $_v .via_def.$_side.name] ne $_ly} continue
+                foreach _r [get_db $_v .$_rects] {
+                    set _e [list $_n {*}$_r]
+                    lappend _all $_e
+                    lappend _adc $_e
+                }
+            }
+        }
+    }
     foreach _a $_adc {
         lassign $_a _an _p1 _q1 _p2 _q2
         foreach _b $_all {
             lassign $_b _bn _r1 _s1 _r2 _s2
             if {$_an eq $_bn} continue
             if {$_r1 < $_p2 + $_sp && $_r2 > $_p1 - $_sp && $_s1 < $_q2 + $_sp && $_s2 > $_q1 - $_sp} {
-                error "power_plan.tcl: $_ly: $_bn wire {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire {$_p1 $_q1 $_p2 $_q2}"
+                error "power_plan.tcl: $_ly: $_bn wire or via pad {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire or via pad {$_p1 $_q1 $_p2 $_q2}"
             }
         }
     }
-    puts "power_plan.tcl: $_ly: [llength $_adc] wires of the ADC's supplies, no other net's wire within $_sp um"
+    puts "power_plan.tcl: $_ly: [llength $_adc] wires and via pads of the ADC's supplies, no other net's within $_sp um"
 }
 # every DFFRAM strap must be fed: at least one via4 per strap and net would be
 # strap count x stripe count; require a via on each net for each block and report
@@ -607,6 +627,29 @@ foreach _m [of_mem_insts] {
         puts "power_plan.tcl: DFFRAM [get_db $_m .name]: $_k $_n via4 on $_straps straps"
     }
 }
+
+### The tool's own DRC of what is in the database now: special wires and vias, macros
+### and pins (cells are not placed yet and are skipped). The loops above see neither
+### the vias of vccd1/vssd1 (the rails' stacks have met2 and met3 pads, and they pass
+### the ADC's met3 straps) nor cut spacing. A marker that names one of the ADC's
+### supply nets stops the script. The others are counted: the frame's vccd1/vssd1 pins
+### against the connection blocks' met3 obstruction are expected, six of them
+### (route_drc.tcl leaves them out in the same way).
+file mkdir $REPORT_DIR
+set_db check_drc_disable_rules out_of_die
+check_drc -limit 100000 -out_file $REPORT_DIR/drc_power_plan.rpt
+set _f [open $REPORT_DIR/drc_power_plan.rpt r]; set _txt [read $_f]; close $_f
+set _all   [regexp -all -line {^(?!Bounds)[A-Za-z][A-Za-z ]*: \( } $_txt]
+set _frame [regexp -all -line {^SHORT: .*Special Wire of Net v(cc|ss)d1 & Blockage of Cell v(cc|ss)d1_connection} $_txt]
+set _names {}
+foreach _n $adc_ring_nets { lappend _names [string map [list \[ \\\[ \] \\\]] $_n] }
+set _re [format {^(?!Bounds)[A-Za-z][A-Za-z ]*: \( .*Net (%s)( |$).*$} [join $_names |]]
+set _mine [regexp -all -line -inline $_re $_txt]
+puts "power_plan.tcl: check_drc: $_all markers, $_frame of them frame pin / connection block, [expr {[llength $_mine] / 3}] naming an ADC supply ($REPORT_DIR/drc_power_plan.rpt)"
+if {[llength $_mine]} {
+    error "power_plan.tcl: check_drc: [expr {[llength $_mine] / 3}] markers name an ADC supply net, the first: [lindex $_mine 0]"
+}
+if {[catch {delete_markers -all} _err]} { puts "power_plan.tcl: the check's markers stay in the database ($_err)" }
 
 ### The supply nets are finished here. Each also has a port (the frame's pin), and
 ### NanoRoute otherwise "connects" that port with a minimum-width signal wire to the
