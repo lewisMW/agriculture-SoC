@@ -39,6 +39,8 @@
 ;     Until 28 Nov 2026 the innermost straps were vdd, a supply pin of the
 ;     comparator's own, and the ground was called vss; the straps, buses and
 ;     feeds are where they were.
+;   - fill blocks (diffusion, li1, met1 .. met5) over the cdacs, the inputs'
+;     corridor and the comparator keep the shuttle's fill off the analog nets.
 ; Pin positions of the leaf cells are read from their layouts.
 
 let((cv tf variant cellName G W H wC hC xA xR yB yP gc xVt xK xBs oxC oyC xO xJ
@@ -340,6 +342,35 @@ foreach(r rows
       x = afeCx(b)  yb = y0 + sg * 8.0
       afeV("met2" x afeCy(b) yb 1.0)
       afeVia("M2M3_C" x yb))))
+
+; ----------------------------------------------------------- fill blocks --
+; The shuttle adds diffusion and metal fill over the whole chip at tape-out,
+; and keeps it out only of fill-block shapes: <layer> fill_block, which
+; streams out as GDS 65/98 (diffusion; it keeps the poly fill out as well),
+; 67/98 (li1) and 68/98 .. 72/98 (met1 .. met5), the DIFFBLOCK, LIBLOCK and
+; MET1BLOCK .. MET5BLOCK of the open PDK. Floating fill on or beside the
+; capacitor arrays, the sampling switches, the comparator and its trim
+; capacitors, or along the inputs, would add parasitics that no extraction
+; has seen. Three boxes, every layer of fillLayers in each:
+;   - both cdacs with the gap between them, 2 um to their left, the via
+;     column and the top-plate risers to their right, and 3.5 um below N and
+;     above P (the vref bus and the drops onto it);
+;   - the corridor of vinp/vinn from the left edge to the cdacs, 4.5 um
+;     either side of the two wires;
+;   - the comparator with its trims, 3 um around it, and its output and
+;     clock risers.
+; The supply straps, the other supply buses and the digital tracks to the
+; right edge stay open to fill. A blocked area still counts in the density
+; rules, with the macro's own metal only: see the README for the figures.
+let((fillLayers ys bc)
+  fillLayers = '("diff" "li1" "met1" "met2" "met3" "met4" "met5")
+  ys = mapcar(lambda((r) afeCy(car(afePins(cdac nth(1 r) "vin")))) rows)
+  bc = dbTransformBBox(cmp~>bBox list(oxC:oyC "R90" 1.0))
+  foreach(b list(afeBox(xA - 2.0 yB - 3.5 xR + 3.0 yP + 3.5)
+                 afeBox(0.0 apply('min ys) - 4.5 xA - 2.0 apply('max ys) + 4.5)
+                 afeBox(xR + 3.0 cadar(bc) - 3.0 oxC + 4.5 cadadr(bc) + 3.0))
+    foreach(lay fillLayers dbCreateRect(cv list(lay "fill_block") b))
+    printf("AFELAY fill block %L\n" b)))
 
 ; the macro outline for P&R (LEF SIZE): the PR boundary
 let((b)
