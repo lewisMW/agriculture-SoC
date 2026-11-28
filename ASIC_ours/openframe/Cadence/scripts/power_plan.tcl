@@ -146,6 +146,91 @@ set _die_y2 [lindex [lindex [get_db current_design .bbox] 0] 3]
 
 
 ### The ring's supplies from the frame. Pin geometry from the template DEF.
+# vccd2/vssd2. The frame has this rail on the left edge only, as two pads, each with
+# three met3 pins: the pad's own net on the outer two and the other net, for the
+# pad's clamp, on the middle one (sky130_ef_io__vccd/vssd_lvc_clamped3_pad):
+#   vccd2 pad   y 4349.82-4373.82 vccd2   4375.27-4398.58 vssd2   4400.07-4424.02 vccd2
+#   vssd2 pad   y 1993.81-2017.81 vssd2   2019.31-2042.57 vccd2   2044.07-2068.02 vssd2
+# Outside the wrapper the frame joins each middle pin to the other pad only by a thin
+# met5 line (about 4 um by 2.3 mm, some 16 ohm; read off the frame's layout in
+# review, not measured here). So each net is taken from its own pad, on that pad's
+# two outer pins: vccd2 at the top, vssd2 2.3 mm further down the edge. The middle
+# pins are joined to the same wires, each pin by a strap of its own: metal laid
+# across the three pins of one pad would short the rail. The macro is in
+# the top right corner, so both nets cross the die: on met5, 20 um wide, each in the
+# free 24 um between two sets of the grid's horizontal stripes (set k covers
+# y 60.43+40k to 76.43+40k, and met5 carries nothing but the grid), then down to the
+# ring on met4 in the free 24 um between two sets of vertical stripes (x 55.25+40k to
+# 71.25+40k), left of the macro, where route_special has drawn nothing. vssd2 first
+# comes 2.4 mm up the left margin on met4, in the first such band: no memory block
+# is nearer than x 180. Every wire is 2 um from the stripes beside it. The met3 of a
+# pin ends where its met4 begins: under the grid's met4 stripes a met3 strap takes
+# the place of the rails' via stacks (the vssd2 pins' met3 does so under the first
+# set, for some nine rows each).
+proc grid_band {layer k} {
+    set lo [expr {($layer eq "met4" ? 71.25 : 76.43) + 40.0 * $k + 2.0}]
+    return [list [expr {round($lo * 1000) / 1000.0}] [expr {round(($lo + 20.0) * 1000) / 1000.0}]]
+}
+proc feed_wire {net layer x1 y1 x2 y2} {
+    create_shape -net $net -layer $layer -rect [list $x1 $y1 $x2 $y2] -shape stripe -status fixed
+}
+# vias where two wires of the net cross in the box. ViaGen leaves a crossing empty
+# rather than break a rule, so they are counted.
+proc feed_via {net lo hi x1 y1 x2 y2} {
+    update_power_vias -add_vias 1 -nets $net -area [list [list $x1 $y1 $x2 $y2]] -bottom_layer $lo -top_layer $hi
+    set pat [expr {$lo eq "met3" ? "M3M4*" : "M4M5*"}]
+    set n 0
+    foreach v [get_db [get_db nets $net] .special_vias] {
+        lassign [lindex [get_db $v .point] 0] vx vy
+        if {$vx > $x1 && $vx < $x2 && $vy > $y1 && $vy < $y2 && [string match $pat [get_db $v .via_def.name]]} { incr n }
+    }
+    if {$n == 0} { error "power_plan.tcl: no $lo-$hi via of $net in $x1 $y1 $x2 $y2" }
+}
+set _die_x1 [lindex [lindex [get_db current_design .bbox] 0] 0]
+lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the core ring's vccd1 side (to x 44.02) and the first met4 stripe (from 55.25)
+lassign [grid_band met4 0]   _sx1 _sx2   ;# vssd2 up the left margin, x 73.25-93.25
+lassign [grid_band met5 107] _cy1 _cy2   ;# vccd2 across, y 4358.43-4378.43
+lassign [grid_band met5 108] _sy1 _sy2   ;# vssd2 across, y 4398.43-4418.43
+lassign [grid_band met4 65]  _cd1 _cd2   ;# vccd2 down, x 2673.25-2693.25
+lassign [grid_band met4 66]  _sd1 _sd2   ;# vssd2 down, x 2713.25-2733.25
+# Each drop has to come down left of the macro (2 um at least: nothing of
+# route_special's is there), not left of its own ring's left side (the rings further
+# out are 4.8 um beyond that) and onto its ring's top side; the rings further in end
+# 4.8 um below that. These hold for the macro where floorplan.tcl puts it.
+foreach {_n _d1 _d2} [list vccd2 $_cd1 $_cd2 vssd2 $_sd1 $_sd2] {
+    lassign [blockring_seg $_n left] _lx1 _ly1 _lx2 _ly2
+    lassign [blockring_seg $_n top]  _tx1 _ty1 _tx2 _ty2
+    if {$_d1 < $_lx1 || $_d1 < $_tx1 || $_d2 > $_ax1 - 2.0 || $_ty2 > $_cy1 - 20.0} {
+        error "power_plan.tcl: the $_n drop at x $_d1-$_d2 does not fit the ADC's $_n ring (left side from x $_lx1, top side $_tx1 $_ty1 $_tx2 $_ty2, macro from x $_ax1): the macro or the ring has moved"
+    }
+}
+# vccd2: both pins of its pad on met3 to x 54.13, joined on met4; met5 from there to
+# the drop. The drop ends on the ring's left side, also met4 (the two overlap over at
+# least 10 um of width; the ring's own corner vias go on to its met5 top side).
+lassign [blockring_seg vccd2 left] _lx1 _ly1 _lx2 _ly2
+lassign [blockring_seg vccd2 top]  _tx1 _ty1 _tx2 _ty2
+if {min($_cd2,$_lx2) - max($_cd1,$_lx1) < 10.0} { error "power_plan.tcl: the vccd2 drop (x $_cd1-$_cd2) overlaps the ring's left side (x $_lx1-$_lx2) by less than 10 um" }
+foreach {_y1 _y2} {4349.82 4373.82 4400.07 4424.02} { feed_wire vccd2 met3 $_die_x1 $_y1 $_ex2 $_y2 }
+feed_wire vccd2 met4 $_ex1 4349.82 $_ex2 4424.02
+feed_wire vccd2 met5 $_ex1 $_cy1 $_cd2 $_cy2
+feed_wire vccd2 met4 $_cd1 $_ty1 $_cd2 $_cy2
+foreach {_y1 _y2} {4349.82 4373.82 4400.07 4424.02} { feed_via vccd2 met3 met4 $_ex1 $_y1 $_ex2 $_y2 }
+feed_via vccd2 met4 met5 $_ex1 $_cy1 $_ex2 $_cy2
+feed_via vccd2 met4 met5 $_cd1 $_cy1 $_cd2 $_cy2
+puts "power_plan.tcl: vccd2: met3 from its pad's two pins, met5 y $_cy1-$_cy2 across to x $_cd2, met4 x $_cd1-$_cd2 down onto the ring's left side (to y $_ly2)"
+# vssd2: both pins of its pad, and the vccd2 pad's clamp pin, on met3 to the met4 in
+# the left margin; met5 from its top end to the drop; the drop onto the ring's top side.
+lassign [blockring_seg vssd2 top] _tx1 _ty1 _tx2 _ty2
+set _vssd2_pins {1993.81 2017.81 2044.07 2068.02 4375.27 4398.58}
+foreach {_y1 _y2} $_vssd2_pins { feed_wire vssd2 met3 $_die_x1 $_y1 $_sx2 $_y2 }
+feed_wire vssd2 met4 $_sx1 1993.81 $_sx2 $_sy2
+feed_wire vssd2 met5 $_sx1 $_sy1 $_sd2 $_sy2
+feed_wire vssd2 met4 $_sd1 $_ty1 $_sd2 $_sy2
+foreach {_y1 _y2} $_vssd2_pins { feed_via vssd2 met3 met4 $_sx1 $_y1 $_sx2 $_y2 }
+feed_via vssd2 met4 met5 $_sx1 $_sy1 $_sx2 $_sy2
+feed_via vssd2 met4 met5 $_sd1 $_sy1 $_sd2 $_sy2
+feed_via vssd2 met4 met5 $_sd1 $_ty1 $_sd2 $_ty2
+puts "power_plan.tcl: vssd2: met3 from three pins, met4 x $_sx1-$_sx2 up the left margin, met5 y $_sy1-$_sy2 across to x $_sd2, met4 x $_sd1-$_sd2 down onto the ring's top side (y $_ty1-$_ty2)"
 # The reference (net analog_io[15], see config.tcl): the pad's pin is met2,
 # x 2981.80-2982.44, at the top edge, exactly above the macro's right-hand vref pin.
 # A 2.4 um met2 strap (the widest that keeps clear of the neighbouring pad-control
