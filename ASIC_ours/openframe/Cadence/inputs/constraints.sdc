@@ -5,7 +5,26 @@ set EXTCLK "clk";
 set SWDCLK "swdclk";
 set_units -time ns;
 set_units -capacitance pF;
-set EXTCLK_PERIOD 30.0;
+# 40 ns (25 MHz). AWAITING THE PROJECT LEAD'S CONFIRMATION: it was 30 ns up to and
+# including the 19 Nov build. Re-timed with the sign-off margins, that build
+# does not meet 30 ns: the slow view goes from +0.094 ns to -1.532 ns once the
+# 5 % derates are on, 52 endpoints, and the hold repair leaves alone any path
+# whose setup fails. The paths are the half-cycle ones into the memory blocks'
+# address pins (the blocks take the address on the falling edge: up to 4.2 ns of
+# setup at the pin, a 14.1 ns path). On 19 Nov they fitted 15 ns only because the
+# tool had skewed the memories' clocks 3.25 ns late, which is what made hold at
+# the same blocks a race. At 40 ns the half cycle is 20 ns, and
+#   - with the memory clocks level with the flops' the path has 15.8 ns: it fits
+#     with the derates on (14.8 ns) and needs no useful skew;
+#   - with the memory clocks brought EARLY by the blocks' internal clock delay
+#     (3.0 ns, cts_setup.tcl: what their hold wants) it has 12.8 ns, about 2 ns
+#     short for the path as it was built. The tool then has to shorten the path
+#     or give part of the advance back as skew; 50 ns would leave 3 ns to spare
+#     with the full advance. One of the two has to give: this period, or the
+#     advance (OF_MEM_PID_SCALE, cts_setup.tcl).
+# The board's clock is 100 ns, so either way the chip is constrained at least
+# twice as fast as it will be run. OF_CLK_PERIOD (below) tries another value.
+set EXTCLK_PERIOD 40.0;
 # OF_CLK_PERIOD (environment, ns) overrides the period for a trial run; it has to be
 # set for synthesis and for every place-and-route stage alike.
 if {[info exists ::env(OF_CLK_PERIOD)]} { set EXTCLK_PERIOD $::env(OF_CLK_PERIOD) }
@@ -23,9 +42,9 @@ set SWDCLK_PERIOD [expr 4*$EXTCLK_PERIOD];
 #     openlane/openframe_project_wrapper/signoff.sdc; their place-and-route file
 #     uses 0.8 ns as a repair margin, OpenLane's default is 0.25 ns).
 #   setup 0.1 ns: the same source. Here it is period jitter of the board's
-#     oscillator and of the 3 ns clock tree. The clock is constrained at 30 ns
-#     and the board supplies 100 ns, so more than this would only make the build
-#     harder without making the chip safer.
+#     oscillator and of the 3 ns clock tree. The clock is constrained well
+#     inside the 100 ns the board supplies (EXTCLK_PERIOD above), so more than
+#     this would only make the build harder without making the chip safer.
 #   between clk and swdclk (two pins, two sources): both jitters, 0.2 ns. Those
 #     paths are multicycle (below).
 #   hold at the memory blocks, 0.5 ns: 0.4 ns more than anywhere else, for every
@@ -105,11 +124,11 @@ set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 # later: one period of the system clock at the fastest divider setting, 100 ns
 # on the board's clock. That half period is all the DAC has to settle in, and
 # whatever the digital path takes comes out of it. 15 ns bounds the digital part
-# to 15 % of it, and the 27 arrivals to within 15 ns of each other; it is half
-# the 30 ns clock this file constrains, the same budget the comparator's
-# decision gets on its way back. (The check is from the launching clock edge, so
-# where the tool counts the clock's insertion delay in it, about 4 ns of the
-# 15 are that.) Not scaled with EXTCLK_PERIOD: the requirement is the DAC's, in ns.
+# to 15 % of it, and the 27 arrivals to within 15 ns of each other. (The check is
+# from the launching clock edge, so where the tool counts the clock's insertion
+# delay in it, about 4 ns of the 15 are that; on the 19 Nov database the pins
+# had 11.3 to 12.5 ns of slack against it.) Not scaled with EXTCLK_PERIOD: the
+# requirement is the DAC's, in ns.
 set ADC_DAC_MAX_DELAY 15.0
 set adc_ctl_pins [get_pins [list ${sar_adc_p}u_afe/sample ${sar_adc_p}u_afe/ctlp\[*\] ${sar_adc_p}u_afe/ctln\[*\] \
                                  ${sar_adc_p}u_afe/trima\[*\] ${sar_adc_p}u_afe/trimb\[*\]]]
