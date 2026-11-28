@@ -23,6 +23,12 @@
 // n read commands return one wrong bit (bit 7 of the byte at address
 // OF_FLASH_BAD_ADDR, by default 20: the fifth byte of the program in a boot
 // image) and the reads after them are right.
+// A part that is busy: with OF_FLASH_BUSY_NS defined as n, for the first n ns
+// the part behaves as it does while it erases or programs: it takes no command
+// but the status read (whose bit 0 is then 1) and leaves its output released.
+//
+// The second module in this file, of_boot_mon, is not part of the flash model:
+// see there.
 // =====================================================================
 `timescale 1ns/1ps
 `ifndef OF_FLASH_BAD_READS
@@ -30,6 +36,9 @@
 `endif
 `ifndef OF_FLASH_BAD_ADDR
 `define OF_FLASH_BAD_ADDR 20
+`endif
+`ifndef OF_FLASH_BUSY_NS
+`define OF_FLASH_BUSY_NS 0
 `endif
 module spiflash_model #(
   parameter FILE = "",
@@ -53,6 +62,8 @@ module spiflash_model #(
 
   reg        powered  = 1'b1;
   reg        wel      = 1'b0;
+  reg        busy     = 1'b0;
+  initial if (`OF_FLASH_BUSY_NS > 0) begin busy = 1'b1; #(`OF_FLASH_BUSY_NS) busy = 1'b0; end
   reg [7:0]  cmd;
   reg [23:0] addr;
   reg [7:0]  shift_in;
@@ -79,7 +90,7 @@ module spiflash_model #(
       case (cmd)
         8'h03, 8'h0B: next_out_byte = mem[a16] ^ ((reads <= `OF_FLASH_BAD_READS && a16 == `OF_FLASH_BAD_ADDR) ? 8'h80 : 8'h00);
         8'h9F:        next_out_byte = (n % 3 == 0) ? 8'hEF : (n % 3 == 1) ? 8'h40 : 8'h16;
-        8'h05:        next_out_byte = {6'b0, wel, 1'b0};
+        8'h05:        next_out_byte = {6'b0, wel, busy};
         default:      next_out_byte = 8'hFF;
       endcase
     end
@@ -100,6 +111,7 @@ module spiflash_model #(
       if (nbytes == 1) begin
         cmd = shift_in;
         if (!powered && cmd != 8'hAB) cmd = 8'h00;
+        if (busy && cmd != 8'h05) cmd = 8'h00;
         if (cmd == 8'h9F || cmd == 8'h05) reading = 1'b1;
       end else if (nbytes <= 4 && (cmd == 8'h03 || cmd == 8'h0B || cmd == 8'h02 || cmd == 8'h20)) begin
         addr = {addr[15:0], shift_in};
@@ -155,5 +167,124 @@ module spiflash_model #(
              end
       default: ;
     endcase
+  end
+endmodule
+
+// =====================================================================
+// of_boot_mon -- events and a UART2 listener for the boot ROM's scenarios in
+// run_gl_sim.sh. It is in this file because the simulations' file lists read it
+// already. It is in a simulation only when run_gl_sim.sh names it as a second
+// top-level module (-top of_boot_mon), and then does only what plusargs ask:
+//   +OF_STRAP_HI         hold the mode strap (P1[7]) high with the host still
+//                        connected: FT1248 and UART2, the board's setting.
+//                        UART2's pad (GPIO 6) is then decoded, and every line
+//                        printed as  [UART2] "the line"
+//   +OF_UART_BIT=<n>     clock cycles in one UART2 bit (default 260: 38,400 baud
+//                        from the board's 10 MHz)
+//   +OF_NRST_AT_NS=<t>   pulse the reset pin at t ns
+//   +OF_NRST_ON_REMAP0   pulse it when REMAP falls for the first time, which is
+//                        when the ROM starts a program or stops
+//   +OF_SRQ_AT_NS=<t>, +OF_SRQ_ON_REMAP0
+//                        the same for the processor's reset request, which is
+//                        what a debugger's reset is (it sets RSTINFO bit 0);
+//                        the second, 100,000 clock cycles after REMAP falls
+//   +OF_IMEM_STUCK=<n>   bit 0 of word n (below 512) of the instruction memory
+//                        is 0 whatever is written there
+// REMAP and the reset request are signals inside the design, by their RTL names:
+// those plusargs need OF_RTL_SIM. The memory word needs the pre-hardened DFFRAM
+// blocks as models (OF_MEM_DFFRAM, not OF_MEM_GATES).
+// =====================================================================
+`include "openframe_gl_paths.vh"
+module of_boot_mon;
+  wire clk   = nanosoc_tb.u_nanosoc_chip_pads.CLK;
+  wire txd   = nanosoc_tb.u_nanosoc_chip_pads.gpio_out[6];
+  wire txoeb = nanosoc_tb.u_nanosoc_chip_pads.gpio_oeb[6];
+  wire strap = nanosoc_tb.u_nanosoc_chip_pads.gpio_in[11];
+`ifdef OF_RTL_SIM
+  wire remap = nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.SYSIO_REMAP_CTRL;
+`else
+  wire remap = 1'b1;
+`endif
+
+  integer t_nrst = 0, t_srq = 0, n_stuck = -1, uart_bit = 260;
+  reg     remap_fell = 1'b0;
+  always @(negedge remap) remap_fell = 1'b1;
+
+  task pulse_nrst;
+    begin
+      $display("[OF_BOOT_MON] reset pin pulsed at %0t (REMAP %b)", $time, remap);
+      force nanosoc_tb.NRST = 1'b0;
+      repeat (20) @(posedge clk);
+      release nanosoc_tb.NRST;
+    end
+  endtask
+  task pulse_srq;
+    begin
+`ifdef OF_RTL_SIM
+      $display("[OF_BOOT_MON] reset request pulsed at %0t (REMAP %b)", $time, remap);
+      force nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.CPU_0_SYSRESETREQ = 1'b1;
+      repeat (4) @(posedge clk);
+      release nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.CPU_0_SYSRESETREQ;
+`else
+      $display("[OF_BOOT_MON] ERROR: the reset request needs the RTL simulation");
+`endif
+    end
+  endtask
+
+  initial begin
+    if ($value$plusargs("OF_UART_BIT=%d", uart_bit)) ;
+    if ($test$plusargs("OF_STRAP_HI")) begin
+      force nanosoc_tb.P1[7] = 1'b1;
+      $display("[OF_BOOT_MON] mode strap held high");
+    end
+    if ($value$plusargs("OF_IMEM_STUCK=%d", n_stuck))
+      $display("[OF_BOOT_MON] instruction memory word %0d: bit 0 stuck at 0", n_stuck);
+  end
+  initial if ($value$plusargs("OF_NRST_AT_NS=%d", t_nrst)) begin #(t_nrst); pulse_nrst; end
+  initial if ($test$plusargs("OF_NRST_ON_REMAP0")) begin wait (remap_fell); pulse_nrst; end
+  initial if ($value$plusargs("OF_SRQ_AT_NS=%d", t_srq)) begin #(t_srq); pulse_srq; end
+  // (not at once: the reset request does not reset the testbench's end of the
+  // host link, which loses step if a character is cut. 100,000 cycles later the
+  // ROM's line is out, and a ROM that has stopped is waiting to repeat it.)
+  initial if ($test$plusargs("OF_SRQ_ON_REMAP0")) begin wait (remap_fell); repeat (100000) @(posedge clk); pulse_srq; end
+
+`ifdef OF_MEM_DFFRAM
+`ifndef OF_MEM_GATES
+  always @(posedge clk) if (n_stuck >= 0) begin
+    #1;     // after the memory's own write at this edge
+    if (nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][0] !== 1'b0)
+      nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][0] = 1'b0;
+  end
+`endif
+`endif
+
+  // UART2 on its pad: start bit, eight bits (least significant first), stop bit
+  integer   st = 0, cnt = 0, nb = 0;
+  reg [7:0] sh;
+  reg [8*100-1:0] line = 0;
+  always @(posedge clk) if (strap === 1'b1) begin
+    if (st == 0) begin
+      if (txoeb === 1'b0 && txd === 1'b0) begin st = 1; cnt = uart_bit / 2; end
+    end else begin
+      cnt = cnt - 1;
+      if (cnt == 0) begin
+        cnt = uart_bit;
+        if (st == 1) begin
+          if (txd === 1'b0) begin st = 2; nb = 0; end else st = 0;
+        end else if (st == 2) begin
+          sh = {txd, sh[7:1]}; nb = nb + 1;
+          if (nb == 8) st = 3;
+        end else begin
+          if (txd !== 1'b1 || txoeb !== 1'b0)
+            $display("[UART2] framing error at %0t (byte %02h, line so far \"%0s\")", $time, sh, line);
+          else if (sh == 8'h0A) begin
+            $display("[UART2] \"%0s\"", line);
+            line = 0;
+          end else if (sh >= 8'h20 && sh < 8'h7F) line = {line[8*99-1:0], sh};
+          else line = {line[8*99-1:0], 8'h3F};      // "?"
+          st = 0;
+        end
+      end
+    end
   end
 endmodule
