@@ -1,0 +1,5 @@
+sha256 9b999fe4c0a5c617bc4f8ac54f591eb14ca6d7f2656f772808020995b888007f
+bytes 1396
+compiler arm-none-eabi-gcc (GNU Arm Embedded Toolchain 10.3-2021.10) 10.3.1 20210824 (release)
+OF_CLK_HZ 10000000
+OF_IMEM_BYTES 4096

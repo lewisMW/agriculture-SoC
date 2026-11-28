@@ -6,7 +6,9 @@ SPI flash into the instruction memory when the flash starts with this header
 (32-bit words, little-endian):
     +0   0x434F534E ("NSOC")
     +4   n      length of the program in bytes (padded here to a multiple of 4)
-    +8   sum    over the program's words w in turn: s = 0, s = 3s + w (mod 2^32)
+    +8   sum    the CRC-32 of the program's bytes (zlib.crc32; the one of gzip,
+                PNG and Ethernet), which the ROM checks as it reads the flash
+                and again over what the instruction memory then holds
     +12  ~n
     +16  the program, as it is to stand at 0x20000000
 
@@ -24,6 +26,7 @@ Usage: mkflashimg.py PROGRAM [--bin OUT.bin] [--hex OUT.hex] [--max BYTES]
 import argparse
 import struct
 import sys
+import zlib
 
 
 def read_program(path):
@@ -62,9 +65,7 @@ def main():
     if n > a.max:
         sys.exit(f"mkflashimg: the program is {n} bytes; the limit is {a.max}")
     words = struct.unpack(f"<{n // 4}I", bytes(prog))
-    total = 0
-    for w in words:
-        total = (3 * total + w) & 0xFFFFFFFF
+    total = zlib.crc32(bytes(prog)) & 0xFFFFFFFF
     img = struct.pack("<4I", 0x434F534E, n, total, ~n & 0xFFFFFFFF) + bytes(prog)
     # The ROM starts a program it copied from the flash whatever its first two
     # words are, but a program it finds in the memory (loaded by a debugger or a
