@@ -56,6 +56,23 @@
 #                 bit wrong (FLASH_BAD_ADDR: the byte's address in the flash,
 #                 default 20, in the program; below 16 it is in the header):
 #                 the ROM must read again                  "flash: loaded"
+#        none     flash erased and no program anywhere: the instruction memory
+#                 is not preloaded, and its first two words are given the values
+#                 IMEM_VECTORS names (two hex words, default "ffffffff ffffffff")
+#                 where the memory would be unknown. The ROM must not start
+#                 anything: it stops and goes on saying so ("flash: no image,
+#                 memory: no program, stopped" at least twice);
+#        upload   as none, and the testbench loads the program over the host
+#                 link (ADP's U command) and resets the system with ADP's reset
+#                 bit, as a host does (the testbench's FAST_LOAD parameter set
+#                 to 0: the other runs have FAST_SIM, which skips that upload).
+#                 The ROM must then start it                "flash: no image"
+#        rescue   the flash holds the image with one byte wrong, as for badsum,
+#                 and the ROM stops. The host (an ADP command file, host.cmd in
+#                 the run directory) waits until the ROM has stopped (it polls
+#                 REMAP until it reads 0), loads the program over the host link,
+#                 writes the skip word to 0x30000000 and resets with ADP's reset
+#                 bit: the ROM must start it          "flash: skipped, host";
 #      NOHOST=1 disconnects the host-link pads from the testbench (a board with
 #      nothing on those header pins) and stalls the chip's stream port. Nothing
 #      the chip prints is then seen; the run passes when the frame model sees
@@ -208,7 +225,25 @@ case "${FLASH:-}" in
     skip)   EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_BOOT_SKIP";;
     badsum) EXPECT="flash: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
     glitch) EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_BAD_READS=1 +define+OF_FLASH_BAD_ADDR=${FLASH_BAD_ADDR:-20}";;
-    *) echo "FLASH: boot, prog, skip, badsum or glitch"; exit 2;;
+    none)   EXPECT="flash: no image, memory: no program, stopped"; DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD";;
+    upload) EXPECT="flash: no image";      DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD"; XUP="-defparam nanosoc_tb.FAST_LOAD=0";;
+    rescue) EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"
+            # (the testbench plays an ADP file in step only with its own upload first)
+            XUP="-defparam nanosoc_tb.FAST_LOAD=0"; MKARGS+=("ADP_FILE=$OPENFRAME_GL_RUN/host.cmd");;
+    *) echo "FLASH: boot, prog, skip, badsum, glitch, none, upload or rescue"; exit 2;;
+esac
+XIN=
+case "${FLASH:-}" in none|upload|rescue)
+    # The first two words of the instruction memory, which the ROM reads before it
+    # starts anything from there, deposited at time 0 (the rest stays unknown).
+    [ -n "${MEM_GATES:-}" ] && { echo "FLASH=$FLASH needs the memory models (no MEM_GATES)"; exit 2; }
+    IMEM0="$(sed -n -E 's/^`define (OF_IMEM_LO|OF_IMEM) (.*[^ ]) *$/\2/p' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" | head -1)"
+    [ -n "$IMEM0" ] || { echo "no instruction memory path in openframe_gl_paths.vh"; exit 2; }
+    ARR=m.RAM; [ "$MEMDEF" = OF_MEM_OPENRAM ] && ARR=mem
+    read -r V0 V1 <<< "${IMEM_VECTORS:-ffffffff ffffffff}"
+    { for k in 0 1; do V=V$k; echo "deposit {nanosoc_tb.u_nanosoc_chip_pads.$IMEM0.$ARR[$k]} = 32'h${!V}"; done
+      echo run; } > "$OPENFRAME_GL_RUN/imem_vectors.tcl"
+    XIN="-input $OPENFRAME_GL_RUN/imem_vectors.tcl";;
 esac
 [ -n "${NOHOST:-}" ] && { DEFS="$DEFS +define+OF_NO_HOST"; EXPECT="\\[OPENFRAME\\] no host: the program started"; }
 [ -n "${HEARTBEAT_NS:-}" ] && DEFS="$DEFS +define+OF_HEARTBEAT_NS=$HEARTBEAT_NS"
@@ -243,7 +278,20 @@ if [ -n "${FLASH:-}" ]; then
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
     python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
-    if [ "$FLASH" = badsum ]; then
+    if [ "$FLASH" = rescue ]; then
+        # what the host sends once the ROM has stopped: wait for REMAP to read 0,
+        # the program (the flash image without its 16-byte header) as a binary
+        # upload to the instruction memory, the skip word, ADP's reset bit
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" "$OPENFRAME_GL_RUN/host.cmd" <<'PYEOF' || exit 2
+import sys
+prog = bytes(int(line, 16) for line in open(sys.argv[1]))[16:]
+with open(sys.argv[2], "wb") as f:
+    f.write(b"\n\n\x1bA 0x4001F000\nM 0x00000001\nV 0x00000000\nP 0x04000000\n")
+    f.write(b"A 0x20000000\nU 0x%x\n" % len(prog) + prog)
+    f.write(b"A 0x30000000\nW 0x50494B53\nC 0x201\n")
+PYEOF
+    fi
+    if [ "$FLASH" = badsum ] || [ "$FLASH" = rescue ]; then
         # one byte of the program wrong (line 21 is the image's fifth byte)
         sed -i '21s/.*/5a/' "$OPENFRAME_GL_RUN/flash.hex"
     fi
@@ -255,6 +303,7 @@ if [ -z "${TIMEOUT_NS:-}" ]; then
         "")     TIMEOUT_NS=3000000;;
         # three reads at 290 cycles a byte, then the stop message twice (1.3 million cycles apart)
         badsum) TIMEOUT_NS=$(( (3 * 290 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") + 1750000) * CYC_NS ));;
+        none)   TIMEOUT_NS=$(( 1750000 * CYC_NS ));;
         *)      TIMEOUT_NS=$(( 5000000 * CYC_NS ));;
     esac
 fi
@@ -263,7 +312,7 @@ KIND=gate-level; [ -n "${RTL:-}" ] && KIND=RTL
 echo "=== $KIND $TEST ${MODE:+($MODE, ${SDF_CORNER:-slow} corner) }${MEM_GATES:+memories as gate netlists }${FLASH:+flash: $FLASH }-> $OPENFRAME_GL_RUN  ($(date '+%F %T'))"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
      TBENCH_VC="$FLIST" DESIGN_VC="$FLIST" TB_TOP=nanosoc_tb ${MKARGS[@]+"${MKARGS[@]}"} \
-     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit ${XOPTS:-${XRUN_OPTS:-}}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
+     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${XOPTS:-${XRUN_OPTS:-}}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
 echo "    make exit $? (log: $LOG)"
 RL="$OPENFRAME_GL_RUN/logs/run_$TEST.log"
 [ -f "$RL" ] || { tail -20 "$LOG"; exit 1; }
@@ -282,9 +331,13 @@ if [ "${FLASH:-}" = glitch ]; then
     N=$(grep -a -c "^flash: BAD SUM" "$RL"); W=1; [ "${FLASH_BAD_ADDR:-20}" -lt 16 ] && W=0
     [ "$N" = "$W" ] || { echo "    ERROR: \"flash: BAD SUM\" $N times, expected $W"; exit 1; }
 fi
-if [ "${FLASH:-}" = badsum ]; then
-    # the ROM must have stopped: no pass line, and the run ends on the timeout
-    grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: the program ran from a flash image with a wrong sum"; exit 1; }
+if [ "${FLASH:-}" = rescue ]; then
+    grep -a -q "^flash: loaded" "$RL" && { echo "    ERROR: the ROM started the flash's program"; exit 1; }
+fi
+if [ "${FLASH:-}" = badsum ] || [ "${FLASH:-}" = none ]; then
+    # the ROM must have stopped: no pass line, nothing started, and the run ends on the timeout
+    grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: a program ran"; exit 1; }
+    grep -a -q "^REMAP->IMEM0" "$RL" && { echo "    ERROR: the ROM started what the instruction memory held"; exit 1; }
     [ "$(grep -a -c "^$EXPECT" "$RL")" -ge 2 ] || { echo "    ERROR: the ROM did not repeat \"$EXPECT\""; exit 1; }
     grep -v "no end of test" "$RL" | grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" && exit 1
     exit 0
