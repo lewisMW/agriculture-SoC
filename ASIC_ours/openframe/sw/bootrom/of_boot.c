@@ -53,8 +53,12 @@
  * set or not it only ever keeps the instruction memory as it is.
  * A header that is not there (a blank flash reads all ones) leaves things as
  * they are: the ROM starts whatever the instruction memory holds, as before.
- * A header that is there with a wrong sum stops here, with a message: the
- * instruction memory has then been overwritten with something incomplete.
+ * A header that is there with a wrong sum has overwritten the instruction
+ * memory with something that is not the program. The whole read is tried
+ * FLASH_TRIES times (a header that is not there as well: it may have been
+ * misread); a try that ends with the right sum starts the program. After
+ * that the ROM stops, and says so again every STOP_WAIT turns of a loop
+ * (about 0.12 s at 10 MHz), so that a terminal opened later shows it too.
  *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
@@ -84,7 +88,9 @@
 /* ---------------------------------------------------------------- messages */
 #define CH_STREAM   1u          /* the stream port takes characters */
 #define CH_UART2    2u          /* UART2 is on */
-#define STREAM_WAIT 20000u      /* polls of a full stream port before giving it up */
+#define STREAM_WAIT 20000u      /* polls of a full transmitter before giving it up */
+#define FLASH_TRIES 3u          /* reads of the flash before giving it up */
+#define STOP_WAIT   200000u     /* turns of a six-cycle loop between two stop messages */
 
 /* returns the channels in use (no variables outside the stack: nothing has
  * initialised memory, and the data memory's first word is not this program's) */
@@ -109,23 +115,45 @@ static uint32_t stdio_init(void)
     return ch;
 }
 
-/* one string to the channels in use; returns them, without the stream port if it stalled */
+/* one character to a transmitter (UART2 or the stream port: the data register
+ * is the first word, the state register the second, bit 0 of it "full");
+ * 0 if it stayed full for STREAM_WAIT polls */
+static uint32_t put(volatile uint32_t *tx, uint32_t c)
+{
+    uint32_t n;
+
+    for (n = 0; tx[1] & 1u; n++)
+        if (n == STREAM_WAIT) return 0;
+    tx[0] = c;
+    return 1;
+}
+
+/* One string to the channels in use; returns them, without a channel that
+ * stalled. The stream port stalls when no host is taking characters. UART2
+ * empties by itself (a character is 2,600 clock cycles, some 300 polls): the
+ * limit there only makes sure that nothing in the ROM can wait for ever. */
 static uint32_t say(uint32_t ch, const char *s)
 {
-    uint32_t c, n;
+    uint32_t c;
 
     while ((c = (unsigned char)*s++) != 0) {
-        if (ch & CH_UART2) {
-            while (CMSDK_UART2->STATE & 1u) ;   /* a UART always empties */
-            CMSDK_UART2->DATA = c;
-        }
-        if (ch & CH_STREAM) {
-            for (n = 0; (CMSDK_USRT2->STATE & 1u) && n < STREAM_WAIT; n++) ;
-            if (n < STREAM_WAIT) CMSDK_USRT2->DATA = c;
-            else ch &= ~CH_STREAM;              /* no host is taking them */
-        }
+        if ((ch & CH_UART2)  && !put((volatile uint32_t *)CMSDK_UART2, c)) ch &= ~CH_UART2;
+        if ((ch & CH_STREAM) && !put((volatile uint32_t *)CMSDK_USRT2, c)) ch &= ~CH_STREAM;
     }
     return ch;
+}
+
+/* The end: the same line for ever, on every channel that was in use at the
+ * start (a host may have connected since), with a pause in between. Debug
+ * access and the host link's memory access go on working meanwhile. */
+static void __attribute__((noreturn)) stop(uint32_t ch, const char *s)
+{
+    uint32_t n;
+
+    for (;;) {
+        (void)say(ch, s);
+        for (n = STOP_WAIT; n != 0; n--) __asm volatile ("nop");
+    }
 }
 
 /* ------------------------------------------------------------------- flash */
@@ -200,11 +228,11 @@ static void __attribute__((naked, noreturn)) start_program(void)
 
 int main(void)
 {
-    uint32_t ch, rst;
-    int r;
+    uint32_t ch, ch0, rst, t, bad = 0;
+    int r = 0;
 
-    ch = stdio_init();
-    ch = say(ch, "\nnanosoc OpenFrame boot\n");
+    ch0 = stdio_init();
+    ch = say(ch0, "\nnanosoc OpenFrame boot\n");
 
     if (CMSDK_SYSCON->REMAP == 0) {             /* not running as the boot ROM */
         (void)say(ch, "!REMAP!\n\004");         /* the last character ends a simulation */
@@ -223,13 +251,13 @@ int main(void)
     else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP)
         ch = say(ch, "flash: skipped, host\n");
     else {
-        r = flash_load();
-        if (r == 0) ch = say(ch, "flash: no image\n");
-        else if (r > 0) ch = say(ch, "flash: loaded\n");
-        else {
-            (void)say(ch, "flash: BAD SUM, stopped\n");
-            for (;;) ;
+        for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
+            r = flash_load();
+            if (r < 0) { bad = 1; ch = say(ch, "flash: BAD SUM\n"); }
         }
+        if (r > 0) ch = say(ch, "flash: loaded\n");
+        else if (bad) stop(ch0, "flash: BAD SUM, stopped\n");    /* the instruction memory was overwritten */
+        else ch = say(ch, "flash: no image\n");
     }
 
     (void)say(ch, "REMAP->IMEM0\n");
