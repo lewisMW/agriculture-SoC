@@ -22,7 +22,15 @@
  *           instruction memory, turns on reset-on-lockup and faults. The
  *           processor locks up and the system is reset.
  *   pass 4  the stamp and the vector must be fresh: after a lockup reset the
- *           ROM copies the program again.
+ *           ROM copies the program again. Changes the stamp, then what a write
+ *           through a null pointer does: overwrites the first word of the
+ *           vector table (the initial stack pointer) with 0, and asks for a
+ *           system reset.
+ *   pass 5  the stamp and that word must be fresh: the ROM does not start a
+ *           vector table that cannot be one, even after a reset that would
+ *           otherwise keep the image, but copies the program again. (A ROM
+ *           that starts it anyway arrives here with the stamp still changed,
+ *           if the program gets this far with its stack at 0.)
  *
  * Which pass it is: SYSCON RSTINFO bit 0 is clear only before the first system
  * reset (the ROM leaves that bit alone); after that the pass number is in a
@@ -141,6 +149,16 @@ int main(void)
     case 4:
         if (stamp != STAMP_FRESH || (IMEM(VEC_HARDFAULT) & 1u) == 0u)
             fail("not copied again after a lockup reset");
+        ps("copied again; now a zero for the stack pointer and a system reset\n");
+        PASS_WORD = 5u;
+        change_stamp();
+        settle();
+        IMEM(0) = 0u;
+        NVIC_SystemReset();
+        break;
+    case 5:
+        if (stamp != STAMP_FRESH || IMEM(0) == 0u)
+            fail("not copied again after a system reset with a bad vector table");
         ps("copied again\n");
         end(1);
         break;
