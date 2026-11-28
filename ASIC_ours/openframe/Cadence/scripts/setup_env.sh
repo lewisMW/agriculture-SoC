@@ -91,8 +91,9 @@ if [ "$_OF_HEAD1" != "$_OF_HEAD0" ] || [ "$_OF_BRANCH1" != "$_OF_BRANCH0" ]; the
     { echo "ERROR: setup_env.sh: sourcing nanosoc/set_env.sh moved this checkout:"
       echo "         before  $_OF_HEAD0 ($_OF_BRANCH0)"
       echo "         after   $_OF_HEAD1 ($_OF_BRANCH1)"
-      echo "       Nothing has been built. Put the checkout back (git checkout $_OF_BRANCH0, then"
-      echo "       check git status and git reflog) before running the flow again."; } >&2
+      echo "       Nothing has been built. Put the checkout back (git checkout, to the branch or"
+      echo "       commit in the 'before' line; then check git status and git reflog) before"
+      echo "       running the flow again."; } >&2
     return 1
 fi
 if [ "$_OF_DIRTY1" != "$_OF_DIRTY0" ]; then
