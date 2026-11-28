@@ -38,7 +38,7 @@
  *   - when the first word of the data memory, 0x30000000, is OF_BOOT_SKIP:
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
- *     well, before it lets the reset go, so that its program is the one that
+ *     well, before it sets the reset bit, so that its program is the one that
  *     starts. Memory powers up with arbitrary contents, which match this
  *     word once in four thousand million times.
  * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
@@ -55,6 +55,7 @@
  * flash's. The program therefore never sees those two bits; the ROM says
  * which it found. Bit 0 (SYSRESETREQ) is left alone: programs read it, and
  * set or not it only ever keeps the instruction memory as it is.
+ *
  * A header that is not there (a blank flash reads all ones) leaves the
  * instruction memory as it is. What it holds may be a program that a host or
  * a debugger loaded, or, after power-on, nothing at all. The ROM starts it
@@ -68,6 +69,7 @@
  * with the instruction memory at address 0 (REMAP cleared), where a debugger
  * expects it. A debugger then loads a program and resets with SYSRESETREQ; a
  * host loads one over the host link and resets with ADP's reset bit.
+ *
  * A header that is there with a wrong sum has overwritten the instruction
  * memory with something that is not the program. The whole read is tried
  * FLASH_TRIES times (a header that is not there as well: it may have been
