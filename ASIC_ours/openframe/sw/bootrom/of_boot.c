@@ -209,11 +209,17 @@ static uint32_t fl_word(void) { return __builtin_bswap32(fl_shift(0, 32)); }
 static void fl_deselect(void) { P1_SET(FL_CSB | FL_CLK, FL_CSB); }
 static void fl_select(void)   { P1_SET(FL_CSB | FL_CLK, 0u); }
 
-/* 1: a program was copied; 0: no image in the flash; -1: image with a wrong sum */
+/*  1: a program was copied
+ *  0: no image in the flash; the instruction memory was not touched
+ * -1: an image whose sum is wrong as read from the flash
+ * From the first word written until the result is 1, word 0 of the instruction
+ * memory (the stack pointer of the vector table) is 0: whatever interrupts or
+ * ends the copy, what the memory then holds fails vectors_ok() and cannot be
+ * started, neither now nor after a reset that would keep the memory. */
 static int flash_load(void)
 {
     volatile uint32_t *dst = (volatile uint32_t *)IMEM_BASE;
-    uint32_t n, sum, w, acc = 0, i;
+    uint32_t n, sum, w, w0 = 0, acc = 0, i;
     int r = 0;
 
     P1_SET(FL_OUTS, FL_CSB | FL_IO2 | FL_IO3);  /* levels first, then drive */
@@ -228,8 +234,18 @@ static int flash_load(void)
     n   = fl_word();
     sum = fl_word();
     if (w == OF_BOOT_MAGIC && fl_word() == ~n && n >= 8u && n <= OF_IMEM_BYTES && (n & 3u) == 0) {
-        for (i = 0; i < n / 4u; i++) { w = fl_word(); dst[i] = w; acc = acc * 3u + w; }
-        r = (acc == sum) ? 1 : -1;
+        n /= 4u;
+        for (i = 0; i < n; i++) {
+            w = fl_word();
+            acc = acc * 3u + w;
+            if (i == 0) { w0 = w; w = 0; }
+            dst[i] = w;
+        }
+        r = -1;
+        if (acc == sum) {
+            dst[0] = w0;
+            r = 1;
+        }
     }
     fl_deselect();
     CMSDK_GPIO1->OUTENABLECLR = FL_OUTS;                        /* the pins are inputs again */
