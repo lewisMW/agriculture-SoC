@@ -55,9 +55,10 @@ create_inst -inst vssd1_connection -cell vssd1_connection -location {3122.515 20
 ### symmetry, so Innovus places them in no other orientation, and their supply
 ### pins are vertical met4 straps that the grid's horizontal met5 stripes cross and
 ### feed (power_plan.tcl). Every block has a channel on each side that has pins.
-### The ADC front end sits in the top right corner, level with the frame's vdda1
-### pin (right edge, y 3894), under its vssa1 pin (top edge, x 2730) and under the
-### top-edge pads chosen for its analog signals (gpio 15/16/17 at x 2982/2473/2216).
+### The ADC front end sits in the top right corner, under the top-edge pads chosen
+### for its analog signals and its reference (gpio 15/16/17 at x 2982/2473/2216).
+### Its supply rail, vccd2/vssd2, is on the frame's left edge only; power_plan.tcl
+### brings it across the die.
 proc of_mem_insts {} {
     global dffram_macros
     set r {}
@@ -152,16 +153,35 @@ if {[llength $sar_afe_inst] != 1} {
     error "floorplan.tcl: expected one sar_afe instance, found [llength $sar_afe_inst]"
 }
 set sar_afe_name [get_db $sar_afe_inst .name]
-# 260 x 429.32 um at (2737.12, 3700): well above the memory blocks; the vdda1 pin (y 3882-3906) is level with the ring's right side, the vssa1
-# pin (x 2718-2742) is above the ring's top side, and the analog_io[15] pin
-# (x 2982.12) is exactly above the macro's right-hand vref pin (macro x 243-247),
-# so the reference comes straight down onto it
+# 260 x 429.32 um at (2737.12, 3700): well above the memory blocks, and the
+# analog_io[15] pin (x 2982.12) is exactly above the macro's right-hand vref pin
+# (macro x 243-247), so the reference comes straight down onto it.
+# power_plan.tcl draws three 20 um rings round it, the outermost reaching 71.6 um
+# from the macro (x 2665.52-3068.72, y 3628.40-4200.92): 53.9 um short of the core
+# ring on the right, 524 um short of the core's top. The vccd2/vssd2 wires come down
+# onto the ring's top left corner in the grid's free met4 bands at x 2673.25-2693.25
+# and 2713.25-2733.25, which fall there for this position; power_plan.tcl stops if
+# the macro is moved and they no longer do.
+# The halo is 9.6 um, less than the ring: cells may be placed under the ring, where
+# the grid's met4 stripes are blocked and the rails have no via stack (for up to
+# 464 um in the rows directly above and below the macro).
 set sar_afe_x 2737.12
 set sar_afe_y 3700.0
 place_inst $sar_afe_name [list $sar_afe_x $sar_afe_y] r0 -fixed
 create_place_halo -insts $sar_afe_name -halo_deltas {9.6 9.6 9.6 9.6}
 create_route_halo -insts $sar_afe_name -space 4.8 -bottom_layer met1 -top_layer met4
 puts "floorplan.tcl: sar_afe $sar_afe_name at [get_db $sar_afe_inst .bbox]"
+# The ring's sides are met4, 2 um from the macro, and its top and bottom met5: a
+# signal pin of the macro gets out underneath, on met3 or lower (in the present LEF
+# all 32 are met3, on the left and right edges). One with shapes on met4 or met5
+# only would be shut in.
+foreach _bp [get_db $sar_afe_inst .base_cell.base_pins] {
+    set _low 0
+    foreach _ly [get_db $_bp .physical_pins.layer_shapes.layer.name] {
+        if {$_ly ne "met4" && $_ly ne "met5"} { set _low 1 }
+    }
+    if {!$_low} { error "floorplan.tcl: the ADC macro's signal pin [get_db $_bp .base_name] has no shape below met4; the block ring would shut it in" }
+}
 
 # the analog nets from the frame's analog_io pads to the macro: never buffered
 foreach sar_afe_pin {vinp vinn} {
