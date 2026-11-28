@@ -20,21 +20,43 @@
 #   - a run that ends in the sign-off stage (5_drc: every run but `synth`) is
 #     refused if a tracked file is modified, or, for `pnr`, if the synthesis it
 #     would build on has no stamp or one from another commit. OF_ALLOW_DIRTY=1
-#     lifts that for a trial build, and the stamps then say so.
+#     lifts that for a trial build; the stamps then say so, and
+#     ../../signoff/run_stream_out.sh refuses the database.
+# Nothing of an earlier run survives a stage. Before a stage starts, the reports
+# it writes are moved to ../reports/previous and the databases and files it
+# writes are renamed to <name>.prev (one generation is kept), so a stage that
+# stops early cannot leave old results looking like new ones. The sign-off stage
+# passes only if route_drc.tcl says every check passed.
 
 set -o pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SD/setup_env.sh" || { echo "environment setup failed"; exit 1; }
 
 LOGS="${LOG_DIR:-$SD/../logs}"
-OUT="$SD/../outputs"
+REP="$SD/../reports"; OUT="$SD/../outputs"
 # The stages also write ../reports and ../outputs (config.tcl), which are not in git.
-mkdir -p "$LOGS" "$SD/../reports" "$OUT"
+mkdir -p "$LOGS" "$REP/previous" "$OUT"
 F="$SOCLABS_ASIC_FLOW_DIR/Cadence"
+BLOCK=openframe_project_wrapper
 cd "$SD" || exit 1
 
-fail () { echo "=== $1 FAILED - see $2 ==="; grep -E "^\*\*ERROR|^#ERROR|^Error" "$2" \
+fail () { echo "=== $1 FAILED - see $2 ==="; grep -a -E "^\*\*ERROR|^#ERROR|^Error|^route_drc.tcl: SIGNOFF FAIL" "$2" \
           | grep -vE "IMPLF-24|IMPMSMV-3501|IMPDB-1221" | tail -5; exit 1; }
+
+# retire <path>...: rename what a stage is about to write to <path>.prev
+retire () {
+    local p
+    for p in "$@"; do
+        [ -e "$p" ] || continue
+        rm -rf "$p.prev"; mv "$p" "$p.prev"
+    done
+}
+# retire_reports <path>...: move a stage's reports of an earlier run out of the way
+retire_reports () {
+    local p
+    for p in "$@"; do [ -f "$p" ] && mv -f "$p" "$REP/previous/"; done
+    return 0
+}
 
 # ---- the commit this build is of ------------------------------------------
 # setup_env.sh has just recorded it (OF_GIT_COMMIT, OF_GIT_DIRTY, OF_GIT_BRANCH)
@@ -125,9 +147,13 @@ echo "=== inputs done $(date +%H:%M:%S) ==="
 # 1_synthesis.tcl aborts if any reference is unresolved: Genus black-boxes
 # undefined modules at zero area, so a bad read_hdl path otherwise yields a
 # netlist missing whole blocks while still reporting success.
+retire "$OUT/${BLOCK}_gate.v" "$OUT/${BLOCK}_gate_power.v" "$OUT/${BLOCK}_gate.sdf" "$OUT/${BLOCK}_gate.upf" \
+       "$OUT/${BLOCK}_gate1.cpf" "$OUT/${BLOCK}_syn.sdc" "$SD/${BLOCK}_syn_session"
+retire_reports "$REP"/syn_*.rep
 begin_stage 1_synth "$LOGS/01_synth.log"
 genus -f "$F/1_synthesis.tcl" >> "$LOGS/01_synth.log" 2>&1
 grep -q "Normal exit" "$LOGS/01_synth.log" || fail 1_synth "$LOGS/01_synth.log"
+[ -s "$OUT/${BLOCK}_gate_power.v" ] || { echo "1_synth wrote no netlist"; fail 1_synth "$LOGS/01_synth.log"; }
 write_stamp "$OUT/stamp_1_synth.txt" 1_synth
 echo "=== 1_synth done $(date +%H:%M:%S) ==="
 [ "${1:-}" = synth ] && { echo "=== stopping after synthesis (arg: synth) ==="; exit 0; }
@@ -136,11 +162,40 @@ fi
 # ---- place and route ----------------------------------------------------
 # -stylus is required: the P&R scripts use common-UI commands and native mode
 # fails immediately with `invalid command name "set_multi_cpu_usage"`.
-# 5_drc (route_drc.tcl): check_drc on the routed and filled design, ECO reroute of
-# any violations, and the final database, openframe_project_wrapper_signoff.
+# 5_drc (route_drc.tcl): the sign-off stage. check_drc on the routed and filled
+# design, ECO reroute of any violations, the final checks, and the final database,
+# openframe_project_wrapper_signoff, with its stamp beside it.
+#
+# What each stage writes, to be retired before it starts: its databases (in this
+# directory) and the reports, which carry the step's number in their names.
+stage_dbs () {
+    case "$1" in
+        2_place) echo "${BLOCK}_prefloorplan ${BLOCK}_preplace ${BLOCK}_place" ;;
+        3_cts)   echo "${BLOCK}_cts" ;;
+        4_route) echo "${BLOCK}_route" ;;
+        5_drc)   echo "${BLOCK}_signoff ${BLOCK}_signoff.stamp" ;;
+    esac
+}
+# ... and what the next stage (or the stream-out) needs it to have written
+stage_result () {
+    case "$1" in
+        2_place) echo "${BLOCK}_place" ;;
+        *)       stage_dbs "$1" ;;
+    esac
+}
+stage_steps () {
+    case "$1" in
+        2_place) echo "00_pre_place 01_place" ;;
+        3_cts)   echo "02_cts 03_cts_opt" ;;
+        4_route) echo "04_route 05_route_opt" ;;
+        5_drc)   echo "06_" ;;
+    esac
+}
 for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
              "4_route:$F/4_pnr_route.tcl" "5_drc:$SD/route_drc.tcl"; do
     name="${stage%%:*}"; tcl="${stage#*:}"
+    for d in $(stage_dbs "$name"); do retire "$SD/$d"; done
+    for s in $(stage_steps "$name"); do retire_reports "$REP"/*_"$s"*; done
     begin_stage "$name" "$LOGS/$name.log"
     if [ "$name" = 5_drc ] && [ "$BUILD_DIRTY" != 0 ]; then
         refuse "tracked files are modified (now, or when an earlier stage of this run started)"
@@ -151,6 +206,14 @@ for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
     # A Tcl error stops the script (IMPSYT-6692) but Innovus still exits 0, and the next
     # stage would then read a database this one never wrote.
     grep -q "IMPSYT-6692" "$LOGS/$name.log" && fail "$name" "$LOGS/$name.log"
+    # ... and so it would after a stage that ended some other way without writing it
+    for d in $(stage_result "$name"); do
+        [ -e "$SD/$d" ] || { echo "$name did not write $d"; fail "$name" "$LOGS/$name.log"; }
+    done
+    if [ "$name" = 5_drc ]; then
+        # route_drc.tcl's last line says whether every check passed
+        grep -a -q "^route_drc.tcl: SIGNOFF PASS" "$LOGS/$name.log" || fail "$name" "$LOGS/$name.log"
+    fi
     write_stamp "$OUT/stamp_$name.txt" "$name"
     echo "=== $name done $(date +%H:%M:%S) ==="
     # Each stage writes its own database in this directory: openframe_project_wrapper_place,
@@ -158,5 +221,5 @@ for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
 done
 
 echo "=== FLOW COMPLETE $(date +%H:%M:%S) (commit $BUILD_COMMIT) ==="
-echo "Reports in $SD/../reports ; compare timing_summary_06_signoff.rep against"
-echo "the reference above. Post-route DRC: drc_06_signoff.rpt (5_drc.log has the count)."
+echo "Reports in $SD/../reports ; the sign-off result is signoff_summary_06_signoff.txt"
+echo "(DRC, antenna, worst setup and hold slack). Timing: timing_summary_06_signoff.rep."
