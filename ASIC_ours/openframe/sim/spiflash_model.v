@@ -188,8 +188,12 @@ endmodule
 //                        the same for the processor's reset request, which is
 //                        what a debugger's reset is (it sets RSTINFO bit 0);
 //                        the second, 100,000 clock cycles after REMAP falls
-//   +OF_IMEM_STUCK=<n>   bit 0 of word n (below 512) of the instruction memory
-//                        is 0 whatever is written there
+//   +OF_IMEM_STUCK=<n>   one bit of word n (below 512) of the instruction memory
+//                        keeps one value whatever is written there: bit
+//                        +OF_IMEM_STUCK_BIT=<b> (default 0) keeps the value
+//                        +OF_IMEM_STUCK_VAL=<v> (default 0). 1,000 clock cycles
+//                        after REMAP first falls, what the memory itself then
+//                        holds in word 0 and in word n is printed
 // REMAP and the reset request are signals inside the design, by their RTL names:
 // those plusargs need OF_RTL_SIM. The memory word needs the pre-hardened DFFRAM
 // blocks as models (OF_MEM_DFFRAM, not OF_MEM_GATES).
@@ -206,7 +210,7 @@ module of_boot_mon;
   wire remap = 1'b1;
 `endif
 
-  integer t_nrst = 0, t_srq = 0, n_stuck = -1, uart_bit = 260;
+  integer t_nrst = 0, t_srq = 0, n_stuck = -1, b_stuck = 0, v_stuck = 0, uart_bit = 260;
   reg     remap_fell = 1'b0;
   always @(negedge remap) remap_fell = 1'b1;
 
@@ -237,8 +241,10 @@ module of_boot_mon;
       force nanosoc_tb.P1[7] = 1'b1;
       $display("[OF_BOOT_MON] mode strap held high");
     end
+    if ($value$plusargs("OF_IMEM_STUCK_BIT=%d", b_stuck)) ;
+    if ($value$plusargs("OF_IMEM_STUCK_VAL=%d", v_stuck)) ;
     if ($value$plusargs("OF_IMEM_STUCK=%d", n_stuck))
-      $display("[OF_BOOT_MON] instruction memory word %0d: bit 0 stuck at 0", n_stuck);
+      $display("[OF_BOOT_MON] instruction memory word %0d: bit %0d stuck at %0d", n_stuck, b_stuck, v_stuck);
   end
   initial if ($value$plusargs("OF_NRST_AT_NS=%d", t_nrst)) begin #(t_nrst); pulse_nrst; end
   initial if ($test$plusargs("OF_NRST_ON_REMAP0")) begin wait (remap_fell); pulse_nrst; end
@@ -252,8 +258,15 @@ module of_boot_mon;
 `ifndef OF_MEM_GATES
   always @(posedge clk) if (n_stuck >= 0) begin
     #1;     // after the memory's own write at this edge
-    if (nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][0] !== 1'b0)
-      nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][0] = 1'b0;
+    if (nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][b_stuck] !== v_stuck[0])
+      nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][b_stuck] = v_stuck[0];
+  end
+  initial begin
+    wait (remap_fell && n_stuck >= 0);
+    repeat (1000) @(posedge clk);
+    $display("[OF_BOOT_MON] after REMAP fell the memory holds %08h in word 0, %08h in word %0d",
+             nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[0],
+             nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck], n_stuck);
   end
 `endif
 `endif
