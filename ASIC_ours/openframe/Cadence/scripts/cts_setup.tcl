@@ -19,8 +19,7 @@ of_timing_margins cts
 ### about 4 ns of clock path, in cells that do not track each other over corners.
 ### With the pin insertion delay the clock inside the block is level with the
 ### flops', the hold requirement at the pins is met by the clock tree's shape,
-### and little or no padding is needed. The address setup loses the same amount
-### (it is why the clock period was relaxed; see constraints.sdc).
+### and little or no padding is needed.
 ###
 ### The values are each block's internal clock latency at the slow corner, which
 ### is the corner the clock tree is built in: max_clock_tree_path of pin CLK in
@@ -41,7 +40,17 @@ of_timing_margins cts
 ### after the stage: reports/pin_insertion_delays_04.rpt (route_setup.tcl), and
 ### in any timing report the clock's arrival at a memory's CLK pin against the
 ### launching flop's.
+###
+### The price is paid by the half-cycle paths into the same blocks' address pins,
+### which lose what the clock is advanced by: at the 40 ns of constraints.sdc
+### the 19 Nov address path is about 2 ns short with the full advance, and fits
+### with none. OF_MEM_PID_SCALE (environment; default 1.0) scales all three
+### figures, 0 leaves the pins as ordinary sinks.
+set _pid_scale 1.0
+if {[info exists ::env(OF_MEM_PID_SCALE)]} { set _pid_scale $::env(OF_MEM_PID_SCALE) }
 foreach {_cell _delay} {DFFRAM512x32 3.0 DFFRAM256x32 2.9 DFFRAM128x32 2.6} {
+    set _delay [format %.2f [expr {$_delay * $_pid_scale}]]
+    if {$_delay <= 0} { continue }
     foreach _i [get_db insts -if ".base_cell.name == $_cell"] {
         foreach _p [get_db $_i .pins -if {.base_name == CLK}] {
             set_db $_p .cts_pin_insertion_delay ${_delay}ns
