@@ -8,13 +8,13 @@ on the Cadence box; run `source ~/.bashrc` first to get the licence and tool pat
 | Script | Does |
 |---|---|
 | `run_lvs.sh <LIB> <CELL>` | strmout → GDS, `si` → CDL, then Pegasus LVS. Exits 0 only on MATCH. `--rc` also writes the Quantus input. `--cdl-only` only netlists. `--blackbox SUBCELL` compares a subcell by its pins only, and `--exclude-hcell SUBCELL` compares it flattened into its parent (see below). |
-| `run_drc.sh <LIB> <CELL>` | strmout + Pegasus DRC. `violations.txt` separates REAL rules from density/fill rules (CDR/CDRW), which only chip fill can meet. |
-| `run_pex.sh <LIB> <CELL>` | LVS `--rc` → Quantus (`rc_coupled`, ground `vss`) → OA view `av_extracted` → `<CELL>.pex.scs`. Takes `--blackbox`, `--exclude-hcell` and `--filter-source` too. Run it on our own cells only: Hee's and Jaime's cells already have an `av_extracted` view of their own, which it would overwrite. |
+| `run_drc.sh <LIB> <CELL>` | strmout + Pegasus DRC. `violations.txt` separates REAL rules from density/fill rules (CDR/CDRW), which only chip fill can meet. Runs with the deck's fill-block layers kept apart from its res layers ([below](#the-macro-on-vdda-vssa-and-vref-28-nov-2026)). |
+| `run_pex.sh <LIB> <CELL>` | LVS `--rc` → Quantus (`rc_coupled`, ground `vss`, or `--gnd NET`: the macro needs `--gnd vssa`) → OA view `av_extracted` → `<CELL>.pex.scs`. Takes `--blackbox`, `--exclude-hcell` and `--filter-source` too. Run it on our own cells only: Hee's and Jaime's cells already have an `av_extracted` view of their own, which it would overwrite. |
 | `netlist_spectre.sh <LIB> <CELL> <OUT> [views]` | Spectre netlist of a cell as `subckt <CELL> … ends`, with its children. |
 | `lvs_deck.sh` | Prints the PDK LVS deck with our fixes applied (below). The deck itself isn't committed; the script generates it from `$SKY130`. |
 | `rebind_moved.il` | After Erick's cells are copied from `sky130_analog_lib` into `sar_adc`, points their references at the copies and runs Check-and-Save. |
-| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics (`schgen.il`, `afe_sch.il`), the comparator wrapper (`cmp_lay.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). |
-| `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of `sar_afe`, `sar_afe_r` and `sar_afe_b` to `ASIC_ours/macros/sar_afe`. |
+| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics and symbols (`schgen.il`, `afe_sch.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). `cmp_lay.il` generated the comparator wrapper's layout; the wrapper is the analog team's cell now. |
+| `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of `sar_afe`, `sar_afe_r` and `sar_afe_b` to `ASIC_ours/macros/sar_afe`: `export_macro.py` (the supply table, LEF, liberty, stub, CDL), `antenna.py` (per-pin antenna areas traced from the GDS) and `check_views.py` (the views against each other; the export fails if they disagree). |
 | `macro/innovus_smoke/` | Innovus smoke test of those views with `sky130_fd_sc_hd`: all three variants along the bottom of one die. |
 
 Outputs go to `runs/` (gitignored).
@@ -30,11 +30,12 @@ Outputs go to `runs/` (gitignored).
 | `bootstrap_sw` | Jaime | 15 Nov layout from the `bootstrap-sw` branch (enable inverter resized); schematic on `sar_adc/inv_lvt`; narrower via stack | MATCH | clean |
 | `trim` | Erick | `Erick_dev` (9 Oct) | MATCH 7/7, `sarcta__C0` black-boxed | clean |
 | `comparator_core` | Erick | `Erick_dev` (9 Oct) + n-well fix | MATCH 17/17, `sarcta__C0` black-boxed | clean |
-| `comparator` (wrapper) | — | generated | MATCH 17/17 | none of its own |
-| **`sar_afe`**, `sar_afe_r`, `sar_afe_b` (ADC macro) | — | generated | **MATCH, all three** | clean |
+| `comparator` (wrapper) | analog team | layout as generated; schematic from the comparator verification suite | **MISMATCH since 28 Nov**: the schematic inverts the output ([below](#the-macro-on-vdda-vssa-and-vref-28-nov-2026)); 17/17 with the generated schematic | none of its own |
+| **`sar_afe`**, `sar_afe_r`, `sar_afe_b` (ADC macro) | — | generated, 28 Nov | **MATCH, all three** | clean |
 
 Every row but `trim` was run again on 20 Nov 2026, on the tree with #135 merged
-(see [the rebuild](#the-macro-on-the-teams-current-cells-20-nov-2026)).
+(see [the rebuild](#the-macro-on-the-teams-current-cells-20-nov-2026)); the
+macro and the wrapper again on 28 Nov.
 
 The fixes to the team's cells are commits on their branches in the PR stack:
 - **Inverter:** a poly rectangle at (0.345, 1.875)–(0.675, 2.145) encloses the input contact (licon.8/8a). Hee's 19 Oct inverter still needs it; with it, `cdac_8b` is clean too.
@@ -61,7 +62,7 @@ pin positions from their layouts.
 
 - **Digital pins** (ctlp/ctln, sample, clk, trima/trimb, outp/outn): met3 stubs on the right edge, on the `sky130_fd_sc_hd` met3 tracks. Each CDAC's `ctl` pins (on its right edge) run straight across.
 - **Analog inputs** (vinp/vinn): met3 stubs on the left edge.
-- **Supplies:** eight full-height met4 straps. From each edge inward they are `vss`, `vdda` (the switches), `vref` (the CDAC reference: Hee's bit drivers) and `vdd` (the comparator). Each CDAC's supply pins, on its outer edge, drop onto the buses; its `vssa` is tied to `vss`.
+- **Supplies:** eight full-height met4 straps. From each edge inward they are `vssa` (the only ground), `vdda` (the switches), `vref` (the CDAC reference: the bit drivers) and `vdda` again (the comparator's feed comes from the right-hand one). Each CDAC's supply pins, on its outer edge, drop onto the buses. Until 28 Nov the outer straps were `vss` and the inner ones `vdd`.
 - **met5:** used only by the comparator's clock.
 - **Variants:** `sar_afe_r` is `sar_afe` mirrored (inputs on the right), and `sar_afe_b` is `sar_afe` rotated by 90° (inputs at the bottom, digital pins as met2 on the top edge, supply bands along its top and bottom). All three share the schematic and the internal layout.
 
@@ -71,15 +72,16 @@ LVS compared `cdac_8b` flattened (`--exclude-hcell cdac_8b`). Hee's 20 Oct
 layout has the switch and matches its schematic on its own, so the macro is
 compared hierarchically and the option is gone from the macro's commands.
 
-**Symbols:** `afe_sch.il` regenerates the schematics. A supply pin added
-later (`vdda` on 18 Oct, `vref` on 20 Oct) is added to the existing symbols by
-`m1SymAddPin` (`macro/schgen.il`), because `schViewToView` can't overwrite a
-symbol in batch mode.
+**Symbols:** `afe_sch.il` regenerates the schematics. `schViewToView` can't
+overwrite a symbol in batch mode, so a symbol whose terminals are no longer
+the schematic's is deleted, with the cell's base CDF, and generated again
+(`m1SymDropStale` in `macro/schgen.il`). `netlist_spectre.sh` instantiates
+the symbol, so the netlists' port order follows it.
 
 `macro/export_macro.sh` writes the views for the digital flow
 (`ASIC_ours/macros/sar_afe/README.md`).
 
-**Extraction** (`run_pex.sh sar_adc sar_afe --filter-source "C (CP)"`, rc_coupled):
+**Extraction** (`run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"`, rc_coupled):
 
 - Devices: 656 MIM caps and 98 FETs (fingers and multipliers expanded).
 - Parasitics: 16.3k C and 18.7k R (13.1k and 10.2k with the earlier array and its solid `vssa` plane).
@@ -382,3 +384,96 @@ run's `si` directory. The normal Spectre netlister then netlists the OA
 extracted view, so devices come out with the model names the sky130 model files
 define (`nfet_01v8`, `cap_mim_m3_1 l= w=`). Parasitics are plain
 `capacitor`/`resistor`.
+
+## The macro on vdda, vssa and vref (28 Nov 2026)
+
+**The supply change.** The macro's pins are `vdda` (1.8 V: switches and
+comparator), `vssa` (the only ground) and `vref`; `vdd` and `vss` are gone.
+The connectivity is that of the analog team's top cell `sar`, except that
+each CDAC's `ctl_dum` is tied to `vssa` inside the macro. No wire moved: the
+`vss` straps and bus are `vssa`, the `vdd` straps and bus are a second set
+for `vdda`, and the outer `vdda` bus takes three vias into each inner `vdda`
+strap it crosses (12 via3 cuts). Without those vias LVS reports the label
+`vdda` on two nets and does not match, which is the check that `vdda` is one
+net inside the macro.
+
+**The comparator wrapper.** `afe_sch.il` used to write the schematic of
+`sar_adc/comparator` and the macro instantiated it. The schematic that cell
+has on main since the comparator verification suite connects the core with
+inputs and trims crossed and the outputs straight, where the layout has the
+outputs and trims crossed: it inverts the output (the suite's `RESULTS.md`
+lists that as its first open issue), and LVS of `comparator` and of the macro
+gave MISMATCH on that tree. The macro's schematic now holds `comparator_core`
+itself, wired as the wrapper's layout wires it, and the script leaves the
+wrapper alone. The fix of the wrapper's schematic is the analog team's.
+
+**Antenna areas** (`macro/antenna.py`). For each signal pin and each layer,
+the metal of that layer on every net, built from the layers up to it only,
+that holds a gate of the pin, or the pin shape once the layer has reached it.
+Side area is perimeter times thickness. Ratios to the gate area, the macro's
+own metal only (the rule: 400, li1 75, without diffusion on the net):
+
+| Pins | Gate area | Worst layer | Ratio |
+|---|---|---|---|
+| `ctlp`, `ctln` (16) | 0.1455 µm² | met3, 54 µm | **598** |
+| `trima`/`trimb[0]`, `[1]` | 0.3 µm² | met3 | 211, 203 |
+| `trima`/`trimb[2]`, `[3]`, `[4]` | 0.6, 1.2, 2.4 µm² | met3 | 109, 57, 22 |
+| `sample` | 1.6 µm² | met1, 335 µm inside the CDACs | 146 |
+| `outp`, `outn` (with 0.795 µm² of diffusion) | 0.6 µm² | met3 | 79 |
+| `clk` | 1.8 µm² | met5 | 29 |
+
+The export stops if a pin's gate or diffusion area in the layout is not the
+schematic netlist's.
+
+**Fill blocks.** `<layer> fill_block` on diffusion, li1 and met1 to met5
+streams out as GDS 65/98, 67/98 and 68/98 to 72/98. Those are `DIFFBLOCK`,
+`LIBLOCK` and `MET1BLOCK` to `MET5BLOCK` of the open PDK's Magic technology
+file, which reads them, and the older 22/24, 62/24, 105/52, 107/24, 112/4 and
+117/4, as its fill obstructions; the Pegasus deck calls the older set
+unsupported. Per fill layer, on `sar_afe` (111,623 µm², of which 79,263 µm²
+blocked):
+
+| Layer | Own pattern, whole macro | Inside the blocks | A 700 µm window holding the macro: the rest must average | Rule's minimum |
+|---|---|---|---|---|
+| diffusion and tap | 0.1 % | 0.1 % | 39.3 % | 33 % |
+| li1 | 0.1 % | 0.1 % | 41.7 % | 35 % |
+| met1 | 1.9 % | 2.7 % | 41.2 % | 35 % |
+| met2 | 17.7 % | 24.9 % | 37.0 % | 35 % |
+| met3 | 17.8 % | 22.4 % | 37.4 % | 35 % |
+| met4 | 20.9 % | 12.6 % | 39.3 % | 35 % |
+| met5 | 0 % | 0 % | 53.7 % | 45 % |
+
+The last two columns are for the open PDK's check (700 µm windows, 70 µm
+steps); the blocked area is 16.2 % of such a window. Nothing here shows that
+the filled chip meets them. If it does not, `fillLayers` in `afe_lay.il` is
+the list to shorten, starting with the layers under the arrays' met2 shield.
+
+**The DRC deck and fill blocks.** `Include/layer_def.drc.pvl` gives
+`m1_fillblock` to `m5_fillblock` the layer numbers 1291 to 1295, which are
+those of `met1_res` to `met5_res`. A metal fill block is then a resistor
+marker too, and `m1.res` to `m5.res` flag it (12 flags each on the macro).
+`run_drc.sh` runs with a copy of the deck's directory in which the five
+layers have the unused numbers 1301 to 1305. A chip-level run with the deck
+as shipped will show those five rules on the macro.
+
+**Substrate taps at the top level.** A scan of every gate-only net at every
+metal stage found two inside the macro: each dummy bit driver's input, on
+51 µm of met3 until the met4 strap exists (ratio 568). Each now has a p+ tap
+on its met1 stub. The comparator core's five n-diffusions were 18.1 to
+19.5 µm from the nearest p-tap; a tap strip beside the core brings that to
+2.55 to 5.75 µm, and no n-diffusion of the macro is beyond the 15 µm of the
+open PDK's rule LU.2. The sampling switches have one 0.29 µm² p-tap each,
+0.35 µm from the input's n+ source, with the boosted n-wells 7.3 µm away;
+the top level has no room nearer than that tap, so a guard there is for the
+switch's own layout.
+
+| Check, each of the three variants | Result |
+|---|---|
+| Pegasus LVS, trim unit capacitor as a black box | MATCH, 35 ports |
+| Pegasus DRC | no real violation; the 12 density and fill rules of 20 Nov |
+| ChipFoundry FEOL and BEOL decks on the GDS | 0 and 0 |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree |
+| Flat XOR with the GDS of 20 Nov | via3 0.48 µm², the taps (met1 9.7, psdm 7.6, tap 4.4, li1 3.5 µm² and contacts), the fill-block layers |
+| Extraction of `sar_afe` | 98 FETs, 656 MIM caps, 16.3k C, 18.8k R; top plates 791.3 / 791.1 fF, as on 20 Nov |
+
+Not run on this macro: the Innovus smoke test and the mixed-signal runs.

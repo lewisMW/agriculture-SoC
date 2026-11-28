@@ -55,20 +55,20 @@ macro's right.
 | `clk` | met3 | right edge, y = 207.06 |
 | `trimb[i]`, i = 0..4 | met3 | right edge, y = 192.10 − 1.36·i |
 | `ctln[0..7]` | met3 | right edge, y = 101.66, 100.30, 92.82, 109.14, 75.82, 117.30, 126.14, 134.98 |
-| `vss` | met4 | full-height straps, x 1–5 and 255–259 |
-| `vdda` | met4 | full-height straps, x 7–11 and 249–253 |
+| `vssa` | met4 | full-height straps (y 0–429.32), x 1–5 and 255–259 |
+| `vdda` | met4 | full-height straps, x 7–11, 19–23, 237–241 and 249–253 |
 | `vref` | met4 | full-height straps, x 13–17 and 243–247 |
-| `vdd` | met4 | full-height straps, x 19–23 and 237–241 |
 
 - **Signal pins:** 0.6 × 0.4 µm met3 stubs touching the edge. The digital pins are centred on the `sky130_fd_sc_hd` met3 tracks (0.34 + 0.68·k from the macro origin), so place the macro at a y that is a multiple of 0.68 µm from the core's track origin, and at an x that is a multiple of 0.46 µm. The `ctl` pins come straight across from each CDAC's bit drivers, so they are in Hee's driver order, not bit order; P&R connects them by name.
-- **Supplies:**
-  - `vdd` powers the comparator.
-  - `vdda` powers the bootstrapped sampling switches. Connect it to the analog supply `VDDA` of the `PD_ANALOG` domain, or to `VDD` if the chip uses one supply.
-  - `vref` is the CDAC reference: Hee's bit-driver inverters set the DAC levels from it. It is new (20 Oct) and is meant to be a separate, heavily decoupled reference: a pad of its own with an off-chip capacitor, or a quiet net with decap next to the macro. Until that exists it can share `VDDA`.
-  - `vss` is the one ground. The CDACs' `vssa` is tied to it inside the macro, because both sit on the same p-substrate.
-  - Each supply's two straps are joined inside the macro by a met3 bus below and above the CDACs.
+- **Supplies** (since 28 Nov 2026; there is no `vdd` pin and no `vss` pin any more):
+  - `vdda` is the macro's 1.8 V supply: the bootstrapped sampling switches and the comparator. On the OpenFrame chip it is `vccd2`.
+  - `vref` is the CDAC reference: the bit-driver inverters set the DAC levels from it. It is meant to be a separate, heavily decoupled reference: a pad of its own with an off-chip capacitor.
+  - `vssa` is the macro's only ground: the CDACs, the comparator and every substrate tap. On the OpenFrame chip it is `vssd2`. The dummy bit driver's input of each CDAC is tied to it inside the macro.
+  - The straps are where they were: the outer pair that was `vss` is `vssa`, and the inner pair that was `vdd` (the comparator's feed comes from the right-hand one) is a second pair of `vdda` straps.
+  - Each strap pair is joined inside the macro by a met3 bus below and above the CDACs, and the two `vdda` pairs to each other where the outer `vdda` bus crosses the inner straps. Connect every strap all the same: the buses are 1 µm wide.
 - **Obstructions:** li1 through met4 are obstructed over the whole macro, except at the pins. met5 is obstructed only over x 210.49–234.63, y 204.18–209.78 (the comparator's clock). The chip's met5 stripes may therefore cross the rest of the macro and drop vias onto the met4 supply straps, which is how the SRAMs are powered.
-- **Antenna areas:** gate and diffusion areas are in the LEF, taken from the transistor-level netlist.
+- **Antenna areas:** per signal pin the LEF has the gate and diffusion area (from the transistor-level netlist, checked against the layout) and, per layer, the metal area, metal side area and cut area that the macro itself hangs on the pin's gates (`ANTENNAPARTIALMETALAREA`, `ANTENNAPARTIALMETALSIDEAREA`, `ANTENNAPARTIALCUTAREA`, traced from the GDS). The 16 `ctlp`/`ctln` pins are over the rule on their own: 54 µm of met3 on a 0.1455 µm² gate, a side-area ratio of 598 against 400. They need a diode each from the router (`route_design_antenna_diode_insertion`, which the chip flow sets). The trims reach 211 and `sample` 146.
+- **Fill blocks:** the GDS has fill-block shapes on diffusion, li1 and met1 to met5 (GDS 65/98, 67/98, 68/98 to 72/98) over three boxes: the CDACs with the gap between them (x 23–208.19, y 5.5–423.82), the corridor of the inputs (x 0–23, y 203.01–226.31) and the comparator (x 208.19–233.32, y 189.62–239.69). The shuttle's fill stays out of them. They are 71 % of the macro, and the density rules still count them: see [28 Nov 2026](#28-nov-2026-vdda-vssa-and-vref-antenna-areas-fill-blocks).
 - **Pin capacitances:** in the `.lib`. Each value is the gate capacitance plus the wire capacitance from the Quantus extraction. `ctlp`/`ctln` are 9–10 fF and the trims 10–12 fF. `clk` is 28 fF, and `sample` 57 fF: it runs inside each `cdac_8b` to its switch.
 - **Sampling load:** `vinp` and `vinn` each sample **8.19 pF** of CDAC through the bootstrapped switch. The input pad and sensor must drive that.
 
@@ -81,7 +81,7 @@ macro's right.
     - `ctlp[0..7]` at x 76.06–135.22 on the left;
     - `sample`, `trima`, `outn`, `outp`, `clk` and `trimb` in the middle, x 176.02–242.66;
     - `ctln[0..7]` at x 294.34–353.50 on the right.
-  - **Supplies:** the supply pins are full-width **horizontal** met4 bands along the top and bottom edges. Counted from each edge: `vss` y 1–5 / 255–259, `vdda` y 7–11 / 249–253, `vref` y 13–17 / 243–247, `vdd` y 19–23 / 237–241.
+  - **Supplies:** the supply pins are full-width **horizontal** met4 bands along the top and bottom edges. Counted from each edge: `vssa` y 1–5 / 255–259, `vdda` y 7–11 / 249–253, `vref` y 13–17 / 243–247, `vdda` again y 19–23 / 237–241.
   - **Powering it:** use a block ring whose left/right sides are met5 and whose top/bottom sides are met4, so that each band's ends can be joined across the inner rings. This is the reverse of the ring for the other two variants.
   - **met5 obstruction:** x 219.55–225.15, y 210.49–234.63.
 
@@ -122,14 +122,13 @@ upper corners, which leaves the free space along the bottom of the core.
 3. **`floorplan.tcl`**: place it as above.
 4. **`power_plan.tcl`**:
    ```tcl
-   connect_global_net VDD  -type pg_pin -pin_base_name vdd  -inst_base_name <adc>/u_afe
-   connect_global_net VDDA -type pg_pin -pin_base_name vdda -inst_base_name <adc>/u_afe   ;# or VDD
-   connect_global_net VREF -type pg_pin -pin_base_name vref -inst_base_name <adc>/u_afe   ;# or VDDA for now
-   connect_global_net VSS  -type pg_pin -pin_base_name vss  -inst_base_name <adc>/u_afe
+   connect_global_net VDDA -type pg_pin -pin_base_name vdda -inst_base_name <adc>/u_afe
+   connect_global_net VREF -type pg_pin -pin_base_name vref -inst_base_name <adc>/u_afe
+   connect_global_net VSSA -type pg_pin -pin_base_name vssa -inst_base_name <adc>/u_afe
    ```
    - Add the instance to `power_stripes_all_macros`, so the met4 stripes go around it. The met5 stripes can cross it.
    - Then join the strap ends with `route_special -connect {block_pin ...} -block_pin use_lef`, or with a block ring.
-   - **UPF:** the macro sits in `PD_TOP`, with two extra supply pins: `vdda` on `VDDA`, and `vref` on its own reference supply (or `VDDA` until there is one).
+   - **UPF:** the macro has three supply pins of its own and none on the standard cells' supply: `vdda`, `vssa`, and `vref` on its own reference supply.
 5. **Stream-out**: add `sar_afe.gds` (and any other variant's GDS) to the `-merge` list.
 6. **The ADC's RTL and the two analog pads.** `sar_adc` and the analog-input
    plumbing to `nanosoc_chip` (`ADC_VINP`/`ADC_VINN`) are already in the RTL.
@@ -147,6 +146,10 @@ upper corners, which leaves the free space along the bottom of the core.
    - **Innovus:** don't buffer these two nets.
 
 ### Checked in Innovus
+
+This check was made on the macro with `vdd` and `vss` pins and has **not been
+repeated on the views of 28 Nov** (three supply pins, antenna areas in the
+LEF); `smoke.tcl` is updated for them.
 
 The hook-up was checked on the Cadence box on 20 Oct 2026, with Innovus 22.1
 and the `sky130_fd_sc_hd` PDK this flow uses (`analog/cadence/pv/macro/innovus_smoke/`).
@@ -235,18 +238,36 @@ tables, are in `analog/cadence/pv/README.md`.
 - **Simulation:** at the board's clock and the reset setting (100 ns, `adc_clkdiv` 4, `adc_samplediv` 8) the extracted macro gives a code error of −1..+2 LSB, as before, and a gain error of +1.47 % where the 19 Nov macro had +2.10 %. The schematic macro gives 0..+1 LSB.
 - **The back-to-back item** in the list above is explained (`ASIC_ours/openframe/README.md`, "Mixed-signal runs with the clock registers"): it was a constant gain error from the top plates' parasitic capacitance, now +1.5 %, plus a carry-over of the previous sample when the sampling phase is as short as 240 ns. The sampling phase is 480 ns or more by default since 19 Nov.
 
+### 28 Nov 2026: vdda, vssa and vref; antenna areas; fill blocks
+
+The macro was rebuilt with a new supply arrangement, and three items of the
+design review went in with it. The method and the tables are in
+`analog/cadence/pv/README.md`.
+
+- **Supplies:** pins `vdda` (1.8 V, now the comparator's supply too), `vssa` (the only ground) and `vref`. The pins `vdd` and `vss` are gone. No wire moved: the straps that were `vss` are `vssa`, the straps that were `vdd` are a second pair of `vdda` straps, and 12 via3 cuts join the two `vdda` pairs inside the macro. Outline and signal pins are unchanged.
+- **The comparator in the netlists:** the macro's schematic and CDL hold `comparator_core` directly, connected as the layout of its wrapper `comparator` connects it. The wrapper's schematic on main inverts the output and does not match its layout; the macro no longer uses it, and the wrapper's layout, which the macro places, is as it was on 20 Nov (XOR).
+- **Antenna areas** in the LEF, per pin and layer, traced from the GDS. The `ANTENNAGATEAREA` of `trima`/`trimb[2..4]` (0.6, 1.2, 2.4 µm²) and of `clk` (1.8 µm²) is corrected: the old figures (0.3 and 1.5) missed the devices' multipliers. The 16 `ctlp`/`ctln` pins need a diode each from the router.
+- **Fill blocks** over the CDACs, the inputs' corridor and the comparator, on diffusion, li1 and met1 to met5. The blocked area is 79,263 µm² and holds only the macro's own pattern: 0.1 % on diffusion and li1, 2.7 % on met1, 24.9 % on met2, 22.4 % on met3, 12.6 % on met4, nothing on met5. For a 700 µm density window that holds the whole macro, the rest of the window must then average 39.3 % on diffusion (the rule's minimum is 33 %), 41.7 % on li1, 41.2 % on met1, 37.0 % on met2, 37.4 % on met3, 39.3 % on met4 (35 %) and 53.7 % on met5 (45 %). **Whether the filled chip reaches that is not known** until the shuttle's fill has been run on it.
+- **Substrate taps** drawn by the macro's top level: one on each dummy bit driver's input, which was tied to `vssa` only through 51 µm of met3 and met4 (an antenna ratio of 568 inside the macro), and a strip beside the comparator core, whose n-diffusions were 18 to 19.5 µm from the nearest tap (now 2.6 to 5.8 µm; the open PDK's latch-up rule wants 15 µm).
+- **Checks, all three variants:** Pegasus LVS MATCH (trim unit capacitor as a black box, 35 ports); Pegasus DRC no real violation, the same 12 density and fill rules as before; ChipFoundry's FEOL and BEOL decks 0 violations; `check_views.py`: LEF, liberty, stub, CDL and GDS labels agree.
+- **Against the GDS of 20 Nov,** flat XOR: 0.48 µm² of via3, the taps (tap 4.4, psdm 7.6, li1 3.5, met1 9.7 µm² and their contacts) and the fill-block layers. Nothing else.
+- **Extraction:** 98 FETs and 656 MIM caps, 16.3k C and 18.8k R. The top plates have 791.3 / 791.1 fF to all other nets, of which 139.5 / 139.3 fF to `vssa` and `vref`: the figures of 20 Nov.
+- **Not run on these views:** the Innovus smoke test (its script is updated for the new supplies and now checks process antennas), and every mixed-signal run. The results quoted above for 20 Nov are for the macro with `vdd` and `vss`.
+
 ## Regenerating
 
 On the Cadence box, from `analog/cadence/pv` (`source ~/.bashrc` first):
 
 ```
 for c in sar_afe sar_afe_r sar_afe_b; do
+  ./run_drc.sh sar_adc $c
   ./run_lvs.sh sar_adc $c --blackbox sarcta__C0
 done
-./run_pex.sh sar_adc sar_afe --filter-source "C (CP)"   # no black box: the trim's unit caps come from the layout
-./macro/export_macro.sh            # writes this directory, all three cells
+./run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"   # no black box: the trim's unit caps come from the layout
+./macro/export_macro.sh            # writes this directory, all three cells, and checks the views against each other
 ```
 
 The layouts come from `macro/afe_lay.il` (`AFE_VARIANT=l|r|b`) and the
-schematics from `macro/afe_sch.il`, which also adds any new supply pin to the
-existing symbols (`m1SymAddPin` in `macro/schgen.il`).
+schematics from `macro/afe_sch.il`, which generates a cell's symbol again
+when its pins have changed. The supplies are named in one table at the top of
+`macro/export_macro.py`; the export stops at a pin that does not fit it.

@@ -4,7 +4,7 @@
 * Library Name:  sar_adc
 * Top Cell Name: sar_afe_r
 * View Name:     schematic
-* Netlisted on:  Nov 20 00:49:50 2026
+* Netlisted on:  Nov 28 11:34:28 2026
 ************************************************************************
 
 *.BIPOLAR
@@ -531,21 +531,6 @@ XI0 Vss Trima<4> Trima<3> Trima<2> Trima<1> Trima<0> net2 / sar_afe_r__trim
 
 ************************************************************************
 * Library Name: sar_adc
-* Cell Name:    comparator
-* View Name:    schematic
-************************************************************************
-
-.SUBCKT sar_afe_r__comparator clk outn outp trima<4> trima<3> trima<2> trima<1> trima<0> 
-+ trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> vdd vn vp vss
-*.PININFO clk:I trima<4>:I trima<3>:I trima<2>:I trima<1>:I trima<0>:I 
-*.PININFO trimb<4>:I trimb<3>:I trimb<2>:I trimb<1>:I trimb<0>:I vn:I vp:I 
-*.PININFO outn:O outp:O vdd:B vss:B
-XXCORE clk outp outn trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> trima<4> 
-+ trima<3> trima<2> trima<1> trima<0> vdd vn vp vss / sar_afe_r__comparator_core
-.ENDS
-
-************************************************************************
-* Library Name: sar_adc
 * Cell Name:    sar_afe_r
 * View Name:    schematic
 ************************************************************************
@@ -553,18 +538,18 @@ XXCORE clk outp outn trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> trima<4>
 .SUBCKT sar_afe_r clk ctln<7> ctln<6> ctln<5> ctln<4> ctln<3> ctln<2> ctln<1> 
 + ctln<0> ctlp<7> ctlp<6> ctlp<5> ctlp<4> ctlp<3> ctlp<2> ctlp<1> ctlp<0> outn 
 + outp sample trima<4> trima<3> trima<2> trima<1> trima<0> trimb<4> trimb<3> 
-+ trimb<2> trimb<1> trimb<0> vdd vdda vinn vinp vref vss
++ trimb<2> trimb<1> trimb<0> vdda vinn vinp vref vssa
 *.PININFO clk:I ctln<7>:I ctln<6>:I ctln<5>:I ctln<4>:I ctln<3>:I ctln<2>:I 
 *.PININFO ctln<1>:I ctln<0>:I ctlp<7>:I ctlp<6>:I ctlp<5>:I ctlp<4>:I 
 *.PININFO ctlp<3>:I ctlp<2>:I ctlp<1>:I ctlp<0>:I sample:I trima<4>:I 
 *.PININFO trima<3>:I trima<2>:I trima<1>:I trima<0>:I trimb<4>:I trimb<3>:I 
-*.PININFO trimb<2>:I trimb<1>:I trimb<0>:I vinn:I vinp:I outn:O outp:O vdd:B 
-*.PININFO vdda:B vref:B vss:B
-XXCN ctln<7> ctln<6> ctln<5> ctln<4> ctln<3> ctln<2> ctln<1> ctln<0> vss 
-+ sample vdda vinn vtopn vref vss / sar_afe_r__cdac_8b
-XXCP ctlp<7> ctlp<6> ctlp<5> ctlp<4> ctlp<3> ctlp<2> ctlp<1> ctlp<0> vss 
-+ sample vdda vinp vtopp vref vss / sar_afe_r__cdac_8b
-XXCMP clk outn outp trima<4> trima<3> trima<2> trima<1> trima<0> trimb<4> 
-+ trimb<3> trimb<2> trimb<1> trimb<0> vdd vtopn vtopp vss / sar_afe_r__comparator
+*.PININFO trimb<2>:I trimb<1>:I trimb<0>:I vinn:I vinp:I outn:O outp:O vdda:B 
+*.PININFO vref:B vssa:B
+XXCN ctln<7> ctln<6> ctln<5> ctln<4> ctln<3> ctln<2> ctln<1> ctln<0> vssa 
++ sample vdda vinn vtopn vref vssa / sar_afe_r__cdac_8b
+XXCP ctlp<7> ctlp<6> ctlp<5> ctlp<4> ctlp<3> ctlp<2> ctlp<1> ctlp<0> vssa 
++ sample vdda vinp vtopp vref vssa / sar_afe_r__cdac_8b
+XXCMP clk outp outn trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> trima<4> 
++ trima<3> trima<2> trima<1> trima<0> vdda vtopn vtopp vssa / sar_afe_r__comparator_core
 .ENDS
 
