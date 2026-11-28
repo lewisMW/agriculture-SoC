@@ -147,14 +147,21 @@ set_false_path -hold -from [get_clocks $EXTCLK] -to [get_clocks $SWDCLK]
 # the GPIO ports: the pad is outside the wrapper now, so the port is the boundary
 set_multicycle_path 2 -setup -through [get_ports {gpio_in[*]}]
 set_multicycle_path 1 -hold  -through [get_ports {gpio_in[*]}]
-set_multicycle_path 2 -setup -through [get_ports {gpio_out[*] gpio_oeb[*]}]
-set_multicycle_path 1 -hold  -through [get_ports {gpio_out[*] gpio_oeb[*]}]
+# gpio_dm0 with them: a pad that has its pull-up while the chip does not drive it
+# (OF_GPIO_PU in the wrapper: GPIO 0, 3, 5, 39 and others) changes drive mode
+# between 110 and 111 with the chip's output enable, so that bit of its mode is a
+# signal like gpio_oeb, not a constant. The other mode bits are constants.
+set_multicycle_path 2 -setup -through [get_ports {gpio_out[*] gpio_oeb[*] gpio_dm0[*]}]
+set_multicycle_path 1 -hold  -through [get_ports {gpio_out[*] gpio_oeb[*] gpio_dm0[*]}]
 
 # reset from the frame; static pad configuration from the frame's constants
-# (nrst = resetb_l AND porb_l, the reset pad and the frame's power-on reset)
+# (the wrapper's reset is resetb_l AND porb_l AND NOT FLASH_PROG, the reset pad,
+# the frame's power-on reset and the flash-programming strap, held for
+# NRST_HOLD more clock edges after its release by the wrapper's nrst_hold flops)
 set_false_path -setup -from [get_ports {resetb_l porb_l}]
-# and its removal check: both are asynchronous to clk and go to the reset
-# synchroniser (nanosoc_chip_cfg sync_nrst_sr), so a hold-side check against clk at
+# and its removal check: both are asynchronous to clk and go to the wrapper's
+# reset-hold flops (nrst_hold, which feed nanosoc_chip_cfg's reset synchroniser
+# sync_nrst_sr), so a hold-side check against clk at
 # the port means nothing. The chip-level constraints do not need this line only
 # because the reset pad's delay happens to cover the 0.36 ns removal time.
 set_false_path -hold -from [get_ports {resetb_l porb_l}]
@@ -173,7 +180,7 @@ set_false_path -setup -through [get_nets soc_scan_mode]
 
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [remove_from_collection [remove_from_collection [get_ports {gpio_in[*]}] $CLK_PORT] $SWDCK_PORT]
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {resetb_l porb_l}]
-set_output_delay -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {gpio_out[*] gpio_oeb[*]}]
+set_output_delay -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {gpio_out[*] gpio_oeb[*] gpio_dm0[*]}]
 
 # What is on the other side of the pins: the frame's gpiov2 pads. The file had
 # neither a transition on the inputs (so the tool assumed ideal, zero-rise-time
