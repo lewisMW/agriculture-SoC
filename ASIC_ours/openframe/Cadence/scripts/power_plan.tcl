@@ -65,8 +65,38 @@ set_db add_stripes_allow_jog { padcore_ring  block_ring }
 set_db add_stripes_skip_via_on_pin {  standardcell }
 set_db add_stripes_skip_via_on_wire_shape {  noshape   }
 
+# DO the ADC first.
+### The ADC macro: block ring (innermost first), then its pins to the ring
+deselect_obj -all
+select_obj [get_db insts $sar_afe_name]
+# (net lists as plain strings: these commands do not strip the braces Tcl puts round a
+# name with brackets in it)
+# TODO the VCCD1 ring can be removed in the future, once the SAR removes the unneeded vdd net.
+set adc_ring_nets [list $vref_net vssa1 vdda1]
+add_rings -nets [join $adc_ring_nets] -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
+deselect_obj -all
+# TODO I think it's just the -block_pin all taking effect here.ddd
+# I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
+route_special -connect {block_pin} -inst $sar_afe_name -nets "vssa1 vdda1 $vref_net" -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
+
+### The stripe blockage (used by add_stripes below). The ADC's box is the block ring
+### as add_rings drew it and 4 um more, which is what the 2 um rings had to their
+### box of 20 um round the macro. The 20 um rings reach 71.6 um from the macro: a
+### 20 um box lets the grid's met4 stripes run on through the ring's met4 sides.
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
-set _adc_blockage [list [expr {$_ax1-20}] [expr {$_ay1-20}] [expr {$_ax2+20}] [expr {$_ay2+20}]]
+set _rb [list $_ax1 $_ay1 $_ax2 $_ay2]
+set _nring 0
+foreach _w [get_db [get_db nets $adc_ring_nets] .special_wires -if {.shape == blockring}] {
+    lassign [lindex [get_db $_w .rect] 0] _x1 _y1 _x2 _y2
+    lassign $_rb _bx1 _by1 _bx2 _by2
+    set _rb [list [expr {min($_bx1,$_x1)}] [expr {min($_by1,$_y1)}] [expr {max($_bx2,$_x2)}] [expr {max($_by2,$_y2)}]]
+    incr _nring
+}
+if {$_nring < 4 * [llength $adc_ring_nets]} {
+    error "power_plan.tcl: $_nring block-ring segments round the ADC macro, expected [expr {4 * [llength $adc_ring_nets]}]"
+}
+puts "power_plan.tcl: the ADC's block ring ($_nring segments) reaches $_rb"
+set _adc_blockage [list [expr {[lindex $_rb 0]-4}] [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
 set power_stripes_blockage {}
 foreach _m [of_mem_insts] {
     lappend power_stripes_blockage {*}[get_db $_m .place_halo_bbox]
@@ -76,19 +106,6 @@ puts "power_plan.tcl: met4 stripe blockage: $power_stripes_blockage"
 puts "power_plan.tcl: met5 stripe blockage: $_adc_blockage"
 set power_stripes_blockage_str [join [list $power_stripes_blockage]]
 set power_stripes_blockage_m5_str [join [list [list $_adc_blockage]]]
-
-# DO the ADC first.
-### The ADC macro: block ring (innermost first), then its pins to the ring
-deselect_obj -all
-select_obj [get_db insts $sar_afe_name]
-# (net lists as plain strings: these commands do not strip the braces Tcl puts round a
-# name with brackets in it)
-# TODO the VCCD1 ring can be removed in the future, once the SAR removes the unneeded vdd net.
-add_rings -nets "$vref_net vssa1 vdda1" -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
-deselect_obj -all
-# TODO I think it's just the -block_pin all taking effect here.ddd
-# I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
-route_special -connect {block_pin} -inst $sar_afe_name -nets "vssa1 vdda1 $vref_net" -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
 
 # a block-ring segment of a net: side left/right -> the vertical met4 segment with
 # the smallest/largest x; side top -> the horizontal met5 segment with the largest y
@@ -201,6 +218,32 @@ if {[llength $_li1]} {
   error "power_plan.tcl: [llength $_li1] power wires on li1, e.g. [get_db [lindex $_li1 0] .net.name] [get_db [lindex $_li1 0] .rect]"
 }
 puts "power_plan.tcl: no power wires on li1"
+# The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, or of
+# another of the ADC's supplies, within the spacing for wide metal (0.4 um on met3
+# and met4, 1.6 um on met5) of a wire of one of the ADC's supply nets. A stripe that
+# the blockage does not stop is caught here, not only by sign-off DRC.
+foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
+    set _adc {}
+    set _all {}
+    foreach _n [concat $adc_ring_nets {vccd1 vssd1}] {
+        foreach _w [get_db [get_db nets $_n] .special_wires -if ".layer.name == $_ly"] {
+            set _e [list $_n {*}[lindex [get_db $_w .rect] 0]]
+            lappend _all $_e
+            if {[lsearch -exact $adc_ring_nets $_n] >= 0} { lappend _adc $_e }
+        }
+    }
+    foreach _a $_adc {
+        lassign $_a _an _p1 _q1 _p2 _q2
+        foreach _b $_all {
+            lassign $_b _bn _r1 _s1 _r2 _s2
+            if {$_an eq $_bn} continue
+            if {$_r1 < $_p2 + $_sp && $_r2 > $_p1 - $_sp && $_s1 < $_q2 + $_sp && $_s2 > $_q1 - $_sp} {
+                error "power_plan.tcl: $_ly: $_bn wire {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire {$_p1 $_q1 $_p2 $_q2}"
+            }
+        }
+    }
+    puts "power_plan.tcl: $_ly: [llength $_adc] wires of the ADC's supplies, no other net's wire within $_sp um"
+}
 # every DFFRAM strap must be fed: at least one via4 per strap and net would be
 # strap count x stripe count; require a via on each net for each block and report
 foreach _m [of_mem_insts] {
