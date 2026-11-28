@@ -15,7 +15,7 @@ module sarlogic (
 	output [7:0] ctln,
 	output [4:0] trima,
 	output [4:0] trimb,
-	output reg clkc);
+	output clkc);
 
 	reg calibrate;
 	reg [2:0] state;
@@ -60,9 +60,11 @@ module sarlogic (
         res_valid <= 0;
     end
 
-	always @(clk) begin
-		clkc <= (~clk & en_co_clk);
-	end
+	// Comparator clock: the low half of clk, gated. A continuous assignment,
+	// so that it also follows en_co_clk when rstn clears it between clock edges
+	// (an always @(clk) block does not, and synthesis builds this gate anyway).
+	// en_co_clk changes just after clk rises, while ~clk is low: no glitch.
+	assign clkc = (~clk & en_co_clk);
 
 	// The reset must be asynchronous. In sar_adc, clk is sar_clk, which comes
 	// from a divider that rstn holds still, so no clock edge arrives while

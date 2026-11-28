@@ -15,18 +15,3 @@
 # An ID listed here that no bench reports any more is flagged STALE (fixed?
 # remove it). Format: one [ID] section per bug, configparser syntax.
 # -----------------------------------------------------------------------------
-
-[ADC-CLKC]
-owner    = analog team (sarlogic)
-file     = analog/cadence/sar_adc/sarlogic/functional/verilog.v:63-65
-found    = 2026-11-15, sar_adc_cal_tb ADC-4
-title    = clkc stays high through a reset asserted in the low half of sar_clk (sim/synthesis mismatch)
-detail   = `always @(clk) clkc <= ~clk & en_co_clk;` is only sensitive to clk.
-    When rstn falls while sar_clk is low, en_co_clk goes to 0 but the block
-    does not re-evaluate, so in RTL simulation clkc stays 1 until sar_clk next
-    toggles (after the reset is released). Synthesis builds the AND gate, so
-    the netlist drops clkc at once: RTL and gates disagree. Fix: make it
-    combinational on both inputs, e.g. `assign clkc = ~clk & en_co_clk;` or
-    `always @*`.
-expected = clkc is 0 whenever en_co_clk is 0 (including in reset)
-repro    = make -C agriculture_soc_main/ADC cal     (ADC-4 "sar_clk low" cases)

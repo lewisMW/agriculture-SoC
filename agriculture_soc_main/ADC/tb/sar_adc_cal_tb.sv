@@ -25,10 +25,13 @@
 //   x when sampled, every clkc pulse half a sar_clk wide and only while
 //   en_co_clk is 1, result changes only on the clock edge that leaves sDone.
 //
-// Checks that fail because sarlogic (analog-owned RTL, not edited here) does
-// something its own purpose says it should not are printed as
+// A check that fails because sarlogic does something its own purpose says it
+// should not, and that waits on its owner, is made with bugcheck() and printed
+// as
 //   FAIL [SUSPECTED RTL BUG <id>] ...
-// and counted in the summary; they are not weakened.
+// with the id listed in verif/cov/open_bugs.txt. None is open at present:
+// ADC-CAL (calibration direction) and ADC-CLKC (clkc through a reset) are
+// fixed in sarlogic and their checks are ordinary checks.
 //
 // Run:  make -C agriculture_soc_main/ADC cal      (and `make div` for ADC-5)
 // Ends with "=== SAR_ADC_CAL[divN]: N PASSED, M FAILED (...) ===".
@@ -111,9 +114,10 @@ module sar_adc_cal_tb;
         end
         if (st == S_DONE) t_done_edge = $realtime;
     end
-    // A clkc pulse that is high when rstn falls is the ADC-CLKC defect (checked
-    // by the ADC-4 bugcheck): it stays high until sar_clk next moves after the
-    // release. Such a pulse is counted separately and not width-checked; every
+    // A clkc pulse that is high when rstn falls must end there (en_co_clk is
+    // cleared; checked in ADC-4), so it is short and not width-checked. One
+    // that lasts until sar_clk next moves after the release is the old
+    // ADC-CLKC defect and is counted in n_clkc_rst, which must stay 0. Every
     // other pulse must be exactly half a sar_clk period.
     bit clkc_spans_rst = 1'b0;
     int n_clkc_rst = 0;
@@ -612,10 +616,10 @@ module sar_adc_cal_tb;
         #1;
         check(valid === 1'b0 && result == 8'h00 && st == S_INIT && dut.sar_clk === 1'b0,
               {nm, ": reset drives valid 0, result 0, state sInit, sar_clk low"});
-        // en_co_clk is 0 in reset, so the comparator clock must be low. In
-        // the low half of sar_clk it is not: sarlogic's `always @(clk)` block
-        // (verilog.v:63-65) does not re-evaluate when only en_co_clk changes.
-        if (lowph) bugcheck(dut.clkc === 1'b0, "ADC-CLKC", {nm, ": clkc low in reset (en_co_clk is 0)"});
+        // en_co_clk is 0 in reset, so the comparator clock must be low, also
+        // when the reset arrives in the low half of sar_clk (clkc high): clkc
+        // has to follow en_co_clk without waiting for a clock edge.
+        if (lowph) check(dut.clkc === 1'b0, {nm, ": clkc low in reset (en_co_clk is 0)"});
         else       check(dut.clkc === 1'b0, {nm, ": clkc low in reset"});
         en = 1'b0; cal = 1'b0;
         repeat (2) @(posedge clk);
@@ -666,7 +670,8 @@ module sar_adc_cal_tb;
         adc4_resets();
         adc1_codes();                 // codes again after everything above
 
-        $display("--- monitors: clkc pulses %0d (+%0d spanning a reset, ADC-CLKC), comp samples %0d ---", n_clkc, n_clkc_rst, n_comp_used);
+        $display("--- monitors: clkc pulses %0d, comp samples %0d ---", n_clkc, n_comp_used);
+        check(n_clkc_rst == 0,   $sformatf("no clkc pulse outlasts a reset (%0d did)", n_clkc_rst));
         check(n_ctl_bad == 0,    $sformatf("ctlp == ~ctln at every clock edge (%0d bad)", n_ctl_bad));
         check(n_trim_bad == 0,   $sformatf("trima == ~trimb at every clock edge (%0d bad)", n_trim_bad));
         check(n_calcnt_bad == 0, "cal_count stays within 0..14");
