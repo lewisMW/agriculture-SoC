@@ -1,5 +1,16 @@
 # Executive Summary
 
+**28 Nov 2026: the macro's supply pins become `vdda`, `vssa` and `vref`; it
+has no `vdd` and no `vss`. The files here are changed for that. The netlists
+and every result below are still those of the macro with `vdd`/`vss`.**
+
+- **The change:** the comparator moves onto `vdda` (with the bootstrapped switches), and the macro's ground and substrate become a pin of its own, `vssa`. `vref` is as before. On the chip `vdda` is the frame's `vccd2`, `vssa` its `vssd2` and `vref` the net of pad 15; the standard cells, the comparator latch among them, stay on `vccd1`/`vssd1`.
+- **`sar_adc.v`:** the `u_afe` instance connects `vdda`, `vssa`, `vref` (under `SAR_AMS` or `USE_POWER_PINS`). In synthesis and plain RTL the module has no supply ports at all: the macro's pins are connected by the power intent and the power plan, not through the hierarchy.
+- **`sar_ams_shim`:** drives those three. Per rail the arrangement is unchanged: an ideal source, `RSUP` (1 Ω) in series, `CDEC` (10 pF) to ground. There are now two rails and not three: the `vdd` branch is gone, so the comparator's supply current flows through `vdda`'s `RSUP` and `CDEC`, which the switches share. `vssa` is the simulation's ground. Parameter `VDD_V` is gone.
+- **To be regenerated before any mixed-signal run:** `AMS/spice/sar_afe.sch.scs` (committed; still the old schematic's, ports `vdd` and `vss`), `AMS/spice/sar_afe.pex.scs` (not committed) and the `sar_afe` Verilog-AMS view in `analog/cadence/sar_adc/sar_afe/verilogams`. `run_afe_suite.sh` now reads the supply pins of the view it is about to simulate and stops before anything runs unless they are `vdda`, `vssa`, `vref` with no `vdd` or `vss`; on this tree it stops for `sch` and for `beh`.
+- **To be repeated on the new netlists:** the suite in all three configurations with the negative control, and the per-sample comparison with the ideal model at `ADC_CLK_DIV` 12. New to look at: the calibration conversions, where the comparator is clocked while the sampling switches are closed and the two now share a supply.
+- **Plain-digital model (`ADC/sim/sar_afe_model.v`):** with supply pins (`USE_POWER_PINS`, gate-level simulation) it now reads them. Without `vdda` = 1, `vssa` = 0 and `vref` = 1 its outputs are X, and the first comparator clock prints `sar_afe_model: ERROR` and ends the simulation. `+sar_afe_no_vdda`, `+sar_afe_no_vssa` and `+sar_afe_no_vref` take a supply away in any simulation, to show that a test notices.
+
 **20 Oct 2026: the macro is rebuilt on Hee's final `cdac_8b`, with its own
 `vref`. Accuracy is unchanged: within 1 LSB as a schematic and 2 LSB
 extracted at the chip's ADC clock.**
