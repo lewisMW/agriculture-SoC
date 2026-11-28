@@ -28,8 +28,20 @@ set SWDCLK_PERIOD [expr 4*$EXTCLK_PERIOD];
 #     harder without making the chip safer.
 #   between clk and swdclk (two pins, two sources): both jitters, 0.2 ns. Those
 #     paths are multicycle (below).
+#   hold at the memory blocks, 0.5 ns: 0.4 ns more than anywhere else, for every
+#     check against a block's CLK pin. That is where hold is tightest and the
+#     models are least sure: a block wants its data held 1 to 3 ns after the CLK
+#     pin at the slow corner (its storage is clocked through a tree of its own),
+#     and whatever padding makes up for that is delay cells racing clock buffers.
+#     From ff to ss the library's delay cell (clkdlybuf4s50) slows by 2.45, its
+#     clock buffers by 2.7, its flops by 3.2: about a tenth apart, and on 19 Nov
+#     it was 4 ns of one against 4 ns of the other, hence 0.4 ns. (The clock
+#     tree is now told about the blocks' inside delay, cts_setup.tcl, which
+#     takes most of that race away; the margin stays.) A pin's uncertainty takes
+#     the place of the clock's there, so the figure is the whole 0.5 ns.
 set SETUP_UNCERTAINTY 0.1
 set HOLD_UNCERTAINTY  0.1
+set HOLD_UNCERTAINTY_MEMORY 0.5
 set INTER_CLOCK_UNCERTAINTY 0.2
 
 # gpio 38 is CLK, gpio 20 is SWDCK (see ../../rtl/openframe_project_wrapper.v)
@@ -73,6 +85,17 @@ set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
 # and clk1hz (which had none)
 set_clock_uncertainty -setup $SETUP_UNCERTAINTY [all_clocks]
 set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
+# ... and the memory blocks' own (the prebuilt blocks are DFFRAM..., the
+# compiler-built ones RAM...; OF_MEM is the flow's switch between them)
+set mem_ref "DFFRAM*"
+if {[info exists ::env(OF_MEM)] && [string match compiler_* $::env(OF_MEM)]} { set mem_ref "RAM*" }
+set mem_cells [get_cells -quiet -hierarchical -filter "ref_name =~ $mem_ref"]
+if {[sizeof_collection $mem_cells] < 4} {
+    error "constraints.sdc: expected the memory blocks ($mem_ref), found [sizeof_collection $mem_cells] of them"
+}
+set mem_clk_pins {}
+foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
+set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
 # switches) and trima[4:0], trimb[4:0] (the comparator trim). The macro's
@@ -158,13 +181,18 @@ set_input_transition 0.5 [get_ports {gpio_in[38] gpio_in[20]}]
 # OE_N 0.025 pF, the configuration pins 0.005 to 0.033 pF; the frame's wire from
 # this block's pin to the pad is on top.
 #   early 0.005 pF: the lightest pad pin and no wire.
-#   late 0.19 pF: five times the heaviest pad pin. It is the load of ChipFoundry's
-#     sign-off file for the wrapper (signoff_user_project_wrapper.sdc: 0.19 pF;
-#     signoff.sdc: 0.04 pF). Their place-and-route file uses 0.5 to 1.0 pF as a
-#     repair margin, which here would put a buf_8 on each of the 572 outputs;
-#     raise this one number if the frame's wires turn out longer than assumed.
+#   late 0.075 pF: the heaviest pad pin (OUT, 0.037 pF) and as much again for the
+#     frame's wire to it (about 250 um of met2 or met3). ChipFoundry's sign-off
+#     file for this frame has 0.04 pF, the pad pin alone (signoff.sdc); their
+#     wrapper file 0.19 pF and their place-and-route file 0.5 to 1.0 pF are
+#     repair margins. The figure also matters for what it makes the tool build:
+#     0.075 pF is within what a flop (0.10 pF) or a buf_1 (0.081 pF) may drive at
+#     the slow corner, so no output driver is upsized for it; 0.19 pF is beyond
+#     buf_1 and at buf_2's limit (0.199 pF) and would upsize the driver of each
+#     of the 572 outputs, and 0.5 pF would put a buf_8 there. Raise this one
+#     number if the frame's wires turn out longer than assumed.
 set of_out_ports [get_ports {gpio_out[*] gpio_oeb[*] gpio_inp_dis[*] gpio_ib_mode_sel[*] gpio_vtrip_sel[*] gpio_slow_sel[*] gpio_holdover[*] gpio_analog_en[*] gpio_analog_sel[*] gpio_analog_pol[*] gpio_dm2[*] gpio_dm1[*] gpio_dm0[*]}]
 set_load -min 0.005 $of_out_ports
-set_load -max 0.19  $of_out_ports
+set_load -max 0.075 $of_out_ports
 set_max_capacitance 3 [all_outputs]
 set_max_fanout 10 [all_inputs]

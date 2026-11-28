@@ -35,11 +35,23 @@ set io_min_libs [list \
 #   standard cells   every corner above (the PDK also has ss/ff at other voltages)
 #   DFFRAM512x32     ss_100C_1v60, tt_025C_1v80, ff_n40C_1v95, each for the block's
 #                    own min, nominal and max wire corner. No ff 100 C, no ss -40 C.
-#   DFFRAM256x32,    Slowest / Typical / Fastest files from an older run, again for
-#   DFFRAM128x32     min, nominal and max wires. All state 1.60 V, 100 C in their
-#                    headers; their check times do differ like ss / tt / ff
-#                    (data-in hold 1.7-2.3, 1.0-1.2, 0.7-0.8 ns), their clock-to-
-#                    output delays hardly. No better files exist: MISSING.
+#   DFFRAM256x32,    two sets, each ss 100 C / tt 25 C / ff -40 C for min, nominal
+#   DFFRAM128x32     and max wires. No ff 100 C, no ss -40 C.
+#                    (a) timing/pt-etm: models extracted from the blocks' netlists,
+#                    with the check times as tables of data and clock transition
+#                    (the 256-word block's data-in hold at slow is 1.82 to 2.34 ns
+#                    over the clock transition) and clock-to-output per corner.
+#                    Used when they are there (../../fetch_dffram.sh gets them).
+#                    (b) timing/lib: Slowest / Typical / Fastest files of an older
+#                    run. All three state 1.60 V, 100 C; their check times are
+#                    real and per corner, but scalars (one clock transition), and
+#                    in Typical and Fastest the clock-to-output delays are the
+#                    slow corner's. Used only when (a) is missing.
+#                    OF_DFFRAM_ETM (environment): auto (default: (a) if present),
+#                    1 (insist on (a)), 0 ((b)). The 512-word block always uses
+#                    its timing/lib files: the pt-etm ones for it predate its
+#                    final layout. Every stage log lists the file each block is
+#                    timed with in each view (below).
 #   sar_afe (ADC)    ss_100C_1v60, tt (25 and 100 C), ff_100C_1v95. No -40 C file:
 #                    MISSING. Its only arcs are clk -> outp/outn, estimates scaled
 #                    per corner, and it has no setup or hold check of its own.
@@ -47,8 +59,9 @@ set io_min_libs [list \
 #                    ff_ff_n40C_1v95_5v50 and at ss corners, for a pin budget.)
 # So the two -40 C views take the files of the nearest corner where there is no
 # -40 C one: slowcold has the standard cells at ss -40 C and every macro at
-# ss 100 C; cold has the cells and DFFRAM512x32 at ff -40 C, the two small
-# memories' Fastest files and the ADC macro's ff 100 C file.
+# ss 100 C; cold has the cells and the memories at ff -40 C and the ADC macro's
+# ff 100 C file; the 100 C fast view has the memories' ff -40 C files (there are
+# no others), min wires.
 #
 # The memories' wire corner. For a hold check at a memory's inputs the block's
 # max-wire file is the pessimistic one (its internal clock path is longer: data-in
@@ -60,26 +73,48 @@ set io_min_libs [list \
 # Three scripts pick views by role, not by name (signoff/io_timing.tcl,
 # sim/write_sim_netlist.tcl, ir_drop.tcl): "slow" is the setup view that is not a
 # hold view, "typical" the view that is both, "fast" the first hold view that is
-# not a setup view, in whatever order the tool lists them (a restored database
-# listed the last-made view first). With four hold-only views that last pick can
-# land on a slow one. So the slow hold views are views of their own (the slow
-# setup view stays setup-only), and route_drc.tcl, once every check and report
-# is done, saves the sign-off database with one view per role active: slow
-# setup, typical, and cold_analysis_view_hold as the one hold-only view.
-# Re-timing that database in all five hold views needs set_analysis_view again
-# (signoff/hold_whatif.tcl does it).
+# not a setup view, in whatever order the tool lists them. With four hold-only
+# views that last pick can land on a slow one, so those scripts have to name the
+# views they mean: default_analysis_view_setup, typical_analysis_view and
+# cold_analysis_view_hold. The slow hold views are views of their own so that
+# "slow" and "typical" still come out right.
 #------------------------------------------------------------------------------
 
-# a memory block's fast file for the cold view: max wires (see above)
-proc of_dffram_cold_lib {macro} {
-    global dffram_dir of_mem
+# A memory block's library for a role: slow (ss, max wires), typical (tt, nominal
+# wires), fast (ff -40 C, min wires: the 100 C fast view) and cold (ff -40 C, max
+# wires). config.tcl's dffram_lib knows the first three for the scalar files.
+set of_dffram_etm auto
+if {[info exists ::env(OF_DFFRAM_ETM)]} { set of_dffram_etm $::env(OF_DFFRAM_ETM) }
+if {[lsearch -exact {auto 0 1} $of_dffram_etm] < 0} { error "openframe_project_wrapper.mmmc: OF_DFFRAM_ETM is '$of_dffram_etm'; use auto, 0 or 1" }
+proc of_dffram_lib {macro role} {
+    global dffram_dir of_mem of_dffram_etm
+    # the extracted models of the two small prebuilt blocks
+    if {$of_mem eq "prebuilt" && $of_dffram_etm ne "0" && [lsearch -exact {DFFRAM256x32 DFFRAM128x32} $macro] >= 0} {
+        lassign [dict get {slow {ss max} typical {tt nom} fast {ff min} cold {ff max}} $role] corner wires
+        set f $dffram_dir/timing/pt-etm/$macro/$corner/$macro.$wires.lib
+        if {[file exists $f]} { return $f }
+        if {$of_dffram_etm eq "1"} { error "openframe_project_wrapper.mmmc: OF_DFFRAM_ETM=1 and no extracted model $f (run ASIC_ours/openframe/fetch_dffram.sh again)" }
+    }
+    if {$role ne "cold"} { return [dffram_lib $macro $role] }
     set d max_ff_n40C_1v95
     if {$of_mem ne "prebuilt"}      { return $dffram_dir/$macro/lib/$d/${macro}__$d.lib }
     if {$macro eq "DFFRAM512x32"}   { return $dffram_dir/timing/lib/$d/${macro}__$d.lib }
     return $dffram_dir/timing/lib/max/$macro.Fastest.lib
 }
-set DFFRAM_LIBS_COLD {}
-foreach _m $dffram_macros { lappend DFFRAM_LIBS_COLD [of_dffram_cold_lib $_m] }
+foreach _r {slow typical fast cold} {
+    set _l {}
+    foreach _m $dffram_macros { lappend _l [of_dffram_lib $_m $_r] }
+    set DFFRAM_LIBS_[string toupper $_r] $_l
+}
+set DFFRAM_LIBS $DFFRAM_LIBS_TYPICAL
+# which file each block is timed with in each view (the library sets below)
+foreach {_v _r} {default_analysis_view_setup slow slow_analysis_view_hold slow slowcold_analysis_view_hold slow
+                 typical_analysis_view typical default_analysis_view_hold fast cold_analysis_view_hold cold} {
+    foreach _m $dffram_macros {
+        set _f [of_dffram_lib $_m $_r]
+        puts "openframe_project_wrapper.mmmc: $_v: $_m timed with [expr {[string match */pt-etm/* $_f] ? {the extracted model} : {the timing/lib file}}] [string range $_f [string length $dffram_dir] end]"
+    }
+}
 
 # Every file has to be there: a missing library must stop the build here, with
 # its name, not turn into a view the tool cannot time.
@@ -145,26 +180,23 @@ create_timing_condition -name slowcold_mapping_tc\
    -library_sets [list slowcold_libset_max]
 
 #------------------------------------------------------------------------------
-# RC corners. One, from the extraction technology file of the Cadence SKY130 PDK
-# ($SKY130/quantus/extraction/typical/qrcTechFile; ../../signoff/timing_margins.tcl,
-# of_qrc_tech). Until now the wires were extracted from the LEF's capacitance
-# table: area and fringe capacitance to ground only, 4 ohm for every via, at
-# effort low, which the tool itself says is not for sign-off (IMPEXT-2523).
-# With the technology file the pre-route estimate and the post-route engines
-# (effort medium and high, see timing_margins.tcl) use the real stack, and
-# coupling capacitance exists for the crosstalk-aware delays.
-#
-# The PDK has only this typical file: there is no min or max wire corner to give
-# the views. The open PDK's min and max technology LEFs put the spread of wire
-# resistance at -16 to -26 % and +16 to +33 % (met1 to met5) and give none for
-# capacitance. That spread is not modelled as corners here; the 5 % derate of
-# timing_margins.tcl applies to net delays as well as cell delays.
-# OF_QRC_TECH=none (environment) goes back to the LEF table, for a tool that
-# cannot use the file; this file then says so in the stage's log.
+# RC corners. One, and the wires come from the LEF's capacitance table at effort
+# low, as they always have here: area and fringe capacitance to ground per layer,
+# nothing between wires, 4 ohm for every via. The tool itself says that is not
+# for sign-off (IMPEXT-2523). There is nothing better to give it: the Cadence
+# SKY130 PDK's extraction technology file cannot be used with this LEF
+# (../../signoff/timing_margins.tcl, of_qrc_tech, has the errors), and it is a
+# typical file only. So there is no credible coupling, no real via resistance
+# and no min or max wire corner in any view; the 5 % derate of
+# timing_margins.tcl applies to net delays as well as cell delays, and
+# signoff/run_hold_whatif.sh RC_SENS=1 shows what wire resistance at 0.8 and
+# 1.2 times does to a routed database.
+# OF_QRC_TECH=<file> (environment) puts an extraction technology file on the
+# corner, for one that does match the LEF.
 #------------------------------------------------------------------------------
 set _qrc [of_qrc_tech]
 if {$_qrc ne ""} {
-    puts "openframe_project_wrapper.mmmc: extraction technology file $_qrc"
+    puts "openframe_project_wrapper.mmmc: extraction technology file $_qrc (OF_QRC_TECH)"
     create_rc_corner -name default_rc_corner\
        -pre_route_res 1\
        -post_route_res 1\
@@ -175,7 +207,7 @@ if {$_qrc ne ""} {
        -pre_route_clock_cap 0\
        -qrc_tech $_qrc
 } else {
-    puts "openframe_project_wrapper.mmmc: NO extraction technology file (OF_QRC_TECH=none): wires from the LEF capacitance table"
+    puts "openframe_project_wrapper.mmmc: wires from the LEF capacitance table (no extraction technology file)"
     create_rc_corner -name default_rc_corner\
        -pre_route_res 1\
        -post_route_res 1\
@@ -229,6 +261,10 @@ create_analysis_view -name slow_analysis_view_hold -constraint_mode default_cons
 create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
 
 # The first setup view and the first hold view are the tool's default views.
+# All of these stay active in every database the flow saves: clock-tree synthesis
+# writes each ACTIVE view its clock latencies, and a view activated later has
+# none (its paths from the pins and between clocks then come out wrong by the
+# clock tree's insertion delay).
 set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] \
                   -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
                                slow_analysis_view_hold slowcold_analysis_view_hold]
