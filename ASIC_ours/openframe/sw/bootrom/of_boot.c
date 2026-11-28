@@ -258,6 +258,23 @@ static uint32_t __attribute__((naked, noinline)) crc32_word(uint32_t crc __attri
                     "3: .word 0xEDB88320\n");
 }
 
+/* Word 0 of the instruction memory, put where the memory itself has it.
+ * What stands in front of the memory keeps the word written last and answers
+ * a read of that word with what it kept, not with what the memory took (seen
+ * in simulation: a bit of word 0 that the memory could not hold read back
+ * right; so did a wrong bit in the last word copied). A write to another word
+ * moves the kept word on. So: write word 0, then write word 1 with what word 1
+ * holds. After that the memory has word 0, a read of word 0 comes from the
+ * memory, and what is kept is word 1 as the memory has it. Whatever was kept
+ * before the call (the last word of a copy) is in the memory too. */
+static void set_word0(uint32_t w)
+{
+    volatile uint32_t *dst = (volatile uint32_t *)IMEM_BASE;
+
+    dst[0] = w;
+    dst[1] = dst[1];
+}
+
 /*  1: a program was copied, and the memory holds it
  *  0: no image in the flash; the instruction memory was not touched
  * -1: an image whose sum is wrong as read from the flash
@@ -295,14 +312,16 @@ static int flash_load(void)
         r = -1;
         if (crc == sum) {
             /* the same sum over what the memory now holds, once every word has
-             * been written (a write that landed on another address shows too) */
+             * been written (a write that landed on another address shows too)
+             * and the last of them has reached the memory */
+            set_word0(0);
             crc = crc32_word(~0u, w0);
             for (i = 1; i < n; i++) crc = crc32_word(crc, dst[i]);
             r = -2;
             if (crc == sum) {
-                dst[0] = w0;
-                if (dst[0] == w0) r = 1;
-                else dst[0] = 0;
+                set_word0(w0);
+                if (dst[0] == w0) r = 1;        /* from the memory: see set_word0 */
+                else set_word0(0);
             }
         }
     }
