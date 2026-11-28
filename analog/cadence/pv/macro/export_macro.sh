@@ -10,6 +10,8 @@
 #              nothing collides with the standard-cell/SRAM/IO GDS (or with
 #              another variant)
 #   CELL.lef   CLASS BLOCK abstract: pins, OBS on li1..met5, antenna areas
+#              (gate and diffusion per pin, and the macro's own metal and cut
+#              area on each pin per layer, traced from the GDS by antenna.py)
 #   CELL__<corner>.lib  timing/capacitance model per corner of the digital
 #              flow's MMMC (ss_100C_1v60 tt_025C_1v80 tt_100C_1v80 ff_100C_1v95)
 #   CELL.v     port declaration (black box)
@@ -81,11 +83,11 @@ for CELL in "${CELLS[@]}"; do
   echo "INCLUDE $(cd "$(dirname "$CDSLIB")" && pwd)/$(basename "$CDSLIB")" > cds.lib
   echo "=== $CELL"
 
-  echo ">>> [1/3] pins and outline (afe_pins.il) ..."
+  echo ">>> [1/4] pins and outline (afe_pins.il) ..."
   PINS_CELL="$CELL" PINS_OUT="$RUN/$CELL.pins" virtuoso -nograph -replay "$SCRIPT_DIR/afe_pins.il" -log afe_pins.log > /dev/null 2>&1 || true
   [ -s "$CELL.pins" ] || { grep -h "Error" afe_pins.log | head; die "pin dump failed (see $RUN/afe_pins.log)"; }
 
-  echo ">>> [2/3] GDS (strmout, subcells prefixed $PREFIX) ..."
+  echo ">>> [2/4] GDS (strmout, subcells prefixed $PREFIX) ..."
   strmout -library sar_adc -topCell "$CELL" -view layout -strmFile "$CELL.raw.gds" \
     -layerMap "$LAYERMAP" -case preserve -convertPin geometryAndText \
     -logFile strmout.log -summaryFile strmout.sum > /dev/null 2>&1 \
@@ -93,8 +95,13 @@ for CELL in "${CELLS[@]}"; do
   klayout -b -r "$SCRIPT_DIR/gds_prefix.py" -rd src="$CELL.raw.gds" -rd dst="$OUT/$CELL.gds" \
     -rd top="$CELL" -rd prefix="$PREFIX" | tee gds_prefix.log
 
-  echo ">>> [3/3] LEF, Liberty, Verilog, CDL ..."
-  python3 "$SCRIPT_DIR/export_macro.py" --cell "$CELL" --pins "$CELL.pins" \
+  echo ">>> [3/4] antenna trace of the GDS (antenna.py) ..."
+  klayout -b -r "$SCRIPT_DIR/antenna.py" -rd gds="$OUT/$CELL.gds" -rd cell="$CELL" \
+    -rd pins="$RUN/$CELL.pins" -rd out="$RUN/$CELL.ant" | tee antenna.log
+  [ -s "$CELL.ant" ] || die "antenna trace failed (see $RUN/antenna.log)"
+
+  echo ">>> [4/4] LEF, Liberty, Verilog, CDL ..."
+  python3 "$SCRIPT_DIR/export_macro.py" --cell "$CELL" --pins "$CELL.pins" --ant "$CELL.ant" \
     --sch "$SCH" --sch-top sar_afe ${PEXOPT[@]+"${PEXOPT[@]}"} \
     --cdl "$CDL" --prefix "$PREFIX" --out "$OUT" | tee export.log
   ( cd "$OUT" && md5sum "$CELL".{gds,lef,v,cdl} "$CELL"__*.lib > "$RUN/md5.txt" )
