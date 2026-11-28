@@ -27,12 +27,18 @@
 ;     sky130_fd_sc_hd met3 tracks: each cdac's ctl pins (on its right edge)
 ;     run straight across, ctlp above the comparator and ctln below it, as
 ;     does sample; the comparator's signals are in the middle;
-;   - supplies are eight full-height met4 straps, from each edge inward vss,
-;     vdda, vref, vdd. vref is the CDAC reference (the bit-driver inverters),
-;     vdda the sampling switches, vdd the comparator. Below N and above P a
-;     met3 bus per supply joins its left and right straps, and each cdac's
-;     supply pins (vref, vdda, vssa on its outer edge) drop onto those buses;
-;     vssa is tied to vss. met5 carries only the comparator's clock.
+;   - supplies are eight full-height met4 straps, from each edge inward
+;     vssa, vdda, vref, vdda. vdda is the 1.8 V supply of the sampling
+;     switches and of the comparator (its feed comes from the innermost
+;     right-hand strap), vref the CDAC reference (the bit-driver inverters),
+;     vssa the only ground. Below N and above P a met3 bus per strap pair
+;     joins the left strap to the right one, the outer vdda bus also the
+;     inner vdda straps, and each cdac's supply pins (vref, vdda, vssa on its
+;     outer edge) drop onto those buses. met5 carries only the comparator's
+;     clock.
+;     Until 28 Nov 2026 the innermost straps were vdd, a supply pin of the
+;     comparator's own, and the ground was called vss; the straps, buses and
+;     feeds are where they were.
 ; Pin positions of the leaf cells are read from their layouts.
 
 let((cv tf variant cellName G W H wC hC xA xR yB yP gc xVt xK xBs oxC oyC xO xJ
@@ -82,9 +88,10 @@ procedure(afeEdgePin(name y dir)
 ; analog input pin at the l frame's left edge (met3)
 procedure(afeAnalogPin(name y)
   afePinM(name "met3" afeBox(0.0 y - 0.2 0.6 y + 0.2) "input"))
-; full-height supply strap of the l frame (b: full-width, top and bottom)
-procedure(afeStrap(name x0 x1 side)
-  afePinM(name "met4" afeBox(x0 0.0 x1 H) "inputOutput" strcat(name "_" side)))
+; full-height supply strap of the l frame (b: full-width, top and bottom);
+; tag makes the pin's name unique (a net can have more than one strap a side)
+procedure(afeStrap(name x0 x1 tag)
+  afePinM(name "met4" afeBox(x0 0.0 x1 H) "inputOutput" strcat(name "_" tag)))
 procedure(afeInst(lib cell name x y orient)
   let((xf)
     xf = dbConcatTransform(list(x:y orient 1.0) G)
@@ -138,7 +145,8 @@ xJ = oxC + 5.5                     ; sample: N joins P here (met2)
 W = 260.0
 H = afeSnap(yP + 9.0)
 unless(W - 23.0 > xJ + 1.5 error("macro too narrow: right straps at %g, sample join at %g" W - 23.0 xJ))
-straps = list(list("vss" 1.0 5.0) list("vdda" 7.0 11.0) list("vref" 13.0 17.0) list("vdd" 19.0 23.0))
+; straps of the left edge (net, x0, x1), outermost first; the right edge mirrors them
+straps = list(list("vssa" 1.0 5.0) list("vdda" 7.0 11.0) list("vref" 13.0 17.0) list("vdda" 19.0 23.0))
 
 ; the transform from the l frame to the variant
 G = cond((variant == "l" list(0:0 "R0" 1.0))
@@ -162,8 +170,9 @@ rows = list(list("n" list(xA:yB "R0" 1.0) yB -1.0)
 ; ----------------------------------------------------- cdac bottom plates --
 ; each ctl pin (met1, on the cdac's right edge) leaves on met1 to xK, steps to
 ; its own met3 track and runs to the right edge. ctl_dum goes to the
-; right-hand vss strap instead (sar.vams drives ctl_dum = 0). The pins are
-; at least 1.34 um apart, so their tracks are at least two apart.
+; right-hand vssa strap instead (sar.vams drives ctl_dum = 0), so the dummy
+; driver's gate is tied off inside the macro. The pins are at least 1.34 um
+; apart, so their tracks are at least two apart.
 foreach(r rows
   let((sfx xf)
     sfx = nth(0 r) xf = nth(1 r)
@@ -177,7 +186,7 @@ foreach(r rows
         afeVia("M2M3_C" xK yt)
         if(nm == "ctl_dum" then
           afeH("met3" yt xK W - 3.0 wM3)
-          afeVia("M3M4_C" W - 3.0 yt)            ; onto the vss strap
+          afeVia("M3M4_C" W - 3.0 yt)            ; onto the vssa strap
         else
           afeH("met3" yt xK W wM3)
           afeEdgePin(sprintf(nil "ctl%s<%s>" sfx substring(nm 5 1)) yt "input"))))))
@@ -272,7 +281,7 @@ let((xf)
           afeVia("M2M3_C" x yt)
           afeH("met3" yt x W wM3)
           afeEdgePin(sprintf(nil "%s<%d>" nm i) yt "input")))))
-  ; vss: the core's vss strip (met1, right side) -> met3 -> vss strap
+  ; ground: the core's vss strip (met1, right side) -> met3 -> vssa strap
   let((b y)
     b = car(afePins(cmp xf "vss"))
     y = afeSnap(cadar(b) + 0.6)
@@ -280,36 +289,43 @@ let((xf)
     afeStack(1 3 oxC + 1.51 y)
     afeH("met3" y oxC + 1.51 W - 3.0 wM3)
     afeVia("M3M4_C" W - 3.0 y))
-  ; vdd: a stack on the core's vdd bar at the spot used before 12 Oct
+  ; supply: a stack on the core's vdd bar at the spot used before 12 Oct
   ; (comparator (10.57, 14.305)), met4 over the comparator (it has no met3
-  ; or met4) to the innermost right-hand strap, vdd
+  ; or met4) to the innermost right-hand strap, vdda
   let((p)
     p = dbTransformPoint(10.57:14.305 xf)
     afeStack(1 4 car(p) cadr(p))
     afeH("met4" cadr(p) car(p) W - 21.0 1.0)))
 
 ; -------------------------------------------------------------- supplies --
-; met4 straps, full height, from each edge inward vss, vdda, vref, vdd
-foreach(s straps
-  afeStrap(car(s) cadr(s) caddr(s) "l")
-  afeStrap(car(s) W - caddr(s) W - cadr(s) "r"))
-; below N and above P, one met3 bus per supply (1 um wide, 2 um pitch, vref
-; nearest the cdac) joins that supply's left and right straps, three vias
-; into each strap
+; met4 straps, full height, from each edge inward vssa, vdda, vref, vdda
+let((i)
+  i = 0
+  foreach(s straps
+    afeStrap(car(s) cadr(s) caddr(s) sprintf(nil "l%d" i))
+    afeStrap(car(s) W - caddr(s) W - cadr(s) sprintf(nil "r%d" i))
+    i++))
+; below N and above P, one met3 bus per strap pair (1 um wide, 2 um pitch,
+; vref's nearest the cdac) joins the left strap to the right one, three vias
+; into each strap. A bus also takes three vias into every strap of its own
+; net that it crosses: the outer vdda bus into the inner vdda straps, which
+; makes vdda one net inside the macro.
 foreach(r rows
   let((y0 sg k)
     y0 = nth(2 r) sg = nth(3 r) k = 1
-    foreach(nm '("vref" "vdda" "vdd" "vss")
+    foreach(n '(2 1 3 0)             ; straps: vref, vdda (outer), vdda (inner), vssa
       let((st yb)
-        st = assoc(nm straps)
+        st = nth(n straps)
         yb = y0 + sg * 2.0 * k
         afeH("met3" yb cadr(st) W - cadr(st) 1.0)
-        foreach(x0 list(cadr(st) W - caddr(st))
-          for(j 1 3 afeVia("M3M4_C" x0 + j yb)))
+        foreach(o straps
+          when(car(o) == car(st) && cadr(o) >= cadr(st)
+            foreach(x0 list(cadr(o) W - caddr(o))
+              for(j 1 3 afeVia("M3M4_C" x0 + j yb)))))
         k++))))
 ; each cdac's vref and vdda pins (met1, its outer edge) run on met1 to their
 ; bus and stack up to it; its vssa pin (met2, outer corner) runs on met2 to
-; the vss bus. The cdac grounds its bit drivers, switch and array on vssa.
+; the vssa bus. The cdac grounds its bit drivers, switch and array on vssa.
 foreach(r rows
   let((xf y0 sg)
     xf = nth(1 r) y0 = nth(2 r) sg = nth(3 r)

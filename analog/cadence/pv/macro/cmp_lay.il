@@ -1,8 +1,10 @@
 ; cmp_lay.il -- generate sar_adc/comparator/layout: Erick's comparator_core
 ; under the lowercase interface of the behavioural comparator. Same mapping
-; as the comparator schematic (afe_sch.il): outp <- Out_N, outn <- Out_P
+; as the macro's schematic (afe_sch.il): outp <- Out_N, outn <- Out_P
 ; (latch polarity), trima <- Trimb, trimb <- Trima (trim side). Each wrapper
 ; pin is drawn on the core's own pin shape, so the wrapper adds no metal.
+; The cell is the analog team's now: do not run this over their layout
+; without asking.
 ;
 ;   virtuoso -nograph -replay cmp_lay.il -log cmp_lay.log
 let((cv core inst map n)
