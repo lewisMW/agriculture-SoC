@@ -319,9 +319,10 @@ int main(void)
 
     if (rst == RST_SYSRESETREQ && vectors_ok())
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok())
+    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok()) {
+        *(volatile uint32_t *)DMEM_BASE = 0;    /* used: it counts for this reset only */
         ch = say(ch, "flash: skipped, host\n");
-    else {
+    } else {
         for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
             r = flash_load();
             if (r < 0) {
