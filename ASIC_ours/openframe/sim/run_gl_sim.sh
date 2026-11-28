@@ -40,7 +40,9 @@
 #      place of a netlist (<netlist_dir> is then not used: give -). The sources are
 #      the ones synthesis reads (make flist_genus_nanosoc, genus_flist_to_xrun.py),
 #      with the OpenFrame boot ROM built from ../sw/bootrom and ChipFoundry's
-#      pre-hardened DFFRAM blocks as models;
+#      pre-hardened DFFRAM blocks as models. The run stops if the ROM built is not
+#      the reference image (../sw/bootrom/of_bootrom.ref, make check there), unless
+#      BOOTROM_UNCHECKED=1: for trying a change to the ROM;
 #      FLASH= where the program is and what the boot ROM is to do with the board's
 #      flash (spiflash_model.v). The run fails unless the ROM prints the line given:
 #        (unset)  flash erased, program preloaded          "flash: no image"
@@ -208,7 +210,8 @@ if [ -n "${RTL:-}" ]; then
     FLIST="$SD/openframe_rtl.flist"
     B="$OPENFRAME_GL_RUN/rtl_build"; mkdir -p "$B"
     printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n' > "$OPENFRAME_GL_RUN/of_mem_config.vh"
-    { make -C "$SD/../sw/bootrom" OUT="$B" &&
+    ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all
+    { make -C "$SD/../sw/bootrom" OUT="$B" $ROMT &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \
            BOOTROM_HEX="$B/of_bootrom.hex" BOOTROM_BUILD_DIR="$B/bootrom" bootrom &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 flist_genus_nanosoc &&
@@ -217,7 +220,8 @@ if [ -n "${RTL:-}" ]; then
       python3 "$SD/genus_flist_to_xrun.py" "$SOCLABS_PROJECT_DIR/imp/ASIC/nanosoc/flist/genus_flist.tcl" \
            "$OPENFRAME_GL_RUN/openframe_rtl_design.flist" --drop '/bootrom\.s?v$' --drop '/sl_sram\.v$' \
            --drop '/gen_defines\.v$' --drop '/system/src/defines$'
-    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -5 "$RUN/rtl_build_$TEST.log"; exit 2; }
+    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -8 "$RUN/rtl_build_$TEST.log"; exit 2; }
+    grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
 # FLASH: what the flash holds, whether the program is preloaded, and the line the boot ROM must print
