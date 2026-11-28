@@ -110,6 +110,20 @@ procedure(afeCx(b) afeSnap((caar(b) + caadr(b)) / 2.0))
 procedure(afeCy(b) afeSnap((cadar(b) + cadadr(b)) / 2.0))
 ; met3 tracks of sky130_fd_sc_hd (pitch 0.68, offset 0.34)
 procedure(afeTrk(y) afeSnap(0.34 + 0.68 * round((y - 0.34) / 0.68)))
+; substrate taps on centre line x from y0 to y1 (one tap when y0 = y1): a p+
+; tap strip 0.41 um wide with licons at 0.34 um pitch, their li1 and psdm,
+; and mcons at 0.36 um pitch. The caller draws the met1 over the mcons
+; (0.16 um either side or more) that takes the taps to vssa.
+procedure(afeTaps(x y0 y1)
+  afeRect("tap" x - 0.205 y0 - 0.205 x + 0.205 y1 + 0.205)
+  afeRect("psdm" x - 0.33 y0 - 0.33 x + 0.33 y1 + 0.33)
+  afeRect("li1" x - 0.165 y0 - 0.165 x + 0.165 y1 + 0.165)
+  for(i 0 floor((y1 - y0) / 0.34 + 0.001)
+    let((y) y = afeSnap(y0 + 0.34 * i)
+      afeRect("licon1" x - 0.085 y - 0.085 x + 0.085 y + 0.085)))
+  for(i 0 floor((y1 - y0) / 0.36 + 0.001)
+    let((y) y = afeSnap(y0 + 0.36 * i)
+      afeRect("mcon" x - 0.085 y - 0.085 x + 0.085 y + 0.085))))
 ; met2 jog at x from y0 to y1 between an M1M2 and an M2M3 via: one 0.4 um
 ; rectangle over both via pads. A plain 0.3 um wire leaves 10-50 nm notches
 ; against the pads when the jog is short and the variant is rotated (b: the
@@ -173,7 +187,11 @@ rows = list(list("n" list(xA:yB "R0" 1.0) yB -1.0)
 ; each ctl pin (met1, on the cdac's right edge) leaves on met1 to xK, steps to
 ; its own met3 track and runs to the right edge. ctl_dum goes to the
 ; right-hand vssa strap instead (sar.vams drives ctl_dum = 0), so the dummy
-; driver's gate is tied off inside the macro. The pins are at least 1.34 um
+; driver's gate is tied off inside the macro. That track alone would leave
+; the gate on 51 um of met3 until met4 exists (a side-area ratio of 568
+; against the antenna rule's 400, and no router can add a diode inside the
+; macro), so the met1 stub also carries on 0.8 um past the via to a substrate
+; tap: the gate is tied to vssa from li1 up. The pins are at least 1.34 um
 ; apart, so their tracks are at least two apart.
 foreach(r rows
   let((sfx xf)
@@ -189,6 +207,8 @@ foreach(r rows
         if(nm == "ctl_dum" then
           afeH("met3" yt xK W - 3.0 wM3)
           afeVia("M3M4_C" W - 3.0 yt)            ; onto the vssa strap
+          afeTaps(xK + 0.8 y y)
+          afeRect("met1" xK y - 0.16 xK + 0.96 y + 0.16)
         else
           afeH("met3" yt xK W wM3)
           afeEdgePin(sprintf(nil "ctl%s<%s>" sfx substring(nm 5 1)) yt "input"))))))
@@ -291,6 +311,17 @@ let((xf)
     afeStack(1 3 oxC + 1.51 y)
     afeH("met3" y oxC + 1.51 W - 3.0 wM3)
     afeVia("M3M4_C" W - 3.0 y))
+  ; substrate taps beside the core. The comparator's only p-taps are in its
+  ; two trim cells, 18 to 19.5 um from the core's five n-diffusions; the
+  ; latch-up rule of the open PDK (LU.2) wants a tap within 15 um. A tap strip
+  ; 9.5 um long stands 0.57 um outside the comparator, level with the core,
+  ; on a met1 plate that overlaps the core's ground strip (met1, the
+  ; comparator's right-hand edge): 2.5 to 7 um from those diffusions.
+  let((b xt)
+    b = car(afePins(cmp xf "vss"))
+    xt = afeSnap(caadr(b) + 0.775)
+    afeTaps(xt gc - 4.76 gc + 4.76)
+    afeRect("met1" caar(b) gc - 4.92 xt + 0.16 gc + 4.92))
   ; supply: a stack on the core's vdd bar at the spot used before 12 Oct
   ; (comparator (10.57, 14.305)), met4 over the comparator (it has no met3
   ; or met4) to the innermost right-hand strap, vdda
