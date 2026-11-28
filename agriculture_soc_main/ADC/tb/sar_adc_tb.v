@@ -15,7 +15,8 @@
 //      the result of a complete, correct conversion, within a latency bound.
 //   5. Calibration: cal = 1 runs sCal (sample held for 1 + 40 sar_clk) and
 //      returns valid with code 0x00 and a new trim, which the next conversion
-//      uses. The trim the loop settles on is reported.
+//      uses. The trim the loop settles on cancels the comparator offset to
+//      within one trim step.
 //   6. Reset: asserted in the middle of a conversion, and with sarlogic put in
 //      a state its machine never leaves. sar_clk stands still while rstn is
 //      low, so only an asynchronous reset reaches sarlogic. Its initial block
@@ -417,8 +418,12 @@ module sar_adc_tb;
                  (t_samp_fall - t_samp_rise) / TSAR, ta_i, tb_i, code1, code_e, resid_mv,
                  1000.0 * (dut.u_afe.vos - 1 * dut.u_afe.vtrim_lsb));
         check(code1 == code_e, "the next conversion uses the calibrated trim");
-        if (trim_cal == 0 || trim_cal == 31)
-            $display("    NOTE: the trim loop ran to its rail (trima %0d). sarlogic keeps a trial bit when comp is mostly 0, so it expects a higher trima to raise the vinp side; the macro (trima on the trim that loads vp), the AMS behavioural comparator and this model lower it.", trim_cal);
+        // sarlogic keeps a trial bit when comp is mostly 1 (the vinp side still
+        // wins): a higher trima lowers the vinp side in the macro (trima is on
+        // the trim that loads vp), the AMS behavioural comparator and this model.
+        check(trim_cal != 0 && trim_cal != 31, "calibration does not end on a trim rail");
+        check(resid_mv > -1.0e-6 && resid_mv <= 2000.0 * dut.u_afe.vtrim_lsb + 1.0e-6,
+              "the calibrated trim leaves less than one trim step of offset");
         dut.u_afe.vos = 0.0;
 
         // ---- 6. reset ----
