@@ -48,7 +48,7 @@ library (sar_afe__tt_025C_1v80) {
     pg_pin (vref) { pg_type : primary_power ; voltage_name : vref ; }
     pg_pin (vssa) { pg_type : primary_ground ; voltage_name : vssa ; }
     pin (clk) {
-      direction : input ; capacitance : 0.02764 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.03063 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       clock : true ;
     }
     pin (outn) {
@@ -143,13 +143,13 @@ library (sar_afe__tt_025C_1v80) {
         direction : input ; capacitance : 0.01053 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trima[2]) {
-        direction : input ; capacitance : 0.01118 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.01417 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trima[3]) {
-        direction : input ; capacitance : 0.01170 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.02067 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trima[4]) {
-        direction : input ; capacitance : 0.01150 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.03243 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
     }
     bus (trimb) {
@@ -161,13 +161,13 @@ library (sar_afe__tt_025C_1v80) {
         direction : input ; capacitance : 0.01058 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trimb[2]) {
-        direction : input ; capacitance : 0.01119 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.01418 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trimb[3]) {
-        direction : input ; capacitance : 0.01172 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.02069 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (trimb[4]) {
-        direction : input ; capacitance : 0.01150 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.03243 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
     }
   }
