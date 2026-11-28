@@ -19,8 +19,18 @@
 // take effect when CSB rises, at once.
 // Timing: the output changes TV ns after the falling edge and is released TDIS
 // ns after CSB rises.
+// A read that goes wrong once: with OF_FLASH_BAD_READS defined as n, the first
+// n read commands return one wrong bit (bit 7 of the byte at address
+// OF_FLASH_BAD_ADDR, by default 20: the fifth byte of the program in a boot
+// image) and the reads after them are right.
 // =====================================================================
 `timescale 1ns/1ps
+`ifndef OF_FLASH_BAD_READS
+`define OF_FLASH_BAD_READS 0
+`endif
+`ifndef OF_FLASH_BAD_ADDR
+`define OF_FLASH_BAD_ADDR 20
+`endif
 module spiflash_model #(
   parameter FILE = "",
   parameter real TV = 7.0,
@@ -67,7 +77,7 @@ module spiflash_model #(
   function [7:0] next_out_byte (input integer n);
     begin
       case (cmd)
-        8'h03, 8'h0B: next_out_byte = mem[a16];
+        8'h03, 8'h0B: next_out_byte = mem[a16] ^ ((reads <= `OF_FLASH_BAD_READS && a16 == `OF_FLASH_BAD_ADDR) ? 8'h80 : 8'h00);
         8'h9F:        next_out_byte = (n % 3 == 0) ? 8'hEF : (n % 3 == 1) ? 8'h40 : 8'h16;
         8'h05:        next_out_byte = {6'b0, wel, 1'b0};
         default:      next_out_byte = 8'hFF;

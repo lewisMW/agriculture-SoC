@@ -17,7 +17,10 @@
 #                  (xrun -nonotifier): inputs from the testbench are asynchronous to
 #                  the clock, and static timing analysis is the sign-off for setup and
 #                  hold. XRUN_OPTS adds to or replaces that option.
-# Env: TIMEOUT_NS (default 3000000) ends a run that never reaches the end of the test;
+# Env: TIMEOUT_NS ends a run that never reaches the end of the test (default: 3000000,
+#      or with FLASH set 5,000,000 clock cycles, which is time for a 4 kbyte program
+#      to be copied from the flash three times; less for badsum, whose run always
+#      ends this way);
 #      HEARTBEAT_NS=<n> prints the simulation time every n ns;
 #      PADLOG=1 logs every change on the host-link pads to padlog.txt;
 #      MAKE_ARGS adds make variables: the project's own tests (nanosoc/system/testcodes)
@@ -46,8 +49,13 @@
 #                 through the chip with FLASH_PROG high    "flash: loaded"
 #        skip     program in the flash and preloaded, and the host's skip word
 #                 in the data memory                       "flash: skipped, host"
-#        badsum   as boot with one byte of the image wrong: the ROM must stop
-#                 ("flash: BAD SUM"), so the test's pass line must NOT appear;
+#        badsum   as boot with one byte of the image wrong: the ROM must read
+#                 three times, stop and go on saying so ("flash: BAD SUM, stopped"
+#                 at least twice), so the test's pass line must NOT appear;
+#        glitch   as boot, but the first read of the flash comes back with one
+#                 bit wrong (FLASH_BAD_ADDR: the byte's address in the flash,
+#                 default 20, in the program; below 16 it is in the header):
+#                 the ROM must read again                  "flash: loaded"
 #      NOHOST=1 disconnects the host-link pads from the testbench (a board with
 #      nothing on those header pins) and stalls the chip's stream port. Nothing
 #      the chip prints is then seen; the run passes when the frame model sees
@@ -163,7 +171,7 @@ else
 fi
 
 # power-aware models: the netlist connects every cell's supply pins
-DEFS="+define+OF_GATE_SIM +define+USE_POWER_PINS +define+OF_TIMEOUT_NS=${TIMEOUT_NS:-3000000}"
+DEFS="+define+OF_GATE_SIM +define+USE_POWER_PINS"
 FLIST="$SD/openframe_gl.flist"; MKARGS=()
 if [ -n "${RTL:-}" ]; then
     # RTL: no supply pins. The boot ROM, the memory sizes of the pre-hardened
@@ -176,7 +184,7 @@ if [ -n "${RTL:-}" ]; then
     # simulation's make: it would add the pad-ring chip's boot ROM and memory
     # wrapper to the file list.) The comparator latch is standard cells in RTL
     # too, hence the cell models.
-    DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1 +define+OF_TIMEOUT_NS=${TIMEOUT_NS:-3000000}"
+    DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1"
     FLIST="$SD/openframe_rtl.flist"
     B="$OPENFRAME_GL_RUN/rtl_build"; mkdir -p "$B"
     printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n' > "$OPENFRAME_GL_RUN/of_mem_config.vh"
@@ -198,8 +206,9 @@ case "${FLASH:-}" in
     boot)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
     prog)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_PROG";;
     skip)   EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_BOOT_SKIP";;
-    badsum) EXPECT="flash: BAD SUM";       DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
-    *) echo "FLASH: boot, prog, skip or badsum"; exit 2;;
+    badsum) EXPECT="flash: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
+    glitch) EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_BAD_READS=1 +define+OF_FLASH_BAD_ADDR=${FLASH_BAD_ADDR:-20}";;
+    *) echo "FLASH: boot, prog, skip, badsum or glitch"; exit 2;;
 esac
 [ -n "${NOHOST:-}" ] && { DEFS="$DEFS +define+OF_NO_HOST"; EXPECT="\\[OPENFRAME\\] no host: the program started"; }
 [ -n "${HEARTBEAT_NS:-}" ] && DEFS="$DEFS +define+OF_HEARTBEAT_NS=$HEARTBEAT_NS"
@@ -239,6 +248,17 @@ if [ -n "${FLASH:-}" ]; then
         sed -i '21s/.*/5a/' "$OPENFRAME_GL_RUN/flash.hex"
     fi
 fi
+# the timeout, in clock cycles unless TIMEOUT_NS gives it
+CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
+if [ -z "${TIMEOUT_NS:-}" ]; then
+    case "${FLASH:-}" in
+        "")     TIMEOUT_NS=3000000;;
+        # three reads at 290 cycles a byte, then the stop message twice (1.3 million cycles apart)
+        badsum) TIMEOUT_NS=$(( (3 * 290 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") + 1750000) * CYC_NS ));;
+        *)      TIMEOUT_NS=$(( 5000000 * CYC_NS ));;
+    esac
+fi
+DEFS="$DEFS +define+OF_TIMEOUT_NS=$TIMEOUT_NS"
 KIND=gate-level; [ -n "${RTL:-}" ] && KIND=RTL
 echo "=== $KIND $TEST ${MODE:+($MODE, ${SDF_CORNER:-slow} corner) }${MEM_GATES:+memories as gate netlists }${FLASH:+flash: $FLASH }-> $OPENFRAME_GL_RUN  ($(date '+%F %T'))"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
@@ -257,9 +277,15 @@ fi
 # pass lines: "TEST PASSED" (hello), "Test Passed!" (the project tests), "<NAME>_TEST: PASS" (fault_recovery_test, pslverr_test)
 grep -a -q "^$EXPECT" "$RL" || { echo "    ERROR: the log has no line \"$EXPECT\""; exit 1; }
 [ -n "${NOHOST:-}" ] && { grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" "$RL" && exit 1; exit 0; }
+if [ "${FLASH:-}" = glitch ]; then
+    # one read went wrong: one complaint, or none when the wrong bit made the header unreadable
+    N=$(grep -a -c "^flash: BAD SUM" "$RL"); W=1; [ "${FLASH_BAD_ADDR:-20}" -lt 16 ] && W=0
+    [ "$N" = "$W" ] || { echo "    ERROR: \"flash: BAD SUM\" $N times, expected $W"; exit 1; }
+fi
 if [ "${FLASH:-}" = badsum ]; then
     # the ROM must have stopped: no pass line, and the run ends on the timeout
     grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: the program ran from a flash image with a wrong sum"; exit 1; }
+    [ "$(grep -a -c "^$EXPECT" "$RL")" -ge 2 ] || { echo "    ERROR: the ROM did not repeat \"$EXPECT\""; exit 1; }
     grep -v "no end of test" "$RL" | grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" && exit 1
     exit 0
 fi
