@@ -38,11 +38,11 @@
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
  *     well, before it sets the reset bit, so that its program is the one that
- *     starts. The ROM writes 0 there when it has used it: the word counts for
- *     one reset, and the next reset by the pin or by FLASH_PROG reads the flash
- *     again even if the program never wrote to that address. Memory powers up
- *     with arbitrary contents, which match this word once in four thousand
- *     million times.
+ *     starts. The ROM writes 0 there whenever it finds the word, used or
+ *     not: it counts for the one reset after which it is found, and the next
+ *     reset by the pin or by FLASH_PROG reads the flash again even if the
+ *     program never wrote to that address. Memory powers up with arbitrary
+ *     contents, which match this word once in four thousand million times.
  * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
  * is copied again, whatever else is set: the instruction memory is RAM, the
  * program may have damaged its own image (a write through a null pointer
@@ -73,8 +73,12 @@
  * leaves a memory that no later reset can start, whatever the reset's kind.
  * The sum is checked twice: over the words as they come from the flash, and,
  * when that is right, over the words read back from the instruction memory
- * once all are written. A memory that did not take the program is found
- * here, not by the program. Only then is word 0 written, and read back.
+ * once all are written and the last of them has left what stands in front
+ * of the memory (set_word0 below: a read of the word written last is not
+ * answered by the memory). A memory that did not take the program is found
+ * here, not by the program. Only then is word 0 written, moved on to the
+ * memory in the same way and compared with what the memory returns; if that
+ * differs, word 0 is made 0 again, in the memory too.
  *
  * The flash is read up to FLASH_TRIES times, TRY_WAIT apart (20 ms at
  * 10 MHz: a flash that is still busy with the last page written to it
@@ -91,6 +95,12 @@
  * To go on from there: a debugger halts the processor, loads a program at
  * address 0 and resets with SYSRESETREQ; a host loads one over the host link
  * at 0x20000000, writes the skip word and sets ADP's reset bit.
+ *
+ * The stack is the top of the data memory's first kilobyte (of_boot.ld): at
+ * most 100 bytes, 0x3000039C to 0x300003FF, are overwritten at every reset
+ * (the deepest path is the one that stops: 64 bytes for main, 16 for stop,
+ * 20 for say). Of the rest of the data memory the ROM reads the first word,
+ * and writes it only to clear the skip word.
  *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
@@ -126,7 +136,11 @@
 #define WAKE_WAIT   100u        /* the flash's wake-up time: 40 us at 10 MHz (it needs 3) */
 #define TRY_WAIT    50000u      /* between two reads of the flash: 20 ms at 10 MHz */
 #define STOP_WAIT   300000u     /* between two stop messages: 0.12 s at 10 MHz */
-#define UART2_WAIT  1600u       /* two UART2 characters (5,200 cycles at any OF_CLK_HZ) and a fifth more */
+/* 25 of UART2's bit times, which are OF_CLK_HZ / 38400 clock cycles each: two
+ * characters, the bit that may pass before the first one starts, and four to
+ * spare. It is a number of clock cycles, as UART2's divider is: right at any
+ * clock frequency, for the OF_CLK_HZ this ROM is built with. */
+#define UART2_WAIT  (25u * (OF_CLK_HZ / 38400u) / 4u)
 
 /* n turns of a four-cycle loop; n is not 0 */
 static void __attribute__((naked, noinline)) pause(uint32_t n __attribute__((unused)))
@@ -258,6 +272,23 @@ static uint32_t __attribute__((naked, noinline)) crc32_word(uint32_t crc __attri
                     "3: .word 0xEDB88320\n");
 }
 
+/* Word 0 of the instruction memory, put where the memory itself has it.
+ * What stands in front of the memory keeps the word written last and answers
+ * a read of that word with what it kept, not with what the memory took (seen
+ * in simulation: a bit of word 0 that the memory could not hold read back
+ * right; so did a wrong bit in the last word copied). A write to another word
+ * moves the kept word on. So: write word 0, then write word 1 with what word 1
+ * holds. After that the memory has word 0, a read of word 0 comes from the
+ * memory, and what is kept is word 1 as the memory has it. Whatever was kept
+ * before the call (the last word of a copy) is in the memory too. */
+static void set_word0(uint32_t w)
+{
+    volatile uint32_t *dst = (volatile uint32_t *)IMEM_BASE;
+
+    dst[0] = w;
+    dst[1] = dst[1];
+}
+
 /*  1: a program was copied, and the memory holds it
  *  0: no image in the flash; the instruction memory was not touched
  * -1: an image whose sum is wrong as read from the flash
@@ -295,14 +326,16 @@ static int flash_load(void)
         r = -1;
         if (crc == sum) {
             /* the same sum over what the memory now holds, once every word has
-             * been written (a write that landed on another address shows too) */
+             * been written (a write that landed on another address shows too)
+             * and the last of them has reached the memory */
+            set_word0(0);
             crc = crc32_word(~0u, w0);
             for (i = 1; i < n; i++) crc = crc32_word(crc, dst[i]);
             r = -2;
             if (crc == sum) {
-                dst[0] = w0;
-                if (dst[0] == w0) r = 1;
-                else dst[0] = 0;
+                set_word0(w0);
+                if (dst[0] == w0) r = 1;        /* from the memory: see set_word0 */
+                else set_word0(0);
             }
         }
     }
@@ -340,7 +373,7 @@ static void __attribute__((naked, noreturn)) start_program(void)
 
 int main(void)
 {
-    uint32_t ch, ch0, rst, t, bad = 0;
+    uint32_t ch, ch0, rst, skip, t, bad = 0;
     int r = 0;
 
     ch0 = stdio_init();
@@ -351,6 +384,12 @@ int main(void)
         for (;;) ;
     }
 
+    /* The host's skip word counts for the reset after which it is found, whatever
+     * that reset was and whatever comes of it: left in place it would make some
+     * later reset skip the flash. */
+    skip = (*(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP);
+    if (skip) *(volatile uint32_t *)DMEM_BASE = 0;
+
     rst = CMSDK_SYSCON->RSTINFO;
     if (rst & (RST_WATCHDOG | RST_LOCKUP)) {
         CMSDK_SYSCON->RSTINFO = rst & (RST_WATCHDOG | RST_LOCKUP);  /* write 1 to clear */
@@ -360,10 +399,9 @@ int main(void)
 
     if (rst == RST_SYSRESETREQ && vectors_ok())
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok()) {
-        *(volatile uint32_t *)DMEM_BASE = 0;    /* used: it counts for this reset only */
+    else if (rst == 0 && skip && vectors_ok())
         ch = say(ch, "flash: skipped, host\n");
-    } else {
+    else {
         for (t = FLASH_TRIES; ; ) {
             r = flash_load();
             if (r < 0) {
