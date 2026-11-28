@@ -126,7 +126,7 @@ set_false_path -from [get_ports {gpio_loopback_one[*] gpio_loopback_zero[*]}]
 # leaves an SPI clock of several MHz, the pads' own delays included.
 set_false_path -from [get_ports {gpio_in[14]}]
 set_max_delay 15 -from [get_ports {gpio_in[2] gpio_in[3] gpio_in[4] gpio_in[42]}] \
-                 -to   [get_ports {gpio_out[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
+                 -to   [get_ports {gpio_out[1] gpio_oeb[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
 set_false_path -setup -through [get_nets soc_scan_mode]
 
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [remove_from_collection [remove_from_collection [get_ports {gpio_in[*]}] $CLK_PORT] $SWDCK_PORT]

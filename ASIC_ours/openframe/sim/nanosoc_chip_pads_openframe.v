@@ -124,6 +124,19 @@ module nanosoc_chip_pads (
 
   supply1 vpwr;
   supply0 vgnd;
+  // The ADC macro's supplies as the board gives them: vccd2/vssd2 (a jumper on the
+  // board) and the reference on pad 15. The macro's model reads its supply pins
+  // and ends the simulation when it is clocked without them, so these three have
+  // to be driven here. OF_NO_VCCD2 and OF_NO_ADC_VREF leave one out: the run must
+  // then end with "sar_afe_model: ERROR" and without the test's pass line.
+`ifdef OF_NO_VCCD2
+  wire vccd2_brd;                       // jumper not fitted: floating
+`else
+  wire vccd2_brd = 1'b1;
+`endif
+`ifndef OF_NO_ADC_VREF
+  assign analog_io[15] = 1'b1;
+`endif
 
   // power-on reset of the frame: released well before the testbench's NRST.
   // It also enables the pads (enh above).
@@ -311,7 +324,7 @@ module nanosoc_chip_pads (
   openframe_project_wrapper u_openframe (
 `ifdef USE_POWER_PINS
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),
-    .vccd (vpwr), .vccd1 (vpwr), .vccd2 (vpwr), .vssd (vgnd), .vssd1 (vgnd), .vssd2 (vgnd),
+    .vccd (vpwr), .vccd1 (vpwr), .vccd2 (vccd2_brd), .vssd (vgnd), .vssd1 (vgnd), .vssd2 (vgnd),
     .vddio (vpwr), .vssio (vgnd),
 `endif
     .porb_h             (porb),

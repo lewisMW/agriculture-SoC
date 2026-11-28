@@ -400,24 +400,17 @@ subckt comparator_core Clk Out_N Out_P Trima\<4\> Trima\<3\> Trima\<2\> \
     I0 (Vss Trima\<4\> Trima\<3\> Trima\<2\> Trima\<1\> Trima\<0\> net2) \
         trim
 ends comparator_core
-subckt comparator clk outn outp trima\<4\> trima\<3\> trima\<2\> \
-        trima\<1\> trima\<0\> trimb\<4\> trimb\<3\> trimb\<2\> trimb\<1\> \
-        trimb\<0\> vdd vn vp vss
-    XCORE (clk outp outn trimb\<4\> trimb\<3\> trimb\<2\> trimb\<1\> \
-        trimb\<0\> trima\<4\> trima\<3\> trima\<2\> trima\<1\> trima\<0\> \
-        vdd vn vp vss) comparator_core
-ends comparator
 subckt sar_afe clk ctln\<7\> ctln\<6\> ctln\<5\> ctln\<4\> ctln\<3\> \
         ctln\<2\> ctln\<1\> ctln\<0\> ctlp\<7\> ctlp\<6\> ctlp\<5\> \
         ctlp\<4\> ctlp\<3\> ctlp\<2\> ctlp\<1\> ctlp\<0\> outn outp sample \
         trima\<4\> trima\<3\> trima\<2\> trima\<1\> trima\<0\> trimb\<4\> \
-        trimb\<3\> trimb\<2\> trimb\<1\> trimb\<0\> vdd vinn vinp vss vdda \
-        vref
+        trimb\<3\> trimb\<2\> trimb\<1\> trimb\<0\> vdda vinn vinp vref \
+        vssa
     XCN (ctln\<7\> ctln\<6\> ctln\<5\> ctln\<4\> ctln\<3\> ctln\<2\> \
-        ctln\<1\> ctln\<0\> vss sample vdda vinn vtopn vref vss) cdac_8b
+        ctln\<1\> ctln\<0\> vssa sample vdda vinn vtopn vref vssa) cdac_8b
     XCP (ctlp\<7\> ctlp\<6\> ctlp\<5\> ctlp\<4\> ctlp\<3\> ctlp\<2\> \
-        ctlp\<1\> ctlp\<0\> vss sample vdda vinp vtopp vref vss) cdac_8b
-    XCMP (clk outn outp trima\<4\> trima\<3\> trima\<2\> trima\<1\> \
-        trima\<0\> trimb\<4\> trimb\<3\> trimb\<2\> trimb\<1\> trimb\<0\> \
-        vdd vtopn vtopp vss) comparator
+        ctlp\<1\> ctlp\<0\> vssa sample vdda vinp vtopp vref vssa) cdac_8b
+    XCMP (clk outp outn trimb\<4\> trimb\<3\> trimb\<2\> trimb\<1\> \
+        trimb\<0\> trima\<4\> trima\<3\> trima\<2\> trima\<1\> trima\<0\> \
+        vdda vtopn vtopp vssa) comparator_core
 ends sar_afe
