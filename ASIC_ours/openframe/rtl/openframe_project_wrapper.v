@@ -42,7 +42,8 @@
 //                                         lines are passed straight through to the
 //                                         flash, so the board's USB port can program
 //                                         it: GPIO 3 (CSB) -> 39, 4 (SCK) -> 40,
-//                                         2 (SDI) -> 41, and 42 (IO1) -> 1 (SDO)
+//                                         2 (SDI) -> 41, and 42 (IO1) -> 1 (SDO,
+//                                         driven only while GPIO 3 is low)
 //   23      top     P1[12]                header pin
 //   24-35   left    P0[0..11]             header pins
 //   1-4     right   P0[12..15]            also the FTDI's SPI lines: leave as inputs
@@ -56,7 +57,9 @@
 //   12, 13, 22      unused: analog mode, input buffer off (ChipFoundry's setting
 //                   for an unused OpenFrame pad)
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
-// reset and its power-on reset (both active low), and the programming strap.
+// reset and its power-on reset (both active low), and the programming strap,
+// held low for 16 more edges of the clock (the frame's pads pass no clock
+// while its power-on reset is active).
 // porb_h, por_l, resetb_h, gpio_in_h, mask_rev and analog_noesd_io are left
 // unconnected.
 // Supplies: vccd1/vssd1 are the core 1.8 V rails (VDD/VSS of the chip flow);
@@ -308,7 +311,8 @@ defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
   .bist_out    (soc_bist_out      ),       // soc test status outputs
   .alt_mode    (soc_alt_mode      ),// ALT MODE = UART
   .uart_rxd_i  (soc_uart_rxd_i    ), // UART RXD
-  .uart_txd_o  (soc_uart_txd_o    ), // UART TXD
+  .uart_txd_o  (                  ), // UART TXD: nanosoc_chip never drives this
+                                     // output; soc_uart_txd_o is the constant above
   .swd_mode    (soc_swd_mode      ),    // SWD mode
 //`endif
   .clk_i(pad_clk_i),
@@ -387,7 +391,11 @@ assign gpio_ib_mode_sel[0] = gpio_loopback_zero[0];
 assign gpio_vtrip_sel[0]   = gpio_loopback_zero[0];
 assign gpio_slow_sel[0]    = gpio_loopback_zero[0];
 assign gpio_holdover[0]    = gpio_loopback_zero[0];
-`OF_PT_OUT(1, pad_gpio_port0_o[12], pad_gpio_port0_i[12], pad_gpio_port0_z[12], flash_do)
+// GPIO 1, P0[12], or the flash's data out to the FTDI while FLASH_PROG is high.
+// The FTDI drives this net itself whenever it is not in SPI mode, so the pad
+// then drives only while the FTDI selects the flash (its CSB low), as a
+// flash's own data output does.
+`OF_GPIO(1, 3'd5, (flash_prog ? flash_do : pad_gpio_port0_o[12]), pad_gpio_port0_i[12], (flash_prog ? ftdi_csb : pad_gpio_port0_z[12]))
 `OF_PT_IN(2, pad_gpio_port0_o[13], pad_gpio_port0_i[13], pad_gpio_port0_z[13])
 `OF_PT_IN(3, pad_gpio_port0_o[14], pad_gpio_port0_i[14], pad_gpio_port0_z[14])
 `OF_PT_IN(4, pad_gpio_port0_o[15], pad_gpio_port0_i[15], pad_gpio_port0_z[15])
@@ -474,6 +482,22 @@ assign gpio_holdover[39]    = gpio_loopback_zero[39];
 // the frame's power-on reset so that the chip is in reset from power-up without
 // anything driving the reset pad. The programming strap holds the chip in reset
 // as well: its release starts the chip from the flash it has just had written.
-assign pad_nrst_i = resetb_l & porb_l & ~flash_prog;
+wire nrst_raw = resetb_l & porb_l & ~flash_prog;
+
+// The chip's reset is held for 16 edges of the pad clock after that. While the
+// frame's power-on reset is active its pads pass nothing, the clock included,
+// so with the reset pad high the first clock edge arrives as the reset is
+// released; nanosoc_chip_cfg needs eight edges with its reset low to flush the
+// shift registers it decodes the pin configuration from (they have no reset),
+// and without them it takes the BIST configuration from most power-up states.
+// A shift register, cleared asynchronously and filled with ones by the clock:
+// each stage's only input is the stage before, so a release at any moment of a
+// running clock (the reset pad, FLASH_PROG) or a short first clock pulse can
+// upset the first stage at most, and the stages after it take that up.
+reg [15:0] nrst_hold;
+always @(posedge pad_clk_i or negedge nrst_raw)
+  if (!nrst_raw) nrst_hold <= 16'h0000;
+  else           nrst_hold <= {nrst_hold[14:0], 1'b1};
+assign pad_nrst_i = nrst_hold[15];
 
 endmodule

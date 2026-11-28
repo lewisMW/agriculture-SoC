@@ -68,8 +68,18 @@
 // drive modes 000 (analog, output off), 001 (input only), 110 (strong
 // push-pull) and 111 (weak drive: the pull-down of an input, which anything
 // else on the pad overrides); the input buffer reads 0 when it is disabled.
+// enh is the pad's ENABLE_H, which the frame ties to its power-on reset
+// (porb_h, chip_io_openframe.v) with ENABLE_INP_H tied low: while the power-on
+// reset is active the pad neither drives nor reads, whatever the wrapper asks
+// for (SkyWater's I/O user guide, "Input buffer enable during reset"). So
+// nothing reaches the wrapper before the power-on reset ends, the clock included.
+// The input buffer comes on 1 ns after the driver, so that a pad with its own
+// pull is read at the pulled level, not as the floating pad it was until then.
+// (A real pad reads whatever level it floated at until the pull has moved it,
+// a fraction of a microsecond: the wrapper's reset hold covers that.)
 module openframe_gpio_pad_model (
   inout  wire PAD,
+  input  wire enh,
   input  wire out,
   input  wire oeb,
   input  wire inp_dis,
@@ -79,10 +89,11 @@ module openframe_gpio_pad_model (
   output wire in
 );
   wire weak  = ({dm2, dm1, dm0} === 3'b111);
-  wire drive = (oeb === 1'b0) && ({dm2, dm1, dm0} !== 3'b000) && ({dm2, dm1, dm0} !== 3'b001);
+  wire drive = (enh === 1'b1) && (oeb === 1'b0) && ({dm2, dm1, dm0} !== 3'b000) && ({dm2, dm1, dm0} !== 3'b001);
+  wire #1 enh_in = enh;
   bufif1                (PAD, out, drive && !weak);
   bufif1 (weak1, weak0) (PAD, out, drive && weak);
-  assign in = (inp_dis === 1'b0) ? PAD : 1'b0;
+  assign in = (enh_in === 1'b1 && inp_dis === 1'b0) ? PAD : 1'b0;
 endmodule
 
 module nanosoc_chip_pads (
@@ -114,9 +125,14 @@ module nanosoc_chip_pads (
   supply1 vpwr;
   supply0 vgnd;
 
-  // power-on reset of the frame: released well before the testbench's NRST
+  // power-on reset of the frame: released well before the testbench's NRST.
+  // It also enables the pads (enh above).
   reg porb;
   initial begin porb = 1'b0; #53 porb = 1'b1; end
+  // The reset pad as the frame hands it to the wrapper. A net of its own, so
+  // that a test can hold the pad high from time zero (run_por_mode.sh) while
+  // the testbench's NRST still resets the testbench's own models.
+  wire of_resetb = NRST;
 
   // The testbench's own pull-ups and pull-downs (pull strength) override these.
   // They stand for the board: a pad nothing drives must not float into the logic.
@@ -132,21 +148,22 @@ module nanosoc_chip_pads (
     end
   endgenerate
   // the flash's select must never float or be unknown once the supplies are up
-  always @(P1[8]) if ($time > 60 && P1[8] !== 1'b0 && P1[8] !== 1'b1)
+  // (while the power-on reset is active the pads are off and nothing holds it)
+  always @(P1[8]) if (porb === 1'b1 && $time > 60 && P1[8] !== 1'b0 && P1[8] !== 1'b1)
     $display("[OPENFRAME] ERROR: the flash's CSB (GPIO 39) is %b at %0t", P1[8], $time);
   pullup (weak1) (SWDIO);
 
   // ------------------------------------------------------------- the pads
   // pad map: ../README.md
   `define OF_PAD(inst, n, net) \
-    openframe_gpio_pad_model inst ( .PAD(net), .out(gpio_out[n]), .oeb(gpio_oeb[n]), \
+    openframe_gpio_pad_model inst ( .PAD(net), .enh(porb), .out(gpio_out[n]), .oeb(gpio_oeb[n]), \
       .inp_dis(gpio_inp_dis[n]), .dm2(gpio_dm2[n]), .dm1(gpio_dm1[n]), .dm0(gpio_dm0[n]), .in(gpio_in[n]) );
 
   // input-only pads: the pad is an input of this module, so it is read directly
   // (TEST, SE and SWDCK also have the pad's weak pull-down, which the testbench's
   // driver overrides)
   `define OF_PAD_IN(n, net) \
-    assign gpio_in[n] = (gpio_inp_dis[n] === 1'b0) ? net : 1'b0;
+    assign gpio_in[n] = (porb === 1'b1 && gpio_inp_dis[n] === 1'b0) ? net : 1'b0;
 
   // the host link and UART2: P1[7:0] (GPIO 11, the mode strap P1[7], is an input
   // with the pad's pull-up, which the testbench's driver overrides; GPIO 0 has the
@@ -235,8 +252,23 @@ module nanosoc_chip_pads (
       end
     end
   endtask
-  task ft_start; begin ft_csb = 1'b0; #(`OF_FT_HALF_NS); end endtask
-  task ft_stop;  begin #(`OF_FT_HALF_NS) ft_csb = 1'b1; #(2 * `OF_FT_HALF_NS); end endtask
+  // GPIO 1 carries the flash's data to the USB chip. On the board that chip
+  // drives the same net itself whenever it is not in SPI mode, so the pad may
+  // drive only while the USB chip selects the flash (GPIO 3 low). Checked half
+  // a clock after every change of the select, when the path has settled.
+  integer    ft_oe_n = 0, ft_oe_bad = 0;
+  task ft_oe_check (input want_oeb);
+    begin
+      ft_oe_n = ft_oe_n + 1;
+      if (gpio_oeb[1] !== want_oeb) begin
+        ft_oe_bad = ft_oe_bad + 1;
+        if (ft_oe_bad <= 4)
+          $display("[OPENFRAME] ERROR: GPIO 1's oeb is %b with FLASH_PROG high and the USB chip's select %b at %0t", gpio_oeb[1], ft_csb, $time);
+      end
+    end
+  endtask
+  task ft_start; begin ft_csb = 1'b0; #(`OF_FT_HALF_NS); ft_oe_check(1'b0); end endtask
+  task ft_stop;  begin #(`OF_FT_HALF_NS) ft_csb = 1'b1; #(2 * `OF_FT_HALF_NS); ft_oe_check(1'b1); end endtask
 
   initial begin
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) of_fl[ft_i] = 8'hxx;
@@ -244,6 +276,7 @@ module nanosoc_chip_pads (
     ft_n = 0;
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) if (of_fl[ft_i] !== 8'hxx) ft_n = ft_i + 1;
     #500;
+    ft_oe_check(1'b1);              // FLASH_PROG high, the flash not yet selected
     // the part's identity, read through the chip
     ft_start; ft_byte(8'h9F); ft_byte(8'h00); ft_a = ft_rx; ft_byte(8'h00); ft_a = {ft_a[7:0], ft_rx}; ft_byte(8'h00); ft_a = {ft_a[15:0], ft_rx}; ft_stop;
     if (ft_a[23:0] === 24'hEF4016) $display("[OPENFRAME] flash identity through the chip: %06h", ft_a[23:0]);
@@ -266,6 +299,8 @@ module nanosoc_chip_pads (
     ft_stop;
     if (ft_bad == 0 && ft_n > 0) $display("[OPENFRAME] flash written and read back through the chip: %0d bytes, %0d page programs, at %0t", ft_n, u_flash.programs, $time);
     else $display("[OPENFRAME] ERROR: flash written through the chip: %0d of %0d bytes read back wrong", ft_bad, ft_n);
+    if (ft_oe_bad == 0) $display("[OPENFRAME] GPIO 1 drove only while the USB chip selected the flash: %0d checks", ft_oe_n);
+    else $display("[OPENFRAME] ERROR: GPIO 1's driver was in the wrong state at %0d of %0d checks", ft_oe_bad, ft_oe_n);
     // the USB chip lets go, the strap falls: the chip starts
     ft_drv = 1'b0;
     of_prog = 1'b0; #20 of_prog_drv = 1'b0;
@@ -282,8 +317,8 @@ module nanosoc_chip_pads (
     .porb_h             (porb),
     .porb_l             (porb),
     .por_l              (~porb),
-    .resetb_h           (NRST),
-    .resetb_l           (NRST),
+    .resetb_h           (of_resetb),
+    .resetb_l           (of_resetb),
     .mask_rev           (32'h0),
     .gpio_in            (gpio_in),
     .gpio_in_h          (gpio_in),
@@ -491,7 +526,9 @@ module nanosoc_chip_pads (
   integer p, of_bad;
   initial begin
     @(posedge NRST);
-    #100;
+    // past the wrapper's reset hold (16 clocks) and nanosoc_chip_cfg's own (8)
+    repeat (40) @(posedge CLK);
+    #1;
     of_bad = 0;
     for (p = 0; p < 44; p = p + 1) begin : chk
       integer kind;
