@@ -209,9 +209,10 @@ static uint32_t fl_word(void) { return __builtin_bswap32(fl_shift(0, 32)); }
 static void fl_deselect(void) { P1_SET(FL_CSB | FL_CLK, FL_CSB); }
 static void fl_select(void)   { P1_SET(FL_CSB | FL_CLK, 0u); }
 
-/*  1: a program was copied
+/*  1: a program was copied, and the memory holds it
  *  0: no image in the flash; the instruction memory was not touched
  * -1: an image whose sum is wrong as read from the flash
+ * -2: the sum was right from the flash and is wrong from the memory
  * From the first word written until the result is 1, word 0 of the instruction
  * memory (the stack pointer of the vector table) is 0: whatever interrupts or
  * ends the copy, what the memory then holds fails vectors_ok() and cannot be
@@ -243,8 +244,16 @@ static int flash_load(void)
         }
         r = -1;
         if (acc == sum) {
-            dst[0] = w0;
-            r = 1;
+            /* the same sum over what the memory now holds, once every word has
+             * been written (a write that landed on another address shows too) */
+            acc = w0;
+            for (i = 1; i < n; i++) acc = acc * 3u + dst[i];
+            r = -2;
+            if (acc == sum) {
+                dst[0] = w0;
+                if (dst[0] == w0) r = 1;
+                else dst[0] = 0;
+            }
         }
     }
     fl_deselect();
@@ -306,10 +315,14 @@ int main(void)
     else {
         for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
             r = flash_load();
-            if (r < 0) { bad = 1; ch = say(ch, "flash: BAD SUM\n"); }
+            if (r < 0) {
+                bad |= (uint32_t)-r;
+                ch = say(ch, r == -1 ? "flash: BAD SUM\n" : "memory: BAD SUM\n");
+            }
         }
         if (r > 0) ch = say(ch, "flash: loaded\n");
-        else if (bad) stop(ch0, "flash: BAD SUM, stopped\n");    /* the instruction memory was overwritten */
+        else if (bad & 2u) stop(ch0, "memory: BAD SUM, stopped\n");
+        else if (bad) stop(ch0, "flash: BAD SUM, stopped\n");
         else {
             ch = say(ch, "flash: no image\n");
             if (!vectors_ok()) stop(ch0, "flash: no image, memory: no program, stopped\n");
