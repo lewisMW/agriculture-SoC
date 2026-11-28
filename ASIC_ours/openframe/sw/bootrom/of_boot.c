@@ -23,25 +23,59 @@
  * Flash contents, from address 0, words little-endian (mkflashimg.py):
  *   +0   0x434F534E  ("NSOC")
  *   +4   n           image length in bytes: a multiple of 4, 8 .. OF_IMEM_BYTES
- *   +8   sum         the 32-bit sum of the image's words
+ *   +8   sum         over the image's words w in turn: s = 0, s = 3s + w
+ *                    (modulo 2^32). Each word's weight depends on its place:
+ *                    unlike a plain sum this one changes when words or pages
+ *                    change places, and like one it always changes when one
+ *                    word does
  *   +12  ~n          the length again, inverted
  *   +16  the image: what goes to 0x20000000 (vector table first)
  *
  * The copy is skipped
- *   - after a reset the system itself asked for (SYSCON RSTINFO not 0: a
- *     debugger's or the program's SYSRESETREQ, the watchdog, lockup): the
- *     instruction memory still holds its program, which a debugger may just
- *     have loaded;
+ *   - after a reset that a debugger or the program asked for with SYSRESETREQ
+ *     and nothing else (SYSCON RSTINFO is exactly 1): the instruction memory
+ *     still holds its program, which a debugger may just have loaded;
  *   - when the first word of the data memory, 0x30000000, is OF_BOOT_SKIP:
  *     a host that uploads a program over the host link resets the system with
  *     ADP's reset bit, which RSTINFO does not record. It writes that word as
- *     well, before it lets the reset go, so that its program is the one that
+ *     well, before it sets the reset bit, so that its program is the one that
  *     starts. Memory powers up with arbitrary contents, which match this
  *     word once in four thousand million times.
- * A header that is not there (a blank flash reads all ones) leaves things as
- * they are: the ROM starts whatever the instruction memory holds, as before.
- * A header that is there with a wrong sum stops here, with a message: the
- * instruction memory has then been overwritten with something incomplete.
+ * After a reset by the watchdog or by lockup (RSTINFO bit 1 or 2) the program
+ * is copied again, whatever else is set: the instruction memory is RAM, the
+ * program may have damaged its own image (a write through a null pointer
+ * lands on the vector table), and restarting that image would fail the same
+ * way for ever. The skip word does not count then either.
+ *
+ * RSTINFO (nanosoc_sysctrl.v) is cleared by the power-on reset only (the reset
+ * pin and FLASH_PROG are that reset too), sets a bit for every cause since,
+ * and clears the bits written as 1. The ROM clears the watchdog and lockup
+ * bits once it has read them: left set, they would make every later reset
+ * look like a watchdog's, and a debugger's program would be replaced by the
+ * flash's. The program therefore never sees those two bits; the ROM says
+ * which it found. Bit 0 (SYSRESETREQ) is left alone: programs read it, and
+ * set or not it only ever keeps the instruction memory as it is.
+ *
+ * A header that is not there (a blank flash reads all ones) leaves the
+ * instruction memory as it is. What it holds may be a program that a host or
+ * a debugger loaded, or, after power-on, nothing at all. The ROM starts it
+ * only if its first two words look like a vector table (vectors_ok below): a
+ * stack pointer in the data memory's address range and a Thumb entry address
+ * inside the instruction memory. The same test applies where the copy is
+ * skipped (the two cases above): a table that fails it is not started but
+ * replaced from the flash, if the flash has a program. A program copied from
+ * the flash with the right sum is started without the test.
+ * With nothing to start the ROM stops, as it does after a wrong sum (below),
+ * with the instruction memory at address 0 (REMAP cleared), where a debugger
+ * expects it. A debugger then loads a program and resets with SYSRESETREQ; a
+ * host loads one over the host link and resets with ADP's reset bit.
+ *
+ * A header that is there with a wrong sum has overwritten the instruction
+ * memory with something that is not the program. The whole read is tried
+ * FLASH_TRIES times (a header that is not there as well: it may have been
+ * misread); a try that ends with the right sum starts the program. After
+ * that the ROM stops, and says so again every STOP_WAIT turns of a loop
+ * (about 0.12 s at 10 MHz), so that a terminal opened later shows it too.
  *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
@@ -63,11 +97,17 @@
 #define OF_BOOT_SKIP  0x50494B53u   /* "SKIP" */
 #define IMEM_BASE     0x20000000u
 #define DMEM_BASE     0x30000000u
+/* SYSCON RSTINFO: why the system was reset, since the last power-on reset */
+#define RST_SYSRESETREQ 1u          /* the program or a debugger asked */
+#define RST_WATCHDOG    2u
+#define RST_LOCKUP      4u          /* only when the program enabled it (RESETOP) */
 
 /* ---------------------------------------------------------------- messages */
 #define CH_STREAM   1u          /* the stream port takes characters */
 #define CH_UART2    2u          /* UART2 is on */
-#define STREAM_WAIT 20000u      /* polls of a full stream port before giving it up */
+#define STREAM_WAIT 20000u      /* polls of a full transmitter before giving it up */
+#define FLASH_TRIES 3u          /* reads of the flash before giving it up */
+#define STOP_WAIT   200000u     /* turns of a six-cycle loop between two stop messages */
 
 /* returns the channels in use (no variables outside the stack: nothing has
  * initialised memory, and the data memory's first word is not this program's) */
@@ -92,23 +132,49 @@ static uint32_t stdio_init(void)
     return ch;
 }
 
-/* one string to the channels in use; returns them, without the stream port if it stalled */
+/* one character to a transmitter (UART2 or the stream port: the data register
+ * is the first word, the state register the second, bit 0 of it "full");
+ * 0 if it stayed full for STREAM_WAIT polls */
+static uint32_t put(volatile uint32_t *tx, uint32_t c)
+{
+    uint32_t n;
+
+    for (n = 0; tx[1] & 1u; n++)
+        if (n == STREAM_WAIT) return 0;
+    tx[0] = c;
+    return 1;
+}
+
+/* One string to the channels in use; returns them, without a channel that
+ * stalled. The stream port stalls when no host is taking characters. UART2
+ * empties by itself (a character is 2,600 clock cycles, some 300 polls): the
+ * limit there only makes sure that nothing in the ROM can wait for ever. */
 static uint32_t say(uint32_t ch, const char *s)
 {
-    uint32_t c, n;
+    uint32_t c;
 
     while ((c = (unsigned char)*s++) != 0) {
-        if (ch & CH_UART2) {
-            while (CMSDK_UART2->STATE & 1u) ;   /* a UART always empties */
-            CMSDK_UART2->DATA = c;
-        }
-        if (ch & CH_STREAM) {
-            for (n = 0; (CMSDK_USRT2->STATE & 1u) && n < STREAM_WAIT; n++) ;
-            if (n < STREAM_WAIT) CMSDK_USRT2->DATA = c;
-            else ch &= ~CH_STREAM;              /* no host is taking them */
-        }
+        if ((ch & CH_UART2)  && !put((volatile uint32_t *)CMSDK_UART2, c)) ch &= ~CH_UART2;
+        if ((ch & CH_STREAM) && !put((volatile uint32_t *)CMSDK_USRT2, c)) ch &= ~CH_STREAM;
     }
     return ch;
+}
+
+/* The end: the same line for ever, on every channel that was in use at the
+ * start (a host may have connected since), with a pause in between. Debug
+ * access and the host link's memory access go on working meanwhile, and the
+ * instruction memory is at address 0, as it is when a program runs: that is
+ * where a debugger loads a program linked for address 0. (This code runs at
+ * the ROM's own address, 0x10000000, and does not depend on REMAP.) */
+static void __attribute__((noreturn)) stop(uint32_t ch, const char *s)
+{
+    uint32_t n;
+
+    CMSDK_SYSCON->REMAP = 0;
+    for (;;) {
+        (void)say(ch, s);
+        for (n = STOP_WAIT; n != 0; n--) __asm volatile ("nop");
+    }
 }
 
 /* ------------------------------------------------------------------- flash */
@@ -162,7 +228,7 @@ static int flash_load(void)
     n   = fl_word();
     sum = fl_word();
     if (w == OF_BOOT_MAGIC && fl_word() == ~n && n >= 8u && n <= OF_IMEM_BYTES && (n & 3u) == 0) {
-        for (i = 0; i < n / 4u; i++) { w = fl_word(); dst[i] = w; acc += w; }
+        for (i = 0; i < n / 4u; i++) { w = fl_word(); dst[i] = w; acc = acc * 3u + w; }
         r = (acc == sum) ? 1 : -1;
     }
     fl_deselect();
@@ -171,6 +237,22 @@ static int flash_load(void)
 }
 
 /* ------------------------------------------------------------------- start */
+/* Do the first two words of the instruction memory look like a vector table?
+ * The stack pointer: a multiple of 4 in the data memory's address range (the
+ * whole range the memory answers in, 0x30000000 to 0x3FFFFFFF: the SoC Labs
+ * linker script puts the stack above the 1 kbyte that is there, and such a
+ * program runs because addresses wrap). The entry: odd (Thumb) and below
+ * OF_IMEM_BYTES, at the instruction memory's address 0 or 0x20000000.
+ * Erased, cleared or random memory fails this; so does a table whose first
+ * word a stray write has replaced with anything but such an address. */
+static uint32_t vectors_ok(void)
+{
+    uint32_t sp = ((volatile uint32_t *)IMEM_BASE)[0];
+    uint32_t pc = ((volatile uint32_t *)IMEM_BASE)[1] & ~IMEM_BASE;
+
+    return (sp & 0xF0000003u) == DMEM_BASE && (pc & 1u) != 0 && pc < OF_IMEM_BYTES;
+}
+
 /* the program's stack pointer and entry point are its first two words */
 static void __attribute__((naked, noreturn)) start_program(void)
 {
@@ -183,28 +265,38 @@ static void __attribute__((naked, noreturn)) start_program(void)
 
 int main(void)
 {
-    uint32_t ch;
-    int r;
+    uint32_t ch, ch0, rst, t, bad = 0;
+    int r = 0;
 
-    ch = stdio_init();
-    ch = say(ch, "\nnanosoc OpenFrame boot\n");
+    ch0 = stdio_init();
+    ch = say(ch0, "\nnanosoc OpenFrame boot\n");
 
     if (CMSDK_SYSCON->REMAP == 0) {             /* not running as the boot ROM */
         (void)say(ch, "!REMAP!\n\004");         /* the last character ends a simulation */
         for (;;) ;
     }
 
-    if (CMSDK_SYSCON->RSTINFO != 0)
+    rst = CMSDK_SYSCON->RSTINFO;
+    if (rst & (RST_WATCHDOG | RST_LOCKUP)) {
+        CMSDK_SYSCON->RSTINFO = rst & (RST_WATCHDOG | RST_LOCKUP);  /* write 1 to clear */
+        if (rst & RST_WATCHDOG) ch = say(ch, "reset: watchdog\n");
+        if (rst & RST_LOCKUP)   ch = say(ch, "reset: lockup\n");
+    }
+
+    if (rst == RST_SYSRESETREQ && vectors_ok())
         ch = say(ch, "flash: skipped, warm reset\n");
-    else if (*(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP)
+    else if (rst == 0 && *(volatile uint32_t *)DMEM_BASE == OF_BOOT_SKIP && vectors_ok())
         ch = say(ch, "flash: skipped, host\n");
     else {
-        r = flash_load();
-        if (r == 0) ch = say(ch, "flash: no image\n");
-        else if (r > 0) ch = say(ch, "flash: loaded\n");
+        for (t = 0; t < FLASH_TRIES && r <= 0; t++) {
+            r = flash_load();
+            if (r < 0) { bad = 1; ch = say(ch, "flash: BAD SUM\n"); }
+        }
+        if (r > 0) ch = say(ch, "flash: loaded\n");
+        else if (bad) stop(ch0, "flash: BAD SUM, stopped\n");    /* the instruction memory was overwritten */
         else {
-            (void)say(ch, "flash: BAD SUM, stopped\n");
-            for (;;) ;
+            ch = say(ch, "flash: no image\n");
+            if (!vectors_ok()) stop(ch0, "flash: no image, memory: no program, stopped\n");
         }
     }
 
