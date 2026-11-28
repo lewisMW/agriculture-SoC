@@ -9,11 +9,12 @@
 # (see ../../README.md). About 10 min of synthesis and 20 min of place and route.
 # That result predates the sign-off margins: from the clock tree on, the design is
 # now optimised and signed off with on-chip-variation derates, 0.1 ns of clock
-# uncertainty, wires extracted with the PDK's extraction technology file, and
+# uncertainty (0.5 ns for hold at the memory blocks), every clock propagated, and
 # hold in five views, cold and slow corners included
 # (../../signoff/timing_margins.tcl, openframe_project_wrapper.mmmc and
-# ../inputs/constraints.sdc say what and why). Expect more hold buffers, a longer
-# run, and smaller slack numbers that mean more.
+# ../inputs/constraints.sdc say what and why, and what is still not covered: the
+# wires are extracted from the LEF's capacitance table, as before). Expect a
+# longer run, and smaller slack numbers that mean more.
 #
 # Every stage runs an EDA tool that needs a licence; a VPN drop shows up as an
 # immediate licence failure, and the script stops rather than running the next
@@ -25,10 +26,13 @@
 #     ../outputs/stamp_<stage>.txt when a stage has finished (same fields);
 #   - the run stops if HEAD moves while it is going;
 #   - a run that ends in the sign-off stage (5_drc: every run but `synth`) is
-#     refused if a tracked file is modified, or, for `pnr`, if the synthesis it
-#     would build on has no stamp or one from another commit. OF_ALLOW_DIRTY=1
-#     lifts that for a trial build; the stamps then say so, and
-#     ../../signoff/run_stream_out.sh refuses the database.
+#     refused if a tracked input of the build is modified, or, for `pnr`, if the
+#     synthesis it would build on has no stamp or was made from other inputs.
+#     OF_ALLOW_DIRTY=1 lifts that for a trial build; every stamp then says so,
+#     the sign-off database's included, and ../../signoff/run_stream_out.sh
+#     refuses the database.
+# ../../signoff/git_state.sh says what counts as an input of the build and which
+# git is used (set OF_GIT if the one on PATH is older than 2.5).
 # Nothing of an earlier run survives a stage. Before a stage starts, the reports
 # it writes are moved to ../reports/previous and the databases and files it
 # writes are renamed to <name>.prev (one generation is kept), so a stage that
@@ -69,7 +73,8 @@ retire_reports () {
 # setup_env.sh has just recorded it (OF_GIT_COMMIT, OF_GIT_DIRTY, OF_GIT_BRANCH)
 # and provides of_git_state to ask again.
 BUILD_COMMIT="$OF_GIT_COMMIT"; BUILD_DIRTY="$OF_GIT_DIRTY"
-ALLOW_DIRTY="${OF_ALLOW_DIRTY:-0}"
+ALLOW_DIRTY=0; [ -n "${OF_ALLOW_DIRTY:-}" ] && [ "$OF_ALLOW_DIRTY" != 0 ] && ALLOW_DIRTY=1
+export OF_ALLOW_DIRTY="$ALLOW_DIRTY"      # route_drc.tcl writes it into the database's stamp
 
 # write_stamp <file> <stage> [key=value ...]
 write_stamp () {
@@ -88,20 +93,29 @@ refuse () {
         return 0
     fi
     echo "=== NOT STARTED: $1 ==="
-    echo "    The sign-off stage (5_drc) runs only on a build whose every stage came from one"
-    echo "    commit with no tracked file modified. Commit first (git status shows what), or"
-    echo "    set OF_ALLOW_DIRTY=1 for a trial build."
+    echo "    The sign-off stage (5_drc) runs only on a build whose every stage came from the"
+    echo "    same committed inputs. Commit first (git status shows what), or set"
+    echo "    OF_ALLOW_DIRTY=1 for a trial build."
     exit 1
 }
 
-# begin_stage <name> <log>...: the git state now, and the first line of each log
-begin_stage () {
+# check_tree <name>: the git state now. Stops if HEAD has moved since the run
+# began, and, before the sign-off stage, if an input was modified at any time
+# during the run. Called before anything of an earlier run is put aside, so that
+# a refusal leaves the previous result as it was.
+check_tree () {
     read -r OF_GIT_COMMIT OF_GIT_DIRTY OF_GIT_BRANCH <<< "$(of_git_state)"
     export OF_GIT_COMMIT OF_GIT_DIRTY OF_GIT_BRANCH
     if [ "$OF_GIT_COMMIT" != "$BUILD_COMMIT" ]; then
         echo "=== $1 NOT STARTED: HEAD moved during the build ($BUILD_COMMIT -> $OF_GIT_COMMIT) ==="; exit 1
     fi
     [ "$OF_GIT_DIRTY" = 0 ] || BUILD_DIRTY=1
+    if [ "$1" = 5_drc ] && [ "$BUILD_DIRTY" != 0 ]; then
+        refuse "tracked inputs are modified (now, or when an earlier stage of this run started)"
+    fi
+}
+# begin_stage <name> <log>...: the first line of each log
+begin_stage () {
     local s="$1" l; shift
     for l in "$@"; do
         echo "### run_flow.sh stage=$s commit=$OF_GIT_COMMIT dirty=$OF_GIT_DIRTY branch=$OF_GIT_BRANCH allow_dirty=$ALLOW_DIRTY started=$(date '+%F %T %z')" > "$l"
@@ -110,29 +124,26 @@ begin_stage () {
     echo "=== $1 starting $(date +%H:%M:%S) (commit ${OF_GIT_COMMIT:0:10}$([ "$OF_GIT_DIRTY" = 0 ] || echo ', tracked files MODIFIED')) ==="
 }
 
-# The extraction technology file the .mmmc will ask for (timing_margins.tcl,
-# of_qrc_tech): better to find it missing now than after synthesis.
-if [ "${1:-}" != synth ] && [ "${OF_QRC_TECH:-}" != none ]; then
-    QRC="${OF_QRC_TECH:-${SKY130:+$SKY130/quantus/extraction/typical/qrcTechFile}}"
-    if [ -z "$QRC" ] || [ ! -f "$QRC" ]; then
-        echo "=== NOT STARTED: no extraction technology file (${QRC:-SKY130 and OF_QRC_TECH are not set}) ==="
-        echo "    Set SKY130 to the Cadence SKY130 PDK, or OF_QRC_TECH to the file; OF_QRC_TECH=none"
-        echo "    builds with the LEF's capacitance table instead, which is not a sign-off extraction."
-        exit 1
-    fi
+# Wires are extracted from the LEF's capacitance table unless OF_QRC_TECH names an
+# extraction technology file (timing_margins.tcl, of_qrc_tech: the PDK's own
+# cannot be used with this LEF). A file that is named has to be there: better
+# to find it missing now than after synthesis.
+if [ -n "${OF_QRC_TECH:-}" ] && [ "$OF_QRC_TECH" != none ] && [ ! -f "$OF_QRC_TECH" ]; then
+    echo "=== NOT STARTED: OF_QRC_TECH names no file: $OF_QRC_TECH ==="
+    exit 1
 fi
 if [ "${1:-}" != synth ]; then
-    [ "$BUILD_COMMIT" != unknown ] || refuse "this is not a git checkout, so the build cannot be tied to a commit"
-    [ "$BUILD_DIRTY" = 0 ] || refuse "tracked files are modified"
+    [ "$BUILD_COMMIT" != unknown ] || refuse "the commit of this checkout cannot be read (no repository, or no git newer than 2.5: see the message above), so the build cannot be tied to a commit"
+    [ "$BUILD_DIRTY" = 0 ] || refuse "tracked inputs of the build are modified"
 fi
 if [ "${1:-}" = pnr ]; then
     S="$OUT/stamp_1_synth.txt"
     if [ ! -f "$S" ]; then
         refuse "the synthesis this would build on has no stamp ($S)"
-    elif [ "$(stamp_get "$S" commit)" != "$BUILD_COMMIT" ]; then
-        refuse "the synthesis in ../outputs is of commit $(stamp_get "$S" commit), and HEAD is $BUILD_COMMIT"
-    elif [ "$(stamp_get "$S" dirty)" != 0 ]; then
-        refuse "the synthesis in ../outputs was run with tracked files modified"
+    elif ! of_same_inputs "$(stamp_get "$S" commit)" "$BUILD_COMMIT"; then
+        refuse "the synthesis in ../outputs was made from commit $(stamp_get "$S" commit), whose inputs are not those of HEAD ($BUILD_COMMIT)"
+    elif [ "$(stamp_get "$S" dirty)" != 0 ] || [ "$(stamp_get "$S" allow_dirty)" != 0 ]; then
+        refuse "the synthesis in ../outputs was run with tracked inputs modified, or as a trial build"
     fi
 fi
 # The stamps of an earlier run go now, not when their stages are reached: a run
@@ -146,6 +157,7 @@ write_stamp "$OUT/build_stamp.txt" start "args=${1:-all}"
 # Without it the generic list is used; without ASIC=yes you silently get an
 # FPGA/testbench filelist and synthesise the wrong design with no error.
 if [ "${1:-}" = pnr ]; then echo "=== skipping inputs and synthesis (arg: pnr) ==="; else
+check_tree inputs
 begin_stage inputs "$LOGS/00_bootrom.log" "$LOGS/00_bootrom_openframe.log" "$LOGS/00_flist.log"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 TOOL_CHAIN=GCC \
      BOOTROM_ADDRW=9 bootrom          >> "$LOGS/00_bootrom.log" 2>&1 || fail inputs "$LOGS/00_bootrom.log"
@@ -165,6 +177,7 @@ echo "=== inputs done $(date +%H:%M:%S) ==="
 # 1_synthesis.tcl aborts if any reference is unresolved: Genus black-boxes
 # undefined modules at zero area, so a bad read_hdl path otherwise yields a
 # netlist missing whole blocks while still reporting success.
+check_tree 1_synth
 retire "$OUT/${BLOCK}_gate.v" "$OUT/${BLOCK}_gate_power.v" "$OUT/${BLOCK}_gate.sdf" "$OUT/${BLOCK}_gate.upf" \
        "$OUT/${BLOCK}_gate1.cpf" "$OUT/${BLOCK}_syn.sdc" "$SD/${BLOCK}_syn_session"
 retire_reports "$REP"/syn_*.rep
@@ -212,12 +225,10 @@ stage_steps () {
 for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
              "4_route:$F/4_pnr_route.tcl" "5_drc:$SD/route_drc.tcl"; do
     name="${stage%%:*}"; tcl="${stage#*:}"
+    check_tree "$name"
     for d in $(stage_dbs "$name"); do retire "$SD/$d"; done
     for s in $(stage_steps "$name"); do retire_reports "$REP"/*_"$s"*; done
     begin_stage "$name" "$LOGS/$name.log"
-    if [ "$name" = 5_drc ] && [ "$BUILD_DIRTY" != 0 ]; then
-        refuse "tracked files are modified (now, or when an earlier stage of this run started)"
-    fi
     innovus -stylus -no_gui -files "$tcl" >> "$LOGS/$name.log" 2>&1 \
         || fail "$name" "$LOGS/$name.log"
     grep -q "Fail to find any .* license" "$LOGS/$name.log" && fail "$name" "$LOGS/$name.log"
@@ -235,18 +246,18 @@ for stage in "2_place:$F/2_pnr_setup.tcl" "3_cts:$F/3_pnr_clock.tcl" \
     # TA-1018: the timer could not trace a generated clock (sar_clk, sar_clkc, clk1hz)
     # to its source in some view and timed it with no source latency. It happened
     # during post-CTS hold repair on 19 Nov; on a routed design it means the hold
-    # numbers of those clocks in that view are wrong, so the stage fails.
+    # numbers of those clocks in that view are wrong, so the stage fails. Only the
+    # warning itself is matched, at the start of a line: the tool echoes every
+    # script line it reads into the log, comments included.
     case "$name" in 4_route|5_drc)
-        if grep -a -q "TA-1018" "$LOGS/$name.log"; then
+        if grep -a -q '^\*\*WARN: (TA-1018)' "$LOGS/$name.log"; then
             echo "$name: TA-1018, a generated clock was timed without its source latency:"
-            grep -a "TA-1018" "$LOGS/$name.log" | cut -c1-240 | sort | uniq -c | head -6
+            grep -a '^\*\*WARN: (TA-1018)' "$LOGS/$name.log" | cut -c1-240 | sort | uniq -c | head -6
             fail "$name" "$LOGS/$name.log"
         fi ;;
     esac
-    # The extraction that timed this stage. The margins ask for the extraction
-    # technology file at effort high (medium if the tool cannot run that); "low"
-    # after routing means the stage's optimiser saw the coarse parasitics, and only
-    # the sign-off stage's own extraction and repair stand behind the result.
+    # The extraction that timed this stage: effort low, from the LEF's capacitance
+    # table, unless OF_QRC_TECH named a technology file (medium or high then).
     grep -a -o "extraction engine '[a-z_]*' at effort level '[a-z]*'" "$LOGS/$name.log" | sort | uniq -c \
         | sed "s/^ *\([0-9]*\) /    $name: \1 x /"
     write_stamp "$OUT/stamp_$name.txt" "$name"

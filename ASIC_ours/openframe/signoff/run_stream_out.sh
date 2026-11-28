@@ -2,7 +2,7 @@
 # =====================================================================
 # run_stream_out.sh -- stream the routed OpenFrame wrapper to a merged GDS.
 #
-# Usage: ./run_stream_out.sh <out_dir> [<routed_db_dir>] [VAR=value ...]
+# Usage: ./run_stream_out.sh <out_dir> [<routed_db_dir>] PDK_ROOT=<dir> [VAR=value ...]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
 #
 # The chip flow's stream-out (../../Cadence/signoff/run_stream_out.sh) with the
@@ -15,36 +15,64 @@
 # Output as for the chip script: <out_dir>/openframe_project_wrapper.gds,
 # .pg.v, .pg_nophys.v, .pg.flat.v, .def.gz, check_gds.txt. Exit status is check_gds.py's.
 #
-# Only the result of a finished build of this commit is streamed. The sign-off
+# PDK_ROOT=<the sky130A directory> has to be given, as one of the VAR=value
+# arguments: the standard cells' and pads' GDS is merged from it, a cell of the
+# same name wins over the copy inside a macro's GDS, and two PDK copies need not
+# hold the same cell (sky130_fd_sc_hd__conb_1 differs by 0.52 um2 on two layers
+# between the open PDK installed on the build machine and the one ChipFoundry's
+# pre-hardened memory blocks were built with, 3,072 instances). For a
+# ChipFoundry submission it is <project_dir>/dependencies/pdks/sky130A. There is
+# no default; the choice is printed and written to <out_dir>/stream_out_stamp.txt.
+#
+# Only the result of a finished build of these inputs is streamed. The sign-off
 # stage (../Cadence/scripts/route_drc.tcl) writes a stamp beside its database,
-# <routed_db_dir>.stamp, with the commit and the result of its checks. This script
-# refuses (exit 2, nothing streamed) when
+# <routed_db_dir>.stamp, with the commit, the stamps of the stages before it and
+# the result of its checks. This script refuses (exit 2, nothing streamed) when
 #   - there is no stamp, or the checks in it did not pass;
-#   - the stamp's commit is not this checkout's HEAD, or either tree had tracked
-#     files modified;
+#   - the database, or a stage it was built from, is of a commit whose build
+#     inputs differ from this checkout's HEAD (git_state.sh says what counts as
+#     an input: a later commit that only touches documentation or a script that
+#     runs after the build, this one included, does not stop the stream-out);
+#   - the database, a stage before it, or this checkout had inputs modified, or
+#     the build was a trial one (OF_ALLOW_DIRTY), or a stage has no stamp;
 #   - a file in the database is newer than its stamp;
 #   - for the flow's own database: a log of an earlier stage (inputs, synthesis,
 #     place, CTS, route) in ../Cadence/logs, or $LOG_DIR, is newer than the stamp,
 #     i.e. a later run started and did not get as far as a new sign-off database.
 # OF_ALLOW_UNVERIFIED_DB=1 (environment) streams it all the same, says why it
 # should not have, and leaves the reasons in <out_dir>/UNVERIFIED_DB.txt.
-# The stamp is copied to <out_dir>/signoff_stamp.txt.
+# The database's stamp is copied to <out_dir>/signoff_stamp.txt.
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 1 ] || { sed -n '2,29p' "$0"; exit 2; }
-OUT="$1"; shift
+[ $# -ge 1 ] || { sed -n '2,41p' "$0"; exit 2; }
+# (paths made absolute here: setup_env.sh, sourced below, changes directory)
+abs () { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
+OUT="$(abs "$1")"; shift
 FLOW_DB="$SD/../Cadence/scripts/openframe_project_wrapper_signoff"
 DB="$FLOW_DB"
-if [ $# -ge 1 ] && [[ "$1" != *=* ]]; then DB="$1"; shift; fi
+if [ $# -ge 1 ] && [[ "$1" != *=* ]]; then DB="$(abs "$1")"; shift; fi
 CHIP="$SD/../../Cadence/signoff"
 IN="$(cd "$SD/../Cadence/inputs" && pwd)"
+
+# ---- which PDK copy the cells' layout comes from --------------------------------
+PDK_ROOT_ARG=""
+for a in "$@"; do case "$a" in PDK_ROOT=*) PDK_ROOT_ARG="$(abs "${a#PDK_ROOT=}")" ;; esac; done
+if [ -z "$PDK_ROOT_ARG" ]; then
+    echo "run_stream_out.sh: give PDK_ROOT=<the sky130A directory> (no default: see the header)."
+    echo "Nothing streamed."
+    exit 2
+fi
+if [ ! -f "$PDK_ROOT_ARG/libs.ref/sky130_fd_sc_hd/gds/sky130_fd_sc_hd.gds" ]; then
+    echo "run_stream_out.sh: PDK_ROOT=$PDK_ROOT_ARG has no libs.ref/sky130_fd_sc_hd/gds/sky130_fd_sc_hd.gds"
+    exit 2
+fi
 
 # the database's constraints use $ACCELERATOR_DIR, so it needs the flow environment
 # (its stdout is not wanted here; what it has to say about the checkout is on stderr)
 source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 
-# ---- is this database the finished build of this commit? ----------------------
+# ---- is this database the finished build of these inputs? ------------------------
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"; STAMP="$DB.stamp"
 stamp_get () { sed -n "s/^$1=//p" "$STAMP" 2>/dev/null | head -1; }
@@ -53,10 +81,19 @@ if [ ! -f "$STAMP" ]; then
     WHY+=("it has no stamp ($STAMP): no finished sign-off stage wrote it")
 else
     [ "$(stamp_get checks)" = pass ] || WHY+=("its sign-off checks did not pass: $(stamp_get why)")
-    [ "$(stamp_get commit)" = "$OF_GIT_COMMIT" ] && [ "$OF_GIT_COMMIT" != unknown ] \
-        || WHY+=("it was built from commit $(stamp_get commit), and this checkout is at $OF_GIT_COMMIT")
-    [ "$(stamp_get dirty)" = 0 ] || WHY+=("it was built with tracked files modified")
-    [ "$OF_GIT_DIRTY" = 0 ] || WHY+=("tracked files are modified in this checkout")
+    of_same_inputs "$(stamp_get commit)" "$OF_GIT_COMMIT" \
+        || WHY+=("it was built from commit $(stamp_get commit), whose build inputs are not those of this checkout ($OF_GIT_COMMIT)")
+    [ "$(stamp_get dirty)" = 0 ] || WHY+=("it was built with tracked inputs modified")
+    [ "$(stamp_get allow_dirty)" = 0 ] || WHY+=("it is a trial build (OF_ALLOW_DIRTY), or its stamp does not say")
+    for st in 1_synth 2_place 3_cts 4_route; do
+        read -r sc sd sa <<< "$(stamp_get "stage_$st")"
+        if [ -z "${sc:-}" ] || [ "$sc" = none ]; then WHY+=("stage $st has no stamp")
+        else
+            of_same_inputs "$sc" "$OF_GIT_COMMIT" || WHY+=("stage $st was run at commit $sc, whose build inputs are not those of this checkout")
+            [ "${sd:-1}" = 0 ] && [ "${sa:-1}" = 0 ] || WHY+=("stage $st was run with tracked inputs modified, or as a trial build")
+        fi
+    done
+    [ "$OF_GIT_DIRTY" = 0 ] || WHY+=("tracked inputs are modified in this checkout")
     [ -z "$(find "$DB" -newer "$STAMP" -print -quit 2>/dev/null)" ] \
         || WHY+=("the database has files newer than its stamp: it was written again after the checks")
     if [ "$DB" = "$(cd "$FLOW_DB" 2>/dev/null && pwd)" ]; then
@@ -68,9 +105,9 @@ else
     fi
 fi
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-rm -f "$OUT/UNVERIFIED_DB.txt" "$OUT/signoff_stamp.txt"
+rm -f "$OUT/UNVERIFIED_DB.txt" "$OUT/signoff_stamp.txt" "$OUT/stream_out_stamp.txt"
 if [ ${#WHY[@]} -gt 0 ]; then
-    echo "run_stream_out.sh: $DB is not the finished build of this commit:"
+    echo "run_stream_out.sh: $DB is not the finished build of this checkout's inputs:"
     printf '    - %s\n' "${WHY[@]}"
     if [ "${OF_ALLOW_UNVERIFIED_DB:-0}" != 1 ]; then
         echo "Nothing streamed. Run the flow to the end on a committed tree, or set"
@@ -82,6 +119,11 @@ if [ ${#WHY[@]} -gt 0 ]; then
 fi
 [ -f "$STAMP" ] && cp "$STAMP" "$OUT/signoff_stamp.txt"
 echo "run_stream_out.sh: database of commit $(stamp_get commit), checks $(stamp_get checks) ($(stamp_get date))"
+echo "run_stream_out.sh: standard cells and pads from PDK_ROOT=$PDK_ROOT_ARG ($(readlink -f "$PDK_ROOT_ARG"))"
+{ echo "pdk_root=$PDK_ROOT_ARG"; echo "pdk_root_resolved=$(readlink -f "$PDK_ROOT_ARG")"
+  echo "streamed_at_commit=$OF_GIT_COMMIT"; echo "database=$DB"; echo "database_commit=$(stamp_get commit)"
+  echo "verified=$([ ${#WHY[@]} -eq 0 ] && echo yes || echo NO)"; echo "date=$(date '+%F %T %z')"
+} > "$OUT/stream_out_stamp.txt"
 
 { cat "$CHIP/sky130_stream.map"
   printf '\n# ---- OpenFrame: die box on prBoundary.boundary\nDIEAREA ALL 235 4\n'
@@ -100,4 +142,4 @@ esac
 exec "$CHIP/run_stream_out.sh" "$DB" "$OUT" \
      "EXTRA_GDS=$IN/vccd1_connection.gds $IN/vssd1_connection.gds" \
      "MACRO_GDS_DIRS=$MEMGDS" \
-     "MAP=$OUT/openframe_stream.map" FLAT_NETLIST=1 "$@"
+     "MAP=$OUT/openframe_stream.map" FLAT_NETLIST=1 "$@" "PDK_ROOT=$PDK_ROOT_ARG"
