@@ -315,40 +315,102 @@ if {[llength $_li1]} {
   error "power_plan.tcl: [llength $_li1] power wires on li1, e.g. [get_db [lindex $_li1 0] .net.name] [get_db [lindex $_li1 0] .rect]"
 }
 puts "power_plan.tcl: no power wires on li1"
-# Every supply pin of the ADC macro has a special wire on it. The LEF gives a supply
-# pin one PORT per strap, and the straps of a pin need not be joined inside the
-# macro, so each port is checked: a special wire of the pin's net, on the layer of
-# one of the port's shapes, that touches or overlaps that shape.
+# One piece per supply. Sign-off LVS joins the frame's supplies by name, so it cannot
+# tell a wired pin from an open one, nor notice a missing wire or via; this has to.
+# For each of the ADC's supply nets the special wires and vias must form a single
+# connected piece, and on it must lie every pin of the net on the frame's boundary
+# and every port of the macro's supply pin (the LEF gives a supply pin one PORT per
+# strap, and the straps of a pin need not be joined inside the macro).
+proc pg_touch {la a lb b} {
+    if {$la ne $lb} { return 0 }
+    lassign $a x1 y1 x2 y2
+    lassign $b p1 q1 p2 q2
+    return [expr {$x1 <= $p2 + 0.001 && $x2 >= $p1 - 0.001 && $y1 <= $q2 + 0.001 && $y2 >= $q1 - 0.001}]
+}
+# The pieces of a net: its special wires and the bottom and top pads of its special
+# vias, each as {layer rect}, grouped by what touches on a layer or is one via.
+proc pg_pieces {net} {
+    set nodes {}
+    set link {}
+    foreach w [get_db [get_db nets $net] .special_wires] {
+        lappend nodes [list [get_db $w .layer.name] [lindex [get_db $w .rect] 0]]
+    }
+    foreach v [get_db [get_db nets $net] .special_vias] {
+        set first [llength $nodes]
+        foreach r [get_db $v .bottom_rects] { lappend nodes [list [get_db $v .via_def.bottom_layer.name] $r] }
+        foreach r [get_db $v .top_rects]    { lappend nodes [list [get_db $v .via_def.top_layer.name] $r] }
+        for {set i [expr {$first + 1}]} {$i < [llength $nodes]} {incr i} { lappend link $first $i }
+    }
+    set n [llength $nodes]
+    for {set i 0} {$i < $n} {incr i} { set p($i) $i }
+    for {set i 0} {$i < $n} {incr i} {
+        lassign [lindex $nodes $i] la ra
+        for {set j [expr {$i + 1}]} {$j < $n} {incr j} {
+            lassign [lindex $nodes $j] lb rb
+            if {[pg_touch $la $ra $lb $rb]} { lappend link $i $j }
+        }
+    }
+    foreach {i j} $link {
+        while {$p($i) != $i} { set i $p($i) }
+        while {$p($j) != $j} { set j $p($j) }
+        if {$i != $j} { set p($j) $i }
+    }
+    for {set i 0} {$i < $n} {incr i} {
+        set r $i
+        while {$p($r) != $r} { set r $p($r) }
+        lappend piece($r) [lindex $nodes $i]
+    }
+    set out {}
+    foreach r [array names piece] { lappend out $piece($r) }
+    return $out
+}
 if {[get_db $sar_afe_inst .orient] ne "r0"} { error "power_plan.tcl: the ADC macro is not placed r0, which the supply-pin check assumes" }
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ox _oy
-foreach _bp [get_db $sar_afe_inst .base_cell.pg_base_pins] {
-    set _pin [get_db $_bp .base_name]
-    set _net [dict get $adc_supply $_pin]
-    set _wires {}
-    foreach _w [get_db [get_db nets $_net] .special_wires] {
-        lappend _wires [list [get_db $_w .layer.name] {*}[lindex [get_db $_w .rect] 0]]
+foreach _net $adc_ring_nets {
+    set _pieces [pg_pieces $_net]
+    if {[llength $_pieces] != 1} {
+        set _d {}
+        foreach _p $_pieces { lappend _d "[llength $_p] shapes with [lindex $_p 0]" }
+        error "power_plan.tcl: the special wires and vias of $_net are in [llength $_pieces] separate pieces, not one: [join $_d {; }]"
     }
-    set _ports [get_db $_bp .physical_pins]
-    foreach _port $_ports {
-        set _hit 0
-        foreach _ls [get_db $_port .layer_shapes] {
-            set _ly [get_db $_ls .layer.name]
-            foreach _r [get_db $_ls .shapes.rect] {
-                lassign $_r _x1 _y1 _x2 _y2
-                foreach _w $_wires {
-                    lassign $_w _wl _p1 _q1 _p2 _q2
-                    if {$_wl eq $_ly && $_p1 <= $_x2 + $_ox + 0.001 && $_p2 >= $_x1 + $_ox - 0.001
-                                     && $_q1 <= $_y2 + $_oy + 0.001 && $_q2 >= $_y1 + $_oy - 0.001} { set _hit 1; break }
+    set _piece [lindex $_pieces 0]
+    # what has to lie on it: {description {layer rect layer rect ...}}, one entry per
+    # pin of the frame and per port of the macro's pin
+    set _must {}
+    foreach _pp [get_db [get_db ports $_net] .physical_pins] {
+        set _alt {}
+        foreach _ls [get_db $_pp .layer_shapes] {
+            foreach _r [get_db $_ls .shapes.rect] { lappend _alt [get_db $_ls .layer.name] $_r }
+        }
+        lappend _must [list "the frame's pin of $_net" $_alt]
+    }
+    set _nframe [llength $_must]
+    dict for {_pin _pnet} $adc_supply {
+        if {$_pnet ne $_net} continue
+        foreach _pp [get_db [get_db $sar_afe_inst .base_cell.pg_base_pins -if ".base_name == $_pin"] .physical_pins] {
+            set _alt {}
+            foreach _ls [get_db $_pp .layer_shapes] {
+                foreach _r [get_db $_ls .shapes.rect] {
+                    lassign $_r _x1 _y1 _x2 _y2
+                    lappend _alt [get_db $_ls .layer.name] [list [expr {$_x1 + $_ox}] [expr {$_y1 + $_oy}] [expr {$_x2 + $_ox}] [expr {$_y2 + $_oy}]]
                 }
-                if {$_hit} break
+            }
+            lappend _must [list "port [get_db $_pp .port_number] of the ADC macro's $_pin" $_alt]
+        }
+    }
+    if {$_nframe == 0 || [llength $_must] == $_nframe} { error "power_plan.tcl: $_net: $_nframe pins on the frame's boundary and [expr {[llength $_must] - $_nframe}] ports on the macro found; there must be both" }
+    foreach _m $_must {
+        lassign $_m _what _alt
+        set _hit 0
+        foreach {_ly _r} $_alt {
+            foreach _nd $_piece {
+                if {[pg_touch $_ly $_r [lindex $_nd 0] [lindex $_nd 1]]} { set _hit 1; break }
             }
             if {$_hit} break
         }
-        if {!$_hit} {
-            error "power_plan.tcl: no special wire of $_net reaches port [get_db $_port .port_number] of the ADC macro's $_pin (LEF shapes [get_db $_port .layer_shapes.shapes.rect], macro origin $_ox $_oy)"
-        }
+        if {!$_hit} { error "power_plan.tcl: $_what, $_alt, is not reached by the special wires of $_net" }
     }
-    puts "power_plan.tcl: ADC macro $_pin on $_net: a special wire on each of its [llength $_ports] ports"
+    puts "power_plan.tcl: $_net: one connected piece ([llength $_piece] wires and via pads) with $_nframe pins of the frame and [expr {[llength $_must] - $_nframe}] ports of the macro on it"
 }
 # The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, or of
 # another of the ADC's supplies, within the spacing for wide metal (0.4 um on met3
