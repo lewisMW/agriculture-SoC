@@ -86,6 +86,19 @@ set_db add_stripes_allow_jog { padcore_ring  block_ring }
 set_db add_stripes_skip_via_on_pin {  standardcell }
 set_db add_stripes_skip_via_on_wire_shape {  noshape   }
 
+### The grid's pattern: used by the two add_stripes calls below, by the ADC's feeders
+### (which run between its sets) and by the check of what add_stripes drew.
+# Like the template: first vccd1 stripe centred 58.45 (x) / 63.63 (y), vssd1 9.6 on,
+# and every stripe runs from outer ring edge to outer ring edge (x 1.62-3165.02,
+# y 2.4-4763.04), not to the die edge. The offsets are from that area's edge to
+# the first stripe's near edge.
+set _pdn_area {1.62 2.4 3165.02 4763.04}
+set _g_width 6.4
+set _g_space 3.2
+set _g_pitch 40
+set _g_off(met4) 53.63
+set _g_off(met5) 58.03
+
 # DO the ADC first.
 ### The ADC macro: block ring (innermost first), then its pins to the ring
 deselect_obj -all
@@ -214,7 +227,10 @@ set _die_y2 [lindex [lindex [get_db current_design .bbox] 0] 3]
 # the place of the rails' via stacks (the vssd2 pins' met3 does so under the first
 # set, for some nine rows each).
 proc grid_band {layer k} {
-    set lo [expr {($layer eq "met4" ? 71.25 : 76.43) + 40.0 * $k + 2.0}]
+    global _pdn_area _g_width _g_space _g_pitch _g_off
+    # the far edge of set k (71.25 + 40 k on met4, 76.43 + 40 k on met5), and 2 um on
+    set lo [expr {[lindex $_pdn_area [expr {$layer eq "met4" ? 0 : 1}]] + $_g_off($layer) + 2 * $_g_width + $_g_space + $_g_pitch * $k + 2.0}]
+    if {$_g_pitch - 2 * $_g_width - $_g_space < 24.0} { error "power_plan.tcl: the grid leaves less than 24 um between its sets; the ADC's 20 um feeders do not fit" }
     return [list [expr {round($lo * 1000) / 1000.0}] [expr {round(($lo + 20.0) * 1000) / 1000.0}]]
 }
 proc feed_wire {net layer x1 y1 x2 y2} {
@@ -317,13 +333,92 @@ if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name ==
 puts "power_plan.tcl: reference $vref_net: met2 from the pin down to the ring's top side y $_ry1-$_ry2"
 
 
-# Like the template: first vccd1 stripe centred 58.45 (x) / 63.63 (y), vssd1 9.6 on,
-# and every stripe runs from outer ring edge to outer ring edge (x 1.62-3165.02,
-# y 2.4-4763.04), not to the die edge. The offsets are from that area's edge to
-# the first stripe's near edge.
-set _pdn_area {1.62 2.4 3165.02 4763.04}
-add_stripes -nets {vccd1 vssd1} -layer met4 -direction vertical   -width 6.4 -spacing 3.2 -set_to_set_distance 40 -start_from left   -start_offset 53.63 -stop_offset 0 -area $_pdn_area -switch_layer_over_obs false -max_same_layer_jog_length 2 -pad_core_ring_top_layer_limit 6 -pad_core_ring_bottom_layer_limit 2 -block_ring_top_layer_limit 6 -block_ring_bottom_layer_limit 2 -use_wire_group 0 -snap_wire_center_to_grid none -area_blockage $power_stripes_blockage_str
-add_stripes -nets {vccd1 vssd1} -layer met5 -direction horizontal -width 6.4 -spacing 3.2 -set_to_set_distance 40 -start_from bottom -start_offset 58.03 -stop_offset 0 -area $_pdn_area -switch_layer_over_obs false -max_same_layer_jog_length 2 -pad_core_ring_top_layer_limit 6 -pad_core_ring_bottom_layer_limit 2 -block_ring_top_layer_limit 6 -block_ring_bottom_layer_limit 2 -use_wire_group 0 -snap_wire_center_to_grid none -area_blockage $power_stripes_blockage_m5_str
+# The grid (pattern and area: see above, before the ADC's ring)
+add_stripes -nets {vccd1 vssd1} -layer met4 -direction vertical   -width $_g_width -spacing $_g_space -set_to_set_distance $_g_pitch -start_from left   -start_offset $_g_off(met4) -stop_offset 0 -area $_pdn_area -switch_layer_over_obs false -max_same_layer_jog_length 2 -pad_core_ring_top_layer_limit 6 -pad_core_ring_bottom_layer_limit 2 -block_ring_top_layer_limit 6 -block_ring_bottom_layer_limit 2 -use_wire_group 0 -snap_wire_center_to_grid none -area_blockage $power_stripes_blockage_str
+add_stripes -nets {vccd1 vssd1} -layer met5 -direction horizontal -width $_g_width -spacing $_g_space -set_to_set_distance $_g_pitch -start_from bottom -start_offset $_g_off(met5) -stop_offset 0 -area $_pdn_area -switch_layer_over_obs false -max_same_layer_jog_length 2 -pad_core_ring_top_layer_limit 6 -pad_core_ring_bottom_layer_limit 2 -block_ring_top_layer_limit 6 -block_ring_bottom_layer_limit 2 -use_wire_group 0 -snap_wire_center_to_grid none -area_blockage $power_stripes_blockage_m5_str
+
+### What add_stripes drew, against what the pattern and the blockages say it must:
+### one stripe per net and set across the whole area, cut where it crosses a
+### blockage. A stripe that the tool leaves out or breaks beside one of the ADC's
+### feeders (it works round other nets' wires without saying much) stops the script.
+### Not judged: the stripes that run along a side of the core ring, of which the tool
+### draws some and not others (IMPPP-354).
+# the expected pieces of a layer as {net x1 y1 x2 y2}, and the core ring's sides on
+# that layer as {lo hi} pairs across the stripes' direction
+proc grid_expect {layer blockages} {
+    global _pdn_area _g_width _g_space _g_pitch _g_off
+    lassign $_pdn_area ax1 ay1 ax2 ay2
+    set vert [expr {$layer eq "met4"}]
+    if {$vert} { set lo $ax1; set hi $ax2; set s1 $ay1; set s2 $ay2 } else { set lo $ay1; set hi $ay2; set s1 $ax1; set s2 $ax2 }
+    set ring {}
+    foreach w [get_db [get_db nets {vccd1 vssd1}] .special_wires -if ".shape == ring && .layer.name == $layer"] {
+        lassign [lindex [get_db $w .rect] 0] x1 y1 x2 y2
+        if {$vert} { lappend ring $x1 $x2 } else { lappend ring $y1 $y2 }
+    }
+    set pieces {}
+    for {set p [expr {$lo + $_g_off($layer)}]} {$p < $hi} {set p [expr {$p + $_g_pitch}]} {
+        set a $p
+        foreach net {vccd1 vssd1} {
+            set b [expr {$a + $_g_width}]
+            set onring [expr {$b > $hi}]
+            foreach {ra rb} $ring { if {$a < $rb && $b > $ra} { set onring 1 } }
+            if {!$onring} {
+                set segs [list $s1 $s2]
+                foreach blk $blockages {
+                    lassign $blk bx1 by1 bx2 by2
+                    if {$vert} { set ba $bx1; set bb $bx2; set c1 $by1; set c2 $by2 } else { set ba $by1; set bb $by2; set c1 $bx1; set c2 $bx2 }
+                    if {$a >= $bb || $b <= $ba} continue
+                    set ns {}
+                    foreach {u v} $segs {
+                        if {$c2 <= $u || $c1 >= $v} { lappend ns $u $v; continue }
+                        if {$c1 > $u} { lappend ns $u $c1 }
+                        if {$c2 < $v} { lappend ns $c2 $v }
+                    }
+                    set segs $ns
+                }
+                foreach {u v} $segs {
+                    if {$vert} { lappend pieces [list $net $a $u $b $v] } else { lappend pieces [list $net $u $a $v $b] }
+                }
+            }
+            set a [expr {$b + $_g_space}]
+        }
+    }
+    return [list $pieces $ring]
+}
+foreach {_ly _blk} [list met4 $power_stripes_blockage met5 [list $_adc_blockage]] {
+    lassign [grid_expect $_ly $_blk] _want _ring
+    set _have {}
+    foreach _w [get_db [get_db nets {vccd1 vssd1}] .special_wires -if ".shape == stripe && .layer.name == $_ly"] {
+        lappend _have [list [get_db $_w .net.name] {*}[lindex [get_db $_w .rect] 0]]
+    }
+    # every expected piece is there: same net, same place across (0.01 um), ends within 1 um
+    set _left $_have
+    foreach _e $_want {
+        lassign $_e _en _e1 _f1 _e2 _f2
+        set _i 0
+        set _found -1
+        foreach _h $_left {
+            lassign $_h _hn _h1 _k1 _h2 _k2
+            if {$_hn eq $_en && abs($_h1-$_e1) < ($_ly eq "met4" ? 0.01 : 1.0) && abs($_h2-$_e2) < ($_ly eq "met4" ? 0.01 : 1.0)
+                             && abs($_k1-$_f1) < ($_ly eq "met4" ? 1.0 : 0.01) && abs($_k2-$_f2) < ($_ly eq "met4" ? 1.0 : 0.01)} { set _found $_i; break }
+            incr _i
+        }
+        if {$_found < 0} { error "power_plan.tcl: add_stripes did not leave the $_ly stripe of $_en at $_e1 $_f1 $_e2 $_f2 (left out, or cut short or in two)" }
+        set _left [lreplace $_left $_found $_found]
+    }
+    # and nothing else, except along the core ring's sides
+    set _on 0
+    foreach _h $_left {
+        lassign $_h _hn _h1 _k1 _h2 _k2
+        set _ok 0
+        foreach {_ra _rb} $_ring {
+            if {($_ly eq "met4" && $_h1 < $_rb && $_h2 > $_ra) || ($_ly eq "met5" && $_k1 < $_rb && $_k2 > $_ra)} { set _ok 1 }
+        }
+        if {!$_ok} { error "power_plan.tcl: add_stripes drew a $_ly stripe of $_hn at $_h1 $_k1 $_h2 $_k2 that the pattern and the blockages do not explain" }
+        incr _on
+    }
+    puts "power_plan.tcl: $_ly stripes: [llength $_have] drawn; all [llength $_want] that the pattern and the blockages call for are there, $_on more along the core ring"
+}
 
 ### DFFRAM supplies: a via4 wherever a met5 stripe crosses one of a block's met4
 ### straps of the same net (add_stripes leaves block pins alone here)
