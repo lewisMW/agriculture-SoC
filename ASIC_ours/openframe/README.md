@@ -44,19 +44,19 @@ reach header pins only.
 | GPIO | Edge | Function | On the board |
 | --- | --- | --- | --- |
 | 38 | bottom | CLK | the clock generator, 10 MHz |
-| 5, 6 | right | P1[4], P1[5]: UART2 RXD, TXD when P1[7] is high (HOSTIO4 data 1, 2 when low) | the FTDI's UART, so program output can arrive over USB |
+| 5, 6 | right | P1[4], P1[5]: UART2 RXD, TXD when P1[7] is high (HOSTIO4 data 1, 2 when low). GPIO 5 has the pad's pull-up while it is UART2 RXD and the chip does not drive it; with the strap low it is a host-link data line with no pull, and UART2's receiver then sees port 1's own output bit 4, as in the SoC Labs chip | the FTDI's UART, so program output can arrive over USB |
 | 0 | right | P1[0]: FT1248 MISO, an input that is low when the host has data, or HOSTIO4 req1, an output. The pad has its pull-up while the chip does not drive it | header pin, for the host adapter |
-| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3) | header pins, for the host adapter |
+| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3). GPIO 8 (FT1248 data, HOSTIO4 acknowledge) has the pad's pull-up while the chip does not drive it: with no host it reads 1 and the stream port takes nothing | header pins, for the host adapter |
 | 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it | header pin |
 | 39, 40, 41, 42 | bottom | P1[8], P1[9], P1[10], P1[11]. The CSB pad has its pull-up while nothing drives it | the flash's CSB, CLK, IO0 (to the flash), IO1 (from it) |
 | 36, 37 | left | P1[13], P1[14] | the flash's IO2, IO3: its write-protect and hold inputs in plain SPI mode |
 | 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash | header pin: tie high to program the flash |
-| 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash | the FTDI's SPI lines: leave them inputs while the FTDI drives |
+| 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash. GPIO 3 (the USB chip's CSB) has the pad's pull-up while the chip does not drive it, always with FLASH_PROG high, and GPIO 1 then drives the flash's IO1 back only while GPIO 3 is low | the FTDI's SPI lines: leave them inputs while the FTDI drives |
 | 23 | top | P1[12] | header pin |
 | 24-35 | left | P0[0..11] | header pins |
 | 43 | bottom | P1[15] | the LED |
 | 18, 19 | top | TEST, SE: inputs with the pad's pull-down, low unless driven | header pins |
-| 20, 21 | top | SWDCK (pull-down), SWDIO | header pins, for a debug probe |
+| 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up | header pins, for a debug probe |
 | 15, 16, 17 | top | ADC_VREF, ADC_VINP, ADC_VINN (`analog_io`) | header pins |
 | 12, 13, 22 | right, top | unused: analog mode, input buffer off | header pins |
 
@@ -73,7 +73,12 @@ Why this way:
   `CF_gpio_config`: none of its modes is "output, or input with a pull". Their
   drive-mode bit follows the output enable, which changes with the mode strap
   for GPIO 0 and when the boot ROM or a program takes or releases the flash for
-  GPIO 39.)
+  GPIO 39.) Since 28 Nov the same arrangement is on GPIO 3, on GPIO 8, and on
+  GPIO 5 while the mode strap is high. A driver that holds one of these pads low
+  supplies 0.66 mA into the 5 kohm pull-up. GPIO 8's drive mode changes at every
+  turn-round of the host link's data line when a host is attached in FT1248
+  mode; SWDIO was left without the arrangement for that reason (it would change
+  mode in every debug session, which nothing here can simulate).
 - **The program can live in the board's flash** ("Booting from the board's
   flash"). The flash's six pins are port bits, all in the upper byte of port 1, so
   the boot ROM (and any program) can drive them with single masked writes.
@@ -90,23 +95,43 @@ Why this way:
 - The three analog pads are the top-edge pads nearest the frame's `vdda1` (right
   edge) and `vssa1` (top edge) pins; the ADC macro sits in that corner.
 
-**The ADC's supply is the frame's `vdda1`, and the macro's devices are 1.8 V.**
-On the development board `vdda1` comes out on header J11 pin 16, beside the
-3.3 V pins (26, 27); the 1.8 V pins are 22 and 23. Wire pin 16 to 1.8 V. A jumper
-to the neighbouring 3.3 V pin puts 3.3 V on 1.8 V transistors.
+**The ADC's supply is the frame's `vccd2`, its ground `vssd2`, and the macro's
+devices are 1.8 V** (since 28 Nov; until then it was `vdda1`, which ChipFoundry's
+documents treat as a 3.3 V rail: their board powers it from +3V3 and its pads
+clamp to the high-voltage supply). The macro has one supply pin, `vdda`, one
+ground, `vssa`, which is also its substrate, and the reference `vref`; the
+standard cells stay on `vccd1`/`vssd1`. On the development board `vccd2` is fed
+by a jumper on header J11, pins 21-22 (to be confirmed on the board in hand
+before power). Never put 3.3 V on it, and keep the analog inputs and the
+reference at or below 1.8 V: the analog pads clamp to the 3.3 V supply, not to
+the macro's.
 
 Reset is the frame's `resetb_l` ANDed with its power-on reset `porb_l` and with
-FLASH_PROG low. `porb_h`, `por_l`, `resetb_h`, `gpio_in_h`, `mask_rev` and
+FLASH_PROG low, held by the wrapper for 64 more clock edges after its release
+(since 28 Nov). The frame's pads pass nothing while its power-on reset is active,
+so without the hold the chip would decide its pin configuration from TEST and SE
+before they had been read once. They float until then and settle through the
+pads' pull-downs; the chip takes the system configuration if they are low from
+61 clock edges after the release (6.1 us at 10 MHz), and it starts 72 clocks
+after the release. `porb_h`, `por_l`, `resetb_h`, `gpio_in_h`, `mask_rev` and
 `analog_noesd_io` are unused.
 
 To check against the board before relying on it: which of GPIO 5 and 6 the FTDI
 transmits on (taken here as Caravel's convention, the chip receiving on 5), the
 LED's polarity, and that port pins the firmware leaves as inputs have pulls: a
-bidirectional pad has no pull of its own. One of them matters with no host
-adapter fitted: GPIO 8, the host link's data line, which the chip reads as "the
-host cannot take a character" when it is high. Characters a program sends to the
-stream port (the SoC Labs `UartPutc`) then wait for ever. A pull-down on GPIO 8
-lets them drain; a program meant to run alone should print on UART2.
+bidirectional pad has no pull of its own. With no host adapter fitted, GPIO 8,
+the host link's data line, reads 1 through its pad pull-up, which the chip takes
+as "the host cannot take a character": characters a program sends to the stream
+port (the SoC Labs `UartPutc`) wait for ever. **A program meant to run alone
+must print on UART2** (`sw/board_uart.h`; `sim/run_board_sim.sh` runs one the
+way the board does). An earlier version of this file advised a pull-down on
+GPIO 8. That does not drain the stream port: with GPIO 0 at its pull-up every
+write is refused and retried for ever (shown in simulation on 28 Nov: 8,380
+selects, 8,379 refusals, no byte out in 59 ms). Draining needs GPIO 8 low and
+GPIO 0 low, each through 1 kohm or less against the pads' 5 kohm pull-ups.
+Board revision 5B differs from the wiring assumed at the top of this section in
+at least this: GPIO 36 and 37 are not the flash's IO2 and IO3 there (red-team
+review, 28 Nov; the board's schematic decides).
 
 ## Running
 
@@ -903,10 +928,16 @@ flash can be written from the board's USB port.
 
 ### What the boot ROM does
 
+**The ROM described here is the first one (832 bytes). It was hardened on 28 Nov:
+"Red-team review, fixes and rebuild" below has the ROM that is in the chip now,
+its decision table, its messages and its timings. Flash images made for this
+first ROM are refused by the new one ("flash: BAD SUM" three times, then
+"flash: BAD SUM, stopped"): make them again with `sw/mkflashimg.py`.**
+
 `sw/bootrom/of_boot.c` replaces the SoC Labs boot loader in this build only
 (`run_flow.sh` builds it and synthesis reads it last; the project's own
 `system/src/bootrom` is untouched, so the pad-ring flow keeps the SoC Labs ROM).
-It is 832 bytes of the 2 kbyte ROM. At every reset it:
+It was 832 bytes of the 2 kbyte ROM. At every reset it:
 
 1. sets up the stream port and, with the mode strap high, UART2 at 38,400 baud
    for a 10 MHz clock (the SoC Labs loader does the same with a divider for
@@ -962,8 +993,9 @@ each way inside the chip.
 Two things differ when no host is connected:
 
 - **Where it prints.** `UartPutc` in the SoC Labs retarget code writes to the
-  stream port and waits while it is full. With no host the port drains only if
-  GPIO 8 (the link's data line) is low; fit a pull-down there, or print on UART2.
+  stream port and waits while it is full. With no host the port takes nothing
+  (GPIO 8 reads 1 through its pad pull-up; a pull-down there alone does not
+  help, see "Pad map"). Print on UART2: `sw/board_uart.h`.
 - **Pins left as inputs** need a level from the board: a bidirectional pad has
   no pull.
 
@@ -1351,7 +1383,10 @@ meantime:
 | The new capacitor array (#135) | yes, since 20 Nov |
 
 - **Checked on the rebased RTL:** the 16 firmware tests pass in RTL simulation
-  (Xcelium), `rtc_warm_reset_test` and `sensing_reset_test` among them. The
+  of the pad-ring chip's testbench (Xcelium), `rtc_warm_reset_test` and
+  `sensing_reset_test` among them; that is not the OpenFrame wrapper's bench
+  (`sim/run_gl_sim.sh` with `RTL=1`), which was run on this RTL only later (next
+  section). The
   peripheral's block and wrapper benches (`make verify` in
   `agriculture_soc_main`) pass apart from its two open ADC items; its two UVM
   benches were not run.
@@ -1368,6 +1403,168 @@ meantime:
 
 `TODO.md` has the rebuild and what has to be settled before it.
 
+## Red-team review, fixes and rebuild (28 Nov 2026)
+
+The design was reviewed end to end on 28 Nov, from the files to be submitted to
+a sensor reading on the development board, by reviewers working independently
+of the people who built it. What they found that could be fixed in the chip was
+fixed on separate branches, each change was reviewed again by someone other than
+its author (the boot ROM three times), and the branches were combined and
+rebuilt. This section is what changed. Everything above it describes the layout
+of 19 and 20 Nov unless it says otherwise.
+
+### What changed in the chip
+
+| Change | Why | Checked by |
+| --- | --- | --- |
+| **The ADC macro has one supply, one ground and the reference** (`vdda`, `vssa`, `vref`; no `vdd`, no `vss`), on the frame's `vccd2`, `vssd2` and the net of pad 15. No wire inside the macro moved. Its views are generated from one supply table, and it carries fill-block shapes over the capacitor arrays and substrate taps of its own (`../macros/sar_afe/README.md`) | `vdda1` is a 3.3 V rail in ChipFoundry's documents; the macro's old `vdd` pin was left open by the power plan; a supply could be open and every check still pass | macro LVS and DRC; `signoff/check_macro_supplies.py` on the chip's extracted layout; the model stops a simulation if a supply is missing |
+| **Power plan for `vccd2`, `vssd2` and the reference** (`Cadence/scripts/power_plan.tcl`): rings round the macro fed from the frame's pins on the left edge, the core grid kept clear of them, the standard cells on `vccd1`/`vssd1` | the plan on main named the cells' pins `vccd`/`vssd`, its stripe blockage was smaller than the rings, and it had never been run | the script checks itself and stops: both ends of every macro strap connected, every feeder via a full array, every grid stripe present, each net one connected piece |
+| **Reset held 64 clock edges after the frame releases it** (`rtl/openframe_project_wrapper.v`) | the frame's pads pass nothing during its power-on reset, so the chip decided its pin configuration from TEST and SE before reading them; seven of eight power-up states gave a test configuration | `sim/run_por_mode.sh`: 24 power-up cases, and TEST or SE still high for up to 61 edges after the release |
+| **UART2 receives from its pad** (GPIO 5) with the mode strap high, and the timers' external inputs come from their pads | they were looped back from the chip's own outputs, as in the SoC Labs chip | `sim/run_uart2_rx.sh`, both strap settings |
+| **Pull-ups while undriven on GPIO 3, GPIO 8, and GPIO 5 with the strap high; GPIO 1 driven during flash programming only while the flash is selected** | floating inputs on a bare board; GPIO 1 fought the USB chip | `sim/run_pad_pullups.sh`, `FLASH=prog` |
+| **Boot ROM hardened** (below) | a watchdog or lockup reset never reloaded the program; one bad read stopped the chip; a blank flash started whatever the memory held | the scenarios below; three review rounds |
+| **ADC control logic:** calibration counts its seven steps, `clkc` is a plain gate (the peripheral verification's ADC-CAL and ADC-CLKC), and a time-out that coincides with a finishing conversion no longer stores a stale sample | found by the peripheral's verification and by review | the peripheral's benches with no open bug left; mixed-signal runs of calibration on the macro's schematic and extracted netlists |
+| **Timing sign-off with margins:** hold in five views (fast and slow, hot and cold, typical), 5 % derates, 0.1 ns of clock uncertainty and 0.5 ns for hold at the memory blocks, the memory blocks' clocks advanced by their internal clock delay, every clock propagated, the ADC macro's control pins timed. Clock period 50 ns (it was 30 ns) | the 19 Nov layout met hold by 0.049 ns with no margin at all, was never checked at the slow corner, and fails there by 0.115 ns at the data memory's data pins | `signoff/timing_margins.tcl`, the `.mmmc`, `Cadence/inputs/constraints.sdc`; `signoff/run_hold_whatif.sh` re-times an existing database |
+| **A build is tied to a commit** (`Cadence/scripts/run_flow.sh`, `signoff/git_state.sh`): every stage is stamped, the stream-out refuses a database whose inputs differ from the checkout, and the boot ROM that is synthesised must be the reference image | a setup script can switch the checkout to another branch without saying so; it happened during the review | the stamps in `Cadence/outputs` and beside the sign-off database |
+
+Not changed, and to know: SWDIO has no pull-up (see "Pad map"); the comparator
+needs the common mode of the two inputs at 0.7 V or above, so a single-ended
+sensor goes on VINP with VINN held at about 1.2 V, never with VINN at ground;
+calibration nulls whatever the input pins present while it runs, so firmware runs
+it only with the inputs shorted or at rest, and a triggered calibration is
+followed by a second, unrequested one (clear the calibration bit and take one
+more conversion before using the result).
+
+### The boot ROM now
+
+`sw/bootrom/of_boot.c`, 1,440 bytes of 2,048. Its sha256 is in
+`sw/bootrom/of_bootrom.ref`; `make check` there compares a build with it, and
+`sim/run_gl_sim.sh` and `Cadence/scripts/run_flow.sh` stop on any other image
+(`BOOTROM_UNCHECKED=1` lets a simulation try a change). At every reset:
+
+| Flash holds | Reset was | Instruction memory | The ROM |
+| --- | --- | --- | --- |
+| a program | power-on, reset pin, FLASH_PROG, or ADP's reset without the skip word (RSTINFO 0) | any | copies it with word 0 held at 0, checks the sum from the flash and again over what the memory itself returns, writes word 0 and compares it with what the memory returns, starts it: "flash: loaded" |
+| a program | watchdog or lockup (RSTINFO bit 1 or 2) | any | clears those bits, prints which, copies again |
+| a program | SYSRESETREQ only (RSTINFO exactly 1) | a vector table | does not copy: "flash: skipped, warm reset" |
+| a program | RSTINFO 0 and 0x50494B53 at 0x30000000 | a vector table | does not copy: "flash: skipped, host" |
+| a program | either of the last two | not a vector table (including any interrupted or rejected copy) | copies from the flash |
+| a program read wrong | any that reads | any | "flash: BAD SUM", waits 20 ms, reads again, three times in all |
+| a program the memory does not hold | the same | any | "memory: BAD SUM", the same retries, then "memory: BAD SUM, stopped" |
+| a program whose sum stays wrong | the same | word 0 is 0 | "flash: BAD SUM, stopped" |
+| nothing valid in three looks 20 ms apart | any | a vector table | "flash: no image", starts it |
+| nothing valid | any | not a vector table | "flash: no image, memory: no program, stopped" |
+
+- The skip word is cleared at every reset at which it is found, whether or not
+  it is used.
+- Stopped, the ROM has REMAP cleared and repeats its line every 0.12 s.
+- The sum is the CRC-32 of the program's bytes (`zlib.crc32`); `sw/mkflashimg.py`
+  writes it.
+- At 10 MHz a 4 kbyte program takes 0.175 s to load and a blank flash costs
+  41 ms. With UART2 on, the ROM waits 0.65 ms (25 bit times) after its last line
+  before it starts the program, so the line arrives whole.
+- The top 100 bytes of the data memory's first kilobyte (0x3000039C to
+  0x300003FF) are overwritten at every reset: the ROM's stack.
+- A program never sees the watchdog or lockup bits of RSTINFO (the ROM clears
+  them), and a SYSRESETREQ never reloads from the flash: a program that has
+  rewritten the flash and wants the new image resets by the watchdog.
+- A debugger, in any of the stopped states (REMAP is 0, address 0 is the
+  instruction memory): halt, load the whole image at 0, request a system reset;
+  the ROM prints "flash: skipped, warm reset" and starts it. If the probe
+  attaches before the ROM has stopped (REMAP still 1, address 0 is the ROM and
+  ignores writes): halt, load at 0x20000000, or write 0 to 0x4001F000 and load
+  at 0, then request the reset.
+- A host that uploads over the host link while the flash holds a program should
+  wait for REMAP to read 0 first: the ROM may still be copying.
+
+### Result (28 Nov 2026, Genus/Innovus 22.10, Pegasus 23.2, Xcelium 24.09)
+
+The build of commit 64c2be6 of the combined branch: every change above, the boot
+ROM checked against its reference by the flow, clock period 50 ns, the memory
+blocks fetched fresh by `fetch_dffram.sh`. Synthesis 13 min, place and route
+28 min; every stage stamped with that commit on an unmodified tree. Two trial
+builds earlier in the day, of the same tree before its last review round,
+closed the same way.
+
+| Check | Result |
+| --- | --- |
+| Innovus DRC, antenna | 0, 0 |
+| Set-up, slow view, 5 % derates | +0.130 ns (typical +10.8 ns) |
+| Hold with 0.1 ns of uncertainty (0.5 ns at the memory blocks) and 5 % derates | fast +0.058 ns, cold +0.050, typical +0.093, slow +0.132, slow and cold +0.100 |
+| Hold at the data memory's data pins, which failed by 0.115 ns at the slow corner in the 19 Nov layout | after the 0.5 ns margin and the derates: cold +0.097 ns, fast +0.170, typical +0.555, slow +1.41, slow and cold +2.00. The instruction memory's pins have +0.38 ns or more in every view |
+| Stream-out with ChipFoundry's PDK copy, GDS check | pass |
+| Pegasus DRC, before fill | nothing in our routing, nothing on the ADC macro: `CDR.li.5` and `licon.8a` inside standard cells, `x.prBndry` inside the memory blocks and the connection blocks, as before. Minimum-density rules open (no fill here) |
+| Pegasus LVS | match: 216 cells compared, none mismatching |
+| ADC macro's supplies in the extracted layout | `vdda` on `vccd2`, `vssa` on `vssd2`, `vref` on `analog_io[15]`, nothing else on those nets at the macro |
+| Port ties (`signoff/lvs_port_ties.py`, run with `python3`) | 88 groups identical |
+| ChipFoundry's decks run natively (`signoff/run_precheck_native.sh`) | 10 of 10 pass: top cell, cell names, XOR against the empty frame (0 differences), FEOL, BEOL, off-grid, metal density, pin labels, zero-area, spikes |
+| ChipFoundry's container precheck (`cf precheck`: adds their LVS and output-enable check) | **not run on this build** |
+
+Simulation of this tree and this build:
+
+| What | Result |
+| --- | --- |
+| RTL, the wrapper in the frame model (`RTL=1`), 44 scenarios | 42 pass; the other two are the bench's small memories (`debug_tests`' lockup sub-test, `sensing_reset_test`; see below) |
+| The sensing peripheral's own benches (`make verify` in `agriculture_soc_main`) | 21 of 23 steps pass with no bug excused; its two UVM benches need a UVM library the build machine does not have |
+| Gate level, unit delay: `hello`, the ADC trigger test, calibration, the sensing interrupt, the RTC through a warm reset | pass |
+| Gate level, the debug port (`debug_tests`) | power-up, CPU, DP and AP identification, base address, wake from deep sleep by the debugger, word, halfword and byte access, power-down pass; the lockup sub-test fails as at RTL (the test image's stack) |
+| Gate level with SDF and the memory blocks as their own gate netlists and SDF (`MEM_GATES=1`), 50 ns clock: `hello`, the memory test `of_mem_test`, at the slow, typical and fast corners; the ADC trigger test and the flash boot at slow and fast | all pass. No timing violation at the slow corner; at the typical and fast corners only on the first stage of the host link's input synchronisers, which the bench's host drives asynchronously |
+| Gate level: UART2 from its pad, the flash written through the chip, the pad pull-ups, `hello` over the host link in both strap settings | pass |
+| Gate level: the boot ROM's 19 scenarios (`FLASH=`, `BOARD=1`, `PINRESET=`, the three memory faults, `of_boot_test`) | all as the table above says |
+| Gate level: the board run (`sim/run_board_sim.sh`: strap high, no host, program from the flash, 100 ns clock) | pass: the ROM's three lines and the logger's lines on UART2 |
+| Mixed-signal, whole chip with the new macro, board's reset setting | schematic netlist: codes within 0 to +1 of ideal, gain +0.02 %; extracted netlist: -1 to +1, gain +1.36 % (the top-plate parasitic known since 20 Nov) |
+| Mixed-signal, calibration with +20 mV, 0 and -20 mV across the inputs | converges onto 0x80 from every start, schematic and extracted |
+| Mixed-signal, input common mode (schematic macro) | correct from 0.55 V at the typical corner and from 0.7 V slow and cold, up to 1.55 V; single-ended with the second input at 1.2 V correct, with it at ground wrong |
+
+To know when repeating these:
+
+- **An SDF run means something only with `MEM_GATES=1`.** The bench's own memory
+  model has no delay from clock to output, and the layout now brings the memory
+  blocks' clocks about 3 ns ahead of the flops' (the blocks have that delay
+  inside). With the netlist's delays the model's read data can be captured a
+  cycle early: `hello` with fast-corner SDF and the model does not finish, and
+  passes with the blocks as gates. `run_gl_sim.sh` warns.
+- The SDF runs' clock is the constraint, 50 ns. The script's default limit of
+  3.3 ms then suits `hello` and the ADC trigger test only: give the longer
+  tests `TIMEOUT_NS` (40 ms for the sensing tests at unit delay, 100 ms for
+  `of_mem_test` with SDF).
+- The SDF is written without the sign-off derates (`sim/write_sim_netlist.tcl`).
+- The memory blocks' own `timing/lib` files draw four TECHLIB-1204 messages
+  (their voltage unit is written `1v`); the tools ignore the attribute, as they
+  did on 19 Nov. The synthesis log's one error line, RCLP-203 (a low-power rule
+  check that does not finish), is in the 19 Nov log as well, with the same
+  counts.
+- The timing check at sign-off lists 538 unconstrained endpoints in each view:
+  511 are the frame's static pad-configuration ports, 17 the wrapper's
+  reset-hold flops behind the asynchronous reset ports, 10 first stages of
+  synchronisers.
+- Not covered by anything above: ChipFoundry's fill and what it does to the ADC
+  macro; coupling and real via resistance in timing (the wires are extracted
+  from the LEF's capacitance table); IR drop on the ADC's supplies; the debug
+  port and the peripheral tests with SDF; mismatch and noise in the ADC; any
+  hardware.
+
+### New in `sim/` and `sw/`
+
+| File | Does |
+| --- | --- |
+| `sim/run_board_sim.sh`, `sim/of_board_mon.sv` | a program run the way the board runs it: strap high by the pad's pull-up, no host, program from the flash, 100 ns clock, UART2's pad decoded at 38,400 baud |
+| `sw/board_uart.h`, `sw/testcodes/of_logger*` | printing on UART2 for a program that runs alone; a logger that prints a sample every 10 s |
+| `sim/run_por_mode.sh`, `sim/of_por_mon.sv` | the pin configuration after reset for every power-up state, under both readings of the pads during the power-on reset (`OF_PADS_READ_IN_POR`) |
+| `sim/run_uart2_rx.sh`, `sim/of_uart2_rx_mon.sv`, `sim/of_uart2_idle_mon.sv` | UART2's receiver from its pad (strap high) and unchanged from the SoC Labs chip (strap low) |
+| `sim/run_pad_pullups.sh`, `sim/of_strap_high.sv` | GPIO 8 with no host; `hello` over the host link in both strap settings |
+| `sim/run_gl_sim.sh` | new `FLASH=` scenarios: `blank`, `glitch`, `none`, `upload`, `rescue`, `swapped`, `memfault` (with `MEMFAULT="<word> [<bit>]"`), `busy`, `staleskip`; `BOARD=1`, `PINRESET=`, `DBGRESET=`. With no `FLASH` the run now carries the skip word and prints "flash: skipped, host". The hardened ROM's scenarios need their own time limits: do not force one on all of them |
+| `signoff/check_macro_supplies.py` | the ADC macro's supply pins in the extracted layout against what its views say |
+| `signoff/run_hold_whatif.sh`, `signoff/hold_whatif.tcl` | re-times an existing database under the new views and margins, read-only |
+
+`sensing_regmap_test` is 884 bytes too big for the 4 kbyte instruction memory
+even built small, and its build then waits for ever: leave it out of a
+regression in this bench. `debug_tests`' last sub-test (lockup) fails here
+because the prebuilt image puts its stack above the 1 kbyte data memory; its ten
+debug-port checks pass, and the whole test passes on the SoC Labs bench with the
+same glue. `sensing_reset_test` keeps state in words that alias into the stack
+here.
+
 ## Known gaps
 
 `TODO.md` beside this file is the list of open items; the ones below are the
@@ -1376,9 +1573,8 @@ background for some of them.
 - **No process-antenna check existed** before the rebuild of 16 Nov (see
   "Dev-board pad map and clock registers"); the builds described under "Memories"
   each have a handful of violations.
-- **The ADC macro's supply is the frame's `vdda1`**, which the development board
-  brings to a header beside its 3.3 V pins. The macro's devices are 1.8 V: wire
-  `vdda1` to 1.8 V (see "Pad map").
+- **The ADC macro's supply is the frame's `vccd2`** since 28 Nov (it was
+  `vdda1`). The macro's devices are 1.8 V (see "Pad map").
 - **Nothing here has run on hardware.** In particular the flash loader and the
   programming pass-through ("Booting from the board's flash") are verified in
   simulation against a model of the flash written for the purpose
@@ -1402,12 +1598,12 @@ background for some of them.
 - The SRAM macro in use was generated here with OpenRAM; its own datasheet reports
   2 DRC errors and 1 LVS error and analytical timing, and it is a black box in
   every LVS above.
-- At transistor level the ADC macro does not match in this wrapper
-  (`run_lvs.sh ... --full sar_afe`): inside the macro nothing ties the substrate to
-  its `vss` pin, so with `vss` on `vssa1` its NMOS bodies are on `vssd1` through
-  the standard-cell taps. On the chip, where `vss` is the common ground, the same
-  comparison matches. Either `vss` goes to `vssd1` here too, or the macro needs
-  its own substrate ties.
+- At transistor level the ADC macro of 20 Nov did not match in this wrapper
+  (`run_lvs.sh ... --full sar_afe`): inside that macro nothing tied the substrate
+  to its `vss` pin. The macro of 28 Nov has one ground, `vssa`, with substrate
+  taps of its own, on `vssd2`; the transistor-level comparison in the wrapper has
+  not been run again with it (the chip LVS takes the macro as a box and checks
+  its supply nets separately, `signoff/check_macro_supplies.py`).
 - Not done: a full `cf precheck` of the
   last stream-out (the one with ChipFoundry's standard-cell version; only its
   `lvs` and `oeb` were rerun). With that cell version the Cadence deck adds two
@@ -1435,6 +1631,6 @@ background for some of them.
 - The chip made the ADC reference with `sky130_fd_io__top_gpiovrefv2` and
   `vrefcapv2` pad cells. The frame has no equivalent: the reference has to be
   supplied on the pad or generated in the user area.
-- The frame's `vdda1` is run at 1.8 V here, like the chip's VDDA.
+- The frame's `vdda1` is not used since 28 Nov (the ADC is on `vccd2`).
 - The logic occupies about 1 mm2 in the middle of a 14.5 mm2 core, far from the
   pads; the floorplan has not been tuned for wire length.

@@ -315,6 +315,13 @@ if [ "$MODE" = sdf ]; then
     # (with MEM_GATES the blocks' own entries are left out: their delays come from their SDF)
     python3 "$SD/sdf_flat_names.py" "$NET/$TOP.sim.sdf" "$OPENFRAME_GL_RUN/$TOP.sim.flat.sdf" ${MEM_GATES:+'^DFFRAM[0-9]+x32$'} || exit 2
     CLK_HALF_NS="${CLK_HALF_NS:-25}"
+    # The bench's own memory model has no delay from clock to output, and the
+    # layout brings the memory blocks' clocks about 3 ns ahead of the flops'
+    # (the blocks have that delay inside them). With the netlist's delays the
+    # model's read data can then be captured a cycle early; at the fast corner
+    # it is (hello does not finish). The blocks' own gate netlists and SDF have
+    # the delay: an SDF run means something only with MEM_GATES=1.
+    [ -n "${MEM_GATES:-}" ] || echo "    WARNING: sdf without MEM_GATES=1: the memory model has no clock-to-output delay and the layout advances the memories' clocks; a failure of this run, the fast corner's above all, says nothing about the chip"
     XOPTS="${XRUN_OPTS--nonotifier}"
 else
     DEFS="$DEFS +define+FUNCTIONAL +define+UNIT_DELAY=#1"
