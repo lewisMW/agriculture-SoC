@@ -12,14 +12,14 @@
 ### port's own net.
 
 ### Global connections
-connect_global_net vccd -type pg_pin -pin_base_name VPWR -inst_base_name *
-connect_global_net vccd -type pg_pin -pin_base_name VPB  -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VGND -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VNB  -inst_base_name *
+connect_global_net vccd1 -type pg_pin -pin_base_name VPWR -inst_base_name *
+connect_global_net vccd1 -type pg_pin -pin_base_name VPB  -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VGND -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VNB  -inst_base_name *
 # the macro, by its full name (-inst_base_name only matches leaf names). vdd, vss and
 # vdda repeat what the powered netlist and the UPF already say; vref moves from the
 # UPF's ADC_VREF net onto the pad's net, which needs both override options.
-connect_global_net vccd -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_name
+connect_global_net vccd1 -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_name
 connect_global_net vssa1 -type pg_pin -pin_base_name vss  -single_inst $sar_afe_name
 connect_global_net vdda1 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_name
 connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $sar_afe_name -override -netlist_override
