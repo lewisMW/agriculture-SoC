@@ -249,7 +249,7 @@ if [ -n "${RTL:-}" ]; then
       python3 "$SD/genus_flist_to_xrun.py" "$SOCLABS_PROJECT_DIR/imp/ASIC/nanosoc/flist/genus_flist.tcl" \
            "$OPENFRAME_GL_RUN/openframe_rtl_design.flist" --drop '/bootrom\.s?v$' --drop '/sl_sram\.v$' \
            --drop '/gen_defines\.v$' --drop '/system/src/defines$'
-    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -8 "$RUN/rtl_build_$TEST.log"; exit 2; }
+    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -10 "$RUN/rtl_build_$TEST.log"; exit 2; }
     grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
