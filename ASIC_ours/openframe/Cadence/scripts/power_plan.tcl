@@ -231,6 +231,19 @@ feed_via vssd2 met4 met5 $_sx1 $_sy1 $_sx2 $_sy2
 feed_via vssd2 met4 met5 $_sd1 $_sy1 $_sd2 $_sy2
 feed_via vssd2 met4 met5 $_sd1 $_ty1 $_sd2 $_ty2
 puts "power_plan.tcl: vssd2: met3 from three pins, met4 x $_sx1-$_sx2 up the left margin, met5 y $_sy1-$_sy2 across to x $_sd2, met4 x $_sd1-$_sd2 down onto the ring's top side (y $_ty1-$_ty2)"
+# The sixth pin, vccd2 in the middle of the vssd2 pad (y 2019.31-2042.57): the
+# supply side of that pad's clamp, which the frame joins to the vccd2 pad by its
+# thin line only. It carries none of the ADC's current. It is joined to the vccd2
+# wire across the top so that this pad's clamp, too, is across the rail through
+# 20 um of metal, as the template's connection blocks do for vccd1/vssd1, and so
+# that every pin of the rail is wired in this database: met3 to the second band of
+# the left margin (passing under the vssd2 riser, which is met4), met4 from there up.
+lassign [grid_band met4 1] _cx1 _cx2   ;# x 113.25-133.25
+feed_wire vccd2 met3 $_die_x1 2019.31 $_cx2 2042.57
+feed_wire vccd2 met4 $_cx1 2019.31 $_cx2 $_cy2
+feed_via vccd2 met3 met4 $_cx1 2019.31 $_cx2 2042.57
+feed_via vccd2 met4 met5 $_cx1 $_cy1 $_cx2 $_cy2
+puts "power_plan.tcl: vccd2: the clamp pin of the vssd2 pad joined on met4 x $_cx1-$_cx2"
 # The reference (net analog_io[15], see config.tcl): the pad's pin is met2,
 # x 2981.80-2982.44, at the top edge, exactly above the macro's right-hand vref pin.
 # A 2.4 um met2 strap (the widest that keeps clear of the neighbouring pad-control
