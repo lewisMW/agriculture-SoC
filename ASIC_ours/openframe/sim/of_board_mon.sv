@@ -96,8 +96,18 @@ module of_board_mon;
                  :                         FLOAT;    // nothing does
       initial force `BRD_TB.P1[g] = level;
       if (P1_BOARD[g] == HIGH) begin : g_drv
-        always @(posedge pad_drv[N])
-          $display("[BOARD] ERROR: the chip drives GPIO %0d, which the board drives, at %0t", N, $time);
+        // Checked 1 ns after the edge: a pad with the pull-up arrangement
+        // (OF_GPIO_PU in the wrapper) gets its output enable, its drive mode
+        // and its output value from the same signal, so when that signal
+        // changes (the mode strap, first read when the frame's power-on reset
+        // ends) the three move in one time step and this expression can pass
+        // through "enabled, strong mode" for no time at all. A pad that is
+        // still driven after 1 ns is driven.
+        always @(posedge pad_drv[N]) begin
+          #1;
+          if (pad_drv[N] === 1'b1)
+            $display("[BOARD] ERROR: the chip drives GPIO %0d, which the board drives, at %0t", N, $time);
+        end
       end
     end
   endgenerate
