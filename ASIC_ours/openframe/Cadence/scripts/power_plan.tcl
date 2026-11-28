@@ -29,9 +29,10 @@ connect_global_net vccd2 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_
 connect_global_net vssd2 -type pg_pin -pin_base_name vssa -single_inst $sar_afe_name
 connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $sar_afe_name -override -netlist_override
 # The macro's supply pins and their nets. The check goes by the macro's LEF, not by
-# this list alone: every pin the LEF marks POWER or GROUND has to be in the list and
-# on its net, and every pin in the list has to be such a pin of the LEF. A supply pin
-# that the macro gains, loses or renames stops the flow here instead of being left
+# this list alone: every pin the LEF marks POWER or GROUND (the database's
+# pg_base_pins, which also holds any pg_pin of the .lib) has to be in the list and
+# on its net, and every pin in the list has to be such a pin. A supply pin that the
+# macro gains, loses or renames stops the flow here instead of being left
 # unconnected. (That a wire reaches each of them is checked at the end.)
 set adc_supply [dict create vdda vccd2 vssa vssd2 vref $vref_net]
 set _lef_pins [get_db $sar_afe_inst .base_cell.pg_base_pins.base_name]
