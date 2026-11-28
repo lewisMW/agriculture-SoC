@@ -17,10 +17,10 @@
 #                  (xrun -nonotifier): inputs from the testbench are asynchronous to
 #                  the clock, and static timing analysis is the sign-off for setup and
 #                  hold. XRUN_OPTS adds to or replaces that option.
-# Env: TIMEOUT_NS ends a run that never reaches the end of the test (default: 3000000,
+# Env: TIMEOUT_NS ends a run that never reaches the end of the test (default: 3300000,
 #      or with FLASH set 5,000,000 clock cycles, which is time for a 4 kbyte program
-#      to be copied from the flash three times; less for badsum, whose run always
-#      ends this way);
+#      to be copied from the flash three times; less for badsum, swapped and none,
+#      whose runs always end this way);
 #      HEARTBEAT_NS=<n> prints the simulation time every n ns;
 #      PADLOG=1 logs every change on the host-link pads to padlog.txt;
 #      MAKE_ARGS adds make variables: the project's own tests (nanosoc/system/testcodes)
@@ -242,6 +242,7 @@ case "${FLASH:-}" in none|upload|rescue)
     [ -n "${MEM_GATES:-}" ] && { echo "FLASH=$FLASH needs the memory models (no MEM_GATES)"; exit 2; }
     IMEM0="$(sed -n -E 's/^`define (OF_IMEM_LO|OF_IMEM) (.*[^ ]) *$/\2/p' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" | head -1)"
     [ -n "$IMEM0" ] || { echo "no instruction memory path in openframe_gl_paths.vh"; exit 2; }
+    case "$IMEM0" in *\\*) IMEM0="$IMEM0 ";; esac     # a netlist's escaped name ends at a space
     ARR=m.RAM; [ "$MEMDEF" = OF_MEM_OPENRAM ] && ARR=mem
     read -r V0 V1 <<< "${IMEM_VECTORS:-ffffffff ffffffff}"
     { for k in 0 1; do V=V$k; echo "deposit {nanosoc_tb.u_nanosoc_chip_pads.$IMEM0.$ARR[$k]} = 32'h${!V}"; done
@@ -314,7 +315,7 @@ fi
 CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
 if [ -z "${TIMEOUT_NS:-}" ]; then
     case "${FLASH:-}" in
-        "")     TIMEOUT_NS=3000000;;
+        "")     TIMEOUT_NS=3300000;;    # 3 ms, and the ROM's three looks at an erased flash
         # three reads at 290 cycles a byte, then the stop message twice (1.3 million cycles apart)
         badsum|swapped) TIMEOUT_NS=$(( (3 * 290 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") + 1750000) * CYC_NS ));;
         none)   TIMEOUT_NS=$(( 1750000 * CYC_NS ));;
