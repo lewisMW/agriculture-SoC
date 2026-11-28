@@ -52,6 +52,9 @@
 #        badsum   as boot with one byte of the image wrong: the ROM must read
 #                 three times, stop and go on saying so ("flash: BAD SUM, stopped"
 #                 at least twice), so the test's pass line must NOT appear;
+#        swapped  as badsum, but the image's third and fourth words (two
+#                 exception vectors, which the test programs never use) have
+#                 changed places: a plain sum would not notice;
 #        glitch   as boot, but the first read of the flash comes back with one
 #                 bit wrong (FLASH_BAD_ADDR: the byte's address in the flash,
 #                 default 20, in the program; below 16 it is in the header):
@@ -223,14 +226,14 @@ case "${FLASH:-}" in
     boot)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
     prog)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_PROG";;
     skip)   EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_BOOT_SKIP";;
-    badsum) EXPECT="flash: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
+    badsum|swapped) EXPECT="flash: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
     glitch) EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_BAD_READS=1 +define+OF_FLASH_BAD_ADDR=${FLASH_BAD_ADDR:-20}";;
     none)   EXPECT="flash: no image, memory: no program, stopped"; DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD";;
     upload) EXPECT="flash: no image";      DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD"; XUP="-defparam nanosoc_tb.FAST_LOAD=0";;
     rescue) EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"
             # (the testbench plays an ADP file in step only with its own upload first)
             XUP="-defparam nanosoc_tb.FAST_LOAD=0"; MKARGS+=("ADP_FILE=$OPENFRAME_GL_RUN/host.cmd");;
-    *) echo "FLASH: boot, prog, skip, badsum, glitch, none, upload or rescue"; exit 2;;
+    *) echo "FLASH: boot, prog, skip, badsum, swapped, glitch, none, upload or rescue"; exit 2;;
 esac
 XIN=
 case "${FLASH:-}" in none|upload|rescue)
@@ -295,6 +298,17 @@ PYEOF
         # one byte of the program wrong (line 21 is the image's fifth byte)
         sed -i '21s/.*/5a/' "$OPENFRAME_GL_RUN/flash.hex"
     fi
+    if [ "$FLASH" = swapped ]; then
+        # the image's third and fourth words (bytes 24-27 and 28-31 of the flash) exchanged
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" <<'PYEOF' || exit 2
+import sys
+b = open(sys.argv[1]).read().split()
+if b[24:28] == b[28:32]:
+    sys.exit("FLASH=swapped: the image's third and fourth words are the same")
+b[24:28], b[28:32] = b[28:32], b[24:28]
+open(sys.argv[1], "w").write("".join(x + "\n" for x in b))
+PYEOF
+    fi
 fi
 # the timeout, in clock cycles unless TIMEOUT_NS gives it
 CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
@@ -302,7 +316,7 @@ if [ -z "${TIMEOUT_NS:-}" ]; then
     case "${FLASH:-}" in
         "")     TIMEOUT_NS=3000000;;
         # three reads at 290 cycles a byte, then the stop message twice (1.3 million cycles apart)
-        badsum) TIMEOUT_NS=$(( (3 * 290 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") + 1750000) * CYC_NS ));;
+        badsum|swapped) TIMEOUT_NS=$(( (3 * 290 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") + 1750000) * CYC_NS ));;
         none)   TIMEOUT_NS=$(( 1750000 * CYC_NS ));;
         *)      TIMEOUT_NS=$(( 5000000 * CYC_NS ));;
     esac
@@ -334,7 +348,7 @@ fi
 if [ "${FLASH:-}" = rescue ]; then
     grep -a -q "^flash: loaded" "$RL" && { echo "    ERROR: the ROM started the flash's program"; exit 1; }
 fi
-if [ "${FLASH:-}" = badsum ] || [ "${FLASH:-}" = none ]; then
+if [ "${FLASH:-}" = badsum ] || [ "${FLASH:-}" = swapped ] || [ "${FLASH:-}" = none ]; then
     # the ROM must have stopped: no pass line, nothing started, and the run ends on the timeout
     grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: a program ran"; exit 1; }
     grep -a -q "^REMAP->IMEM0" "$RL" && { echo "    ERROR: the ROM started what the instruction memory held"; exit 1; }
