@@ -36,6 +36,10 @@ include "$ACCELERATOR_DIR/AMS/spice/sar_afe.pex.scs"
 amsd {
     // the one swap: sar_afe's Verilog-AMS view -> the Spectre subckt.
     // Ports bind by name (bus bits ctlp[7] <-> ctlp<7>), not by order.
+    // Supplies, as sar_adc.v connects them and sar_ams_shim.vams drives them:
+    // vdda (switches and comparator), vssa (ground, substrate), vref (CDAC
+    // reference). The subckt must have exactly these three: no vdd, no vss
+    // (run_afe_suite.sh refuses a netlist that differs before it runs).
     portmap subckt=sar_afe porttype=name
     config cell=sar_afe use=spice
 }

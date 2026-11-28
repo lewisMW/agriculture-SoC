@@ -9,7 +9,8 @@
 #   <out_dir>     new directory; <out_dir>.in holds the two generated inputs
 #
 # What differs from the chip:
-#   - Supplies are the frame's (vccd1/vssd1 core, vdda1/vssa1 for the ADC).
+#   - Supplies are the frame's (vccd1/vssd1 core; vccd2/vssd2 for the ADC macro's
+#     vdda/vssa; the macro's vref is on the net of pad 15, analog_io[15]).
 #   - Each frame supply has several pins on the wrapper's edge, joined outside
 #     it by the frame, so texts of one supply name are one net here
 #     (virtual_connect -name). The core grid itself carries no text: it gets
@@ -20,10 +21,19 @@
 #     layout is extracted like any other metal.
 # This is our own sign-off LVS. ChipFoundry's precheck runs its own
 # (Magic + netgen) from lvs/openframe_project_wrapper/lvs_config.json.
+#
+# After the comparison, check_macro_supplies.py reads from the EXTRACTED layout
+# netlist (<out_dir>/openframe_project_wrapper.spi) which net each supply pin of
+# the ADC macro is on. The macro is a black box here, and the netlist comes from
+# the same database as the layout, so a supply pin left open, on a tie cell or
+# on the wrong rail is the same on both sides and compares as MATCH. Exit status
+# 0 only if the comparison says MATCH and that check passes. MACRO_SUPPLY_ARGS
+# adds options to it (e.g. --expect). With --full sar_afe the macro is not a
+# black box and the check is not run (it says so).
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,22p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,33p' "$0"; exit 2; }
 ST="$(cd "$1" && pwd)" || exit 2
 OUT="$2"; shift 2
 TOP=openframe_project_wrapper
@@ -58,5 +68,20 @@ export LVS_EXTRA_LEF="$MEMLEF"
 # PGNETS=- : keep every supply text (no thinning to one per net)
 PGNETS=- LVS_SUPPLY0=vssd1 LVS_SUPPLY1=vccd1 \
 LVS_POWER_NAMES="$POWER" LVS_GROUND_NAMES="$GROUND" \
-exec "$SD/../../Cadence/signoff/run_chip_lvs.sh" "$ST/$TOP.gds" "$ST/$TOP.pg.v" "$TOP" "$OUT" \
+"$SD/../../Cadence/signoff/run_chip_lvs.sh" "$ST/$TOP.gds" "$ST/$TOP.pg.v" "$TOP" "$OUT" \
      --deck-extra "$IN/openframe_extra.pvl" "$@"
+LVS_RC=$?
+
+# the macro's supply pins, from the layout side alone (see the header)
+echo "=== ADC macro supplies in the extracted layout (check_macro_supplies.py); LVS exit status was $LVS_RC"
+case " $* " in
+  *" --full sar_afe "*)
+    echo "NOT CHECKED: --full sar_afe, the macro is not a black box in this run"; SUP_RC=0 ;;
+  *)
+    if [ -f "$OUT/$TOP.spi" ]; then
+        python3 "$SD/check_macro_supplies.py" ${MACRO_SUPPLY_ARGS:-} "$OUT/$TOP.spi"; SUP_RC=$?
+    else
+        echo "RESULT FAIL: no $OUT/$TOP.spi (the extraction did not finish)"; SUP_RC=1
+    fi ;;
+esac
+[ "$LVS_RC" -eq 0 ] && [ "$SUP_RC" -eq 0 ]
