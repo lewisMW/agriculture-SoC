@@ -78,7 +78,11 @@ typedef struct
 #ifndef SENSING_RTC_PRESCALE_FAST
 #define SENSING_RTC_PRESCALE_FAST 50u
 #endif
-#define SENSING_RTC_PRESCALE_RESET 5000000u    // the register's reset value: 1 Hz from 10 MHz
+// The register's reset value: 1 Hz from 10 MHz. A build for a board with a
+// different clock passes its value with -D (e.g. 12500000u at 25 MHz).
+#ifndef SENSING_RTC_PRESCALE_RESET
+#define SENSING_RTC_PRESCALE_RESET 5000000u
+#endif
 
 #define GET_FIFO_STATUS(status_reg)    ((status_reg) & STATUS_FIFO_MASK)
 #define GET_ADC_STATUS(status_reg)     (((status_reg) & STATUS_ADC_MASK) >> STATUS_ADC_SHIFT)
