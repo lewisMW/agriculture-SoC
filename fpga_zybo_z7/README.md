@@ -114,7 +114,7 @@ nj::run_suite firmware                                  ;# every .bin in the fol
 nj::run_suite firmware {pslverr_test sensing_reset_test} ;# just these, in this order
 ```
 
-`nj::run_suite` saves each test's output to `firmware/logs/<test>.log` and the table to `firmware/logs/suite_<date>_<time>.txt`. If one test fails or errors, the suite carries on with the next one. Pass a bitstream as the third argument to reprogram the PL before every test. Setting `nj::TX_CHECK_EVERY 16` first roughly halves upload time. Each upload is read back and checked either way.
+`nj::run_suite` saves each test's output to `firmware/logs/<test>.log` and the table to `firmware/logs/suite_<date>_<time>.txt`. If one test fails or errors, the suite carries on with the next one. Pass a bitstream as the third argument to reprogram the PL before every test. Running `set nj::TX_CHECK_EVERY 16` first roughly halves upload time. Each upload is read back and checked either way.
 
 **Batch:** one command per run, from a Windows Command Prompt. The exit code is 0 for PASSED, 2 for FAILED and 3 when the test gives no verdict:
 

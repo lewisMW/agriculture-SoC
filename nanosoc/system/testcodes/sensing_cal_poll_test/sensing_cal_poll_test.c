@@ -42,7 +42,7 @@
 int main(void)
 {
     uint32_t t_pre[3], s_pre[3], t_cal = 0, s_cal = 0xFFFFFFFFu, t_set = 0;
-    uint32_t t_post[N_AFTER], s_post[N_AFTER], n_post = 0, i, got = 1, nonzero = 0, ok8 = 1, ok_gap;
+    uint32_t t_post[N_AFTER], s_post[N_AFTER], n_post = 0, i, got = 1, nonzero = 0, ok8 = 1, ok_gap, dropped, timed_out;
 
     UartStdOutInit();
     sp_str("sensing_cal_poll_test: start\n");
@@ -74,6 +74,10 @@ int main(void)
         st_drain();
         n_post++;
     }
+    /* Read the sticky flags now: polling goes on while the results print, and
+     * on the FPGA printing takes long enough to fill the FIFO. */
+    dropped   = sensing_sample_dropped();
+    timed_out = sensing_adc_timed_out();
 
     sp_str("  before:"); for (i = 0; i < 3u; i++) { sp_ch(' '); sp_hex(s_pre[i]); } sp_nl();
     sp_str("  adc_cal set at "); sp_dec(t_set); sp_str(", calibration sample "); sp_hex(s_cal);
@@ -93,8 +97,8 @@ int main(void)
     SC_CHECK(got && t_cal - t_pre[2] <= PERIOD + 1u, "the calibration sample arrives on schedule");
     SC_CHECK(n_post == N_AFTER && ok8 && nonzero > 0u, "ordinary samples again after adc_cal = 0");
     SC_CHECK(ok_gap && t_post[0] - t_cal == PERIOD, "polling goes on, 2 s apart, after the calibration");
-    SC_CHECK(!sensing_sample_dropped(), "no sample dropped");
-    SC_CHECK(!sensing_adc_timed_out(), "no conversion timed out");
+    SC_CHECK(!dropped, "no sample dropped");
+    SC_CHECK(!timed_out, "no conversion timed out");
 
     st_restore();
     sc_finish("sensing_cal_poll_test");

@@ -39,13 +39,14 @@
 int main(void)
 {
     uint32_t ts = 0, tp, tr, t1 = 0, t2 = 0, t3 = 0, i, pend1, empty1, pend2, early2, got;
-    uint32_t tt[4] = { 0, 0, 0, 0 }, ng, ok_gap;
+    uint32_t tt[4] = { 0, 0, 0, 0 }, ng, ok_gap, dropped = 0;
 
     UartStdOutInit();
     sp_str("sensing_poll_pause_test: start\n");
 
     /* 1: long pause, the alarm fires while paused */
     st_setup(2u);
+    sensing_clear_fifo();
     got = st_wait_sample(4u, &ts);
     st_drain();
     sensing_polling_disable();
@@ -62,6 +63,10 @@ int main(void)
     st_drain();
     got = st_wait_sample(3u, &t3) && got;
     st_drain();
+    /* Read the sticky drop flag before printing: polling goes on while the
+     * results print, and on the FPGA printing takes long enough to fill the
+     * FIFO. Each timed section starts with the FIFO cleared. */
+    dropped |= sensing_sample_dropped();
     sp_str("  long pause: paused at "); sp_dec(tp); sp_str(", resumed at "); sp_dec(tr);
     sp_str(", samples at "); sp_dec(t1); sp_ch(' '); sp_dec(t2); sp_ch(' '); sp_dec(t3); sp_nl();
     SC_CHECK(empty1, "no sample while paused");
@@ -71,6 +76,7 @@ int main(void)
 
     /* 2: short pause, before the alarm is due */
     st_setup(5u);
+    sensing_clear_fifo();
     got = st_wait_sample(7u, &ts);
     st_drain();
     got = st_wait_sample(6u, &ts) && got;    /* a sample at T, on the 5 s period */
@@ -84,6 +90,7 @@ int main(void)
     tr = st_now();
     got = st_wait_sample(5u, &t1) && got;
     st_drain();
+    dropped |= sensing_sample_dropped();
     sp_str("  short pause: sample at "); sp_dec(ts); sp_str(", paused "); sp_dec(tp);
     sp_str("-"); sp_dec(tr); sp_str(", next sample at "); sp_dec(t1); sp_nl();
     SC_CHECK(!pend2 && !early2, "short pause: no alarm and no sample before the target");
@@ -91,6 +98,7 @@ int main(void)
 
     /* 3: rapid toggling */
     st_setup(1u);
+    sensing_clear_fifo();
     st_wait_sample(3u, &ts);
     st_drain();
     for (i = 0; i < 200u; i++) { sensing_polling_disable(); sensing_polling_enable(); }
@@ -104,11 +112,12 @@ int main(void)
         st_drain();
         ng++;
     }
+    dropped |= sensing_sample_dropped();
     ok_gap = (ng == 4u);
     for (i = 1; i < ng; i++) if (tt[i] - tt[i - 1] != 1u) ok_gap = 0;
     st_print_list("after toggling, samples at", tt, ng);
     SC_CHECK(ok_gap, "after 200 pause/resume pairs: a sample every second");
-    SC_CHECK(!sensing_sample_dropped(), "no sample dropped");
+    SC_CHECK(!dropped, "no sample dropped");
 
     st_restore();
     sc_finish("sensing_poll_pause_test");
