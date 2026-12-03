@@ -88,4 +88,12 @@ create_analysis_view -name typical_analysis_view_hold -constraint_mode default_c
 
 create_analysis_view -name typical_analysis_view -constraint_mode default_constraint_mode -delay_corner typical_delay_corner
 
-set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] -hold [list default_analysis_view_hold typical_analysis_view]
+# scan shift (../inputs/constraints_scan.sdc), at the slow and fast corners. Scripts that
+# pick the functional corners from the active views skip the views named scan_*.
+create_constraint_mode -name scan_shift_mode\
+   -sdc_files\
+    [list ../inputs/constraints_scan.sdc]
+create_analysis_view -name scan_shift_setup -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_shift_hold  -constraint_mode scan_shift_mode -delay_corner default_delay_corner_min
+
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup] -hold [list default_analysis_view_hold typical_analysis_view scan_shift_hold]

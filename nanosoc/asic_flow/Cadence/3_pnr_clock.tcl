@@ -27,15 +27,17 @@ create_clock_tree_spec -out_file design_clk.spec
 ### Creating a Clock Tree 
 ccopt_design 
 
+# re-stitch the chains along the built clock tree before optimisation, so that hold
+# fixing sees the final scan connections
+if {$DFT == 1} {
+    reorder_scan -clock_aware true
+}
+
 report_intermediate_step 02_cts $REPORT_DIR
 
 ### Optimizing the design 
 opt_design -post_cts 
 opt_design -post_cts -hold 
-
-if {$DFT == 1} {
-    reorder_scan -clock_aware true
-}
 
 report_end_step 03_cts_opt $REPORT_DIR
 

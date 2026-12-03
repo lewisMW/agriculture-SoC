@@ -12,14 +12,14 @@
 ### port's own net.
 
 ### Global connections
-connect_global_net vccd -type pg_pin -pin_base_name VPWR -inst_base_name *
-connect_global_net vccd -type pg_pin -pin_base_name VPB  -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VGND -inst_base_name *
-connect_global_net vssd -type pg_pin -pin_base_name VNB  -inst_base_name *
+connect_global_net vccd1 -type pg_pin -pin_base_name VPWR -inst_base_name *
+connect_global_net vccd1 -type pg_pin -pin_base_name VPB  -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VGND -inst_base_name *
+connect_global_net vssd1 -type pg_pin -pin_base_name VNB  -inst_base_name *
 # the macro, by its full name (-inst_base_name only matches leaf names). vdd, vss and
 # vdda repeat what the powered netlist and the UPF already say; vref moves from the
 # UPF's ADC_VREF net onto the pad's net, which needs both override options.
-connect_global_net vccd -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_name
+connect_global_net vccd1 -type pg_pin -pin_base_name vdd  -single_inst $sar_afe_name
 connect_global_net vssa1 -type pg_pin -pin_base_name vss  -single_inst $sar_afe_name
 connect_global_net vdda1 -type pg_pin -pin_base_name vdda -single_inst $sar_afe_name
 connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $sar_afe_name -override -netlist_override
@@ -83,12 +83,17 @@ deselect_obj -all
 select_obj [get_db insts $sar_afe_name]
 # (net lists as plain strings: these commands do not strip the braces Tcl puts round a
 # name with brackets in it)
-# TODO the VCCD1 ring can be removed in the future, once the SAR removes the unneeded vdd net.
-add_rings -nets "$vref_net vssa1 vdda1" -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
+# A macro view with a vdd pin (sar_afe_b.lef, 28 Nov) gets a vccd1 ring, innermost,
+# fed from the grid below; one without it (vdd net removed from the SAR) does not.
+set _adc_vdd [llength [get_db $sar_afe_inst .pg_pins -if {.base_name == vdd}]]
+set _adc_ring_nets "$vref_net vssa1 vdda1"
+if {$_adc_vdd} { set _adc_ring_nets "vccd1 $_adc_ring_nets" }
+puts "power_plan.tcl: ADC block rings (innermost first): $_adc_ring_nets"
+add_rings -nets $_adc_ring_nets -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
 deselect_obj -all
-# TODO I think it's just the -block_pin all taking effect here.ddd
-# I want to match the wire width with -block_pin_width_range {min max} --- but it seems like I don't need that anymore!
-route_special -connect {block_pin} -inst $sar_afe_name -nets "vssa1 vdda1 $vref_net" -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1 
+set _adc_pin_nets "vssa1 vdda1 $vref_net"
+if {$_adc_vdd} { set _adc_pin_nets "vccd1 $_adc_pin_nets" }
+route_special -connect {block_pin} -inst $sar_afe_name -nets $_adc_pin_nets -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1
 
 # a block-ring segment of a net: side left/right -> the vertical met4 segment with
 # the smallest/largest x; side top -> the horizontal met5 segment with the largest y
@@ -164,21 +169,37 @@ foreach _m [of_mem_insts] {
 ### stripe blockage, 20 um from the macro. Those level with the macro are extended
 ### over the outer rings' met4 sides (vdda1, vssa1: other layer, no via) onto the
 ### vccd1 ring's left and right sides. No met5 ring segment is in their way there.
-#lassign [blockring_seg vccd1 left]  _lx1 _ly1 _lx2 _ly2
-#lassign [blockring_seg vccd1 right] _rx1 _ry1 _rx2 _ry2
-#set _n 0
-#foreach _w [get_db [get_db nets vccd1] .special_wires -if {.layer.name == met5 && .shape == stripe}] {
-#    lassign [lindex [get_db $_w .rect] 0] _wx1 _wy1 _wx2 _wy2
-#    if {$_wy1 < $_ay1 || $_wy2 > $_ay2} continue
-#    if {abs($_wx2 - ($_ax1 - 20)) < 1.0} {
-#        create_shape -net vccd1 -layer met5 -rect [list [expr {$_wx2 - 0.5}] $_wy1 $_lx2 $_wy2] -shape stripe -status fixed; incr _n
-#    } elseif {abs($_wx1 - ($_ax2 + 20)) < 1.0} {
-#        create_shape -net vccd1 -layer met5 -rect [list $_rx1 $_wy1 [expr {$_wx1 + 0.5}] $_wy2] -shape stripe -status fixed; incr _n
-#    }
-#}
-#if {$_n < 4} { error "power_plan.tcl: only $_n vccd1 stripes reach the ADC's vccd1 ring" }
-#update_power_vias -add_vias 1 -nets vccd1 -area [list [list $_lx1 $_ay1 $_lx2 $_ay2] [list $_rx1 $_ay1 $_rx2 $_ay2]] -bottom_layer met4 -top_layer met5
-#puts "power_plan.tcl: $_n vccd1 met5 stripes extended onto the ADC's vccd1 ring (x $_lx1-$_lx2 and $_rx1-$_rx2)"
+if {$_adc_vdd} {
+    lassign [blockring_seg vccd1 left]  _lx1 _ly1 _lx2 _ly2
+    lassign [blockring_seg vccd1 right] _rx1 _ry1 _rx2 _ry2
+    # the stripes level with the macro end short of it (stripe blockage, rings); extend
+    # each one that stops within 120 um of the macro across to the ring
+    set _n 0; set _near {}
+    foreach _w [get_db [get_db nets vccd1] .special_wires -if {.layer.name == met5 && .shape == stripe}] {
+        lassign [lindex [get_db $_w .rect] 0] _wx1 _wy1 _wx2 _wy2
+        if {$_wy1 < $_ay1 || $_wy2 > $_ay2} continue
+        if {$_wx2 <= $_lx2 && $_wx2 > $_ax1 - 120} {
+            lappend _near "L$_wx2"
+            if {$_wx2 < $_lx2} { create_shape -net vccd1 -layer met5 -rect [list [expr {$_wx2 - 0.5}] $_wy1 $_lx2 $_wy2] -shape stripe -status fixed }
+            incr _n
+        } elseif {$_wx1 >= $_rx1 && $_wx1 < $_ax2 + 120} {
+            lappend _near "R$_wx1"
+            if {$_wx1 > $_rx1} { create_shape -net vccd1 -layer met5 -rect [list $_rx1 $_wy1 [expr {$_wx1 + 0.5}] $_wy2] -shape stripe -status fixed }
+            incr _n
+        }
+    }
+    if {$_n < 4} {
+        set _all {}
+        foreach _w [get_db [get_db nets vccd1] .special_wires -if {.layer.name == met5}] {
+            lassign [lindex [get_db $_w .rect] 0] _wx1 _wy1 _wx2 _wy2
+            if {$_wy1 >= $_ay1 && $_wy2 <= $_ay2 && $_wx2 > $_ax1 - 400 && $_wx1 < $_ax2 + 400} { lappend _all "[get_db $_w .shape] x $_wx1-$_wx2 y $_wy1" }
+        }
+        error "power_plan.tcl: only $_n vccd1 stripes reach the ADC's vccd1 ring (ring x $_lx1-$_lx2, $_rx1-$_rx2; met5 vccd1 near the macro: $_all)"
+    }
+    puts "power_plan.tcl: vccd1 stripes at the ADC ring: $_near"
+    update_power_vias -add_vias 1 -nets vccd1 -area [list [list $_lx1 $_ay1 $_lx2 $_ay2] [list $_rx1 $_ay1 $_rx2 $_ay2]] -bottom_layer met4 -top_layer met5
+    puts "power_plan.tcl: $_n vccd1 met5 stripes extended onto the ADC's vccd1 ring (x $_lx1-$_lx2 and $_rx1-$_rx2)"
+}
 
 ### Stripe/ring vias and the standard-cell rails
 update_power_vias -add_vias 1 -nets {vccd1 vssd1} -bottom_layer met4 -top_layer met5

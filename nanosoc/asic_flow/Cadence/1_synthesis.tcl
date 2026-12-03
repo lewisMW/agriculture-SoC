@@ -132,7 +132,10 @@ if {$DFT == 1} {
     report_scan_registers > $OUT_DIR/${block_name}_scan_registers_44pin.rep
     write_dft_abstract_model > $OUT_DIR/${block_name}_dft_abstract_model_44pin
     write_dft_atpg_other_vendor -mentor > $OUT_DIR/${block_name}_atpg_44pin
-    write_scandef > $OUT_DIR/$block_name.def
+    # a project's dft_setup.tcl may set scandef_options, e.g. user-defined scan
+    # partitions (-partition <name> -chains <chains>) that P&R must not mix
+    if {![info exists scandef_options]} { set scandef_options {} }
+    write_scandef {*}$scandef_options > $OUT_DIR/$block_name.def
 }
 
 write_sdc > $OUT_DIR/${block_name}_syn.sdc
