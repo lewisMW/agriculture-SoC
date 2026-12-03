@@ -86,6 +86,29 @@ set_max_delay 15 -from [get_ports {gpio_in[2] gpio_in[3] gpio_in[4] gpio_in[42]}
                  -to   [get_ports {gpio_out[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
 set_false_path -setup -through [get_nets soc_scan_mode]
 
+# Functional mode: scan off. cfg_scan (nanosoc_chip_cfg) selects the scan-out pads and,
+# through TEST's hookup on the same net, the DFT clock muxes on the generated clocks.
+# Left open, a scan chain ending in a clock-divider flop (sar_clk_reg) takes that clock
+# to a pad, and the pad's output OR is timed as a clock gate (a false 25 ns hold
+# violation that hold fixing pads with delay cells). Scan shift needs its own mode.
+set cfg_scan_c [get_cells -quiet -hierarchical *cfg_scan_reg]
+if {[sizeof_collection $cfg_scan_c] != 1} {
+    error "constraints.sdc: expected one cfg_scan_reg flop, found [sizeof_collection $cfg_scan_c]"
+}
+set cfg_scan_q [get_pins -quiet [get_object_name $cfg_scan_c]/Q]
+if {[sizeof_collection $cfg_scan_q] == 0} {
+    set cfg_scan_q [get_pins -quiet [get_object_name $cfg_scan_c]/q]   ;# Genus, before mapping
+}
+if {[sizeof_collection $cfg_scan_q] != 1} {
+    error "constraints.sdc: no Q pin on [get_object_name $cfg_scan_c]"
+}
+set_case_analysis 0 $cfg_scan_q
+
+# The frame's GPIO pad drives gpio_in from its IN pin. Its slew, from the PDK's
+# sky130_ef_io__gpiov2_pad liberty: 0.25-0.27 ns at the slow corner (ss, 100 C, 1.60 V)
+# into ~0.1 pF, 0.05-0.06 ns at the fast corner (ff, -40 C, 1.95 V) lightly loaded.
+set_input_transition -max 0.3  [get_ports {gpio_in[*]}]
+set_input_transition -min 0.06 [get_ports {gpio_in[*]}]
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [remove_from_collection [remove_from_collection [get_ports {gpio_in[*]}] $CLK_PORT] $SWDCK_PORT]
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {resetb_l porb_l}]
 set_output_delay -clock [get_clocks $EXTCLK] -add_delay 0.1 [get_ports {gpio_out[*] gpio_oeb[*]}]
