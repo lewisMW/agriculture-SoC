@@ -1,0 +1,5 @@
+// Save the supply-source currents of tb_sar_adc (graphical stimuli _vv<net>).
+// Add in Maestro: Setup > Simulation Files > Definition Files.
+// In results they appear as "_vv<net>.p_$flow" (+ = current into the source).
+simulator lang=spectre
+save _vvdda:p _vvdd:p _vvref:p _vvssa:p

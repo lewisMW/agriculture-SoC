@@ -1,15 +1,10 @@
 --pcdbVlog file, Rev:1.0
 
---TIMESTAMP: 1787292351
+--TIMESTAMP: 1793432627
 
 #CELL
-* cdac_8b *
-cdacp
-cdacn
-
-#CELL
-* comparator *
-comp
+* sar_afe *
+afe
 
 #CELL
 * sr_latch *
