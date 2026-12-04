@@ -7,7 +7,11 @@
 
 module agriculture_soc #(
    parameter W = 32,
-   parameter W_APB_ADDR = 16
+   parameter W_APB_ADDR = 16,
+   // rtc_prescale (0x22C) reset value: half the fclk frequency in Hz gives the
+   // 1 Hz RTC tick. Simulation benches pass a small value instead (no firmware
+   // in this top writes the register).
+   parameter [31:0] RTC_PRESCALE_RESET = 32'd5_000_000
    )
    (
    // Global Clock and Reset 
@@ -33,17 +37,18 @@ wire resetn = reset;
 // -------------------------------------------------------------------------
 // RTC support signals for the sensing peripheral
 // -------------------------------------------------------------------------
-// ~1 Hz tick for the RTC. CLK1HZ_DIV sets the half-period divide from fclk;
-// this value is sim-friendly. For real hardware set it to (fclk_hz / 2) so
-// CLK1HZ toggles at 1 Hz (e.g. 25_000_000 for a 50 MHz fclk).
-localparam [31:0] CLK1HZ_DIV = 32'd50;
+// ~1 Hz tick for the RTC, divided from fclk.
+// Half period of the tick in clock cycles: the sensing peripheral's rtc_prescale
+// register (0x22C), which resets to RTC_PRESCALE_RESET. A value of 0 or 1
+// toggles every cycle.
+wire [31:0] rtc_prescale;
 reg  [31:0] clk1hz_ctr;
 reg         clk1hz_reg;
 always @(posedge fclk or negedge resetn) begin
    if (~resetn) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= 1'b0;
-   end else if (clk1hz_ctr >= (CLK1HZ_DIV - 32'd1)) begin
+   end else if ({1'b0, clk1hz_ctr} + 33'd1 >= {1'b0, rtc_prescale}) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= ~clk1hz_reg;
    end else begin
@@ -376,7 +381,7 @@ cmsdk_ahb_to_apb  #(
   /*output wire*/.PADDR(apb_addr),     // APB Address
   /*output wire*/.PENABLE(apb_wrapper_en),   // APB Enable
   /*output wire*/.PWRITE(apb_wen),    // APB Write
-  /*output wire*/.PSTRB(),     // APB Byte Strobe
+  /*output wire*/.PSTRB(apb_strb), // APB Byte Strobe
   /*output wire*/.PPROT(),     // APB Prot
   /*output wire*/.PWDATA(apb_wdata),    // APB write data
   /*output wire*/.PSEL(apb_wrapper_sel),      // APB Select
@@ -384,9 +389,11 @@ cmsdk_ahb_to_apb  #(
 // APB Input:
   /*input  wire*/.PRDATA(apb_rdata),    // Read data for each APB slave
   /*input  wire*/.PREADY(apb_wrapper_ready),    // Ready for each APB slave
-  /*input  wire*/.PSLVERR());  // Error state for each APB slave
+  /*input  wire*/.PSLVERR(apb_wrapper_slverr));  // Error state for each APB slave
 
 wire [W-1:0] apb_wdata;
+wire [3:0] apb_strb;            // byte strobes: the wrapper honours them (sub-word stores)
+wire apb_wrapper_slverr;        // tied low inside the wrapper; connected so the bridge input is driven
 wire apb_wen;
 wire [W-1:0] apb_rdata;
 wire [W_APB_ADDR-1:0] apb_addr;
@@ -396,11 +403,13 @@ wire apb_wrapper_en;
 
 adc_apb_wrapper_rev2 #(
    .ADDR_WIDTH(W_APB_ADDR),
-   .DATA_WIDTH(W)
+   .DATA_WIDTH(W),
+   .RTC_PRESCALE_RESET(RTC_PRESCALE_RESET)
 ) sensor_wrapper (
    // Clock and Reset
    .PCLK(fclk),
    .CLK1HZ(clk1hz),      // ~1 Hz RTC tick
+   .RTC_PRESCALE(rtc_prescale),  // half period of that tick, in clock cycles
    .PRESETn(hresetn),    // APB reset (may be pulsed by sys_reset_req)
    .nPOR(npor),          // power-on reset (survives warm reset; keeps RTC time)
    // Address and Control
@@ -413,11 +422,17 @@ adc_apb_wrapper_rev2 #(
    // Handshake
    .PRDATA(apb_rdata),
    .PREADY(apb_wrapper_ready),
-   .PSLVERR(),
-   // Unused APB sidebands
+   .PSLVERR(apb_wrapper_slverr),
+   // APB sidebands
    .APBACTIVE(1'b1),
    .PPROT(3'b000),
-   .PSTRB(4'b1111)
+   .PSTRB(apb_strb),     // from the bridge, so STRB/STRH only change their own bytes (as in nanosoc)
+   // SAR ADC analog inputs: no pads in the standalone SoC. RTL simulation uses
+   // the behavioural sar_afe model, which ignores these nets.
+   .ADC_VINP(1'b0),
+   .ADC_VINN(1'b0),
+   // "sample ready" interrupt: not wired to the processor in this standalone top
+   .IRQ()
 );
 
 endmodule
