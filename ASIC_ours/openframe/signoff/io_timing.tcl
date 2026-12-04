@@ -24,8 +24,9 @@ set_propagated_clock [all_clocks]
 # The rule after that is for a database of the earlier flow, which had one of
 # each: slow = the setup view that is not also a hold view, fast = the hold view
 # that is not also a setup view.
-set sv [get_db [get_db analysis_views -if {.is_setup}] .name]
-set hv [get_db [get_db analysis_views -if {.is_hold}] .name]
+# (the scan-shift views, scan_*, are not functional corners and are left out)
+set sv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_setup}] .name] scan_*]
+set hv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_hold}] .name] scan_*]
 set slow ""; set fast ""
 if {[lsearch -exact $sv default_analysis_view_setup] >= 0} { set slow default_analysis_view_setup }
 if {[lsearch -exact $hv cold_analysis_view_hold] >= 0}     { set fast cold_analysis_view_hold }

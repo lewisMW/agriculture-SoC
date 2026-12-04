@@ -1,0 +1,54 @@
+# Scan-shift timing for nanosoc in the OpenFrame wrapper (MMMC constraint mode
+# scan_shift_mode, views scan_shift_setup / scan_shift_hold).
+#
+# Scan mode as the tester sets it up (dft_setup.tcl): TEST held high through reset
+# latches cfg_scan in nanosoc_chip_cfg, NRST is then held high, and SE is high while
+# shifting. With cfg_scan = 1 the DFT clock muxes put the divided clocks (sar_clk,
+# clk1hz) onto the test clock, so the only clocks are the two tester clocks: CLK
+# (gpio 38) and SWDCK (gpio 20), whose flops form their own chain. With SE = 1 every
+# scan flop takes its scan input, so these views time the shift paths only; their
+# hold is what a clock tree with skew can break.
+set_units -time ns;
+set_units -capacitance pF;
+set SCAN_PERIOD 100.0;  # 10 MHz shift
+if {[info exists ::env(OF_SCAN_PERIOD)]} { set SCAN_PERIOD $::env(OF_SCAN_PERIOD) }
+set SCAN_UNCERTAINTY 0.05
+
+create_clock -name scan_clk    -period $SCAN_PERIOD -waveform "0 [expr $SCAN_PERIOD/2]" [get_ports {gpio_in[38]}]
+create_clock -name scan_swdclk -period $SCAN_PERIOD -waveform "0 [expr $SCAN_PERIOD/2]" [get_ports {gpio_in[20]}]
+set_clock_uncertainty $SCAN_UNCERTAINTY [get_clocks {scan_clk scan_swdclk}]
+
+# scan mode: cfg_scan set, SE high, resets released, flash programming off
+set cfg_scan_c [get_cells -quiet -hierarchical *cfg_scan_reg]
+if {[sizeof_collection $cfg_scan_c] != 1} {
+    error "constraints_scan.sdc: expected one cfg_scan_reg flop, found [sizeof_collection $cfg_scan_c]"
+}
+set cfg_scan_q [get_pins -quiet [get_object_name $cfg_scan_c]/Q]
+if {[sizeof_collection $cfg_scan_q] != 1} {
+    error "constraints_scan.sdc: no Q pin on [get_object_name $cfg_scan_c]"
+}
+set_case_analysis 1 $cfg_scan_q
+set_case_analysis 1 [get_ports {gpio_in[18]}]          ;# TEST
+set_case_analysis 1 [get_ports {gpio_in[19]}]          ;# SE
+set_case_analysis 1 [get_ports {resetb_l porb_l}]
+set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
+
+# the ADC's NAND latch: cut its loop at the same arc as sar_adc.sdc does in the
+# functional mode (that file is not read here: its clocks do not exist in scan mode)
+set sar_adc_m [get_cells -quiet -hierarchical -filter "ref_name == sar_afe"]
+if {[sizeof_collection $sar_adc_m] != 1} {
+    error "constraints_scan.sdc: expected one sar_afe instance, found [sizeof_collection $sar_adc_m]"
+}
+set sar_adc_nqn [get_cells -quiet [string range [get_object_name $sar_adc_m] 0 end-5]u_latch/u_nand_qn]
+if {[sizeof_collection $sar_adc_nqn] != 1} { error "constraints_scan.sdc: no u_latch/u_nand_qn beside the sar_afe instance" }
+set_disable_timing -from B -to Y $sar_adc_nqn
+
+# scan data: P0[0..3] in (gpio 24-27), P1 out (gpio 0, 7, 8, 9); the frame's pads
+# are outside the wrapper, so the ports are the boundary, as in constraints.sdc
+# the frame's GPIO pad slew on gpio_in, as in constraints.sdc
+set_input_transition -max 0.3  [get_ports {gpio_in[*]}]
+set_input_transition -min 0.06 [get_ports {gpio_in[*]}]
+set_input_delay  -clock [get_clocks scan_clk] 0.1 [get_ports {gpio_in[24] gpio_in[25] gpio_in[26] gpio_in[27]}]
+set_output_delay -clock [get_clocks scan_clk] 0.1 [get_ports {gpio_out[0] gpio_out[7] gpio_out[8] gpio_out[9]}]
+set_max_capacitance 3 [all_outputs]
+set_max_fanout 10 [all_inputs]

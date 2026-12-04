@@ -26,8 +26,8 @@ write_netlist $OUT/$TOP.sim.v -flat -include_pg -exclude_leaf_cells
 # view, max = the slow corner (the setup view). The typical view is the one that
 # is active for both setup and hold. A simulator picks one of the three
 # ($sdf_annotate's MINIMUM / TYPICAL / MAXIMUM; run_gl_sim.sh's SDF_CORNER).
-set setup_views [get_db [get_db analysis_views -if {.is_setup}] .name]
-set hold_views  [get_db [get_db analysis_views -if {.is_hold}] .name]
+set setup_views [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_setup}] .name] scan_*]
+set hold_views  [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_hold}] .name] scan_*]
 puts "SIM_NETLIST views: setup=$setup_views hold=$hold_views"
 set typ {}; set slow {}; set fast {}
 # the flow's own names first (openframe_project_wrapper.mmmc has five hold views,

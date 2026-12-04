@@ -22,25 +22,35 @@ set_db dft_scan_style muxed_scan
 set_db design:openframe_project_wrapper .dft_min_number_of_scan_chains 4
 set_db hinst:openframe_project_wrapper/u_nanosoc_chip_cfg .dft_dont_scan true
 define_test_signal -name TEST  -active high -shared_input -hookup_pin u_nanosoc_chip/test_i -function test_mode -index 0 $TEST
-define_test_signal -name CLK  -active high -hookup_pin u_nanosoc_chip/clk_i -function test_clock -index 0 $CLK
-define_test_signal -name NRST  -active low -hookup_pin u_nanosoc_chip/nrst_i -function async_set_reset -index 0 $NRST
-define_test_signal -name SE  -active high -shared_input -hookup_pin u_nanosoc_chip_cfg/soc_scan_enable  -function shift_enable -default -index 0 $SE
+# a test clock's hookup must be a driver: u_gpio_cfg_38/io_in drives pad_clk_i (u_nanosoc_chip/clk_i is a load)
+define_test_clock -name CLK -hookup_pin u_gpio_cfg_38/io_in $CLK
+# NRST is held high (test_mode), not async_set_reset: pulsing it clears cfg_scan in
+# u_nanosoc_chip_cfg and drops the chip out of scan mode (DFT-320 on SE). Reset tree is not ATPG-covered.
+define_test_signal -name NRST  -active high -hookup_pin u_nanosoc_chip/nrst_i -function test_mode -index 1 $NRST
+define_test_signal -name SE  -active high -shared_input -hookup_pin u_nanosoc_chip_cfg/soc_scan_enable -hookup_polarity non_inverted -function shift_enable -default -index 0 $SE
 
-define_scan_chain -name chain_ACCEL -sdi $P0_0 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[0] -sdo $P1_0 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[0] -shared_output -shared_input
+# fix_pad_cfg omitted: gpio_in/gpio_out are primary ports of the openframe wrapper;
+# the actual pad cells live in the hardened frame outside this synthesis scope.
+
+check_dft_rules
+fix_dft_violations -test_control TEST -clock -async_reset -add_observe_scan -scan_clock_pin $CLK
+fix_dft_violations -test_control TEST -async_set
+
+# chain_ACCEL holds the whole accelerator subsystem and nothing else. Its clock divider
+# runs on the falling edge of CLK, the rest on the rising edge, so this chain mixes
+# edges (one edge change, a half-cycle shift path; no lockup latch, as it is one clock).
+# Defined after fix_dft_violations, which brings the ADC and RTC flops onto CLK.
+set_db design:openframe_project_wrapper .dft_mix_clock_edges_in_scan_chains true
+# (a floating segment takes flops, not a hierarchical instance)
+set accel_flops [get_db insts -if {.name == u_nanosoc_chip/u_system/u_ss_expansion/u_region_exp/u_ss_accelerator/* && .is_flop}]
+if {[llength $accel_flops] == 0} { error "dft_setup.tcl: no flops found in the accelerator subsystem" }
+puts "dft_setup.tcl: seg_accel has [llength $accel_flops] flops"
+define_scan_segment -name seg_accel -type floating $accel_flops
+define_scan_chain -name chain_ACCEL -sdi $P0_0 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[0] -sdo $P1_0 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[0] -shared_output -shared_input -body seg_accel -complete
+# In the scan DEF chain_ACCEL gets partitions of its own (p_accel_CLK_falling/_rising),
+# so P&R's reorder_scan, which swaps flops between the chains of one partition, keeps
+# it the accelerator alone (1_synthesis.tcl passes these to write_scandef).
+set scandef_options {-partition accel -chains chain_ACCEL}
 define_scan_chain -name chain_TOP_1 -sdi $P0_1 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[1] -sdo $P1_1 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[1] -shared_output -shared_input
 define_scan_chain -name chain_TOP_2 -sdi $P0_2 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[2] -sdo $P1_2 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[2] -shared_output -shared_input
 define_scan_chain -name chain_TOP_3 -sdi $P0_3 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[3] -sdo $P1_3 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[3] -shared_output -shared_input
-
-fix_pad_cfg -mode input -test_control TEST $P0_0
-fix_pad_cfg -mode input -test_control TEST $P0_1
-fix_pad_cfg -mode input -test_control TEST $P0_2
-fix_pad_cfg -mode input -test_control TEST $P0_3
-
-fix_pad_cfg -mode output -test_control TEST $P1_0
-fix_pad_cfg -mode output -test_control TEST $P1_1
-fix_pad_cfg -mode output -test_control TEST $P1_2
-fix_pad_cfg -mode output -test_control TEST $P1_3
-
-check_dft_rules
-fix_dft_violations -test_control TEST -async_reset -add_observe_scan -scan_clock_pin $CLK
-fix_dft_violations -test_control TEST -async_set

@@ -217,6 +217,8 @@ explains them) for the wrapper. Run output goes outside the repo, in any directo
 signoff/run_stream_out.sh $R/stream                    # merged GDS + netlists, ~1 min
 ../Cadence/signoff/run_chip_drc.sh $R/stream/openframe_project_wrapper.gds \
         openframe_project_wrapper $R/drc               # Pegasus DRC, ~1 min
+signoff/run_scan_check.sh $R/scan                      # scan chains, gate-level shift test, ~3 min
+signoff/run_sta.sh $R/sta                              # timing in every view, functional and scan shift, ~3 min
 signoff/run_lvs.sh $R/stream $R/lvs/run1               # Pegasus LVS, ~1.5 min
 signoff/lvs_port_ties.py $R/stream/openframe_project_wrapper.pg.v \
         $R/lvs/run1/openframe_project_wrapper.lvsrpt.shorts
@@ -238,6 +240,23 @@ unaffected.
 - **Stream-out** is the chip's, plus the two connection blocks' GDS and the die box
   on 235/4 (prBoundary), which ChipFoundry's density check takes as the chip area.
   The GDS is 230 MB (23 MB gzipped) with one top cell.
+- **Scan chains** (`run_scan_check.sh`, `../sim/tb_scan_gl.v`): a unit-delay
+  simulation of the routed netlist enters scan mode as on silicon (TEST held high
+  through reset, which sets `cfg_scan`), shifts a pseudo-random stream through every
+  chain and requires each scan-out pad to give its scan-in back delayed by exactly
+  the chain's length (from synthesis's scan-chain report), with the pad's driver on.
+  It then resets with TEST low and checks that SE alone shifts nothing. Before the
+  simulation, `scan_membership.py` traces every chain through the routed netlist and
+  requires exactly the flops synthesis put in it, and `chain_ACCEL` to be the
+  accelerator subsystem only (P&R's scan reorder swaps flops between the chains of
+  one partition; `dft_setup.tcl` gives `chain_ACCEL` partitions of its own).
+- **Timing** (`run_sta.sh`, `sta_signoff.tcl`): worst slack and failing endpoints in
+  every active view. The functional constraints (`Cadence/inputs/constraints.sdc`)
+  hold `cfg_scan` at 0, so the scan-out muxes and the DFT clock muxes are out of the
+  functional analysis. Scan shift has its own constraint mode (`constraints_scan.sdc`,
+  views `scan_shift_setup`/`scan_shift_hold` in the MMMC file): `cfg_scan`, TEST and SE
+  at 1, the two tester clocks at 10 MHz, so place and route also fixes the shift
+  paths' hold.
 - **LVS** uses the frame's supply names. Each frame supply has several pins on the
   wrapper's edge that the frame joins outside it, so texts of one supply name count
   as one net; the core grid has no text of its own and gets its name only through

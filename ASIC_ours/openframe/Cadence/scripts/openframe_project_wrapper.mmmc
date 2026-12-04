@@ -260,11 +260,19 @@ create_analysis_view -name typical_analysis_view -constraint_mode default_constr
 create_analysis_view -name slow_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
 create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
 
+# scan shift (../inputs/constraints_scan.sdc), at the slow and fast corners. Scripts that
+# pick the functional corners from the active views skip the views named scan_*.
+create_constraint_mode -name scan_shift_mode\
+   -sdc_files\
+    [list ../inputs/constraints_scan.sdc]
+create_analysis_view -name scan_shift_setup -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_shift_hold  -constraint_mode scan_shift_mode -delay_corner default_delay_corner_min
+
 # The first setup view and the first hold view are the tool's default views.
 # All of these stay active in every database the flow saves: clock-tree synthesis
 # writes each ACTIVE view its clock latencies, and a view activated later has
 # none (its paths from the pins and between clocks then come out wrong by the
 # clock tree's insertion delay).
-set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] \
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup] \
                   -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
-                               slow_analysis_view_hold slowcold_analysis_view_hold]
+                               slow_analysis_view_hold slowcold_analysis_view_hold scan_shift_hold]
