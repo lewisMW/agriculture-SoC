@@ -61,6 +61,12 @@
 					<var>td
 						<value>10n</value>
 					</var>
+					<var>M_cycles
+						<value>31</value>
+					</var>
+					<var>N_fft
+						<value>1024</value>
+					</var>
 				</vars>
 				<outputs>
 					<output>vin
