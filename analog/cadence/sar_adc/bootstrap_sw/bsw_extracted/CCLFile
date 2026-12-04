@@ -41,7 +41,7 @@ output_db -type extracted_view \
 	 -res_component "presistor" \
 	 -res_property_name "r" \
 	 -transfer_net_expression true \
-	 -view_name "av_extracted"
+	 -view_name "bsw_extracted"
 output_setup \
 	 -directory_name "/home/jaime/my_project/bootstrap_switch_lib_LVS/svdb" \
 	 -temporary_directory_name "bootstrap_sw"
