@@ -1,0 +1,117 @@
+# =====================================================================
+# ir_drop_analog.tcl -- static IR drop and resistance of the ADC's analog supplies
+# (vdda1, its ground vssa1, and the reference net analog_io[15]) of the routed
+# OpenFrame wrapper, with Innovus' early rail analysis.
+#
+#   innovus -stylus -no_gui -batch \
+#     -execute "set DB <routed db dir>; set OUT <output dir>; set IVDDA_MA 1.0; set IVREF_MA 0.1" \
+#     -files ir_drop_analog.tcl < /dev/null
+#   (../../signoff/run_ir_drop_analog.sh does this and prints the summary)
+#
+# The only load on these nets is the sar_afe macro. Its library has no power data,
+# so the ADC's own figures go in as currents: IVDDA_MA from vdda1 and IVREF_MA from
+# the reference net (set_power on the macro instance, per supply net, as V x I); they
+# return on vssa1. The sources are ideal, one at each of the wrapper's pin shapes of
+# each net (the pad edge); the frame's pads, bond wires and package are not modelled.
+# Besides the drop, the effective resistance from the pins to the macro's pins is
+# reported per net, from Voltus' Reff analysis and as drop / current.
+#
+# Optional variables: QRC (as ir_drop.tcl), VDDA (1.8), VREF (1.8), TEMP (25),
+# LIMIT_MV (per net, default 1 % of 1.8 V), CPUS (8).
+# =====================================================================
+foreach v {DB OUT} { if {![info exists $v]} { puts "IR_ANALOG_ERROR: set $v with -execute"; exit 1 } }
+if {![info exists QRC]} {
+    if {![info exists ::env(SKY130)]} { puts "IR_ANALOG_ERROR: set QRC (or the SKY130 environment variable) to find the extraction technology file"; exit 1 }
+    set QRC [file join $::env(SKY130) quantus extraction typical qrcTechFile]
+}
+if {![file exists $QRC]} { puts "IR_ANALOG_ERROR: no extraction technology file $QRC"; exit 1 }
+foreach {v d} {IVDDA_MA 1.0 IVREF_MA 1.0 VDDA 1.8 VREF 1.8 TEMP 25 LIMIT_MV 18.0 CPUS 8} { if {![info exists $v]} { set $v $d } }
+file mkdir $OUT
+set OUT [file normalize $OUT]
+
+read_db $DB
+set_multi_cpu_usage -local_cpu $CPUS
+set VIEW ""
+set _hold [get_db [get_db analysis_views -if {.is_hold}] .name]
+foreach _v [get_db [get_db analysis_views -if {.is_setup}] .name] { if {[lsearch -exact $_hold $_v] >= 0} { set VIEW $_v; break } }
+
+set AFE [get_db insts -if {.base_cell.name == sar_afe}]
+if {[llength $AFE] != 1} { puts "IR_ANALOG_ERROR: expected one sar_afe instance"; exit 1 }
+set AFE_NAME [get_db $AFE .name]
+# the macro's supply pins and the nets they are on
+foreach _p {vdda vref vss} {
+    set _pg [get_db $AFE .pg_pins -if ".base_name == $_p"]
+    if {$_pg eq ""} { puts "IR_ANALOG_ERROR: the ADC macro has no $_p pin"; exit 1 }
+    set NET($_p) [get_db $_pg .net.name]
+}
+puts "IR_ANALOG: $AFE_NAME: vdda on $NET(vdda), vref on $NET(vref), vss on $NET(vss); currents $IVDDA_MA mA (vdda), $IVREF_MA mA (vref)"
+puts "IR_ANALOG: limit $LIMIT_MV mV"
+
+# ---- 1. the ADC's currents, as power on each of its supply nets ---------------
+set_db power_method static
+set_db power_write_static_currents true
+set_db power_output_dir $OUT/power
+set_power [expr {$VDDA * $IVDDA_MA}] -insts $AFE_NAME -pg_net $NET(vdda)
+set_power [expr {$VREF * $IVREF_MA}] -insts $AFE_NAME -pg_net $NET(vref)
+report_power -view $VIEW -out_file $OUT/power.rpt
+set _cur {}
+foreach _p {vdda vref vss} {
+    set _f $OUT/static_$NET($_p).ptiavg
+    if {![file exists $_f]} { puts "IR_ANALOG_ERROR: report_power wrote no current file for $NET($_p)"; exit 1 }
+    lappend _cur $_f
+}
+
+# ---- 2. technology-only power-grid library (as ir_drop.tcl) -------------------
+set _fh [open $OUT/lef_qrc.map w]
+foreach {_k _q _l} {metal metal1 met1  metal metal2 met2  metal metal3 met3  metal metal4 met4  metal metal5 met5
+                    via via1 via  via via2 via2  via via3 via3  via via4 via4} { puts $_fh "$_k $_q lefdef $_l" }
+close $_fh
+set_pg_library_mode -cell_type techonly -extraction_tech_file $QRC -lef_layer_map $OUT/lef_qrc.map \
+    -power_pins [list vdda $VDDA vref $VREF VPWR 1.8 VPB 1.8 vdd 1.8] -ground_pins {vss VGND VNB} \
+    -default_area_capacitance 0.01 -temperature $TEMP
+write_pg_library -out_dir $OUT/pgv
+if {![file exists $OUT/pgv/techonly.cl]} { puts "IR_ANALOG_ERROR: no power-grid library (see $OUT/pgv/*.log)"; exit 1 }
+
+# ---- 3. voltage sources: one at the centre of each of the net's wrapper pins --
+proc pin_sources {net file} {
+    set port [get_db ports $net]
+    if {$port eq ""} { error "no port $net" }
+    set fh [open $file w]; set n 0; set out {}
+    foreach ps [get_db $port .physical_pins.layer_shapes] {
+        set lay [get_db $ps .layer.name]
+        foreach r [get_db $ps .shapes.rect] {
+            lassign $r x1 y1 x2 y2
+            incr n
+            set x [expr {($x1 + $x2) / 2.0}]; set y [expr {($y1 + $y2) / 2.0}]
+            puts $fh [format "%s_%d %.3f %.3f %s" [string map {[ _ ] _} $net] $n $x $y $lay]
+            lappend out [format "(%.2f, %.2f) %s" $x $y $lay]
+        }
+    }
+    close $fh
+    if {$n == 0} { error "port $net has no pin shape" }
+    return $out
+}
+foreach _p {vdda vref vss} {
+    set PP($_p) $OUT/[string map {[ _ ] _} $NET($_p)].pp
+    puts "IR_ANALOG: sources on $NET($_p): [join [pin_sources $NET($_p) $PP($_p)] {, }]"
+}
+
+# ---- 4. rail analysis, with effective resistance ------------------------------
+set _lim [expr {$LIMIT_MV / 1000.0}]
+# the effective-resistance report covers the instances listed in this file: the ADC
+set _fh [open $OUT/reff_insts.txt w]; puts $_fh $AFE_NAME; close $_fh
+set_rail_analysis_config -method era_static -accuracy xd -analysis_view $VIEW \
+    -power_grid_libraries [list $OUT/pgv/techonly.cl] -temperature $TEMP -report_voltage_drop true \
+    -enable_reff_analysis true -write_instance_reff_report $OUT/reff_insts.txt
+set_pg_nets -net $NET(vdda) -voltage $VDDA -threshold [expr {$VDDA - $_lim}]
+set_pg_nets -net $NET(vref) -voltage $VREF -threshold [expr {$VREF - $_lim}]
+set_pg_nets -net $NET(vss)  -voltage 0.0   -threshold $_lim
+# (a plain string: a Tcl list would brace analog_io[15], which the rail engine rejects)
+set_rail_analysis_domain -domain_name analog -power_nets "$NET(vdda) $NET(vref)" -ground_nets $NET(vss)
+foreach _p {vdda vref vss} { set_power_pads -net $NET($_p) -format xy -file $PP($_p) }
+set_power_data -format current $_cur
+report_rail -type domain -output_dir $OUT/rail analog
+
+puts "IR_ANALOG_DONE"
+set _fh [open $OUT/IR_ANALOG_DONE w]; puts $_fh $DB; close $_fh
+exit 0
