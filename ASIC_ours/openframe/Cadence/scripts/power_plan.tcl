@@ -440,6 +440,10 @@ create_shape -net $vref_net -layer met3 -rect [list [expr {min($_vb1, $_m1)}] 47
 create_shape -net $vref_net -layer met4 -rect [list $_vb1 $_ry1 $_vb2 4765.02] -shape stripe -status fixed
 update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_m1 4705.02 $_m2 4765.02]] -bottom_layer met2 -top_layer met3
 if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference pin's strap" }
+# (the met3 patch is taller than wide, so ViaGen takes it for a vertical wire like the
+# met4 strap and, by default, joins crossing wires only: IMPPP-532 and no via. The
+# via is made without that restriction first; feed_via then counts its cuts.)
+update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_vb1 4705.02 $_vb2 4765.02]] -bottom_layer met3 -top_layer met4
 feed_via $vref_net met3 met4 $_vb1 4705.02 $_vb2 4765.02
 # onto the ring: ViaGen given -area drops vias wherever wires of the net cross in the
 # box and as large as the crossing allows; generate_special_via_area_only holds them
