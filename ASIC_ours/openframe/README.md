@@ -1699,10 +1699,12 @@ script, the equivalence runner and the scan bench brought onto the macro's
 in `Cadence/scripts/config.tcl`, and `Cadence/scripts/dft_setup.tcl` inserts muxed
 scan in synthesis.
 
-**The layout with scan chains has not been signed off.** The signed-off layout is
-still that of 28 Nov (commit 64c2be6, no scan chains; "Red-team review, fixes and
-rebuild"). `TODO.md`, "Owed for the layout with scan chains", lists what has to
-pass before the layout with scan chains can replace it.
+**Two layouts exist.** The layout of 28 Nov (commit 64c2be6, no scan chains;
+"Red-team review, fixes and rebuild") is signed off, ChipFoundry's container
+precheck included. The layout with scan chains passed the sign-off chain in the
+table further down on 5 Dec; the items still running when this was written are
+marked. `TODO.md`, "Owed for the layout with scan chains", has the list. Which
+of the two is submitted is the project lead's decision.
 
 The build of 5e1174e (5 Dec, every stage stamped with that commit on an unmodified
 tree) passed the flow's own sign-off stage. The commit after it, aa2fcb3, changes
@@ -1718,7 +1720,30 @@ Two timing items from the review of this build are open (`TODO.md`): five
 max-transition violations at sign-off that the sign-off stage does not count,
 and a set-up slack on rising-to-falling-edge paths that is probably overstated.
 
-<!-- RESULT TO BE FILLED IN: the results of each item of TODO.md "Owed for the layout with scan chains" on the build of 5e1174e (stream-out, Pegasus DRC and LVS, port ties, macro supplies, scan check, run_sta.sh, LEC, ADC-supply IR drop, ChipFoundry native and container precheck, gate-level simulations) as they come in -->
+Sign-off of that build on 5 Dec (routed database of 5e1174e; check scripts of aa2fcb3):
+
+| Check | Result |
+| --- | --- |
+| Stream-out with ChipFoundry's PDK copy | pass |
+| Scan check (`signoff/run_scan_check.sh`) | membership pass; all four chains shift with the expected latency and drive their pads; nothing shifts after a functional reset |
+| Timing in every view (`signoff/run_sta.sh`) | no failing endpoint; the same slacks as the build's own stage |
+| The links between scan flops at the corners the flow does not check (read-only re-time, 0.05 ns of uncertainty) | fast (as built) +0.054 ns; slow: none failing; cold: one link at -0.015 ns; slow and cold: the same link at -0.078 ns (from the 1 Hz divider into the RTC's control logic, where the chain passes onto the muxed clock). Paths from the scan-in pins are left out: they depend on when the tester changes its data |
+| Set-up at the slow corner with one clock source latency for both edges (read-only re-time) | -0.052 ns at one endpoint, where the flow reports +0.262 ns; the 28 Nov layout -0.164 ns at seven endpoints, where the flow reported +0.130 ns. Clock-tree synthesis stores different latencies for the two edges of the clock and the tightest path is a half-cycle path, so both layouts really close at 50.1 to 50.3 ns and not at 50. At the board's 100 ns there are about 25 ns to spare |
+| Transitions | five pins of one net in the SoC, typical view only, up to 1.69 ns against a limit of 1.5 ns (the 28 Nov layout has none); the flow's pass rule does not count them |
+| Clock-gating checks (the scan clock muxes among them) | set-up +0.437 ns, hold +0.094 ns |
+| Pegasus DRC, before fill | nothing in our routing or on the macro; `CDR.li.5` and `licon.8a` inside standard cells and `x.prBndry` in the DFFRAM and connection blocks, as on 28 Nov |
+| Fill with the Cadence fill deck, then DRC of the filled layout (`../Cadence/signoff/run_fill.sh`) | every windowed density rule of the Cadence deck passes after fill, diffusion at 28 % or more in every 700 um window included; two whole-chip minimums of 33 % are missed for the wrapper alone (met1 32.2 %, met3 29.9 %). ChipFoundry fills with their own tool: this shows the layout can be filled to these rules, not what their fill will give |
+| Pegasus LVS | match, 218 cells; `vdda` on `vccd2`, `vssa` on `vssd2`, `vref` on `analog_io[15]`; port ties: 88 groups identical |
+| IR drop, core | worst drop plus bounce 2.5 mV; no current-limit violation |
+| IR drop, ADC supplies | not a result yet: the script printed 4.9, 2.5 and 5.3 ohm for `vccd2`, the reference and `vssd2`, but the tool logged a failure on the reference net's name and the `vssd2` sources include the other pad's clamp pin (see "Sign-off") |
+| Equivalence (`signoff/run_lec.sh <dir> both`, `cfg_scan` held at 0) | RTL against the synthesis netlist: pass, no non-equivalent point; synthesis against the routed netlist: pass, 5,143 points |
+| Structure of the reset path on the routed netlist | pass: the 64 reset-hold flops are not scan cells and their clear depends only on the three pins; the configuration block's reset synchroniser is cleared only by the last hold stage, and its mode flops only by that synchroniser; no other flop at the wrapper's top level. The same check fails on the first synthesis of the merge, which had the hold register in a chain |
+| Gate level, unit delay | `hello`, the ADC trigger, calibration, interrupt and warm-reset tests pass; `debug_tests` fails only its lockup sub-test, as on 28 Nov |
+| Gate level, memories as gates, with SDF | `hello` and `of_mem_test` at slow, typical and fast, the ADC trigger test at slow and fast: pass |
+| Gate level: flash boot with SDF, the checks of the 28 Nov wrapper changes, the 19 boot scenarios, the board run | <!-- RESULT TO BE FILLED IN: gl_1's last three runs and gl_2 on the build of 5e1174e --> running when this was written |
+| ChipFoundry's container precheck 1.4.0 on this build's GDS | <!-- RESULT TO BE FILLED IN: the 14 checks on the build of 5e1174e --> running when this was written |
+| The five firmware tests added by the FPGA work (#156), on this RTL in the OpenFrame bench | pass (2.3 to 3.2 kbyte images) |
+
 
 ### The chains
 

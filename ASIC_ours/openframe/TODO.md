@@ -28,18 +28,21 @@ directory (a check run into an old one can report the old result).
       none): find the nets and the view (`report_constraint -drv_violation_type
       max_transition -all_violators` on the database), repair if they are on a
       functional net, and add these violations to `route_drc.tcl`'s fail list.
+      **5 Dec:** found: five pins of one net inside the SoC, typical view only, up to
+      1.69 ns against 1.5 ns. Not repaired; the pass rule is not yet extended.
 - [ ] **Outputs of the same build:** check that the scan DEF, the scan-chain
       report and `lec.dofile` in `Cadence/outputs` and `Cadence/scripts` are
       from the build checked:
       `run_flow.sh` neither removes nor stamps them, and the scan check and
       the equivalence check read them.
-- [ ] **Equivalence** (`signoff/run_lec.sh <dir> both`): lec1 and lec2 pass with
+- [x] **Equivalence** (`signoff/run_lec.sh <dir> both`): lec1 and lec2 pass with
       no non-equivalent point. Read the not-compared and unmapped counts too:
       the pass rule ignores them. The teammate's own lec1, on the tree before
       the 28 Nov fixes, had one non-equivalent point (SWDIO, `gpio_out[21]`),
       probably from that tree's wrapper, which drove one signal twice; the
       28 Nov round removed the second driver. This check is what lets the RTL
       simulations (44 scenarios, `sim/run_por_mode.sh`) stand for this netlist.
+      **5 Dec:** both compares pass with no non-equivalent point (README, "Scan chains").
 - [ ] **Timing** (`signoff/run_sta.sh`): no failing endpoint in any view. Then
       the links between scan flops again at cold, slow and slow-cold
       (`scan_shift_hold` is the fast corner at 100 C only): a read-only Innovus
@@ -47,11 +50,18 @@ directory (a check run into an old one can report the old result).
       `signoff/hold_whatif.tcl` does for the functional views. The set-up slack
       at 50 ns is itself in question ("Confirm the clock constraint of 50 ns",
       below).
+      **5 Dec:** no failing endpoint in any view. The chain links re-timed: one link fails
+      hold by 0.015 ns at cold and 0.078 ns at slow and cold (README, "Scan
+      chains"); to repair it the flow needs scan-shift hold views at those
+      corners, which means a new place and route.
 - [ ] **Physical sign-off and ChipFoundry's checks:** stream-out with
       ChipFoundry's PDK copy, Pegasus DRC and LVS, `signoff/check_macro_supplies.py`,
       `signoff/lvs_port_ties.py`, the native decks from a cf-precheck 1.4.0
       checkout (`CF_PRECHECK`; 1.3.7's FEOL deck lacks rules), and the container
       precheck (1.4.0, 14 checks) on exactly the GDS to be submitted.
+      **5 Dec:** stream-out, Pegasus DRC and LVS, the macro supplies and the port ties
+      pass. The container precheck was running when this was written; the
+      native decks were not run (the container run has all of them).
 - [ ] **Gate-level simulation on the routed netlist with scan:** `hello`, the
       ADC trigger test, `FLASH=boot`, `BOARD=1`, `debug_tests`,
       `rtc_warm_reset_test`, `sim/run_board_sim.sh`, and the `MEM_GATES=1` SDF
@@ -59,18 +69,25 @@ directory (a check run into an old one can report the old result).
       `debug_tests`' lockup sub-test fails in this bench, as on 28 Nov (the
       test image's stack). `sim/run_por_mode.sh` (24 power-up cases) on the
       merged RTL.
-- [ ] **Scan check** (`signoff/run_scan_check.sh`): `SCAN_MEMBERSHIP: PASS` and
+      **5 Dec:** everything run so far behaves as on 28 Nov (README, "Scan chains"); the
+      flash boot with SDF, the boot scenarios and the board run were still
+      running when this was written.
+- [x] **Scan check** (`signoff/run_scan_check.sh`): `SCAN_MEMBERSHIP: PASS` and
       `SCAN_CHECK: PASS` on all four chains (check that the summary names four:
       a report with no chains passes).
+      **5 Dec:** pass, four chains named.
 - [ ] **Recovery from scan and BIST mode at gate level** (not written yet): from
       each mode, the power-on reset with TEST low must bring back the system
       configuration (GPIO 24-27, 7 and 9 inputs again, SE shifting nothing).
-- [ ] **No reset clear depends on the test-mode signal** (not in the sign-off
+- [x] **No reset clear depends on the test-mode signal** (not in the sign-off
       yet): neither the 64 reset-hold flops nor the configuration block's flops
       are scan cells, and `cfg_scan` is not in the fan-in of their resets.
       Equivalence cannot see this (it holds `cfg_scan` at 0), and the scan
       bench starts from a clean reset. 103e5dd keeps the reset-hold register
       out of scan by name only.
+      **5 Dec:** a structural check of the routed netlist now does this (README, "Scan
+      chains") and passes; it is run from the sign-off chain, not yet from
+      `run_flow.sh` after synthesis.
 - [ ] **IR drop on the ADC's supplies** (`signoff/run_ir_drop_analog.sh`) with
       the ADC's currents given (`IVDDA_MA`, `IVREF_MA`); read the result as
       resistance from pad to macro, not as a pass. First fix the script's
@@ -79,6 +96,7 @@ directory (a check run into an old one can report the old result).
 
 ## After the review and the rebuild (28 Nov)
 
+      **5 Dec:** run once as it stands: figures in the README, not yet a result.
 - [x] **Rebuild with everything on main and run the whole sign-off again.**
       Done on 28 Nov with the peripheral's RTL fixes (#145, #146), a power plan
       for the ADC's supplies that builds, the macro without `vdd`, and the fixes
