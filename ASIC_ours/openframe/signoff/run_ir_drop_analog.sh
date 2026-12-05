@@ -15,7 +15,7 @@
 # macro, drop / current (the pad-to-macro resistance with the current spread over
 # the macro's pins) and Voltus' effective resistance to the macro's best and worst
 # pin (all the current at that one pin). Exit 0 if every drop is within LIMIT_MV,
-# 1 if not, 2 if the analysis did not finish.
+# 1 if not, 2 if the analysis did not finish or the tool reported a failure.
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,6 +32,14 @@ cd "$OUT/work" || exit 2
 innovus -stylus -no_gui -batch -execute "$SETS" -files "$SD/../Cadence/scripts/ir_drop_analog.tcl" \
     -log "$OUT/ir_analog" < /dev/null > /dev/null 2>&1
 [ -f "$OUT/IR_ANALOG_DONE" ] || { echo "the analysis did not finish: see $OUT/ir_analog.log"; grep -a "IR_ANALOG" "$OUT/ir_analog.log"; exit 2; }
+# The rail engine can fail on a task (it does on the reference net's name, analog_io[15],
+# in its report step) and still leave result files behind: say so, and do not call it a pass.
+TOOLFAIL=0
+if grep -a -q -E "VOLTUS-1055|PRL-387" "$OUT/ir_analog.log"; then
+    TOOLFAIL=1
+    echo "WARNING: the rail analysis reported a failure ($(grep -a -c -E 'VOLTUS-1055|PRL-387|PRL-404' "$OUT/ir_analog.log") messages; first: $(grep -a -m1 -E 'PRL-404|PRL-387|VOLTUS-1055' "$OUT/ir_analog.log" | cut -c1-120))."
+    echo "         The figures below are what it wrote before that; do not rely on them without reading the log."
+fi
 python3 - "$OUT" <<'EOF'
 import glob, json, os, re, sys
 out = sys.argv[1]
@@ -68,3 +76,6 @@ open(os.path.join(out, "ir_analog_summary.txt"), "w").write("\n".join(hdr + rows
 print("\n".join(hdr + rows))
 sys.exit(1 if bad else 0)
 EOF
+rc=$?
+[ "$TOOLFAIL" = 1 ] && exit 2
+exit $rc

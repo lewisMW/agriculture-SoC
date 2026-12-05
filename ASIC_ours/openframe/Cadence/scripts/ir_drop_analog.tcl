@@ -1,6 +1,7 @@
 # =====================================================================
-# ir_drop_analog.tcl -- static IR drop and resistance of the ADC's analog supplies
-# (vdda1, its ground vssa1, and the reference net analog_io[15]) of the routed
+# ir_drop_analog.tcl -- static IR drop and resistance of the ADC's supplies (the frame
+# nets its vdda and ground pins are on, vccd2 and vssd2, and the reference net
+# analog_io[15]) of the routed
 # OpenFrame wrapper, with Innovus' early rail analysis.
 #
 #   innovus -stylus -no_gui -batch \
@@ -76,22 +77,51 @@ write_pg_library -out_dir $OUT/pgv
 if {![file exists $OUT/pgv/techonly.cl]} { puts "IR_ANALOG_ERROR: no power-grid library (see $OUT/pgv/*.log)"; exit 1 }
 
 # ---- 3. voltage sources: one at the centre of each of the net's wrapper pins --
+# Only the pins of the net's OWN pad get a source. Each of the frame's clamped supply
+# pads has three pins on the wrapper's edge: its own net on the outer two and the other
+# net of the pair on the middle one, for the pad's clamp. That middle pin is joined to
+# its real pad only by a thin line in the frame (some 16 ohm), so an ideal source on it
+# would stand in for a path that is not there (it bypassed most of the vssd2 route and
+# roughly halved the figure). The pad's own pins lie within about 50 um of each other
+# and the clamp pin millimetres away: the pin shapes are grouped by distance and the
+# largest group is kept. A net with one pin, or with pins that all lie apart, keeps all.
 proc pin_sources {net file} {
     set port [get_db ports $net]
     if {$port eq ""} { error "no port $net" }
-    set fh [open $file w]; set n 0; set out {}
+    set shapes {}
     foreach ps [get_db $port .physical_pins.layer_shapes] {
         set lay [get_db $ps .layer.name]
         foreach r [get_db $ps .shapes.rect] {
             lassign $r x1 y1 x2 y2
-            incr n
-            set x [expr {($x1 + $x2) / 2.0}]; set y [expr {($y1 + $y2) / 2.0}]
-            puts $fh [format "%s_%d %.3f %.3f %s" [string map {[ _ ] _} $net] $n $x $y $lay]
-            lappend out [format "(%.2f, %.2f) %s" $x $y $lay]
+            lappend shapes [list [expr {($x1 + $x2) / 2.0}] [expr {($y1 + $y2) / 2.0}] $lay]
         }
     }
+    if {[llength $shapes] == 0} { error "port $net has no pin shape" }
+    # groups: a shape joins a group if it is within 100 um (in x and in y) of one of its members
+    set groups {}
+    foreach sh $shapes {
+        lassign $sh x y lay
+        set hit -1; set gi 0
+        foreach g $groups {
+            foreach m $g { lassign $m mx my ml; if {abs($x - $mx) <= 100.0 && abs($y - $my) <= 100.0} { set hit $gi } }
+            if {$hit >= 0} break
+            incr gi
+        }
+        if {$hit >= 0} { lset groups $hit [concat [lindex $groups $hit] [list $sh]] } else { lappend groups [list $sh] }
+    }
+    set best {}; foreach g $groups { if {[llength $g] > [llength $best]} { set best $g } }
+    if {[llength $best] == 1} { set keep $shapes } else { set keep $best }
+    set fh [open $file w]; set n 0; set out {}
+    foreach sh $keep {
+        lassign $sh x y lay
+        incr n
+        puts $fh [format "%s_%d %.3f %.3f %s" [string map {[ _ ] _} $net] $n $x $y $lay]
+        lappend out [format "(%.2f, %.2f) %s" $x $y $lay]
+    }
     close $fh
-    if {$n == 0} { error "port $net has no pin shape" }
+    if {[llength $keep] < [llength $shapes]} {
+        puts "IR_ANALOG: $net: [expr {[llength $shapes] - [llength $keep]}] pin shape(s) away from the net's own pad get no source (the other pad's clamp pin)"
+    }
     return $out
 }
 foreach _p {vdda vref vss} {
