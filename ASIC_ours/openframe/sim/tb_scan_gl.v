@@ -8,6 +8,11 @@
 // has the output driver on (oeb low).
 // Phase 2: reset with TEST low (functional boot) and SE high: no chain may shift,
 // since soc_scan_enable is gated by cfg_scan.
+// Phase 3: leaving a test mode. From scan mode, and from the mode that TEST falling
+// near the end of the reset hold selects (BIST), each source of the wrapper's reset
+// with TEST low (the frame's power-on reset, the reset pin, FLASH_PROG) must bring the
+// pads back to the system configuration, and SE must then shift nothing. Reset sources
+// are numbered 0, 1, 2 in that order in the messages.
 //
 // Plusargs (run_scan_check.sh writes them from the synthesis scan-chain report):
 //   +NCH=<n>  and per chain i: +SI<i>=<gpio_in index> +SO<i>=<gpio_out index>
@@ -98,7 +103,51 @@ module tb_scan_gl;
     end
   endfunction
 
-  integer ncyc, maxlen, expect_d, found;
+  // ---- phase 3 helpers: leaving a test mode -------------------------------------
+  // TEST high through reset, falling n clocks after the reset pin rises: near the end
+  // of the reset hold this is how BIST mode is selected (earlier it reads as held low,
+  // later as held high, which is scan mode)
+  task reset_test_falls(input integer n); begin
+    gin[se_pin] = 1'b0; gin[test_pin] = 1'b1;
+    for (i = 0; i < nch; i = i + 1) gin[si_pin[i]] = 1'b0;
+    nrst = 1'b0; cycles(20);
+    nrst = 1'b1; cycles(n);
+    gin[test_pin] = 1'b0; cycles(100 - n);
+  end endtask
+  // one of the three sources of the wrapper's reset, with TEST low: 0 the frame's
+  // power-on reset, 1 the reset pin, 2 FLASH_PROG (GPIO 14) high and low again
+  task recover(input integer src); begin
+    gin[se_pin] = 1'b0; gin[test_pin] = 1'b0;
+    case (src)
+      0: begin porb = 1'b0; cycles(5); porb = 1'b1; end
+      1: begin nrst = 1'b0; cycles(5); nrst = 1'b1; end
+      default: begin gin[14] = 1'b1; cycles(5); gin[14] = 1'b0; end
+    endcase
+    cycles(100);
+  end endtask
+  // In SCAN and BIST mode the configuration block drives all of port 1: GPIO 9 (P1[3])
+  // is an output and GPIO 8 (P1[2]) is in drive mode 110. In the system configuration,
+  // with no program driving them, GPIO 9 is an input and GPIO 8 sits on its pull-up (111).
+  function test_mode_pads(input dummy);
+    test_mode_pads = (goeb[9] === 1'b0) && ({gdm2[8], gdm1[8], gdm0[8]} === 3'b110);
+  endfunction
+  function system_pads(input dummy);
+    system_pads = (goeb[9] === 1'b1) && ({gdm2[8], gdm1[8], gdm0[8]} === 3'b111);
+  endfunction
+  task check_recovered(input integer src, input integer from_n); begin
+    if (system_pads(1'b0)) begin
+      if (from_n < 0)
+        $display("SCAN_CHECK: recovery from scan mode by reset source %0d: system configuration back (GPIO 9 an input, GPIO 8 on its pull-up)", src);
+      else
+        $display("SCAN_CHECK: recovery from the test mode of TEST falling at clock %0d, by reset source %0d: system configuration back", from_n, src);
+    end else begin
+      fails = fails + 1;
+      $display("SCAN_CHECK: recovery by reset source %0d (TEST fall at %0d): FAIL, gpio_oeb[9]=%b, GPIO 8 drive mode %b%b%b",
+               src, from_n, goeb[9], gdm2[8], gdm1[8], gdm0[8]);
+    end
+  end endtask
+
+  integer ncyc, maxlen, expect_d, found, k3, n3, nmode;
   initial begin
     gin = 44'b0; nrst = 1'b0; porb = 1'b0; clk = 1'b0; fails = 0;
     if (!$value$plusargs("NCH=%d", nch)) begin $display("SCAN_CHECK: ERROR no +NCH"); $finish; end
@@ -171,6 +220,50 @@ module tb_scan_gl;
         $display("SCAN_CHECK: chain %0d: FAIL, shifts with SE alone after a functional reset (cfg_scan gating missing)", i);
       end else
         $display("SCAN_CHECK: chain %0d: gated off after a functional reset, as intended", i);
+    end
+
+    // ---- phase 3: every reset source, with TEST low, must bring the chip back from a
+    // test mode to the system configuration
+    if (!system_pads(1'b0)) begin
+      fails = fails + 1;
+      $display("SCAN_CHECK: FAIL, after the functional reset of phase 2 the pads are not in the system configuration (gpio_oeb[9]=%b, GPIO 8 drive mode %b%b%b)",
+               goeb[9], gdm2[8], gdm1[8], gdm0[8]);
+    end
+    for (k3 = 0; k3 < 3; k3 = k3 + 1) begin
+      reset_with_test(1'b1);
+      if (!test_mode_pads(1'b0)) begin
+        fails = fails + 1;
+        $display("SCAN_CHECK: FAIL, TEST held high did not give a test mode at the pads before recovery %0d", k3);
+      end
+      recover(k3);
+      check_recovered(k3, -1);
+    end
+    // after the last of them, SE must shift nothing (as in phase 2)
+    shift(ncyc);
+    for (i = 0; i < nch; i = i + 1)
+      if (match(i, exp_d[i], ncyc, 1'b0) || match(i, exp_d[i], ncyc, 1'b1)) begin
+        fails = fails + 1;
+        $display("SCAN_CHECK: chain %0d: FAIL, shifts with SE alone after recovery from scan mode", i);
+      end
+    // TEST falling at each clock round the end of the 64-clock reset hold: whenever that
+    // selects a test mode (BIST, or scan where the fall comes too late), recover from it
+    nmode = 0;
+    for (n3 = 56; n3 <= 72; n3 = n3 + 1) begin
+      reset_test_falls(n3);
+      if (test_mode_pads(1'b0)) begin
+        nmode = nmode + 1;
+        recover(n3 % 3);
+        check_recovered(n3 % 3, n3);
+      end else if (!system_pads(1'b0)) begin
+        fails = fails + 1;
+        $display("SCAN_CHECK: FAIL, TEST falling %0d clocks after reset left the pads in neither configuration (gpio_oeb[9]=%b, GPIO 8 drive mode %b%b%b)",
+                 n3, goeb[9], gdm2[8], gdm1[8], gdm0[8]);
+      end
+    end
+    $display("SCAN_CHECK: TEST falling 56 to 72 clocks after reset selected a test mode in %0d of 17 positions; recovered from each", nmode);
+    if (nmode == 0) begin
+      fails = fails + 1;
+      $display("SCAN_CHECK: FAIL, no position of the falling edge selected a test mode: the recovery from BIST mode was not exercised");
     end
 
     if (fails == 0) $display("SCAN_CHECK: PASS");
