@@ -11,7 +11,7 @@
 #            (Cadence/outputs/openframe_project_wrapper_gate_power.v), whose
 #            DFFRAM blocks have no supply pins yet and whose ADC_VREF net is
 #            not yet on analog_io[15]
-#   test     boot, flash_none, flash_bad, flash_busy, flash_ok, memtest, io, irq, flashprog, jtag,
+#   test     boot, flash_none, flash_bad, flash_long, flash_busy, flash_ok, memtest, io, irq, flashprog, jtag,
 #            sensing (see sim/tb_opensoc.v)
 #   sdf      annotate with this SDF file (default: unit-delay cells, no timing);
 #            the corner of the triplets: max (default), typ or min. An SDF from
@@ -69,6 +69,10 @@ case "$TEST" in
     memtest)    RAMEND=0x20002000u; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) RAMEND=0x20001000u ;; esac
                 make -s -C "$SWT" BUILD="$RUN/sw" EXTRA_CFLAGS="-DRAM_END=$RAMEND" memtest >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/memtest.flash.hex") ;;
+    flash_long) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
+                LONG=8196; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) LONG=4100 ;; esac
+                python3 -I "$ROOT/sw/bootrom/mkflashimg.py" "$RUN/sw/hello.bin" "$RUN/sw/long.hex" --claim-length=$LONG >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/long.hex") ;;
     flash_busy) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/hello.flash.hex")
                 EXTRA_DEF="+define+OF_FLASH_BUSY_NS=3000000" ;;

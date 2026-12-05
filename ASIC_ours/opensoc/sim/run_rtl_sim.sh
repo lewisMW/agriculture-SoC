@@ -3,7 +3,7 @@
 # run_rtl_sim.sh -- RTL simulation of the open SoC with Icarus Verilog.
 #
 # Usage: sim/run_rtl_sim.sh <test> [plusargs...]
-#   tests: boot jtag flash_none flash_ok flash_bad flash_busy memtest io irq ramirq flashprog
+#   tests: boot jtag flash_none flash_ok flash_bad flash_long flash_busy memtest io irq ramirq flashprog
 #          sensing (sim/tb_opensoc.v; ramirq needs the 4-block build),
 #          rtc (unit test of rtl/rtc_control_2.v, sim/tb_rtc_control_2.v),
 #          ram (unit test of rtl/opensoc_ram.v, sim/tb_opensoc_ram.v),
@@ -22,7 +22,7 @@ ROOT="$(dirname "$SD")"
 TEST="${1:?usage: run_rtl_sim.sh <test> [plusargs]}"; shift
 if [ "$TEST" = all ]; then
     rc=0
-    for t in boot flash_none flash_bad flash_busy flash_ok memtest io irq ramirq flashprog jtag sensing rtc ram; do
+    for t in boot flash_none flash_bad flash_long flash_busy flash_ok memtest io irq ramirq flashprog jtag sensing rtc ram; do
         RUN_DIR="${RUN_DIR_BASE:-$SD/run}/$t" "$0" "$t" "$@" | tail -1 || rc=1
     done
     exit $rc
@@ -42,6 +42,10 @@ case "$TEST" in
     memtest)    RAMEND=0x20002000u; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) RAMEND=0x20001000u ;; esac
                 make -s -C "$SWT" BUILD="$RUN/sw" EXTRA_CFLAGS="-DRAM_END=$RAMEND" memtest >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/memtest.flash.hex") ;;
+    flash_long) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
+                LONG=8196; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) LONG=4100 ;; esac
+                python3 -I "$ROOT/sw/bootrom/mkflashimg.py" "$RUN/sw/hello.bin" "$RUN/sw/long.hex" --claim-length=$LONG >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/long.hex") ;;
     flash_busy) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/hello.flash.hex")
                 EXTRA_DEF="+define+OF_FLASH_BUSY_NS=3000000" ;;

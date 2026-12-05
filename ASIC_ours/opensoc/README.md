@@ -175,7 +175,8 @@ The ROM module holds two images that differ only in the largest program length a
 `+define+OPENSOC_RAM_2BLK` selects the one for 4 kbyte of RAM.
 
 `sw/bootrom/mkflashimg.py program.bin image.hex` makes a flash image from a program linked
-for `0x2000_0000` (`sw/tests/ram.ld` and `crt0.S` show how).
+for `0x2000_0000` (`sw/tests/ram.ld` and `crt0.S` show how; the test programs keep code,
+data and stack in the first RAM block and test the blocks above it).
 
 Build (needs clang and ld.lld with the RISC-V target, for example conda-forge's `clang`,
 `lld` and `llvm-tools`):
@@ -267,8 +268,10 @@ clean (waivers for unchanged third-party and team files in `sim/lint_waivers.vlt
 with its reason). Elaboration: Xcelium 24.09 and Genus 22.10 (`read_hdl -sv`) without
 errors.
 
-Gate level: every test of the whole chip above passes on Genus's netlist of this RTL with unit delays
-(random initial state), and `memtest` with the synthesis SDF as well (the only
+Gate level: on Genus's netlist of the first build (the RTL before the boot ROM's retries
+were added; the ROM is the only difference) boot, flash_none, flash_bad, flash_ok,
+memtest, io, irq, flashprog, jtag and sensing pass with unit delays (random initial
+state), and `memtest` with the synthesis SDF as well (the only
 timing-check messages there are reset removal at the reset synchronisers' release, which
 the synthesis SDF, with ideal clocks and no reset buffering, cannot meet; static timing of
 the routed design checks it). The routed design's netlist and SDF are for the build's
