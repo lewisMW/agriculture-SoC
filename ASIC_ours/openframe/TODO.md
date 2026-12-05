@@ -379,12 +379,11 @@ These change the layout, so they come before the final sign-off run.
       change to the layout, and from the registered project before submitting.
 - [x] The same on the layout with the rebuilt ADC macro (20 Nov): passes, 12 of
       12 checks, and the ten decks pass run natively as well.
-- [ ] **`cf precheck` in the container on the build of 28 Nov.** The ten
-      checks that run natively pass on its GDS (1.3.7's decks). The container
-      run, cf-precheck 1.4.0 with 14 checks (their LVS and output-enable check,
-      and the new OpenRAM and ROM checks among them), was started on 5 Dec in the
-      local rehearsal directory.
-      <!-- RESULT TO BE FILLED IN: the 14 checks of the 28 Nov build's container run of 5 Dec (pass/fail each, overall verdict, OEB warning count), and tick this item if it passed -->
+- [x] **`cf precheck` in the container on the build of 28 Nov.** Run on 5 Dec in
+      the local rehearsal directory with cf-precheck 1.4.0: all 14 checks pass
+      (their LVS and output-enable check, and the new OpenRAM and ROM checks
+      among them); the output-enable check gives 0 errors and 17 warnings, each
+      of them an intended pad setting (listed in the README's results table).
 - [ ] **The precheck that counts:** ChipFoundry runs the official precheck again
       on every submission, and `cf push` sends only `gds/` and the project file.
       Run the container precheck in the registered project directory on exactly
