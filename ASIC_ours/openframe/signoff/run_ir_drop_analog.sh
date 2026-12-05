@@ -40,6 +40,10 @@ if grep -a -q -E "VOLTUS-1055|PRL-387" "$OUT/ir_analog.log"; then
     echo "WARNING: the rail analysis reported a failure ($(grep -a -c -E 'VOLTUS-1055|PRL-387|PRL-404' "$OUT/ir_analog.log") messages; first: $(grep -a -m1 -E 'PRL-404|PRL-387|VOLTUS-1055' "$OUT/ir_analog.log" | cut -c1-120))."
     echo "         The figures below are what it wrote before that; do not rely on them without reading the log."
 fi
+if [ "$TOOLFAIL" = 0 ] && grep -a -q "PRL-404" "$OUT/ir_analog.log"; then
+    echo "NOTE: one report task had errors (PRL-404; it is the reference net, whose name analog_io[15] the rail engine's"
+    echo "      scripts trip over). The analysis itself finished; read the reference net's figure with that in mind."
+fi
 python3 - "$OUT" <<'EOF'
 import glob, json, os, re, sys
 out = sys.argv[1]

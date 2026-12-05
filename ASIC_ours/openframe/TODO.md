@@ -28,8 +28,12 @@ directory (a check run into an old one can report the old result).
       none): find the nets and the view (`report_constraint -drv_violation_type
       max_transition -all_violators` on the database), repair if they are on a
       functional net, and add these violations to `route_drc.tcl`'s fail list.
-      **5 Dec:** found: five pins of one net inside the SoC, typical view only, up to
-      1.69 ns against 1.5 ns. Not repaired; the pass rule is not yet extended.
+      **5 Dec:** found: the pins are loads of the instruction memory's data outputs
+      (`do_lo[2]`, `do_lo[11]` and others), each driven by the memory block
+      itself over 1.4 to 1.5 mm of wire with no buffer, typical view only, up
+      to 1.69 ns against 1.5 ns. Set-up slack through them is +27.9 ns at the
+      slow corner, so nothing functional hangs on it. Not repaired; the pass
+      rule is not yet extended.
 - [ ] **Outputs of the same build:** check that the scan DEF, the scan-chain
       report and `lec.dofile` in `Cadence/outputs` and `Cadence/scripts` are
       from the build checked:
@@ -105,7 +109,8 @@ directory (a check run into an old one can report the old result).
 
 ## After the review and the rebuild (28 Nov)
 
-      **5 Dec:** run once as it stands: figures in the README, not yet a result.
+      **5 Dec:** the script's sources are fixed (only the pad's own pins) and a
+      tool failure is no longer printed as a pass; result above.
 - [x] **Rebuild with everything on main and run the whole sign-off again.**
       Done on 28 Nov with the peripheral's RTL fixes (#145, #146), a power plan
       for the ADC's supplies that builds, the macro without `vdd`, and the fixes
@@ -283,7 +288,13 @@ These change the layout, so they come before the final sign-off run.
       check is the ground bounce at the comparator's decision, which a static
       analysis does not give (a mixed-signal run with the ground return's
       resistance and inductance would).
-      <!-- RESULT TO BE FILLED IN: run_ir_drop_analog.sh on the layout with scan chains: per net (vccd2, vssd2, analog_io[15]) the effective resistance from pad to macro and the currents used -->
+      **Result, 5 Dec, layout with scan chains, sources on each pad's own pins, 15 uA
+      on `vdda` and on the reference (the plan's estimate of the ADC's average
+      current is 2 to 15 uA):** `vccd2` 4.9 ohm from pad to macro (0.07 mV),
+      the reference 2.5 ohm on chip (0.04 mV; the pad adds its 150 ohm),
+      `vssd2` 10.7 ohm (0.32 mV for both currents returning). All far inside
+      half an LSB (7 mV). The rail engine's report task for the reference net
+      still logs an error on the net's name; the analysis itself finishes.
 - [ ] **A directed test of back-to-back writes at the stack's words** in the
       data memory, on the netlist with the memories as gates, at every corner.
       The memory test and the flash boot pass there at slow, typical and fast;
