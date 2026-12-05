@@ -54,14 +54,15 @@ directory (a check run into an old one can report the old result).
       hold by 0.015 ns at cold and 0.078 ns at slow and cold (README, "Scan
       chains"); to repair it the flow needs scan-shift hold views at those
       corners, which means a new place and route.
-- [ ] **Physical sign-off and ChipFoundry's checks:** stream-out with
+- [x] **Physical sign-off and ChipFoundry's checks:** stream-out with
       ChipFoundry's PDK copy, Pegasus DRC and LVS, `signoff/check_macro_supplies.py`,
       `signoff/lvs_port_ties.py`, the native decks from a cf-precheck 1.4.0
       checkout (`CF_PRECHECK`; 1.3.7's FEOL deck lacks rules), and the container
       precheck (1.4.0, 14 checks) on exactly the GDS to be submitted.
       **5 Dec:** stream-out, Pegasus DRC and LVS, the macro supplies and the port ties
-      pass. The container precheck was running when this was written; the
-      native decks were not run (the container run has all of them).
+      pass, and so does the container precheck (1.4.0, 14 of 14; 0 errors and
+      16 warnings in the output-enable check). The native decks were not run
+      (the container run has all of them).
 - [ ] **Gate-level simulation on the routed netlist with scan:** `hello`, the
       ADC trigger test, `FLASH=boot`, `BOARD=1`, `debug_tests`,
       `rtc_warm_reset_test`, `sim/run_board_sim.sh`, and the `MEM_GATES=1` SDF
@@ -69,9 +70,10 @@ directory (a check run into an old one can report the old result).
       `debug_tests`' lockup sub-test fails in this bench, as on 28 Nov (the
       test image's stack). `sim/run_por_mode.sh` (24 power-up cases) on the
       merged RTL.
-      **5 Dec:** everything run so far behaves as on 28 Nov (README, "Scan chains"); the
-      flash boot with SDF, the boot scenarios and the board run were still
-      running when this was written.
+      **5 Dec:** everything run so far behaves as on 28 Nov (README, "Scan chains"), the
+      flash boot with SDF and the checks of the 28 Nov wrapper changes
+      included; the 19 boot scenarios and the board run were still running
+      when this was written.
 - [x] **Scan check** (`signoff/run_scan_check.sh`): `SCAN_MEMBERSHIP: PASS` and
       `SCAN_CHECK: PASS` on all four chains (check that the summary names four:
       a report with no chains passes).
