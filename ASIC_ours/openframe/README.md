@@ -242,6 +242,7 @@ signoff/run_stream_out.sh $R/stream PDK_ROOT=<sky130A directory>   # merged GDS 
 signoff/run_scan_check.sh $R/scan                      # scan chains, gate-level shift test, ~3 min
 signoff/run_sta.sh $R/sta                              # timing in every view, functional and scan shift, ~3 min
 signoff/run_lec.sh $R/lec both                         # equivalence: RTL to synthesis, synthesis to routed, ~8 min
+NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, patterns simulated with SDF, ~1 h
 signoff/run_ir_drop_analog.sh $R/irdrop_analog IVDDA_MA=<mA> IVREF_MA=<mA>   # the ADC's supplies
 signoff/run_lvs.sh $R/stream $R/lvs/run1               # Pegasus LVS, ~1.5 min
 signoff/lvs_port_ties.py $R/stream/openframe_project_wrapper.pg.v \

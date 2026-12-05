@@ -1,0 +1,5 @@
+# Added by run_atpg.sh to the pin assignment Genus writes (write_dft_atpg).
+# The core's reset is resetb_l & porb_l & ~flash_prog (rtl/openframe_project_wrapper.v);
+# Genus' file holds only resetb_l, and with these two left X cfg_scan is never set.
+assign pin=porb_l 	test_function= +TI; 	# frame power-on reset (active low) inactive
+assign pin=gpio_in[14] 	test_function= -TI; 	# FLASH_PROG strap off
