@@ -343,11 +343,15 @@ assign pad_adc_vinn = analog_io[17];
 `OF_PT_OUT(u_gpio_cfg_40, 40, flash_sck,  ftdi_sck)
 `OF_PT_OUT(u_gpio_cfg_41, 41, flash_mosi, ftdi_sdi)
 `OF_GPIO(u_gpio_cfg_42, 42, 3'd1, 1'b0, flash_miso, 1'b1)
-// the LED: an output, GPIO bit 22 (its output-enable bit has no effect)
-`OF_GPIO(u_gpio_cfg_43, 43, 3'd4, soc_gpio_out[22], soc_gpio_in[22], 1'b0)
+// the LED: an output, GPIO bit 22 (its output-enable bit has no effect). The
+// pad's input buffer is off in output mode, so nothing may hang on its input
+// (ChipFoundry's output-enable check stops on that): the bit reads back the
+// value driven.
+`OF_GPIO_NOIN(u_gpio_cfg_43, 43, 3'd4, soc_gpio_out[22], 1'b0)
+assign soc_gpio_in[22] = soc_gpio_out[22];
 /* verilator lint_on PINCONNECTEMPTY */
 // GPIO bits whose pads are not general GPIO read 0 from the GPIO block
-// (bit 22, the LED, reads the pad, whose input buffer is off in output mode)
+// (bit 22, the LED, reads back the value driven, see above)
 
 // reset from the frame (1.8 V domain, active low): the reset pad, and the
 // frame's power-on reset so that the chip is in reset from power-up without
