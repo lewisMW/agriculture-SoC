@@ -179,9 +179,20 @@ always @(posedge HCLK or negedge nPOR) begin
 end
 wire clk1hz = clk1hz_reg;
 
+// Reset value of rtc_prescale: half the HCLK frequency, so the tick is 1 Hz.
+// FPGA targets whose HCLK differs from the wrapper's 10 MHz default set a
+// define from fpga/makefile.targets (it lands in gen_defines.v for that build
+// only). Simulations never set it, so they keep the wrapper's default.
+`ifdef SENSING_HCLK_25MHZ
+localparam [31:0] SENSING_RTC_PRESCALE_RESET = 32'd12_500_000;  // 25 MHz HCLK
+`else
+localparam [31:0] SENSING_RTC_PRESCALE_RESET = 32'd5_000_000;   // 10 MHz HCLK
+`endif
+
 adc_apb_wrapper_rev2 #(
    .ADDR_WIDTH(ACC_ADDR_W),
-   .DATA_WIDTH(SYS_DATA_W)
+   .DATA_WIDTH(SYS_DATA_W),
+   .RTC_PRESCALE_RESET(SENSING_RTC_PRESCALE_RESET)
 ) sensor_wrapper (
    // Clock and Reset
    .PCLK(HCLK),

@@ -2,8 +2,9 @@
 // Accelerator Subsystem Filelist
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
-// Abstract : This file contains a list of files and directories related to
-//            your accelerator. PLEASE MODIFY!!!
+// Abstract : The sensing peripheral with the real SAR ADC, for simulation
+//            (system.flist), the AMS flow and ASIC synthesis (system_ASIC.flist).
+//            The FPGA uses accelerator_FPGA.flist instead.
 //-----------------------------------------------------------------------------
 
 // DESIGN_TOP accelerator_subsystem
@@ -11,46 +12,16 @@
 // ============= Verilog library extensions ===========
 +libext+.v+.vlib
 
-// =============    Accelerator Module search path    =============
+// Everything except the SAR ADC
+-f $(SOCLABS_PROJECT_DIR)/flist/project/accelerator_digital.flist
 
-// ! Point this to your Accelerator RTL
-// This list is shared by simulation (top.flist) and synthesis (top_ASIC.flist
-// -> genus_flist.tcl), so it holds synthesisable RTL only. Simulation-only
-// models (the behavioural sar_afe, the nand2 cell stand-in) are in
-// accelerator_sim.flist, which only the simulation tops include.
-$(ACCELERATOR_DIR)/AHB
-$(ACCELERATOR_DIR)/Dummy/dummy_amux.v
-$(ACCELERATOR_DIR)/Dummy/dummy_pll.v
-$(ACCELERATOR_DIR)/FIFO/fifo_apb_adc.v
 // SAR ADC: the synthesisable wrapper, its comparator latch and the SAR logic.
 // The analog macro sar_afe itself comes from ASIC_ours/macros/sar_afe
 // (.lib/.lef) in synthesis and P&R; its sar_afe.v port list must not be read.
+// Analog stand-ins (behavioural; empty bodies outside SIMULATION)
+$(ACCELERATOR_DIR)/Dummy/dummy_amux.v
+$(ACCELERATOR_DIR)/Dummy/dummy_pll.v
+
 $(ACCELERATOR_DIR)/ADC/sar_adc.v
 $(ACCELERATOR_DIR)/ADC/sar_comp_latch.v
 $(ACCELERATOR_DIR)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v
-// List the FSM/RTC design modules EXPLICITLY, not as directory entries. The
-// flist tool (filelist_compile.py) silently drops bare directory paths in
-// vfiles mode — only `-y <dir>`, `+incdir+`, and explicit `.v` files emit
-// sources. And `-y` here blindly globs EVERY module-bearing file in the dir,
-// so pointing it at FSM/ or RTC/ would also pull in their per-block
-// testbenches and legacy revisions (wrapper_control_2_tb, tb_rtc_control,
-// rtc_control, ...) as extra top-levels. Matches the standalone makefile.
-$(ACCELERATOR_DIR)/FSM/wrapper_control_2.v
-$(ACCELERATOR_DIR)/RTC/rtc_control_2.v
-$(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_rev2.v
-
-// PL031 RTC IP — rtc_control_2.v instantiates the PL031 `Rtc` module. Same IP the
-// standalone SoC uses; it lives under ARM_IP_LIBRARY_PATH, not ACCELERATOR_DIR.
-// The module sources are flat in .../rtc_pl031/verilog/rtl_source (siblings:
-// netlist/, makefile). `-y` globs that dir for module-bearing files (mirrors the
-// standalone makefile's `find $(rtc_ip) -name '*.v'`), and *_defs.v includes
-// carry no modules, so they're skipped as sources and picked up via +incdir+.
--y $(ARM_IP_LIBRARY_PATH)/PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source
-+incdir+$(ARM_IP_LIBRARY_PATH)/PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source
-
-// ! Point this to your Wrapper RTL
-// (Not Needed, we are not using wrappers like this)
-//$(SOCLABS_PROJECT_DIR)/wrapper/src/soclabs_ahb_aes128_ctrl.v
-
-// ! Point this to your Subsystem RTL
-$(SOCLABS_PROJECT_DIR)/system/src/accelerator_subsystem.v

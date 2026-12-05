@@ -31,6 +31,7 @@ Outputs go to `runs/` (gitignored).
 | `trim` | analog team (comparator) | `Erick_dev` (9 Oct) | MATCH 7/7, `sarcta__C0` black-boxed | clean |
 | `comparator_core` | analog team (comparator) | `Erick_dev` (9 Oct) + n-well fix | MATCH 17/17, `sarcta__C0` black-boxed | clean |
 | `comparator` (wrapper) | analog team | layout as generated; schematic from the comparator verification suite | **MISMATCH since 28 Nov**: the schematic inverts the output ([below](#the-macro-on-vdda-vssa-and-vref-28-nov-2026)); 17/17 with the generated schematic | none of its own |
+| `RS_latch` | Erick | 4 Dec (vss source strap + met1 rail) | MATCH, 8 FETs; extracted (426 C, 95 R) | clean |
 | **`sar_afe`**, `sar_afe_r`, `sar_afe_b` (ADC macro) | — | generated, 28 Nov | **MATCH, all three** | clean |
 
 Every row but `trim` was run again on 20 Nov 2026, on the tree with #135 merged
