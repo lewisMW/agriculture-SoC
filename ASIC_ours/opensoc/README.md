@@ -276,15 +276,44 @@ clean (waivers for unchanged third-party and team files in `sim/lint_waivers.vlt
 with its reason). Elaboration: Xcelium 24.09 and Genus 22.10 (`read_hdl -sv`) without
 errors.
 
-Gate level: on Genus's netlist of the first build (the RTL before the boot ROM's retries
-were added; the ROM is the only difference) boot, flash_none, flash_bad, flash_ok,
-memtest, io, irq, flashprog, jtag and sensing pass with unit delays (random initial
-state), and `memtest` with the synthesis SDF as well (the only
-timing-check messages there are reset removal at the reset synchronisers' release, which
-the synthesis SDF, with ideal clocks and no reset buffering, cannot meet; static timing of
-the routed design checks it). The routed design's netlist and SDF are for the build's
-sign-off.
+Gate level: see "Build and sign-off results" below (the routed netlist with its SDF).
 
 Not verified: the sensing interrupt together with the UART one; a real debugger (OpenOCD) on
 the JTAG port; the ADC's analog behaviour (the model makes its own input); the flash
-programming flow end to end; any timing (that is the build flow's sign-off).
+programming flow end to end; anything on hardware. The team's four closure benches of the
+sensing peripheral (sens_gap, sens_closure, sens_soak, sens_rob) do not build against the
+RTC of this design: they probe signals inside the other one.
+
+## Build and sign-off results (6 Dec 2026)
+
+The build of the commit that changed the LED pad's hookup (`Cadence/scripts/run_flow.sh`, all
+inputs committed; about 25 minutes), and the checks run on it. 14,252 cells and five macros
+(four RAM blocks, the ADC).
+
+| Check | Result |
+|---|---|
+| The flow's sign-off stage (Innovus) | DRC 0, antenna 0; set-up +0.386 ns at the slow corner with a 50 ns clock; hold +0.051 ns, worst of five views |
+| Static timing, 2 set-up and 5 hold views (`signoff/run_sta.sh`) | no failing endpoint in any view. The hold figure is a removal check (a reset synchroniser's release); recovery has 11.7 ns at the slow corner |
+| TCK / system-clock crossing, which the constraints leave untimed (asynchronous clock groups) | timed as a what-if with the bound Hazard3's own constraints use (one period of the capturing clock, latency left out): 47.8 ns of 50 left from TCK to the system clock, 98.1 ns of 100 the other way |
+| Pins (`signoff/run_io_timing.sh`) | TMS and TDI need 4.3 ns and 3.9 ns before the TCK edge and nothing after it; TDO is valid 6.8 ns after its edge. Against the system clock: inputs 2.0 ns before the edge and held 4.6 ns after it at most; outputs valid within 14.1 ns |
+| Pegasus DRC on the stream-out | nothing at the top level; only the results inside standard cells (li.5, licon.8a) and at the RAM blocks' boundary that the present chip's layouts also have |
+| LVS (Pegasus) | match, 154 cells; the ADC macro's supplies on vccd2, vssd2 and pad 15 as intended; the 88 groups of tied pad-control pins as in the netlist |
+| IR drop | core 4.6 mV worst against a 90 mV limit; the ADC's supply routes 4.9, 2.5 and 10.7 ohm from pad to macro, as in the present chip's layouts (same macro, place and hookup) |
+| Equivalence (Conformal) | RTL against the synthesis netlist (3,871 points) and the synthesis netlist against the routed one: pass |
+| ChipFoundry's container precheck 1.4.0 | all 14 checks pass (their LVS and the output-enable check included; that check has 17 warnings: the four pull-up pads, the unused, analog and reserved pads, the two flash pins held high) |
+| Fill and density (the Cadence fill deck, `../Cadence/signoff/run_fill.sh`) | every windowed rule passes after fill; over the whole wrapper met1 reaches 32.4 % and met3 30.1 % against 33 %, as on the present chip's layouts (the frame adds its own metal; ChipFoundry fills the whole chip themselves) |
+| RTL simulation | all 15 tests pass |
+| Gate level, routed netlist with its SDF, behavioural RAM model (`sim/run_gl_sim.sh`) | 23 runs pass: the twelve chip-level tests at the slow corner, five at the fast one, six with other initial states |
+| The same with the RAM blocks as gate netlists with their own SDF (`MEM_GATES=1`) | flash boot at the slow corner passes with no timing-check message after 10 ns; the remaining runs of this set (three corners) had not finished when this was written |
+
+On the timing-check messages of the gate-level runs: with the behavioural RAM model the runs
+that execute from RAM print set-up or hold messages on the processor's fetch buffer
+(thousands at the fast corner). The clock tree brings the clock to the RAM blocks 3 ns early,
+to allow for the blocks' own clock tree; the model has no clock-to-output delay, so its read
+data moves just before the processor's clock, during the read's wait state, when the bus is
+not sampled. With the gate netlists and their SDF the messages after time zero are gone.
+
+An earlier build of the same design failed one check of the container precheck: the
+output-enable check stops on logic connected to the input of an output-only pad, and the
+GPIO block read the LED pad's input. The wrapper was changed (bit 22 reads back the value
+driven) and everything above is from the build after that change.
