@@ -24,6 +24,10 @@ module tb_scan_gl;
   reg         nrst, porb;
   wire [43:0] gout, goeb, ginp_dis, gib, gvtrip, gslow, ghold, gaen, gasel, gapol, gdm2, gdm1, gdm0;
   wire [43:0] analog_io, analog_noesd_io;
+  // the ADC's reference comes in on pad 15. In scan mode the comparator's clock follows
+  // the test clock and its enable is a scan flop, so the macro's model is clocked: without
+  // its reference the model stops the simulation (as it should).
+  assign analog_io[15] = 1'b1;
 
   openframe_project_wrapper dut (
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),
@@ -148,6 +152,12 @@ module tb_scan_gl;
       if (goeb[so_pin[i]] !== 1'b0) begin
         fails = fails + 1;
         $display("SCAN_CHECK: chain %0d: FAIL, scan-out pad gpio_oeb[%0d] = %b in scan mode (driver not on)", i, so_pin[i], goeb[so_pin[i]]);
+      end
+      // some pads keep gpio_oeb low and are switched between driving and a pull-up by
+      // their drive mode (GPIO 0 and 8): driving means strong push-pull, 110
+      if ({gdm2[so_pin[i]], gdm1[so_pin[i]], gdm0[so_pin[i]]} !== 3'b110) begin
+        fails = fails + 1;
+        $display("SCAN_CHECK: chain %0d: FAIL, scan-out pad %0d has drive mode %b%b%b in scan mode, not 110 (strong push-pull)", i, so_pin[i], gdm2[so_pin[i]], gdm1[so_pin[i]], gdm0[so_pin[i]]);
       end
     end
 
