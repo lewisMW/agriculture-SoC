@@ -3,6 +3,7 @@
 its scan-data connections, against the chains synthesis built.
 
 Usage: scan_membership.py <netlist.v> [<synthesis scan-chain report>] [--only CHAIN=PATTERN]...
+                          [--def <scan DEF>] [--order <file>]
 
 Each scan flop (sky130 sdf* cell) is followed back from its SCD pin, through
 buffers, delay cells and inverters, to the flop whose Q or Q_N drives it: that is
@@ -11,6 +12,8 @@ a chain. With the report (Genus report_scan_chains), each of its chains must be
 found in the netlist with exactly the same flops; this catches flops moved
 between chains by place and route. --only CHAIN=PATTERN also requires every flop
 of that chain to have PATTERN in its name (e.g. chain_ACCEL=u_ss_accelerator).
+--order <file> also writes every chain's flops in shift order with the polarity of
+each relative to the chain's head (for a bench that loads chosen flops).
 Prints one line per chain and SCAN_MEMBERSHIP: PASS or FAIL; exit 0 only on PASS.
 """
 import re
@@ -33,27 +36,36 @@ def read_netlist(path):
     return inst
 
 
-def trace(inst):
-    driver = {}  # net -> (instance, kind)
+INV = re.compile(r"sky130_fd_sc_hd__(inv|clkinv|clkinvlp|bufinv)_")
+
+
+def trace(inst, inv_out=None):
+    """The chains, head (nearest the scan input) first. With inv_out, a dict, it also
+    gets inv_out[flop] = 1 if the link from the flop before it inverts (Q_N, or an
+    odd number of inverters on the way), else 0."""
+    driver = {}  # net -> (instance, kind, inverts)
     for i, (cell, pins) in inst.items():
         sig = set(pins) - PG
         if not SFF.match(cell) and sig in ({"A", "X"}, {"A", "Y"}):
             # one input, one output: a buffer, inverter, bufinv or delay cell
-            driver[pins["X" if "X" in sig else "Y"]] = (i, "pass")
+            driver[pins["X" if "X" in sig else "Y"]] = (i, "pass", 1 if INV.match(cell) else 0)
         elif SFF.match(cell):
             for q in ("Q", "Q_N"):
                 if q in pins:
-                    driver[pins[q]] = (i, "ff")
+                    driver[pins[q]] = (i, "ff", 1 if q == "Q_N" else 0)
     flops = [i for i, (c, _) in inst.items() if SFF.match(c)]
     pred = {}
     for f in flops:
-        net, seen = inst[f][1].get("SCD"), set()
+        net, seen, par = inst[f][1].get("SCD"), set(), 0
         while net in driver and net not in seen:
             seen.add(net)
-            d, kind = driver[net]
+            d, kind, inv = driver[net]
+            par ^= inv
             if kind == "ff":
                 if d != f:
                     pred[f] = d
+                    if inv_out is not None:
+                        inv_out[f] = par
                 break
             net = inst[d][1].get("A")
     succ = {}
@@ -95,17 +107,39 @@ def read_report(path):
 
 def main():
     args = sys.argv[1:]
-    only, rest, defpath = [], [], None
+    only, rest, defpath, orderpath = [], [], None, None
     i = 0
     while i < len(args):
         if args[i] == "--only":
             only.append(args[i + 1].split("=", 1)); i += 2
         elif args[i] == "--def":
             defpath = args[i + 1]; i += 2
+        elif args[i] == "--order":
+            orderpath = args[i + 1]; i += 2
         else:
             rest.append(args[i]); i += 1
     inst = read_netlist(rest[0])
-    chains = trace(inst)
+    link_inv = {}
+    chains = trace(inst, link_inv)
+    if orderpath:
+        # every traced chain in shift order: "<chain> <position> <flop> <parity>", position
+        # 0 at the head (the flop nearest the scan input), parity the number of inverting
+        # links between the head and the flop, mod 2. The chain is named by synthesis's
+        # report when given (the chain whose first flop heads it), else chain<k>.
+        names = {}
+        if len(rest) >= 2:
+            for cname, bits in read_report(rest[1]):
+                if bits:
+                    names[bits[0]] = cname
+        with open(orderpath, "w") as fh:
+            for k, ch in enumerate(chains):
+                cname, par = names.get(ch[0], "chain%d" % k), 0
+                for pos, f in enumerate(ch):
+                    if f == "<branch>":
+                        break
+                    if pos:
+                        par ^= link_inv.get(f, 0)
+                    fh.write("%s %d %s %d\n" % (cname, pos, f, par))
     print("SCAN_MEMBERSHIP: %d scan flops in the netlist, %d chains traced (lengths %s)"
           % (sum(1 for c, _ in inst.values() if SFF.match(c)), len(chains), sorted(len(c) for c in chains)))
     if len(rest) < 2:

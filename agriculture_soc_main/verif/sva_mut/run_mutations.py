@@ -165,7 +165,7 @@ MUTS = [
                                                                    "res_valid <= 0; result_q <= ~result_q; // MUTATION"),
     ("sar_valid",     "a_valid_falls",     "adccal", SARLOGIC, "res_valid <= 0; // valid is a 1-cycle pulse in back-to-back mode",
                                                                "res_valid <= res_valid; // MUTATION"),
-    ("sar_clkc",      "a_clkc_gated",      "adccal", SARLOGIC, "clkc <= (~clk & en_co_clk);", "clkc <= ~clk;"),
+    ("sar_clkc",      "a_clkc_gated",      "adccal", SARLOGIC, "assign clkc = (~clk & en_co_clk);", "assign clkc = ~clk;"),
 ]
 
 VL = ["verilator", "--binary", "--timing", "-j", "1", "--output-groups", "20", "-CFLAGS", "-O0",

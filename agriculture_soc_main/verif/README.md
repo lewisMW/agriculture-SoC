@@ -101,13 +101,20 @@ and the clock registers:
 
 | Gate | Result |
 |---|---|
-| All benches | pass, apart from the two open ADC bugs below |
+| All benches | pass, apart from the two ADC bugs open at the time (fixed since, below) |
 | Functional coverage | 730 / 730 goal bins, no `viol_*` bin hit |
 | Code coverage | 100 % line and branch on the peripheral RTL (waivers in `cov/waivers.txt`) |
 | SVA mutation | 55 / 55 assertions shown to fail on a deliberate RTL mutation |
 | Lint | clean apart from waived warnings |
 | NanoSoC ADP bus tests | 801 passed, 0 failed |
 | NanoSoC firmware tests | 15 / 15 pass |
+
+28 Nov 2026, on the tape-out RTL after the two `sarlogic` fixes (ADC-CAL,
+ADC-CLKC, below): `make verify` passes 21 of 23 steps with no failure excused,
+and `verif/cov/open_bugs.txt` lists no open bug. The two UVM benches
+(`uvm_fifo`, `uvm_sensing`) were not run, because the build machine has no UVM
+library. The coverage, mutation and lint figures in the table are those of
+22 Nov.
 
 ## RTL fixes made during verification
 
@@ -127,16 +134,20 @@ Each fix has a regression test that failed before the fix.
 | CLK-STRB | `adc_apb_wrapper_rev2.v` | the clock registers and `IRQ_ENABLE` ignored `PSTRB`: a byte or halfword store to another lane rewrote `ADC_CLKDIV`, `ADC_SAMPLEDIV` or `IRQ_ENABLE` from that lane's data, and `RTC_PRESCALE` took all 32 bits (gap T5, `sensing_regmap_test`, SVA `a_byte0_need_lane0`, `a_prescale_lanes`) |
 | TMO-DIV | `adc_apb_wrapper_rev2.v` | the FIX-2 timeout was sized for the default ADC clock, so a slower ADC clock (a programmable divider) would time out every conversion; it is now sized for the slowest divider, `ADC_CLK_DIV_MAX` = 255 (85680 PCLK) |
 
-FIX-1 to FIX-4 are pending confirmation by the rest of the team. RTC-NPOR-2
-and FSM-STALE-2 correct FIX-4 and FIX-2.
+FIX-1 to FIX-4 went into main with pull request #145 on 28 Nov, after its
+review. RTC-NPOR-2 and FSM-STALE-2 correct FIX-4 and FIX-2.
+
+The two suspected bugs in the SAR ADC controller (`sarlogic`, the analog team's
+RTL) that were open until then are fixed in the tape-out tree (28 Nov), and the
+`adc`, `adc_cal` and `adc_div` benches pass with no failure excused:
+
+| ID | File | Problem fixed |
+|---|---|---|
+| ADC-CAL | `analog/cadence/sar_adc/sarlogic/functional/verilog.v` | offset calibration ended on a trim limit; it now keeps a trim bit when the comparator reads 1 and counts its seven steps |
+| ADC-CLKC | the same | `clkc` could stay high through a reset in RTL simulation, unlike the synthesised gates; it is now a continuous assignment |
 
 ## Open issues
 
-- **Two suspected bugs in the SAR ADC controller** (`sarlogic`, owned by the
-  analog team): ADC-CAL (offset calibration ends on a trim limit) and
-  ADC-CLKC (`clkc` can stay high through a reset in RTL simulation, unlike
-  the synthesised gates). Details and reproduction steps are in
-  [`cov/OPEN_BUGS_REPORT.md`](cov/OPEN_BUGS_REPORT.md).
 - **Not covered here:** clock-domain-crossing analysis, gate-level simulation
   of this flow's netlist, the analog behaviour of the real ADC (needs
   mixed-signal simulation), and hardware runs.

@@ -70,6 +70,29 @@ procedure(m1SchBuild(lib cell insts pins)
       printf("SCHGEN %s/%s symbol generated\n" lib cell))
     car(res) == 0))
 
+; m1SymDropStale(lib cell names): delete the cell's symbol view when its
+; terminals are not exactly `names`, so that the next m1SchBuild generates it
+; again from the schematic (schViewToView cannot overwrite an existing symbol
+; in batch mode, but it can make a new one). The cell's base CDF goes with
+; the symbol: it holds the old terminal order for the netlisters, and with a
+; CDF present schViewToView asks whether to overwrite it, in a modal dialog
+; that ends a batch replay. Does nothing when the symbol agrees or does not
+; exist. Nothing may instantiate the symbol: a generated symbol places its
+; pins afresh.
+procedure(m1SymDropStale(lib cell names)
+  let((cv have cdf)
+    cv = dbOpenCellViewByType(lib cell "symbol" nil "r")
+    when(cv
+      have = sort(copy(cv~>terminals~>name) 'alphalessp)
+      dbPurge(cv)
+      unless(equal(have sort(copy(names) 'alphalessp))
+        unless(ddDeleteObj(ddGetObj(lib cell "symbol"))
+          error("cannot delete the stale symbol %s/%s" lib cell))
+        cdf = cdfGetBaseCellCDF(ddGetObj(lib cell))
+        when(cdf cdfDeleteCDF(cdf))
+        printf("SCHGEN %s/%s symbol%s deleted, its terminals were %L\n" lib cell
+               if(cdf " and base CDF" "") have)))))
+
 ; m1SymAddPin(lib cell name from dx): give an existing symbol the terminal
 ; `name` as a copy of terminal `from`'s pin, stub and label, placed dx past
 ; the last pin in from's row (symbols generated at different times order

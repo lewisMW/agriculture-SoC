@@ -108,8 +108,8 @@ set DFT 1
 # empty in the layout; a port cannot be moved onto another supply net in a way that
 # survives write_db/read_db, but a power pin can be moved onto the port's net).
 set vref_net    {analog_io[15]}
-set power_nets  [list vccd1 vdda1 ADC_VREF $vref_net]
-set ground_nets {vssd1 vssa1}
+set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
+set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
 set DFFRAM_LEF {}

@@ -59,6 +59,29 @@ strmout -library "$LIB" -topCell "$CELL" -view "$LAYVIEW" \
   -logFile strmout.log -summaryFile strmout.sum > /dev/null 2>&1 \
   || { tail -20 strmout.log; die "strmout failed (see $RUN/strmout.log)"; }
 
+# The deck gives met1..met5 fill_block (GDS 68..72/98) the layer numbers of
+# met1..met5 res (1291..1295, Include/layer_def.drc.pvl), so each fill-block
+# shape is a resistor marker as well and the rules m1.res .. m5.res ("res
+# must fit exactly inside drawing") flag it. When the deck has that
+# collision, run with a copy of its directory (links, in the run directory)
+# whose layer_def gives the five fill-block layers numbers of their own,
+# 1301..1305. Nothing else changes: the res markers (68..72/13) keep theirs.
+LDEF="$PEGASUS_DRC/Include/layer_def.drc.pvl"
+if [ "$(awk '$1=="layer_def" && ($2=="met1_res" || $2=="m1_fillblock") {print $3}' "$LDEF" | sort -u | wc -l)" = 1 ]; then
+  grep -r -q -w -E "130[1-5]" "$PEGASUS_DRC/Include" "$DECK" && die "layer numbers 1301..1305 are in use in the DRC deck"
+  mkdir -p deck/Include
+  ln -s "$PEGASUS_DRC"/Include/* deck/Include/
+  ln -s "$DECK" deck/
+  rm deck/Include/layer_def.drc.pvl
+  sed -E '/^layer_def[[:space:]]+m[1-5]_fillblock|fill_block,(68|69|70|71|72):98/ s/129([1-5])/130\1/' "$LDEF" \
+    > deck/Include/layer_def.drc.pvl
+  [ "$(diff "$LDEF" deck/Include/layer_def.drc.pvl | grep -c '^>')" = 10 ] \
+    || die "could not separate the fill-block layers from the res layers in $LDEF"
+  export PEGASUS_DRC="$PWD/deck"
+  DECK="$PEGASUS_DRC/$(basename "$DECK")"
+  echo "    deck: met1..met5 fill_block separated from met1..met5 res (layer numbers 1301..1305)"
+fi
+
 set +e
 "$PEGASUS_BIN" -drc -dp "$DP" -gds "$CELL.gds" -top_cell "$CELL" \
   -ascrdb "$CELL.drc_errors.ascii" "$DECK" > pegasus.log 2>&1

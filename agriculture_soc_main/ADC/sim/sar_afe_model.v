@@ -5,8 +5,9 @@
 //
 // Behavioural Verilog model of the sar_afe hard macro (two bootstrapped
 // sampling switches, two 8-bit CDACs with their bit-driver inverters, and the
-// clocked comparator), for plain-digital RTL simulation of sar_adc. Same port
-// list as ASIC_ours/macros/sar_afe/sar_afe.v (the macro's port list).
+// clocked comparator), for plain-digital RTL and gate-level simulation of
+// sar_adc. Same port list as ASIC_ours/macros/sar_afe/sar_afe.v (the macro's
+// port list; ASIC_ours/openframe/signoff/check_macro_supplies.py compares the two).
 //
 // Not compiled in the AMS flow (SAR_AMS): there sar_afe is the Verilog-AMS
 // view or the SPICE netlist bound by the amsd file.
@@ -30,6 +31,29 @@
 //   +sar_afe_vos=<V>      comparator offset, added to the vinp side (0)
 //   +sar_afe_cpar=<x>     top-plate parasitic / CDAC capacitance  (0)
 //   +sar_afe_verbose      print every comparator decision
+//
+// Supplies. The macro's supply pins are vdda (1.8 V: switches and comparator),
+// vssa (its only ground, and its substrate) and vref (the CDAC reference); it
+// has no vdd or vss. With USE_POWER_PINS (gate-level simulation of a powered
+// netlist) the model has those three pins and READS them: it works only while
+// vdda is 1, vssa is 0 and vref is 1. Otherwise (a pin left open, on the wrong
+// rail, on a tie cell that is not powered, a reference nobody drives)
+//   - outp and outn are X for as long as that lasts, and
+//   - the first comparator clock in that state prints a line starting
+//     "sar_afe_model: ERROR" with the three values and ends the simulation, so
+//     the test's pass line never appears. This is deliberate: the SAR logic
+//     turns an X decision into a 0 bit in RTL, and the firmware tests do not
+//     look at sample values, so an unpowered converter would otherwise pass.
+// On silicon an unpowered comparator holds both outputs low, the latch reads
+// that as 1 on every bit and every code is 0xFF; the model gives X instead,
+// as the standard-cell models do without their supplies.
+// Without USE_POWER_PINS (plain RTL simulation) there are no supply nets and
+// the three are taken as good. A test can take one away in either case:
+//   +sar_afe_no_vdda  +sar_afe_no_vssa  +sar_afe_no_vref
+//                         that supply is absent (or write sup_off hierarchically:
+//                         bit 0 vdda, bit 1 vssa, bit 2 vref)
+//   +sar_afe_supply_nofatal
+//                         report, keep the outputs at X, do not end the simulation
 //
 // CDAC (charge redistribution). Each side has binary caps 1..128 Cu plus a
 // 1 Cu dummy (256 Cu in all), top plates at the comparator inputs. While
@@ -70,9 +94,8 @@ module sar_afe #(
     parameter real    TRST      = 0.3      // ns, clk fall -> both outputs high
 )(
 `ifdef USE_POWER_PINS
-    inout  wire       vdd,
-    inout  wire       vss,
-    inout  wire       vdda,
+    inout  wire       vdda,     // read: see "Supplies"
+    inout  wire       vssa,
     inout  wire       vref,
 `endif
     input  wire       vinp,     // ignored (see "Input")
@@ -83,9 +106,24 @@ module sar_afe #(
     input  wire [7:0] ctln,
     input  wire [4:0] trima,
     input  wire [4:0] trimb,
-    output reg        outp,
-    output reg        outn
+    output wire       outp,
+    output wire       outn
 );
+
+    // ---- supplies (see the header) --------------------------------------------
+    reg [2:0] sup_off;           // a test's switch: bit 0 vdda, 1 vssa, 2 vref absent
+    reg       sup_nofatal;
+    integer   n_sup_err;         // comparator clocks seen without the supplies
+`ifdef USE_POWER_PINS
+    wire      sup_pins_ok = (vdda === 1'b1) && (vssa === 1'b0) && (vref === 1'b1);
+`else
+    wire      sup_pins_ok = 1'b1;
+`endif
+    wire      sup_ok = sup_pins_ok && (sup_off == 3'b000);
+
+    reg       outp_r, outn_r;    // the comparator's outputs when it is powered
+    assign outp = sup_ok ? outp_r : 1'bx;
+    assign outn = sup_ok ? outn_r : 1'bx;
 
     // ---- configuration (see the header) -------------------------------------
     integer mode;
@@ -112,6 +150,11 @@ module sar_afe #(
         csp = 8'h80;   csn = 8'h7f;    dec = 1'b0;
         n_samples = 0; n_decisions = 0; sample_q = 1'b0;
         verbose = $test$plusargs("sar_afe_verbose");
+        sup_off[0]  = $test$plusargs("sar_afe_no_vdda");
+        sup_off[1]  = $test$plusargs("sar_afe_no_vssa");
+        sup_off[2]  = $test$plusargs("sar_afe_no_vref");
+        sup_nofatal = $test$plusargs("sar_afe_supply_nofatal");
+        n_sup_err   = 0;
         if ($value$plusargs("sar_afe_mode=%d",    mode))    ;
         if ($value$plusargs("sar_afe_vcm=%f",     vcm))     ;
         if ($value$plusargs("sar_afe_vamp=%f",    vamp))    ;
@@ -122,7 +165,7 @@ module sar_afe #(
         if ($value$plusargs("sar_afe_ramp_t=%f",  ramp_t))  ;
         if ($value$plusargs("sar_afe_vos=%f",     vos))     ;
         if ($value$plusargs("sar_afe_cpar=%f",    cpar))    ;
-        outp = 1'b1;   outn = 1'b1;
+        outp_r = 1'b1; outn_r = 1'b1;
         $display("sar_afe_model: behavioural sar_afe (%m): mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f vref=%.3f cpar=%.3f",
                  mode, vcm, vamp, fin_hz, vdc, vos, vref_v, cpar);
     end
@@ -187,6 +230,24 @@ module sar_afe #(
     end
 
     // ---- comparator ----------------------------------------------------------
+    // Clocked without its supplies: say so once, and stop (see "Supplies").
+    always @(posedge clk) if (!sup_ok) begin
+        n_sup_err = n_sup_err + 1;
+        if (n_sup_err == 1) begin
+`ifdef USE_POWER_PINS
+            $display("sar_afe_model: ERROR at %0t (%m): comparator clocked without its supplies: vdda=%b vssa=%b vref=%b (need 1 0 1), sup_off=%b. outp/outn are X.",
+                     $time, vdda, vssa, vref, sup_off);
+`else
+            $display("sar_afe_model: ERROR at %0t (%m): comparator clocked without its supplies: sup_off=%b (bit 0 vdda, 1 vssa, 2 vref). outp/outn are X.",
+                     $time, sup_off);
+`endif
+            if (!sup_nofatal) begin
+                $display("sar_afe_model: ending the simulation (+sar_afe_supply_nofatal to go on with X outputs)");
+                $finish;
+            end
+        end
+    end
+
     always @(posedge clk) begin
         if (sample === 1'b1) begin         // switches closed: compare the inputs
             vtp = vin_p($realtime * 1.0e-9);
@@ -200,13 +261,13 @@ module sar_afe #(
         if (verbose)
             $display("sar_afe_model %0t: ctlp=%02h trima=%02h vtp=%.4f vtn=%.4f -> %0d",
                      $time, ctlp, trima, vtp, vtn, dec);
-        if (dec) outn <= #(tdec) 1'b0;
-        else     outp <= #(tdec) 1'b0;
+        if (dec) outn_r <= #(tdec) 1'b0;
+        else     outp_r <= #(tdec) 1'b0;
     end
 
     always @(negedge clk) begin            // reset: both outputs high
-        outp <= #(trst) 1'b1;
-        outn <= #(trst) 1'b1;
+        outp_r <= #(trst) 1'b1;
+        outn_r <= #(trst) 1'b1;
     end
 
 endmodule

@@ -9,15 +9,18 @@
 #   TESTNAME       a test in nanosoc_tech/testcodes (default hello)
 #   sdf            annotate the netlist's delays (default: unit-delay cells, no timing),
 #                  at the corner SDF_CORNER names: slow (default), typical or fast.
-#                  The testbench's clock is then 30 ns, the period the design is
-#                  constrained to (CLK_HALF_NS=15; the variable also works without
+#                  The testbench's clock is then 50 ns, the period the design is
+#                  constrained to (CLK_HALF_NS=25; the variable also works without
 #                  sdf). The testbench's own generator is fixed at 20 ns, so a copy
 #                  of the testbench with that one delay changed is made in the run
 #                  directory. Timing violations are reported but do not corrupt state
 #                  (xrun -nonotifier): inputs from the testbench are asynchronous to
 #                  the clock, and static timing analysis is the sign-off for setup and
 #                  hold. XRUN_OPTS adds to or replaces that option.
-# Env: TIMEOUT_NS (default 3000000) ends a run that never reaches the end of the test;
+# Env: TIMEOUT_NS ends a run that never reaches the end of the test (default: 3300000,
+#      or with FLASH set 6,000,000 clock cycles, which is time for a 4 kbyte program
+#      to be copied from the flash three times; less for the scenarios in which the
+#      ROM stops, whose runs always end this way);
 #      HEARTBEAT_NS=<n> prints the simulation time every n ns;
 #      PADLOG=1 logs every change on the host-link pads to padlog.txt;
 #      MAKE_ARGS adds make variables: the project's own tests (nanosoc/system/testcodes)
@@ -37,17 +40,83 @@
 #      place of a netlist (<netlist_dir> is then not used: give -). The sources are
 #      the ones synthesis reads (make flist_genus_nanosoc, genus_flist_to_xrun.py),
 #      with the OpenFrame boot ROM built from ../sw/bootrom and ChipFoundry's
-#      pre-hardened DFFRAM blocks as models;
+#      pre-hardened DFFRAM blocks as models. The run stops if the ROM built is not
+#      the reference image (../sw/bootrom/of_bootrom.ref, make check there), unless
+#      BOOTROM_UNCHECKED=1: for trying a change to the ROM;
 #      FLASH= where the program is and what the boot ROM is to do with the board's
 #      flash (spiflash_model.v). The run fails unless the ROM prints the line given:
-#        (unset)  flash erased, program preloaded          "flash: no image"
+#        (unset)  flash erased, program preloaded, and the host's skip word in
+#                 the data memory: what a host leaves behind when it has loaded
+#                 a program. The ROM does not look at the flash
+#                                                          "flash: skipped, host"
+#        blank    flash erased, program preloaded, no skip word: the ROM looks at
+#                 the flash three times, 200,000 clock cycles apart, before it
+#                 starts the program                       "flash: no image"
 #        boot     program in the flash only                "flash: loaded"
 #        prog     as boot, but the flash starts erased and is first written
 #                 through the chip with FLASH_PROG high    "flash: loaded"
 #        skip     program in the flash and preloaded, and the host's skip word
 #                 in the data memory                       "flash: skipped, host"
-#        badsum   as boot with one byte of the image wrong: the ROM must stop
-#                 ("flash: BAD SUM"), so the test's pass line must NOT appear;
+#        staleskip  as boot, with the host's skip word left in the data memory
+#                 from some earlier time and nothing in the instruction memory
+#                 (IMEM_VECTORS, as for none). The ROM must load from the flash
+#                 and must not leave the word behind: the reset pin is pulsed
+#                 as the program starts (PINRESET=remap0, so RTL=1), and the ROM
+#                 must load from the flash again            "flash: loaded"
+#        badsum   as boot with one byte of the image wrong: the ROM must read
+#                 three times, stop and go on saying so ("flash: BAD SUM, stopped"
+#                 at least twice), so the test's pass line must NOT appear;
+#        swapped  as badsum, but the image's third and fourth words (two
+#                 exception vectors, which the test programs never use) have
+#                 changed places: a plain sum would not notice;
+#        memfault as boot, but one bit of one word of the instruction memory
+#                 does not take what is written. MEMFAULT="<word> [<bit>]" names
+#                 it: word a number, "last" or "last-1" (of the image); the bit
+#                 by default the highest that is 1 in that word of the image,
+#                 and it is held at the other value. Default "1 0". The ROM must
+#                 notice when it reads the memory back, stop and go on saying
+#                 so ("memory: BAD SUM, stopped" at least twice), and with RTL=1
+#                 the memory's word 0 must be 0 when it has stopped;
+#        busy     as boot, but for the first FLASH_BUSY_NS (default 250,000 clock
+#                 cycles) the flash is busy, as after an erase or a program
+#                 command, and answers nothing: the ROM's first two looks find
+#                 no image, the third must              "flash: loaded"
+#        glitch   as boot, but the first read of the flash comes back with one
+#                 bit wrong (FLASH_BAD_ADDR: the byte's address in the flash,
+#                 default 20, in the program; below 16 it is in the header):
+#                 the ROM must read again                  "flash: loaded"
+#        none     flash erased and no program anywhere: the instruction memory
+#                 is not preloaded, and its first two words are given the values
+#                 IMEM_VECTORS names (two hex words, default "ffffffff ffffffff")
+#                 where the memory would be unknown. The ROM must not start
+#                 anything: it stops and goes on saying so ("flash: no image,
+#                 memory: no program, stopped" at least twice);
+#        upload   as none, and the testbench loads the program over the host
+#                 link (ADP's U command) and resets the system with ADP's reset
+#                 bit, as a host does (the testbench's FAST_LOAD parameter set
+#                 to 0: the other runs have FAST_SIM, which skips that upload).
+#                 The ROM must then start it                "flash: no image"
+#        rescue   the flash holds the image with one byte wrong, as for badsum,
+#                 and the ROM stops. The host (an ADP command file, host.cmd in
+#                 the run directory) waits until the ROM has stopped (it polls
+#                 REMAP until it reads 0), loads the program over the host link,
+#                 writes the skip word to 0x30000000 and resets with ADP's reset
+#                 bit: the ROM must start it          "flash: skipped, host";
+#      BOARD=1 holds the mode strap high with the host still connected: FT1248
+#      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
+#      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
+#      ROM's lines arrive whole there: "nanosoc OpenFrame boot", the FLASH line,
+#      and "REMAP->IMEM0" where a program is started;
+#      PINRESET=<ns> pulses the reset pin at that time, PINRESET=remap0 when REMAP
+#      falls for the first time (the ROM starts a program, or stops). With
+#      FLASH=skip the ROM must then load from the flash: the skip word counts once;
+#      DBGRESET=<ns> or remap0 does the same with the processor's reset request,
+#      which is what a debugger's reset is (remap0: 100,000 clock cycles after
+#      REMAP falls, when a ROM that has stopped has said so and waits). It is for
+#      moments when the instruction
+#      memory does not hold a whole program that the ROM has accepted (in the
+#      middle of the copy; after a stop): the run fails if the ROM then skips the
+#      flash ("flash: skipped, warm reset"). remap0 and DBGRESET need RTL=1;
 #      NOHOST=1 disconnects the host-link pads from the testbench (a board with
 #      nothing on those header pins) and stalls the chip's stream port. Nothing
 #      the chip prints is then seen; the run passes when the frame model sees
@@ -163,7 +232,7 @@ else
 fi
 
 # power-aware models: the netlist connects every cell's supply pins
-DEFS="+define+OF_GATE_SIM +define+USE_POWER_PINS +define+OF_TIMEOUT_NS=${TIMEOUT_NS:-3000000}"
+DEFS="+define+OF_GATE_SIM +define+USE_POWER_PINS"
 FLIST="$SD/openframe_gl.flist"; MKARGS=()
 if [ -n "${RTL:-}" ]; then
     # RTL: no supply pins. The boot ROM, the memory sizes of the pre-hardened
@@ -176,11 +245,12 @@ if [ -n "${RTL:-}" ]; then
     # simulation's make: it would add the pad-ring chip's boot ROM and memory
     # wrapper to the file list.) The comparator latch is standard cells in RTL
     # too, hence the cell models.
-    DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1 +define+OF_TIMEOUT_NS=${TIMEOUT_NS:-3000000}"
+    DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1"
     FLIST="$SD/openframe_rtl.flist"
     B="$OPENFRAME_GL_RUN/rtl_build"; mkdir -p "$B"
     printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n' > "$OPENFRAME_GL_RUN/of_mem_config.vh"
-    { make -C "$SD/../sw/bootrom" OUT="$B" &&
+    ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all
+    { make -C "$SD/../sw/bootrom" OUT="$B" $ROMT &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \
            BOOTROM_HEX="$B/of_bootrom.hex" BOOTROM_BUILD_DIR="$B/bootrom" bootrom &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 flist_genus_nanosoc &&
@@ -189,17 +259,48 @@ if [ -n "${RTL:-}" ]; then
       python3 "$SD/genus_flist_to_xrun.py" "$SOCLABS_PROJECT_DIR/imp/ASIC/nanosoc/flist/genus_flist.tcl" \
            "$OPENFRAME_GL_RUN/openframe_rtl_design.flist" --drop '/bootrom\.s?v$' --drop '/sl_sram\.v$' \
            --drop '/gen_defines\.v$' --drop '/system/src/defines$'
-    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -5 "$RUN/rtl_build_$TEST.log"; exit 2; }
+    } > "$RUN/rtl_build_$TEST.log" 2>&1 || { echo "RTL build failed:"; tail -10 "$RUN/rtl_build_$TEST.log"; exit 2; }
+    grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
 # FLASH: what the flash holds, whether the program is preloaded, and the line the boot ROM must print
+MON=
 case "${FLASH:-}" in
-    "")     EXPECT="flash: no image";;
+    "")     EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_BOOT_SKIP";;
+    blank)  EXPECT="flash: no image";;
     boot)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
     prog)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_PROG";;
     skip)   EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_BOOT_SKIP";;
-    badsum) EXPECT="flash: BAD SUM";       DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
-    *) echo "FLASH: boot, prog, skip or badsum"; exit 2;;
+    staleskip) EXPECT="flash: loaded";     DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_BOOT_SKIP"; PINRESET=remap0;;
+    badsum|swapped) EXPECT="flash: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;
+    memfault) EXPECT="memory: BAD SUM, stopped"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"; MON="$MON +OF_IMEM_FAULT";;   # which word and bit: below
+    busy)   EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD";;   # OF_FLASH_BUSY_NS below
+    glitch) EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_BAD_READS=1 +define+OF_FLASH_BAD_ADDR=${FLASH_BAD_ADDR:-20}";;
+    none)   EXPECT="flash: no image, memory: no program, stopped"; DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD";;
+    upload) EXPECT="flash: no image";      DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD"; XUP="-defparam nanosoc_tb.FAST_LOAD=0";;
+    rescue) EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"
+            # (the testbench plays an ADP file in step only with its own upload first)
+            XUP="-defparam nanosoc_tb.FAST_LOAD=0"; MKARGS+=("ADP_FILE=$OPENFRAME_GL_RUN/host.cmd");;
+    *) echo "FLASH: blank, boot, prog, skip, staleskip, badsum, swapped, memfault, busy, glitch, none, upload or rescue"; exit 2;;
+esac
+# BOARD, PINRESET, DBGRESET: of_boot_mon as a second top-level module, told what to do by plusargs
+[ -n "${BOARD:-}" ] && MON="$MON +OF_STRAP_HI"
+case "${PINRESET:-}" in "") ;; remap0) MON="$MON +OF_NRST_ON_REMAP0";; *) MON="$MON +OF_NRST_AT_NS=$PINRESET";; esac
+case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
+case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 and DBGRESET need RTL=1"; exit 2; };; esac
+XIN=
+case "${FLASH:-}" in none|upload|rescue|busy|staleskip)
+    # The first two words of the instruction memory, which the ROM reads before it
+    # starts anything from there, deposited at time 0 (the rest stays unknown).
+    [ -n "${MEM_GATES:-}" ] && { echo "FLASH=$FLASH needs the memory models (no MEM_GATES)"; exit 2; }
+    IMEM0="$(sed -n -E 's/^`define (OF_IMEM_LO|OF_IMEM) (.*[^ ]) *$/\2/p' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" | head -1)"
+    [ -n "$IMEM0" ] || { echo "no instruction memory path in openframe_gl_paths.vh"; exit 2; }
+    case "$IMEM0" in *\\*) IMEM0="$IMEM0 ";; esac     # a netlist's escaped name ends at a space
+    ARR=m.RAM; [ "$MEMDEF" = OF_MEM_OPENRAM ] && ARR=mem
+    read -r V0 V1 <<< "${IMEM_VECTORS:-ffffffff ffffffff}"
+    { for k in 0 1; do V=V$k; echo "deposit {nanosoc_tb.u_nanosoc_chip_pads.$IMEM0.$ARR[$k]} = 32'h${!V}"; done
+      echo run; } > "$OPENFRAME_GL_RUN/imem_vectors.tcl"
+    XIN="-input $OPENFRAME_GL_RUN/imem_vectors.tcl";;
 esac
 [ -n "${NOHOST:-}" ] && { DEFS="$DEFS +define+OF_NO_HOST"; EXPECT="\\[OPENFRAME\\] no host: the program started"; }
 [ -n "${HEARTBEAT_NS:-}" ] && DEFS="$DEFS +define+OF_HEARTBEAT_NS=$HEARTBEAT_NS"
@@ -213,7 +314,14 @@ if [ "$MODE" = sdf ]; then
     # the SDF names instances by hierarchy; the netlist is flat (see sdf_flat_names.py)
     # (with MEM_GATES the blocks' own entries are left out: their delays come from their SDF)
     python3 "$SD/sdf_flat_names.py" "$NET/$TOP.sim.sdf" "$OPENFRAME_GL_RUN/$TOP.sim.flat.sdf" ${MEM_GATES:+'^DFFRAM[0-9]+x32$'} || exit 2
-    CLK_HALF_NS="${CLK_HALF_NS:-15}"
+    CLK_HALF_NS="${CLK_HALF_NS:-25}"
+    # The bench's own memory model has no delay from clock to output, and the
+    # layout brings the memory blocks' clocks about 3 ns ahead of the flops'
+    # (the blocks have that delay inside them). With the netlist's delays the
+    # model's read data can then be captured a cycle early; at the fast corner
+    # it is (hello does not finish). The blocks' own gate netlists and SDF have
+    # the delay: an SDF run means something only with MEM_GATES=1.
+    [ -n "${MEM_GATES:-}" ] || echo "    WARNING: sdf without MEM_GATES=1: the memory model has no clock-to-output delay and the layout advances the memories' clocks; a failure of this run, the fast corner's above all, says nothing about the chip"
     XOPTS="${XRUN_OPTS--nonotifier}"
 else
     DEFS="$DEFS +define+FUNCTIONAL +define+UNIT_DELAY=#1"
@@ -234,32 +342,137 @@ if [ -n "${FLASH:-}" ]; then
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
     python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
-    if [ "$FLASH" = badsum ]; then
+    if [ "$FLASH" = rescue ]; then
+        # what the host sends once the ROM has stopped: wait for REMAP to read 0,
+        # the program (the flash image without its 16-byte header) as a binary
+        # upload to the instruction memory, the skip word, ADP's reset bit
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" "$OPENFRAME_GL_RUN/host.cmd" <<'PYEOF' || exit 2
+import sys
+prog = bytes(int(line, 16) for line in open(sys.argv[1]))[16:]
+with open(sys.argv[2], "wb") as f:
+    f.write(b"\n\n\x1bA 0x4001F000\nM 0x00000001\nV 0x00000000\nP 0x04000000\n")
+    f.write(b"A 0x20000000\nU 0x%x\n" % len(prog) + prog)
+    f.write(b"A 0x30000000\nW 0x50494B53\nC 0x201\n")
+PYEOF
+    fi
+    if [ "$FLASH" = badsum ] || [ "$FLASH" = rescue ]; then
         # one byte of the program wrong (line 21 is the image's fifth byte)
         sed -i '21s/.*/5a/' "$OPENFRAME_GL_RUN/flash.hex"
     fi
+    if [ "$FLASH" = memfault ]; then
+        # the word and the bit that will not take the image's value
+        MON="$MON $(python3 - "$OPENFRAME_GL_RUN/flash.hex" ${MEMFAULT:-1 0} <<'PYEOF'
+import sys
+img = bytes(int(line, 16) for line in open(sys.argv[1]))[16:]
+n = len(img) // 4
+w = sys.argv[2]
+k = n - 1 if w == "last" else n - 2 if w == "last-1" else int(w, 0)
+if not 0 <= k < min(n, 512):
+    sys.exit(f"MEMFAULT: word {k} is not in the first 512 words of the image ({n} words)")
+v = int.from_bytes(img[4 * k:4 * k + 4], "little")
+b = int(sys.argv[3], 0) if len(sys.argv) > 3 else max(v.bit_length() - 1, 0)
+print(f"+OF_IMEM_STUCK={k} +OF_IMEM_STUCK_BIT={b} +OF_IMEM_STUCK_VAL={1 - (v >> b & 1)}")
+PYEOF
+)" || exit 2
+        case "$MON" in *OF_IMEM_STUCK=*) ;; *) echo "MEMFAULT: no word chosen"; exit 2;; esac
+    fi
+    if [ "$FLASH" = swapped ]; then
+        # the image's third and fourth words (bytes 24-27 and 28-31 of the flash) exchanged
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" <<'PYEOF' || exit 2
+import sys
+b = open(sys.argv[1]).read().split()
+if b[24:28] == b[28:32]:
+    sys.exit("FLASH=swapped: the image's third and fourth words are the same")
+b[24:28], b[28:32] = b[28:32], b[24:28]
+open(sys.argv[1], "w").write("".join(x + "\n" for x in b))
+PYEOF
+    fi
 fi
+# The timeout, in clock cycles unless TIMEOUT_NS gives it. The ROM takes 420
+# cycles for a byte of the flash image (read, sum, read back), waits 200,000
+# between two looks at the flash and 1.25 million between two stop messages.
+CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
+[ "${FLASH:-}" = busy ] && DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+if [ -z "${TIMEOUT_NS:-}" ]; then
+    TRY=0; [ -f "$OPENFRAME_GL_RUN/flash.hex" ] && TRY=$(( 420 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") ))
+    case "${FLASH:-}" in
+        "")     TIMEOUT_NS=3300000;;
+        blank)  TIMEOUT_NS=$(( 3300000 + 400000 * CYC_NS ));;
+        # three reads and the stop message twice; or, with a debugger's reset at the stop, one more read
+        badsum|swapped|memfault)
+                TIMEOUT_NS=$(( (3 * TRY + 400000 + 1750000) * CYC_NS ))
+                [ "${DBGRESET:-}" = remap0 ] && TIMEOUT_NS=$(( (4 * TRY + 800000) * CYC_NS ));;
+        none)   TIMEOUT_NS=$(( (400000 + 1750000) * CYC_NS ));;
+        *)      TIMEOUT_NS=$(( 6000000 * CYC_NS ));;
+    esac
+fi
+DEFS="$DEFS +define+OF_TIMEOUT_NS=$TIMEOUT_NS"
 KIND=gate-level; [ -n "${RTL:-}" ] && KIND=RTL
 echo "=== $KIND $TEST ${MODE:+($MODE, ${SDF_CORNER:-slow} corner) }${MEM_GATES:+memories as gate netlists }${FLASH:+flash: $FLASH }-> $OPENFRAME_GL_RUN  ($(date '+%F %T'))"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
      TBENCH_VC="$FLIST" DESIGN_VC="$FLIST" TB_TOP=nanosoc_tb ${MKARGS[@]+"${MKARGS[@]}"} \
-     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit ${XOPTS:-${XRUN_OPTS:-}}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
+     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XOPTS:-${XRUN_OPTS:-}}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
 echo "    make exit $? (log: $LOG)"
 RL="$OPENFRAME_GL_RUN/logs/run_$TEST.log"
 [ -f "$RL" ] || { tail -20 "$LOG"; exit 1; }
-grep -a -E "^\[OPENFRAME\]|^flash: |TEST (PASSED|FAILED)|Test (Passed|Failed|FAILED)|_TEST: (PASS|FAIL)|Hello world|Simulation (stopped|complete)|\*[EF]," "$RL" | head -30
+grep -a -E "^\[OPENFRAME\]|^\[OF_BOOT_MON\]|^\[UART2\] \"|^flash: |^memory: |^reset: |TEST (PASSED|FAILED)|Test (Passed|Failed|FAILED)|_TEST: (PASS|FAIL)|Hello world|Simulation (stopped|complete)|\*[EF]," "$RL" | head -40
 if [ "$MODE" = sdf ]; then
     echo "    SDF path delays $(grep -m1 -o 'Annotated = [0-9.]*%' "$RL"); instances not found: $(grep -c 'SDFINF' "$RL")"
     echo "    timing violations reported: $(grep -c 'Warning!  Timing violation' "$RL"), by instance (bit numbers dropped):"
     grep -A3 'Warning!  Timing violation' "$RL" | grep -o 'Scope: [^ ]*' | sed -E 's/.*u_openframe\.//; s/\[[0-9]+\]/[n]/g' | sort | uniq -c | sort -rn | head -5 | sed 's/^/      /'
     grep -q 'SDFINF' "$RL" && { echo "    ERROR: part of the SDF was not applied"; exit 1; }
 fi
+# the ADC macro's model ends the run when a supply of the macro is missing or
+# tied wrongly; that is a failure in every scenario, the ones below that expect
+# no program to run included
+grep -a -q "sar_afe_model: ERROR" "$RL" && { grep -a -m3 "sar_afe_model: ERROR" "$RL" | cut -c1-200; echo "    ERROR: the ADC macro's model reports a supply fault"; exit 1; }
 # pass lines: "TEST PASSED" (hello), "Test Passed!" (the project tests), "<NAME>_TEST: PASS" (fault_recovery_test, pslverr_test)
 grep -a -q "^$EXPECT" "$RL" || { echo "    ERROR: the log has no line \"$EXPECT\""; exit 1; }
 [ -n "${NOHOST:-}" ] && { grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" "$RL" && exit 1; exit 0; }
-if [ "${FLASH:-}" = badsum ]; then
-    # the ROM must have stopped: no pass line, and the run ends on the timeout
-    grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: the program ran from a flash image with a wrong sum"; exit 1; }
+if [ "${FLASH:-}" = glitch ]; then
+    # one read went wrong: one complaint, or none when the wrong bit made the header unreadable
+    N=$(grep -a -c "^flash: BAD SUM" "$RL"); W=1; [ "${FLASH_BAD_ADDR:-20}" -lt 16 ] && W=0
+    [ "$N" = "$W" ] || { echo "    ERROR: \"flash: BAD SUM\" $N times, expected $W"; exit 1; }
+fi
+if [ "${FLASH:-}" = rescue ]; then
+    grep -a -q "^flash: loaded" "$RL" && { echo "    ERROR: the ROM started the flash's program"; exit 1; }
+fi
+if [ "${FLASH:-}" = staleskip ]; then
+    grep -a -q "^flash: skipped, host" "$RL" && { echo "    ERROR: the stale skip word was still there at the second reset"; exit 1; }
+    [ "$(grep -a -c "^flash: loaded" "$RL")" -ge 2 ] || { echo "    ERROR: the ROM did not load from the flash twice"; exit 1; }
+fi
+STOPS=; case "${FLASH:-}" in badsum|swapped|memfault|none) STOPS=1;; esac
+if [ -n "${DBGRESET:-}" ]; then
+    grep -a -q "^\[OF_BOOT_MON\] reset request pulsed" "$RL" || { echo "    ERROR: no reset request was made"; exit 1; }
+    grep -a -q "^flash: skipped, warm reset" "$RL" && { echo "    ERROR: after the reset request the ROM skipped the flash"; exit 1; }
+fi
+if [ -n "${PINRESET:-}" ]; then
+    grep -a -q "^\[OF_BOOT_MON\] reset pin pulsed" "$RL" || { echo "    ERROR: the reset pin was not pulsed"; exit 1; }
+    if [ "${FLASH:-}" = skip ]; then
+        grep -a -q "^flash: loaded" "$RL" || { echo "    ERROR: the skip word still counted after the pin reset"; exit 1; }
+    fi
+fi
+if [ -n "${BOARD:-}" ]; then
+    # the ROM's lines on UART2, whole
+    LAST="REMAP->IMEM0\""; [ -n "$STOPS" ] && LAST="$EXPECT"
+    for L in "nanosoc OpenFrame boot\"" "$EXPECT" "$LAST"; do
+        grep -a -q "^\[UART2\] \"$L" "$RL" || { echo "    ERROR: UART2 did not carry \"${L%\"}\""; exit 1; }
+    done
+fi
+if [ "${FLASH:-}" = memfault ] && [ -n "${RTL:-}" ]; then
+    grep -a -q "^\[OF_BOOT_MON\] after REMAP fell the memory holds 00000000 in word 0" "$RL" \
+        || { echo "    ERROR: the memory's word 0 is not 0 after the stop"; exit 1; }
+fi
+if [ -n "$STOPS" ]; then
+    # the ROM must have stopped: no pass line, nothing started, and the run ends on the timeout
+    grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL" && { echo "    ERROR: a program ran"; exit 1; }
+    grep -a -q "^REMAP->IMEM0" "$RL" && { echo "    ERROR: the ROM started what the instruction memory held"; exit 1; }
+    if [ "${DBGRESET:-}" = remap0 ]; then
+        # reset by the debugger as it stopped: it must have gone to the flash a fourth time
+        [ "$(grep -a -c "^flash: BAD SUM" "$RL")" -ge 4 ] || { echo "    ERROR: no fourth read of the flash after the reset request"; exit 1; }
+    else
+        [ "$(grep -a -c "^$EXPECT" "$RL")" -ge 2 ] || { echo "    ERROR: the ROM did not repeat \"$EXPECT\""; exit 1; }
+    fi
     grep -v "no end of test" "$RL" | grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" && exit 1
     exit 0
 fi

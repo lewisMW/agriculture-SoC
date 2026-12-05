@@ -97,7 +97,7 @@ import re, sys
 t = open(sys.argv[1]).read()
 t = re.sub(r",?\s*\.(VPWR|VGND|VPB|VNB)\(\s*[^()]*?\s*\)", "", t)
 def afe(m):
-    return re.sub(r",?\s*\.(vdd|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0))
+    return re.sub(r",?\s*\.(vdd|vssa|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0))
 t = re.sub(r"(?ms)^\s*sar_afe\s+\S+\s*\(.*?\);", afe, t)
 t = re.sub(r"\(\s*,", "(", t)
 open(sys.argv[2], "w").write(t)

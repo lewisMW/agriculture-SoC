@@ -21,6 +21,22 @@ set P1_3 gpio_out[9]
 set_db dft_scan_style muxed_scan
 set_db design:openframe_project_wrapper .dft_min_number_of_scan_chains 4
 set_db hinst:openframe_project_wrapper/u_nanosoc_chip_cfg .dft_dont_scan true
+# The reset-hold shift register in the wrapper (nrst_hold) MAKES the chip's reset: its
+# last stage is pad_nrst_i of u_nanosoc_chip_cfg, which clears that block's reset
+# synchroniser and with it cfg_scan. It stays out of scan, like the configuration block:
+#  - in a chain its last stage would carry shift data: every 0 passing through would
+#    reset the chip and drop it out of scan mode in the middle of a shift;
+#  - its asynchronous clear (nrst_raw, a gate on the reset pins) is "not controllable"
+#    to the rule check, and the fix for that puts the test-mode signal into the clear's
+#    path. The test-mode signal is cfg_scan, which this very reset clears: a chip that
+#    powered up with cfg_scan and the register's last stages at 1 could then not be
+#    reset at all, by the power-on reset or the reset pin.
+# Not scanned, it works in test mode as it always does: with NRST held high it fills
+# with ones (64 clocks after NRST rises) and stays there.
+set hold_flops [get_db insts -if {.name == nrst_hold_reg* && .is_flop}]
+if {[llength $hold_flops] == 0} { error "dft_setup.tcl: no nrst_hold flops found at the top of the wrapper" }
+puts "dft_setup.tcl: [llength $hold_flops] nrst_hold flops kept out of scan"
+set_db $hold_flops .dft_dont_scan true
 define_test_signal -name TEST  -active high -shared_input -hookup_pin u_nanosoc_chip/test_i -function test_mode -index 0 $TEST
 # a test clock's hookup must be a driver: u_gpio_cfg_38/io_in drives pad_clk_i (u_nanosoc_chip/clk_i is a load)
 define_test_clock -name CLK -hookup_pin u_gpio_cfg_38/io_in $CLK

@@ -2,7 +2,14 @@
 // blocks), compared as black boxes in LVS.
 // Verilog and not SPICE so that the bus ranges are explicit: the netlist connects
 // buses by concatenation, most significant bit first.
-module sar_afe (clk, ctln, ctlp, outn, outp, sample, trima, trimb, vdd, vdda, vinn, vinp, vref, vss);
+//
+// sar_afe: the port list must be the pin list of ASIC_ours/macros/sar_afe/sar_afe.lef
+// (../signoff/check_macro_supplies.py compares the two). Supplies: vdda (on the
+// chip vccd2), vssa (vssd2) and vref (the net of pad 15); the macro has no vdd
+// or vss. A black box is compared by its pins only: that each supply pin is on
+// the right rail in the LAYOUT is what check_macro_supplies.py reads from the
+// extracted netlist, since both sides of an LVS can agree on a wrong rail.
+module sar_afe (clk, ctln, ctlp, outn, outp, sample, trima, trimb, vdda, vinn, vinp, vref, vssa);
   input clk;
   input [7:0] ctln;
   input [7:0] ctlp;
@@ -11,12 +18,11 @@ module sar_afe (clk, ctln, ctlp, outn, outp, sample, trima, trimb, vdd, vdda, vi
   input sample;
   input [4:0] trima;
   input [4:0] trimb;
-  inout vdd;
   inout vdda;
   inout vinn;
   inout vinp;
   inout vref;
-  inout vss;
+  inout vssa;
 endmodule
 
 module DFFRAM512x32 (CLK, WE0, EN0, A0, Di0, Do0, VPWR, VGND);
