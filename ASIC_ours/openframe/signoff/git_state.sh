@@ -21,7 +21,9 @@
 #   *.md                              documentation
 #   signoff/*.sh, signoff/*.py,       what runs AFTER the build, on its database
 #   signoff/io_timing.tcl,            (signoff/timing_margins.tcl IS an input: the
-#   signoff/hold_whatif.tcl           flow sources it)
+#   signoff/hold_whatif.tcl,          flow sources it)
+#   signoff/sta_signoff.tcl,
+#   Cadence/scripts/ir_drop_analog.tcl
 #   sim/, cf/                         simulation, the ChipFoundry project files
 #   ASIC_ours/Cadence/signoff/        the stream-out, DRC and LVS scripts
 # Anything else counts, on purpose: a file wrongly taken for an input costs a
@@ -40,6 +42,7 @@ ROOT="$(cd "$SD/../../.." && pwd)"
 INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/*.sh' ':(exclude)ASIC_ours/openframe/signoff/*.py'
          ':(exclude)ASIC_ours/openframe/signoff/io_timing.tcl' ':(exclude)ASIC_ours/openframe/signoff/hold_whatif.tcl'
+         ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/Cadence/scripts/ir_drop_analog.tcl'
          ':(exclude)ASIC_ours/openframe/sim' ':(exclude)ASIC_ours/openframe/cf'
          ':(exclude)ASIC_ours/Cadence/signoff' )
 

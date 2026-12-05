@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # =====================================================================
 # run_ir_drop_analog.sh -- static IR drop and effective resistance of the ADC's
-# analog supplies (vdda1, vssa1, the reference net analog_io[15]), from the
+# supplies (whichever frame nets its vdda and ground pins are on: vccd2 and vssd2
+# since 28 Nov; and the reference net analog_io[15]), from the
 # wrapper's pins to the sar_afe macro (../Cadence/scripts/ir_drop_analog.tcl).
 #
 # Usage: ./run_ir_drop_analog.sh <out_dir> [<routed_db_dir>] [VAR=value ...]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
-#   IVDDA_MA=  the ADC's largest current from vdda1, mA (default 1.0, a placeholder)
+#   IVDDA_MA=  the ADC's largest current from its vdda supply, mA (default 1.0, a placeholder)
 #   IVREF_MA=  its largest current from the reference, mA (default 1.0, a placeholder)
 #   VDDA= VREF= LIMIT_MV= TEMP= QRC=   as in ir_drop_analog.tcl
 #

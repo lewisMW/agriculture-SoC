@@ -38,9 +38,12 @@ foreach _v [get_db [get_db analysis_views -if {.is_setup}] .name] { if {[lsearch
 set AFE [get_db insts -if {.base_cell.name == sar_afe}]
 if {[llength $AFE] != 1} { puts "IR_ANALOG_ERROR: expected one sar_afe instance"; exit 1 }
 set AFE_NAME [get_db $AFE .name]
-# the macro's supply pins and the nets they are on
+# the macro's supply pins and the nets they are on. The ground pin is vssa on the
+# macro without a digital supply (28 Nov) and vss on the earlier one; either way it
+# is kept under the name vss below.
 foreach _p {vdda vref vss} {
     set _pg [get_db $AFE .pg_pins -if ".base_name == $_p"]
+    if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $AFE .pg_pins -if {.base_name == vssa}] }
     if {$_pg eq ""} { puts "IR_ANALOG_ERROR: the ADC macro has no $_p pin"; exit 1 }
     set NET($_p) [get_db $_pg .net.name]
 }
@@ -67,7 +70,7 @@ foreach {_k _q _l} {metal metal1 met1  metal metal2 met2  metal metal3 met3  met
                     via via1 via  via via2 via2  via via3 via3  via via4 via4} { puts $_fh "$_k $_q lefdef $_l" }
 close $_fh
 set_pg_library_mode -cell_type techonly -extraction_tech_file $QRC -lef_layer_map $OUT/lef_qrc.map \
-    -power_pins [list vdda $VDDA vref $VREF VPWR 1.8 VPB 1.8 vdd 1.8] -ground_pins {vss VGND VNB} \
+    -power_pins [list vdda $VDDA vref $VREF VPWR 1.8 VPB 1.8 vdd 1.8] -ground_pins {vss vssa VGND VNB} \
     -default_area_capacitance 0.01 -temperature $TEMP
 write_pg_library -out_dir $OUT/pgv
 if {![file exists $OUT/pgv/techonly.cl]} { puts "IR_ANALOG_ERROR: no power-grid library (see $OUT/pgv/*.log)"; exit 1 }
