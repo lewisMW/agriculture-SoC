@@ -63,17 +63,19 @@ directory (a check run into an old one can report the old result).
       pass, and so does the container precheck (1.4.0, 14 of 14; 0 errors and
       16 warnings in the output-enable check). The native decks were not run
       (the container run has all of them).
-- [ ] **Gate-level simulation on the routed netlist with scan:** `hello`, the
+- [x] **Gate-level simulation on the routed netlist with scan:** `hello`, the
       ADC trigger test, `FLASH=boot`, `BOARD=1`, `debug_tests`,
       `rtc_warm_reset_test`, `sim/run_board_sim.sh`, and the `MEM_GATES=1` SDF
       runs. The ADC's and the RTC's clocks now pass through the scan muxes.
       `debug_tests`' lockup sub-test fails in this bench, as on 28 Nov (the
       test image's stack). `sim/run_por_mode.sh` (24 power-up cases) on the
       merged RTL.
-      **5 Dec:** everything run so far behaves as on 28 Nov (README, "Scan chains"), the
-      flash boot with SDF and the checks of the 28 Nov wrapper changes
-      included; the 19 boot scenarios and the board run were still running
-      when this was written.
+      **5 Dec:** everything behaves as on 28 Nov (README, "Scan chains"): the unit-delay
+      tests, the SDF runs with the memories as gates, the flash boot with SDF,
+      the checks of the 28 Nov wrapper changes, the 19 boot scenarios and the
+      board run. `sim/run_por_mode.sh` was not rerun: the RTL is the same as
+      on 28 Nov apart from a comment, and the equivalence check ties this
+      netlist to it.
 - [x] **Scan check** (`signoff/run_scan_check.sh`): `SCAN_MEMBERSHIP: PASS` and
       `SCAN_CHECK: PASS` on all four chains (check that the summary names four:
       a report with no chains passes).

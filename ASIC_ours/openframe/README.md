@@ -1702,8 +1702,8 @@ scan in synthesis.
 **Two layouts exist.** The layout of 28 Nov (commit 64c2be6, no scan chains;
 "Red-team review, fixes and rebuild") is signed off, ChipFoundry's container
 precheck included. The layout with scan chains passed the sign-off chain in the
-table further down on 5 Dec, ChipFoundry's container precheck included; the one
-item still running when this was written is marked. `TODO.md`, "Owed for the layout with scan chains", has the list. Which
+table further down on 5 Dec, ChipFoundry's container precheck and the
+gate-level simulations included. `TODO.md`, "Owed for the layout with scan chains", has the list. Which
 of the two is submitted is the project lead's decision.
 
 The build of 5e1174e (5 Dec, every stage stamped with that commit on an unmodified
@@ -1742,7 +1742,7 @@ Sign-off of that build on 5 Dec (routed database of 5e1174e; check scripts of aa
 | Gate level, memories as gates, with SDF | `hello` and `of_mem_test` at slow, typical and fast, the ADC trigger test at slow and fast: pass |
 | Gate level: flash boot with the memories as gates and SDF | slow and fast: the program is loaded from the flash and runs |
 | Gate level: the checks of the 28 Nov wrapper changes (reset hold, UART2 receive, pull-ups, mode strap) | all pass |
-| Gate level: the 19 boot scenarios and the board run | <!-- RESULT TO BE FILLED IN: gl_2 on the build of 5e1174e --> running when this was written |
+| Gate level: the 19 boot scenarios and the board run | all 19 scenarios behave as the boot ROM's decision table says (blank flash, good image, programming through the pass-through, skip word, no host, pin reset, a glitch and a busy flash, upload, rescue, no flash, bad sum, swapped image, the three memory faults, the boot test); the board run passes: the ROM's lines and then the logger's samples (`t=10 adc=132` ...) arrive on UART2 |
 | ChipFoundry's container precheck 1.4.0 on this build's GDS | all 14 pass, their LVS included; the output-enable check gives 0 errors and 16 warnings, the same pads as on the 28 Nov layout less GPIO 19 (scan enable now has its load). The recorded hash is that of the checked GDS |
 | The five firmware tests added by the FPGA work (#156), on this RTL in the OpenFrame bench | pass (2.3 to 3.2 kbyte images) |
 
