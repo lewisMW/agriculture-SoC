@@ -323,6 +323,65 @@ feed_via vssd2 met4 met5 $_sx1 $_sy1 $_sx2 $_sy2
 feed_via vssd2 met4 met5 $_sd1 $_sy1 $_sd2 $_sy2
 feed_via vssd2 met4 met5 $_sd1 $_ty1 $_sd2 $_ty2
 puts "power_plan.tcl: vssd2: met3 from three pins, met4 x $_sx1-$_sx2 up the left margin, met5 y $_sy1-$_sy2 across to x $_sd2, met4 x $_sd1-$_sd2 down onto the ring's top side (y $_ty1-$_ty2)"
+
+# Wider feeders: more straps in parallel with the ones above. A strap cannot be wider
+# than 20 um (it lives in the 24 um between two sets of the grid), so the runs that
+# make most of the resistance get more of them, each in a free band of its own, tied
+# to the first at both ends. By squares (technology LEF, met4 0.047, met5 0.0285 ohm):
+# with one more of each, vssd2 goes from about 10 to about 5.5 ohm (two risers up the
+# left margin, two runs across the top) and vccd2 from about 4.3 to about 2.4 ohm (two
+# runs across). The lists give the bands (grid_band numbers); the drops onto the ring
+# and the pad's met4 are extended to reach the highest. Constraints, checked by hand
+# for the bands below: the across runs must lie above the ADC's rings (checked above:
+# the top ring ends 20 um under band 107) and below the core ring; the risers must stay
+# left of the memory blocks (none nearer than x 180: met4 bands 0 and 2 only); the
+# bridge band must be within the vssd2 pins' met4 and below the vccd2 clamp riser
+# (band 1, from y 2019.31).
+set _vssd2_riser_bands  {2}     ;# met4, besides band 0
+set _vssd2_across_bands {109}   ;# met5, besides band 108
+set _vccd2_across_bands {110}   ;# met5, besides band 107
+set _vssd2_bridge_band  48      ;# met5, y 1998.43-2018.43: joins the risers at the pad
+lassign [grid_band met5 $_vssd2_bridge_band] _by1 _by2
+if {$_by1 < 1993.81 || $_by2 > 2019.31} { error "power_plan.tcl: the vssd2 bridge band (y $_by1-$_by2) is not between the vssd2 pin's bottom (1993.81) and the vccd2 clamp riser (2019.31)" }
+set _vssd2_top $_sy2
+foreach _k $_vssd2_across_bands { set _vssd2_top [expr {max($_vssd2_top, [lindex [grid_band met5 $_k] 1])}] }
+set _vccd2_top $_cy2
+foreach _k $_vccd2_across_bands { set _vccd2_top [expr {max($_vccd2_top, [lindex [grid_band met5 $_k] 1])}] }
+if {max($_vssd2_top, $_vccd2_top) > 4700.0} { error "power_plan.tcl: an ADC feeder band reaches y [expr {max($_vssd2_top, $_vccd2_top)}], into the core ring" }
+# vssd2: the first riser and the drop run on up to the highest across band; each riser
+# starts at the bridge (the first already does, from its pins)
+feed_wire vssd2 met4 $_sx1 $_sy2 $_sx2 $_vssd2_top
+feed_wire vssd2 met4 $_sd1 $_sy2 $_sd2 $_vssd2_top
+set _risers [list [list $_sx1 $_sx2]]
+foreach _k $_vssd2_riser_bands {
+    lassign [grid_band met4 $_k] _r1 _r2
+    if {$_r2 > 178.0} { error "power_plan.tcl: vssd2 riser band $_k (x $_r1-$_r2) runs into the memory blocks' side of the margin" }
+    feed_wire vssd2 met4 $_r1 $_by1 $_r2 $_vssd2_top
+    lappend _risers [list $_r1 $_r2]
+}
+set _rmax [lindex [lindex $_risers end] 1]
+feed_wire vssd2 met5 $_sx1 $_by1 $_rmax $_by2
+foreach _r $_risers { lassign $_r _r1 _r2; feed_via vssd2 met4 met5 $_r1 $_by1 $_r2 $_by2 }
+foreach _k [concat 108 $_vssd2_across_bands] {
+    lassign [grid_band met5 $_k] _a1 _a2
+    if {$_k != 108} { feed_wire vssd2 met5 $_sx1 $_a1 $_sd2 $_a2; feed_via vssd2 met4 met5 $_sd1 $_a1 $_sd2 $_a2 }
+    foreach _r $_risers {
+        lassign $_r _r1 _r2
+        if {$_k == 108 && $_r1 == $_sx1} continue   ;# made above
+        feed_via vssd2 met4 met5 $_r1 $_a1 $_r2 $_a2
+    }
+}
+puts "power_plan.tcl: vssd2: [llength $_risers] risers ([join $_risers {, }]), joined at the pad on met5 y $_by1-$_by2; across on met5 bands [concat 108 $_vssd2_across_bands]; the drop up to y $_vssd2_top"
+# vccd2: the pad's met4 and the drop run on up to the highest across band
+feed_wire vccd2 met4 $_ex1 4349.82 $_ex2 $_vccd2_top
+feed_wire vccd2 met4 $_cd1 $_cy2 $_cd2 $_vccd2_top
+foreach _k $_vccd2_across_bands {
+    lassign [grid_band met5 $_k] _a1 _a2
+    feed_wire vccd2 met5 $_ex1 $_a1 $_cd2 $_a2
+    feed_via vccd2 met4 met5 $_ex1 $_a1 $_ex2 $_a2
+    feed_via vccd2 met4 met5 $_cd1 $_a1 $_cd2 $_a2
+}
+puts "power_plan.tcl: vccd2: across on met5 bands [concat 107 $_vccd2_across_bands]; the pad's met4 and the drop up to y $_vccd2_top"
 # The sixth pin, vccd2 in the middle of the vssd2 pad (y 2019.31-2042.57): the
 # supply side of that pad's clamp, which the frame joins to the vccd2 pad by its
 # thin line only. It carries none of the ADC's current. It is joined to the vccd2
