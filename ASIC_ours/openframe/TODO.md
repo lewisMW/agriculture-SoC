@@ -2,23 +2,89 @@
 
 Open items found while putting nanosoc in the OpenFrame wrapper and checking it
 (`README.md` has the background for each). Recorded 17 Nov 2026, worked
-through on 20 Nov and again on 28 Nov after the red-team review and the rebuild
-(README, "Red-team review, fixes and rebuild"). Tick an item when it is settled,
+through on 20 Nov, again on 28 Nov after the red-team review and the rebuild
+(README, "Red-team review, fixes and rebuild"), and on 5 Dec after the scan
+chains were merged (README, "Scan chains"). Tick an item when it is settled,
 or delete it with a line in the commit message saying why. A ticked item says in
 one line what settled it.
 
-## After the review and the rebuild (28 Nov)
+## Which layout
 
-The layout of 19 and 20 Nov is superseded. The results that count are those of
-the build of 28 Nov (README, "Result" under "Red-team review, fixes and
-rebuild").
+The layout of 19 and 20 Nov is superseded. The signed-off layout is the build of
+28 Nov (commit 64c2be6, no scan chains; README, "Result" under "Red-team review,
+fixes and rebuild"). The tree now has scan chains (merged 5 Dec); its layout can
+replace the 28 Nov one only when every item of the next section is done.
+
+## Owed for the layout with scan chains
+
+Each on the routed database of one build of the scan tree, each into a new output
+directory (a check run into an old one can report the old result).
+
+- [x] **The build itself:** the build of 5e1174e passed its sign-off stage on
+      5 Dec: no failing endpoint in the three set-up and six hold views, Innovus
+      DRC and process antennas at 0 (README, "Scan chains").
+- [ ] **Five max-transition violations at sign-off** in that build (worst
+      0.187 ns over; the 28 Nov build had none, and the route stage ended with
+      none): find the nets and the view (`report_constraint -drv_violation_type
+      max_transition -all_violators` on the database), repair if they are on a
+      functional net, and add these violations to `route_drc.tcl`'s fail list.
+- [ ] **Outputs of the same build:** check that the scan DEF, the scan-chain
+      report and `lec.dofile` in `Cadence/outputs` and `Cadence/scripts` are
+      from the build checked:
+      `run_flow.sh` neither removes nor stamps them, and the scan check and
+      the equivalence check read them.
+- [ ] **Equivalence** (`signoff/run_lec.sh <dir> both`): lec1 and lec2 pass with
+      no non-equivalent point. Read the not-compared and unmapped counts too:
+      the pass rule ignores them. The teammate's own lec1, on the tree before
+      the 28 Nov fixes, had one non-equivalent point (SWDIO, `gpio_out[21]`),
+      probably from that tree's wrapper, which drove one signal twice; the
+      28 Nov round removed the second driver. This check is what lets the RTL
+      simulations (44 scenarios, `sim/run_por_mode.sh`) stand for this netlist.
+- [ ] **Timing** (`signoff/run_sta.sh`): no failing endpoint in any view. Then
+      the links between scan flops again at cold, slow and slow-cold
+      (`scan_shift_hold` is the fast corner at 100 C only): a read-only Innovus
+      re-time of the database with `scan_shift_mode` on those corners, as
+      `signoff/hold_whatif.tcl` does for the functional views. The set-up slack
+      at 50 ns is itself in question ("Confirm the clock constraint of 50 ns",
+      below).
+- [ ] **Physical sign-off and ChipFoundry's checks:** stream-out with
+      ChipFoundry's PDK copy, Pegasus DRC and LVS, `signoff/check_macro_supplies.py`,
+      `signoff/lvs_port_ties.py`, the native decks from a cf-precheck 1.4.0
+      checkout (`CF_PRECHECK`; 1.3.7's FEOL deck lacks rules), and the container
+      precheck (1.4.0, 14 checks) on exactly the GDS to be submitted.
+- [ ] **Gate-level simulation on the routed netlist with scan:** `hello`, the
+      ADC trigger test, `FLASH=boot`, `BOARD=1`, `debug_tests`,
+      `rtc_warm_reset_test`, `sim/run_board_sim.sh`, and the `MEM_GATES=1` SDF
+      runs. The ADC's and the RTC's clocks now pass through the scan muxes.
+      `debug_tests`' lockup sub-test fails in this bench, as on 28 Nov (the
+      test image's stack). `sim/run_por_mode.sh` (24 power-up cases) on the
+      merged RTL.
+- [ ] **Scan check** (`signoff/run_scan_check.sh`): `SCAN_MEMBERSHIP: PASS` and
+      `SCAN_CHECK: PASS` on all four chains (check that the summary names four:
+      a report with no chains passes).
+- [ ] **Recovery from scan and BIST mode at gate level** (not written yet): from
+      each mode, the power-on reset with TEST low must bring back the system
+      configuration (GPIO 24-27, 7 and 9 inputs again, SE shifting nothing).
+- [ ] **No reset clear depends on the test-mode signal** (not in the sign-off
+      yet): neither the 64 reset-hold flops nor the configuration block's flops
+      are scan cells, and `cfg_scan` is not in the fan-in of their resets.
+      Equivalence cannot see this (it holds `cfg_scan` at 0), and the scan
+      bench starts from a clean reset. 103e5dd keeps the reset-hold register
+      out of scan by name only.
+- [ ] **IR drop on the ADC's supplies** (`signoff/run_ir_drop_analog.sh`) with
+      the ADC's currents given (`IVDDA_MA`, `IVREF_MA`); read the result as
+      resistance from pad to macro, not as a pass. First fix the script's
+      sources on `vssd2` (only that pad's own pins, not the `vccd2` pad's clamp
+      ground) and make it fail on `VOLTUS-1055`/`PRL-387` (README, "Sign-off").
+
+## After the review and the rebuild (28 Nov)
 
 - [x] **Rebuild with everything on main and run the whole sign-off again.**
       Done on 28 Nov with the peripheral's RTL fixes (#145, #146), a power plan
       for the ADC's supplies that builds, the macro without `vdd`, and the fixes
       from the review: Innovus, Pegasus DRC and LVS, gate-level simulation and
-      ChipFoundry's native decks. Not yet on it: ChipFoundry's container
-      precheck (see "Submission").
+      ChipFoundry's native decks. ChipFoundry's container precheck on it was
+      started on 5 Dec (see "Submission").
 - [x] **The ADC macro's `vdd` pin.** Gone: the macro has `vdda`, `vssa` and
       `vref`, on the frame's `vccd2`, `vssd2` and pad 15.
 - [x] **The two open items in the ADC's control logic** (ADC-CAL, ADC-CLKC):
@@ -28,18 +94,39 @@ rebuild").
       of the macro's schematic and extracted netlists.
 - [ ] **Confirm the clock constraint of 50 ns** (it was 30 ns). With the memory
       blocks' clocks advanced, 40 ns does not fit; the board's clock is 100 ns.
-      `Cadence/inputs/constraints.sdc` has the reasoning.
-- [ ] **Ask ChipFoundry about fill over the ADC macro.** The macro carries
-      fill-block shapes (datatype 98) over its capacitor arrays. The open PDK
-      their tools ship may not honour them; if it does, the density window
-      there may fail, and they do not waive density. Ask which PDK version
-      their fill step uses, or try a submission early.
+      `Cadence/inputs/constraints.sdc` has the reasoning. Review of 5 Dec: after
+      clock-tree synthesis `clk` has a different source latency on each edge
+      (slow view -4.444 / -4.130 ns), and the difference adds about 0.31 ns to
+      the set-up slack of paths from the rising to the falling edge, the binding
+      one included (to the instruction memory's address). Without it the slow
+      view's set-up at 50 ns is about -0.05 ns on the scan build and -0.16 ns on
+      the 28 Nov build. To confirm by re-timing the database with one source
+      latency for both edges; it costs nothing at the board's 100 ns, where that
+      path has about 25 ns to spare.
+- [ ] **Fill and density round the ADC macro.** Their knowledge base says
+      their fill honours the fill-block layers the macro carries (65/98 to
+      72/98), density is checked on the filled chip, the blocked area counts,
+      and there are no density waivers (README, "Known gaps"). But the PDK their
+      OpenFrame template pins reads only the older fill-block layers, and which
+      PDK their fill uses is not published: ask them, or add the older layers
+      over the same three boxes as well (no li1 block is possible in that
+      version). A 700 um window holding the macro needs the rest of the
+      window at 53.7 % on met5 (rule 45 %) and 39.3 % on diffusion (rule 33 %).
+      Either estimate the windows here, or submit an intermediate version early
+      so that ChipFoundry return the filled chip and its DRC. Shortening the
+      fill-block layer list is the analog team's call.
 - [ ] **SWDIO has no pull-up** (left out on purpose: its pad would change drive
       mode at every turn-round of every debug session, which no simulation
       here covers). The probe has to supply one. Decide whether that stays.
-- [ ] **Scan chain.** `Cadence/scripts/dft_setup.tcl` stops in Genus (DFT-320
-      at `define_scan_chain`), so `DFT` is 0 in `config.tcl`. A scan chain
-      changes the netlist and puts test functions on some pads.
+- [x] **Scan chain.** In since 5 Dec: the teammate's scan-chain branch (#157)
+      merged, `DFT` 1 in `config.tcl`, four chains, test functions on GPIO
+      0, 7-9, 18-20 and 24-27 (README, "Scan chains"). Its sign-off is owed
+      (above).
+- [ ] **Pattern generation for the scan chains** (after tape-out; no silicon
+      change): a hand-written test setup (reset with TEST high, then 80 clocks),
+      pin constraints on the power-on reset and FLASH_PROG, a 100 ns period, an
+      export that `1_synthesis.tcl` does not redirect, a capture-timing check, and
+      an ATPG tool. Until then only chain-shift tests are possible.
 - [ ] **The comparator wrapper's schematic and layout no longer match** on main
       since #138 (LVS mismatch for `comparator`). The chip's macro instantiates
       `comparator_core` directly and is not affected; the cell should be put
@@ -48,9 +135,10 @@ rebuild").
       across its oxide while sampling, even for a legal input. For the analog
       team to judge.
 - [x] The switch on the `bootstrap-sw` branch after its commit of 24 Nov
-      (086c4aa): the same geometry as the switch of 15 Nov that the macro has
-      (flat XOR 0 um2 on every layer). That commit moved the cell into
-      `sar_adc` and added extracted views.
+      (086c4aa): the same geometry as the team's switch of 15 Nov (flat XOR
+      0 um2 on every layer), which the macro has with the via-stack change
+      added. That commit moved the cell into `sar_adc` and added extracted
+      views.
 
 ## Decisions that change the chip
 
@@ -91,10 +179,23 @@ These change the layout, so they come before the final sign-off run.
       has no violation on the chip.
 - [x] The solid met2 plate in `sar_afe__carray_8b`: gone with the new array,
       whose shield is not one plane. The largest solid met2 square is 4.8 um.
-- [ ] **#135 still has the earlier switch** in `sar_adc/bootstrap_sw`, though
-      its last commit says the resized one was pulled in. The resized switch is
-      in `sar_adc` on this branch (with the via-stack change); #135 should take
-      it from here or from `bootstrap-sw`.
+- [ ] **The switch's layout on #155 (`bootstrap-sw`) lacks the via-stack
+      change.** The macro's switch is the resized one with the 2 x 2 stack
+      (`sar_adc/bootstrap_sw` in this tree). Neither copy of the switch on #155
+      is that layout: the one in `sar_adc/bootstrap_sw` is the resized layout
+      without the stack (flat XOR, item of 24 Nov below), and the one in
+      `bootstrap_switch_lib` was not compared. A macro made from the first fails
+      ChipFoundry's FEOL deck (`MR_capm.SP.2`), which the PDK's Pegasus deck does
+      not check. #155 conflicts with main on that very layout: keep this tree's
+      layout when resolving it, or carry the 2 x 2 stack into both copies first,
+      and do not regenerate the macro from #155. (main has the earlier switch
+      there, from #135.)
+- [ ] **Two new switch variants on #155** (3.3 V thick-oxide and regular-Vt
+      devices, schematics only, no reason given): ask the switch's owner what
+      they fix, and whether the all-low-Vt 1.8 V switch in the macro has that
+      problem (hold droop at the fast corner and 100 C, input at the rails). No
+      change can make this tape-out; if the answer is yes, record it as a known
+      limitation.
 - [x] **#135's own top level, `sar`:** the chip's macro is now the same in its
       supplies (comparator on `vdda`, its own `vssa`), since 28 Nov.
 - [ ] The switch's extracted views in `sar_adc` (`av_extracted`,
@@ -133,7 +234,10 @@ These change the layout, so they come before the final sign-off run.
       typical works from 0.55 V). A single-ended sensor goes on VINP with VINN
       held at about 1.2 V; with VINN at ground the codes are wrong. This is a
       property of the comparator, to be stated wherever the chip's use is
-      described. Not measured on the extracted macro.
+      described. Not measured on the extracted macro. That hook-up uses about
+      7 of the 8 bits: full scale is plus or minus the reference across the
+      inputs, so with a 1.8 V reference VINP from 0 to 1.8 V gives codes 42
+      to 170.
 - [ ] **The harness for the mixed-signal runs is not all in the repository:**
       the switch that gives the bench the board's 100 ns clock
       (`TB_CLK_HALF_NS` in the testbench's clock generator) and the test
@@ -144,10 +248,15 @@ These change the layout, so they come before the final sign-off run.
       a 90 mV limit; largest wire current 6 % of the technology's DC limit
       (`signoff/run_ir_drop.sh`). Not covered: inside the macros, dynamic drop,
       RMS and peak current limits.
-- [ ] **IR drop on the ADC's supplies** has not been analysed: `vssd2` reaches
-      the macro over about 5 mm of strap (about 10 ohm by hand), `vccd2` over
-      3 mm (about 4 ohm). The macro draws little; the figure to check is the
-      ground bounce at the comparator's decision.
+- [ ] **IR drop on the ADC's supplies:** `vssd2` reaches the macro over about
+      5 mm of strap (about 10 ohm by hand), `vccd2` over 3 mm (about 4 ohm).
+      A static runner exists since 5 Dec (`signoff/run_ir_drop_analog.sh`,
+      README "Sign-off"); it gives the resistance from pad to macro, and needs
+      the ADC's currents to give a drop. The macro draws little; the figure to
+      check is the ground bounce at the comparator's decision, which a static
+      analysis does not give (a mixed-signal run with the ground return's
+      resistance and inductance would).
+      <!-- RESULT TO BE FILLED IN: run_ir_drop_analog.sh on the layout with scan chains: per net (vccd2, vssd2, analog_io[15]) the effective resistance from pad to macro and the currents used -->
 - [ ] **A directed test of back-to-back writes at the stack's words** in the
       data memory, on the netlist with the memories as gates, at every corner.
       The memory test and the flash boot pass there at slow, typical and fast;
@@ -215,8 +324,20 @@ These change the layout, so they come before the final sign-off run.
       FT1248): the board has none. A host that uploads a program while the
       flash holds one must also write 0x50494B53 to 0x30000000, or the boot
       ROM loads the flash's program over it, and should wait for REMAP to read
-      0 before it uploads (the ROM may still be copying). A debug probe on
-      GPIO 20 and 21 needs neither; it must bring its own pull-up for SWDIO.
+      0 before it uploads (the ROM may still be copying). Once REMAP is 0 a
+      program is running: halt the processor (over SWD) or park it before
+      uploading over it (README, "The boot ROM now"; inferred from the FPGA
+      build, where an upload over a running image could wedge the debug link).
+      A debug probe on GPIO 20 and 21 needs neither the skip word nor the wait;
+      it must bring its own pull-up for SWDIO.
+- [ ] **TEST (GPIO 18) low at every release of reset or FLASH_PROG** on the
+      board: the pad's pull-down does it if nothing drives the pin; held high
+      through a release, the chip starts in scan mode, boots and prints, and
+      reads the ADC and the RTC wrongly (README, "Scan chains"). Whether GPIO 18
+      and 19 reach header pins on board revision 5B is to be checked against
+      its schematic.
+- [ ] **After any scan session on the board, reprogram the flash:** during a
+      shift the port pads follow shift data, the flash's pins included.
 
 ## The pad-ring flow (#137)
 
@@ -236,12 +357,35 @@ These change the layout, so they come before the final sign-off run.
       responsibility.
 - [ ] ChipFoundry account, `cf init`, and a slot on a shuttle. The submission
       repository has to be private: the GDS and the gate netlist contain the
-      synthesised processor.
+      synthesised processor. ChipFoundry has not published the hour or time zone
+      of the 7 Dec cut-off: ask them.
+- [ ] **`cf` 2.8.0 for the push** (2.7.2 is installed). In 2.7.2, `cf push`
+      with `--project-root` names the uploaded folder after the local directory
+      while `cf confirm` uses the name in `project.json`, and ChipFoundry's
+      importer then fails ("Wrapper file not found"; fixed in 2.7.3). Name the
+      project directory after the platform project and run every `cf` command
+      from inside it. Push with `--force-overwrite` every time: without it a
+      repeat push skips files already uploaded and still reports success.
+- [ ] **Notes for ChipFoundry's reviewer**, one line each: the four macros their
+      LVS takes as abstracts (the DFFRAM blocks are their own OL-DFFRAM at
+      commit 8aaa518, unmodified; the ADC macro has its own Pegasus LVS and
+      `signoff/check_macro_supplies.py`); the high-impedance-input warnings of
+      their CVC, which are the gates on the abstracts' outputs; and each
+      output-enable warning: drive mode on GPIO 0, 3, 5, 8 and 39 (pull-up while
+      undriven), no analog connection seen on GPIO 15-17 (the ADC's pads, inside
+      an abstract), SE's input on GPIO 19 on a layout without scan.
 - [x] `cf precheck` in ChipFoundry's container: passes on the layout of 19 Nov,
       12 of 12 checks, in the local rehearsal directory. Run it again after any
       change to the layout, and from the registered project before submitting.
 - [x] The same on the layout with the rebuilt ADC macro (20 Nov): passes, 12 of
       12 checks, and the ten decks pass run natively as well.
 - [ ] **`cf precheck` in the container on the build of 28 Nov.** The ten
-      checks that run natively pass on its GDS; their LVS and output-enable
-      check need the container and have not been run on this build.
+      checks that run natively pass on its GDS (1.3.7's decks). The container
+      run, cf-precheck 1.4.0 with 14 checks (their LVS and output-enable check,
+      and the new OpenRAM and ROM checks among them), was started on 5 Dec in the
+      local rehearsal directory.
+      <!-- RESULT TO BE FILLED IN: the 14 checks of the 28 Nov build's container run of 5 Dec (pass/fail each, overall verdict, OEB warning count), and tick this item if it passed -->
+- [ ] **The precheck that counts:** ChipFoundry runs the official precheck again
+      on every submission, and `cf push` sends only `gds/` and the project file.
+      Run the container precheck in the registered project directory on exactly
+      the GDS to be pushed, and push without touching `gds/` in between.

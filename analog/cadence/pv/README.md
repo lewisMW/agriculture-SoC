@@ -9,10 +9,10 @@ on the Cadence box; run `source ~/.bashrc` first to get the licence and tool pat
 |---|---|
 | `run_lvs.sh <LIB> <CELL>` | strmout → GDS, `si` → CDL, then Pegasus LVS. Exits 0 only on MATCH. `--rc` also writes the Quantus input. `--cdl-only` only netlists. `--blackbox SUBCELL` compares a subcell by its pins only, and `--exclude-hcell SUBCELL` compares it flattened into its parent (see below). |
 | `run_drc.sh <LIB> <CELL>` | strmout + Pegasus DRC. `violations.txt` separates REAL rules from density/fill rules (CDR/CDRW), which only chip fill can meet. Runs with the deck's fill-block layers kept apart from its res layers ([below](#the-macro-on-vdda-vssa-and-vref-28-nov-2026)). |
-| `run_pex.sh <LIB> <CELL>` | LVS `--rc` → Quantus (`rc_coupled`, ground `vss`, or `--gnd NET`: the macro needs `--gnd vssa`) → OA view `av_extracted` → `<CELL>.pex.scs`. Takes `--blackbox`, `--exclude-hcell` and `--filter-source` too. Run it on our own cells only: Hee's and Jaime's cells already have an `av_extracted` view of their own, which it would overwrite. |
+| `run_pex.sh <LIB> <CELL>` | LVS `--rc` → Quantus (`rc_coupled`, ground `vss`, or `--gnd NET`: the macro needs `--gnd vssa`) → OA view `av_extracted` → `<CELL>.pex.scs`. Takes `--blackbox`, `--exclude-hcell` and `--filter-source` too. Run it on our own cells only: the team's CDAC and switch cells already have an `av_extracted` view of their own, which it would overwrite. |
 | `netlist_spectre.sh <LIB> <CELL> <OUT> [views]` | Spectre netlist of a cell as `subckt <CELL> … ends`, with its children. |
 | `lvs_deck.sh` | Prints the PDK LVS deck with our fixes applied (below). The deck itself isn't committed; the script generates it from `$SKY130`. |
-| `rebind_moved.il` | After Erick's cells are copied from `sky130_analog_lib` into `sar_adc`, points their references at the copies and runs Check-and-Save. |
+| `rebind_moved.il` | After the comparator's cells are copied from `sky130_analog_lib` into `sar_adc`, points their references at the copies and runs Check-and-Save. |
 | `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics and symbols (`schgen.il`, `afe_sch.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). `cmp_lay.il` generated the comparator wrapper's layout; the wrapper is the analog team's cell now. |
 | `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of `sar_afe`, `sar_afe_r` and `sar_afe_b` to `ASIC_ours/macros/sar_afe`: `export_macro.py` (the supply table, LEF, liberty, stub, CDL), `antenna.py` (per-pin antenna areas traced from the GDS) and `check_views.py` (the views against each other; the export fails if they disagree). |
 | `macro/innovus_smoke/` | Innovus smoke test of those views with `sky130_fd_sc_hd`: all three variants along the bottom of one die. |
@@ -23,13 +23,13 @@ Outputs go to `runs/` (gitignored).
 
 | Cell | Owner | Version | LVS | Real DRC (density/fill excluded) |
 |---|---|---|---|---|
-| `inverter` | Hee | 19 Oct + poly fix | MATCH | clean |
-| `mim_cap_adc` | Hee | PR #130 | MATCH | clean |
-| `carray_8b` | Hee | 16 Nov, from #135: the `vssa` shield is no longer one solid plane | MATCH, 324 unit caps | clean |
-| `cdac_8b` | Hee | 16 Nov, from #135: on the new array | MATCH | clean |
-| `bootstrap_sw` | Jaime | 15 Nov layout from the `bootstrap-sw` branch (enable inverter resized); schematic on `sar_adc/inv_lvt`; narrower via stack | MATCH | clean |
-| `trim` | Erick | `Erick_dev` (9 Oct) | MATCH 7/7, `sarcta__C0` black-boxed | clean |
-| `comparator_core` | Erick | `Erick_dev` (9 Oct) + n-well fix | MATCH 17/17, `sarcta__C0` black-boxed | clean |
+| `inverter` | analog team (CDAC) | 19 Oct + poly fix | MATCH | clean |
+| `mim_cap_adc` | analog team (CDAC) | PR #130 | MATCH | clean |
+| `carray_8b` | analog team (CDAC) | 16 Nov, from #135: the `vssa` shield is no longer one solid plane | MATCH, 324 unit caps | clean |
+| `cdac_8b` | analog team (CDAC) | 16 Nov, from #135: on the new array | MATCH | clean |
+| `bootstrap_sw` | analog team (switch) | 15 Nov layout from the `bootstrap-sw` branch (enable inverter resized); schematic on `sar_adc/inv_lvt`; narrower via stack | MATCH | clean |
+| `trim` | analog team (comparator) | `Erick_dev` (9 Oct) | MATCH 7/7, `sarcta__C0` black-boxed | clean |
+| `comparator_core` | analog team (comparator) | `Erick_dev` (9 Oct) + n-well fix | MATCH 17/17, `sarcta__C0` black-boxed | clean |
 | `comparator` (wrapper) | analog team | layout as generated; schematic from the comparator verification suite | **MISMATCH since 28 Nov**: the schematic inverts the output ([below](#the-macro-on-vdda-vssa-and-vref-28-nov-2026)); 17/17 with the generated schematic | none of its own |
 | **`sar_afe`**, `sar_afe_r`, `sar_afe_b` (ADC macro) | — | generated, 28 Nov | **MATCH, all three** | clean |
 
@@ -38,24 +38,24 @@ Every row but `trim` was run again on 20 Nov 2026, on the tree with #135 merged
 macro and the wrapper again on 28 Nov.
 
 The fixes to the team's cells are commits on their branches in the PR stack:
-- **Inverter:** a poly rectangle at (0.345, 1.875)–(0.675, 2.145) encloses the input contact (licon.8/8a). Hee's 19 Oct inverter still needs it; with it, `cdac_8b` is clean too.
+- **Inverter:** a poly rectangle at (0.345, 1.875)–(0.675, 2.145) encloses the input contact (licon.8/8a). The team's 19 Oct inverter still needs it; with it, `cdac_8b` is clean too.
 - **Comparator:** an n-well rectangle at (1.75, 11.885)–(16.05, 13.245) merges the six Vdd PMOS wells.
 - **Bootstrapped switch (19 Nov, and again on the resized switch on 20 Nov):** the via stack from the boost capacitors' top-plate strap (met4) down to met2 has 2 × 2 cuts instead of 3 × 2. See [below](#the-shuttles-decks-and-the-solid-metal-guideline-19-nov-2026).
 - **Capacitor array:** none now. The slots added to the met2 `vssa` plane on 19 Nov went with that plane: the array from #135 has no solid plane.
 
-Two earlier fixes are no longer needed: Hee's 19 Oct `carray_8b` makes the
-whole `vssa` plane its pin, and his 20 Oct `bootstrap_sw` schematic points its
-inverter back at `inv_lvt` himself.
+Two earlier fixes are no longer needed: the team's 19 Oct `carray_8b` makes the
+whole `vssa` plane its pin, and their 20 Oct `bootstrap_sw` schematic points its
+inverter back at `inv_lvt`.
 
 ### The ADC macro
 
 `sar_afe` is the ADC's analog front end as one hard macro, 260 × 429.32 µm,
 for the chip's bottom-left corner. From bottom to top:
 - **Supply buses:** one met3 bus per supply, joining that supply's left and right straps.
-- **Hee's two `cdac_8b`:** each is a `carray_8b`, its 9 bit-driver inverters and Jaime's bootstrapped switch. N sits at the bottom and P above it, mirrored, so both cells' input and top-plate corners face a 12 µm gap. The analog inputs come in from the left edge straight to those corners.
+- **The two `cdac_8b`:** each is a `carray_8b`, its 9 bit-driver inverters and the bootstrapped switch. N sits at the bottom and P above it, mirrored, so both cells' input and top-plate corners face a 12 µm gap. The analog inputs come in from the left edge straight to those corners.
 - **Supply buses** again.
 
-Erick's comparator sits to the right of the CDACs, level with the gap, rotated
+The comparator sits to the right of the CDACs, level with the gap, rotated
 so its inputs face them. `macro/afe_lay.il` generates the layouts and
 `macro/afe_sch.il` the schematics; the layout script reads the leaf cells'
 pin positions from their layouts.
@@ -63,13 +63,13 @@ pin positions from their layouts.
 - **Digital pins** (ctlp/ctln, sample, clk, trima/trimb, outp/outn): met3 stubs on the right edge, on the `sky130_fd_sc_hd` met3 tracks. Each CDAC's `ctl` pins (on its right edge) run straight across.
 - **Analog inputs** (vinp/vinn): met3 stubs on the left edge.
 - **Supplies:** eight full-height met4 straps. From each edge inward they are `vssa` (the only ground), `vdda` (the switches), `vref` (the CDAC reference: the bit drivers) and `vdda` again (the comparator's feed comes from the right-hand one). Each CDAC's supply pins, on its outer edge, drop onto the buses. Until 28 Nov the outer straps were `vss` and the inner ones `vdd`.
-- **met5:** used only by the comparator's clock.
+- **met5:** drawn only for the comparator's clock. Since 28 Nov the fill blocks cover met5 too, and the LEF obstructs met5 over most of the macro (`ASIC_ours/macros/sar_afe/README.md`).
 - **Variants:** `sar_afe_r` is `sar_afe` mirrored (inputs on the right), and `sar_afe_b` is `sar_afe` rotated by 90° (inputs at the bottom, digital pins as met2 on the top edge, supply bands along its top and bottom). All three share the schematic and the internal layout.
 
 **`cdac_8b` is an ordinary subcell now.** Until 20 Oct its schematic held the
 switch and its layout didn't, so the macro placed the switch beside it and
-LVS compared `cdac_8b` flattened (`--exclude-hcell cdac_8b`). Hee's 20 Oct
-layout has the switch and matches its schematic on its own, so the macro is
+LVS compared `cdac_8b` flattened (`--exclude-hcell cdac_8b`). The 20 Oct
+layout of `cdac_8b` has the switch and matches its schematic on its own, so the macro is
 compared hierarchically and the option is gone from the macro's commands.
 
 **Symbols:** `afe_sch.il` regenerates the schematics. `schViewToView` can't
@@ -351,13 +351,13 @@ Spectre, tt, 27 C, 1.8 V, common mode 0.9 V):
 These are fixes to `$SKY130/Sky130_LVS/sky130.lvs.v0.0_1.1.pvl` as shipped.
 
 1. **met2 pins never attach.** The deck has `attach met3_pin met2` where it should have `attach met2_pin met2`. Labels on met2 pins never attach, so a met2-pinned cell has 0 layout pins.
-2. **MIM caps crash Pegasus 24.1.** MIM caps (`cap_mim_m3__base`) take l/w from `angle` edge layers, passed to the device as auxiliary layers. On Pegasus 24.1, any cell containing capm aborts with "Internal error during runset evaluation". This is the crash Hee and Jaime hit; it was bisected on 6 Oct.
+2. **MIM caps crash Pegasus 24.1.** MIM caps (`cap_mim_m3__base`) take l/w from `angle` edge layers, passed to the device as auxiliary layers. On Pegasus 24.1, any cell containing capm aborts with "Internal error during runset evaluation". This is the crash the analog team hit; it was bisected on 6 Oct.
    - The fix derives l = perimeter/4 and w = area/l, which is exact for square caps. Every MIM cap in the SAR is square.
    - A non-square cap fails the L/W check rather than passing.
 3. **Parallel caps lose their l/w.** Parallel caps were merged with no rule for l/w, so both sides read `<missing>` and the cell fails; the bootstrap switch's 4 boost caps hit this. The fix is `lvs_reduce no -parallel_caps`.
 
 **Use Pegasus 23.2.** Even with the fixes, 24.1 attaches each pin label to two
-co-located nets and reports false opens. Hee's `carray_8b` matches on 23.2 and
+co-located nets and reports false opens. The team's `carray_8b` matches on 23.2 and
 mismatches on 24.1, with the same GDS, CDL and deck. The scripts default to
 `/opt/cadence/installs/PEGASUS232`; override it with `PEGASUS_BIN`.
 
@@ -372,7 +372,7 @@ unless `si.env` defines the full set of variables the CDL Out form writes:
 A schematic edited without Check-and-Save fails with `OSSHNL-109 … modified
 since the last extraction`. The GUI netlister doesn't complain, but `si` does;
 open the cell, run Check-and-Save, and save it (`rebind_moved.il` does this for
-Erick's cells).
+the comparator's cells).
 
 ## Quantus
 
@@ -476,4 +476,9 @@ switch's own layout.
 | Flat XOR with the GDS of 20 Nov | via3 0.48 µm², the taps (met1 9.7, psdm 7.6, tap 4.4, li1 3.5 µm² and contacts), the fill-block layers |
 | Extraction of `sar_afe` | 98 FETs, 656 MIM caps, 16.3k C, 18.8k R; top plates 791.3 / 791.1 fF, as on 20 Nov |
 
-Not run on this macro: the Innovus smoke test and the mixed-signal runs.
+Not run on this macro: the Innovus smoke test. The OpenFrame chip was placed,
+routed and signed off with it on 28 Nov, and mixed-signal runs of the whole
+chip with its schematic and extracted netlists were made then (board's reset
+setting: 0..+1 LSB schematic, −1..+1 LSB and +1.36 % gain extracted;
+calibration converges onto 0x80 in both; `ASIC_ours/openframe/README.md`,
+"Result" under "Red-team review, fixes and rebuild").

@@ -1,21 +1,25 @@
 # Executive Summary
 
 **28 Nov 2026: the macro's supply pins become `vdda`, `vssa` and `vref`; it
-has no `vdd` and no `vss`. The files here are changed for that. The netlists
-and every result below are still those of the macro with `vdd`/`vss`.**
+has no `vdd` and no `vss`. The files here are changed for that, and so are the
+committed schematic netlist and the Verilog-AMS view. Every result below this
+entry is still that of the macro with `vdd`/`vss`; the mixed-signal runs on the
+new macro are in `ASIC_ours/openframe/README.md` ("Result" under "Red-team
+review, fixes and rebuild").**
 
 - **The change:** the comparator moves onto `vdda` (with the bootstrapped switches), and the macro's ground and substrate become a pin of its own, `vssa`. `vref` is as before. On the chip `vdda` is the frame's `vccd2`, `vssa` its `vssd2` and `vref` the net of pad 15; the standard cells, the comparator latch among them, stay on `vccd1`/`vssd1`.
 - **`sar_adc.v`:** the `u_afe` instance connects `vdda`, `vssa`, `vref` (under `SAR_AMS` or `USE_POWER_PINS`). In synthesis and plain RTL the module has no supply ports at all: the macro's pins are connected by the power intent and the power plan, not through the hierarchy.
 - **`sar_ams_shim`:** drives those three. Per rail the arrangement is unchanged: an ideal source, `RSUP` (1 Ω) in series, `CDEC` (10 pF) to ground. There are now two rails and not three: the `vdd` branch is gone, so the comparator's supply current flows through `vdda`'s `RSUP` and `CDEC`, which the switches share. `vssa` is the simulation's ground. Parameter `VDD_V` is gone.
-- **To be regenerated before any mixed-signal run:** `AMS/spice/sar_afe.sch.scs` (committed; still the old schematic's, ports `vdd` and `vss`), `AMS/spice/sar_afe.pex.scs` (not committed) and the `sar_afe` Verilog-AMS view in `analog/cadence/sar_adc/sar_afe/verilogams`. `run_afe_suite.sh` now reads the supply pins of the view it is about to simulate and stops before anything runs unless they are `vdda`, `vssa`, `vref` with no `vdd` or `vss`; on this tree it stops for `sch` and for `beh`.
-- **To be repeated on the new netlists:** the suite in all three configurations with the negative control, and the per-sample comparison with the ideal model at `ADC_CLK_DIV` 12. New to look at: the calibration conversions, where the comparator is clocked while the sampling switches are closed and the two now share a supply.
+- **Regenerated:** `AMS/spice/sar_afe.sch.scs` (committed, ports `vdda`, `vref`, `vssa` since bd63df3) and the `sar_afe` Verilog-AMS view in `analog/cadence/sar_adc/sar_afe/verilogams` (dated 28 Nov). `AMS/spice/sar_afe.pex.scs` is not committed: make it with `analog/cadence/pv/run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"`. `run_afe_suite.sh` reads the supply pins of the view it is about to simulate and stops before anything runs unless they are `vdda`, `vssa`, `vref` with no `vdd` or `vss`.
+- **Run on the new macro (28 Nov, whole chip, recorded in the OpenFrame README):** at the board's reset setting, codes within 0..+1 LSB of ideal with the schematic netlist and -1..+1 LSB (gain +1.36 %) with the extracted one; calibration with +20, 0 and -20 mV across the inputs converges onto 0x80, schematic and extracted; the input common mode (schematic: correct from 0.55 V at the typical corner and from 0.7 V slow and cold, up to 1.55 V). The bench's 100 ns clock in those runs came from a local edit of the testbench's clock generator that is not committed (`ASIC_ours/openframe/TODO.md`).
+- **Not repeated on the new netlists (no run is recorded):** the six-test suite in all three configurations with the negative control, and the per-sample comparison with the ideal model at `ADC_CLK_DIV` 12.
 - **Plain-digital model (`ADC/sim/sar_afe_model.v`):** with supply pins (`USE_POWER_PINS`, gate-level simulation) it now reads them. Without `vdda` = 1, `vssa` = 0 and `vref` = 1 its outputs are X, and the first comparator clock prints `sar_afe_model: ERROR` and ends the simulation. `+sar_afe_no_vdda`, `+sar_afe_no_vssa` and `+sar_afe_no_vref` take a supply away in any simulation, to show that a test notices.
 
-**20 Oct 2026: the macro is rebuilt on Hee's final `cdac_8b`, with its own
+**20 Oct 2026: the macro is rebuilt on the CDAC owner's final `cdac_8b`, with its own
 `vref`. Accuracy is unchanged: within 1 LSB as a schematic and 2 LSB
 extracted at the chip's ADC clock.**
 
-- **Cells:** Hee's `cdac_8b` now carries the bootstrapped switch and passes LVS against its own schematic. Its bit drivers run from a separate `vref` (the CDAC reference, to be heavily decoupled) and the switch from `vdda`. `carray_8b` has `vtop` on its right edge and its whole `vssa` plane as the pin. The inverter keeps PR 2's poly fix.
+- **Cells:** the team's `cdac_8b` now carries the bootstrapped switch and passes LVS against its own schematic. Its bit drivers run from a separate `vref` (the CDAC reference, to be heavily decoupled) and the switch from `vdda`. `carray_8b` has `vtop` on its right edge and its whole `vssa` plane as the pin. The inverter keeps PR 2's poly fix.
 - **Floorplan:** N at the bottom and P above it, mirrored, so both cells' input and top-plate corners face a 12 µm gap; the macro no longer places switches of its own. 260 × 429.32 µm. See `ASIC_ours/macros/sar_afe/README.md`.
 - **`vref`:** a macro pin of its own, with straps and buses. `sar_adc`, `ADC/sim/sar_afe_model.v`, the `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it with its own decoupling (`CDEC_REF`, 10 pF like the other rails for now). The behavioural `cdac_8b` still has one supply, which the macro's Verilog-AMS view takes from `vref`.
 - **LVS:** MATCH for all three cells, with `cdac_8b` as an ordinary subcell (no more `--exclude-hcell`). **DRC:** no real violations.
@@ -33,16 +37,16 @@ on the team's own cells.** *(Superseded by the 20 Oct entry above for the
 cells, the floorplan and the supplies.)*
 
 - **Floorplan** (the team's sketch):
-  - Hee's two `cdac_8b` are stacked on the left, used exactly as Hee drew them.
-  - Jaime's two bootstrap switches and Erick's comparator sit in a column to their right.
+  - The two `cdac_8b` are stacked on the left, used exactly as their owner drew them.
+  - The two bootstrap switches and the comparator sit in a column to their right.
   - The analog inputs enter from the left edge, and every digital pin is on the right edge, facing the SAR logic.
   - `sar_afe_r` (mirrored) and `sar_afe_b` (rotated, inputs at the bottom) are the same layout. See `ASIC_ours/macros/sar_afe/README.md`.
 - **Cells:**
-  - Hee's PR #130: `cdac_8b`, `carray_8b` with a real `vssa` pin, the `inverter` with its licon.8 fix, and the 10-cycle `sarlogic`.
-  - Jaime's switch, with its schematic back on `inv_lvt`.
-  - Erick's comparator and trim, with the n-well fix.
-- **New supply pin `vdda`:** the CDAC reference (Hee's bit-driver inverters) and the switches, as Hee's `cdac_8b` schematic has it. The `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it.
-- **LVS:** MATCH for all three cells. Hee's `cdac_8b` is compared flattened: its schematic contains the switch, its layout doesn't.
+  - PR #130 (the CDAC owner's): `cdac_8b`, `carray_8b` with a real `vssa` pin, the `inverter` with its licon.8 fix, and the 10-cycle `sarlogic`.
+  - The switch owner's switch, with its schematic back on `inv_lvt`.
+  - The comparator owner's comparator and trim, with the n-well fix.
+- **New supply pin `vdda`:** the CDAC reference (the bit-driver inverters) and the switches, as the team's `cdac_8b` schematic has it. The `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it.
+- **LVS:** MATCH for all three cells. The team's `cdac_8b` is compared flattened: its schematic contains the switch, its layout doesn't.
 - **DRC:** only `cdac_8b`'s own two rules remain.
 - **Extraction:** 98 FETs, 656 MIM caps, 13.9k C, 10.4k R.
 
@@ -56,7 +60,7 @@ ADC clock the macro matches an ideal model to 1 LSB as a schematic and 2 LSB
 extracted.**
 
 - **Same RTL as the chip:**
-  - `sar_ams_shim` now instantiates `agriculture_soc_main/ADC/sar_adc.v`, the synthesisable ADC that replaces `dummy_adc` in `adc_apb_wrapper_rev2`. It contains the clock divider, Hee's 10-cycle `sarlogic` (PR #130), the NAND comparator latch (two sky130 nand2) and `sar_afe`.
+  - `sar_ams_shim` now instantiates `agriculture_soc_main/ADC/sar_adc.v`, the synthesisable ADC that replaces `dummy_adc` in `adc_apb_wrapper_rev2`. It contains the clock divider, the analog team's 10-cycle `sarlogic` (PR #130), the NAND comparator latch (two sky130 nand2) and `sar_afe`.
   - The shim only provides the supplies (now with `vdda`) and the sine. The behavioural `sar` and `sr_latch` are no longer used.
   - Plain-digital simulation uses `ADC/sim/sar_afe_model.v` instead of `dummy_adc`. It is an ideal charge-redistribution model driven by the same 5 kHz sine.
 - **A reference code for every sample:**
@@ -91,7 +95,7 @@ extracted.**
 **13 Oct 2026: the macro is rebuilt on the team's latest cells and handed to
 the digital flow.**
 
-- **Cells:** `sar_afe` now uses Erick's own LVS-clean comparator and trim (`Erick_dev`, 9 Oct) and Hee's cap array, MIM cap and inverter layouts (PR #130, 12 Oct).
+- **Cells:** `sar_afe` now uses the comparator owner's own LVS-clean comparator and trim (`Erick_dev`, 9 Oct) and the CDAC owner's cap array, MIM cap and inverter layouts (PR #130, 12 Oct).
 - **MOM caps:** the trim's MOM unit cap is compared as a black box in LVS. The netlists therefore carry 36 `sarcta__C0` units (1.25 fF each) where the 6 Oct netlists had 10 ideal trim caps.
 - **LVS:** MATCH 34/34 at every level.
 - **DRC:** only two leaf-cell items remain, both with their owners: comparator n-well spacing and inverter licon.8.
@@ -143,8 +147,8 @@ What changed under the AMS flow on 6 Oct:
 - main merged in. The inverter's views now use (out, in, vdd, vss), so the
   leaf-level `amsd_sky130_all.scs` + `spice/sky130_cells.scs` no longer bind
   correctly. They are marked superseded and kept for history only.
-- Erick's Comparator/Trim moved into `sar_adc` as `comparator_core`/`trim`.
-  The 6 Oct runs used a local LVS repair of the 28 Sep cells. Erick's own
+- The comparator owner's Comparator/Trim moved into `sar_adc` as `comparator_core`/`trim`.
+  The 6 Oct runs used a local LVS repair of the 28 Sep cells. The owner's own
   fix of 9 Oct replaced that repair, which was never merged (see 13 Oct).
 - `sar_adc/comparator` has a schematic and layout that wrap the core under
   the behavioural pin names. Two crosses are now *in the design*, not in AMS
@@ -153,7 +157,7 @@ What changed under the AMS flow on 6 Oct:
 
 **3 Sep 2026 — rerouted to the consolidated `sar_adc` library.** The AMS flow
 (`sar_ams.flist`, `analog_views/`, `run_wrapper_ams.sh`) now reads every
-behavioural cell from `analog/cadence/sar_adc` (Hee's clean-up), with the
+behavioural cell from `analog/cadence/sar_adc` (the CDAC owner's clean-up), with the
 integration fixes ported into that library's views (commit "sar_adc: port the
 AMS-integration fixes", cherry-pickable onto `analog-sky130-clean-up`). Renames
 to know: `cap_array_8b` → `carray_8b`, `capacitor_adc` → `mim_cap_adc`. The
@@ -171,7 +175,7 @@ The per-branch notes below predate this and refer to the old
 
 Branch fix-ups:
 
-## analog-sky130-dev (Hee) — cap_array_8b, cdac_8b, inverter (54e94e6)
+## analog-sky130-dev — cap_array_8b, cdac_8b, inverter (54e94e6)
 
 - cap_array_8b MSB is one cap short. Layout has 127 unit caps on vbottom<7> (CC7.18 missing); schematic says m=128. Causes ~−1 LSB DNL at code 128. Fix one side so they agree.
 - Don't rename inverter pins (GND IN OUT VDD) — the behavioural view has been renamed to match.
@@ -242,7 +246,7 @@ for c in 54e94e6 0d8dd22 5845df0; do
   git archive $c analog | tar -x -C $d
 done
 
-# 2. Erick's Comparator binds Trim to a phantom "SoC" library — give it its own
+# 2. The team's Comparator binds Trim to a phantom "SoC" library — give it its own
 #    directory (Cadence refuses two lib names on one path)
 L=/tmp/5845df0/analog/cadence/sky130/SoC/sky130_analog_lib
 rm -rf /tmp/soclib && mkdir -p /tmp/soclib
@@ -357,7 +361,7 @@ Two Cadence facts that constrain the naming, both learned the hard way:
 
 ---
 
-## 1. Branch `analog-sky130-dev` (Hee) — cap_array_8b, cdac_8b, inverter
+## 1. Branch `analog-sky130-dev` — cap_array_8b, cdac_8b, inverter
 
 ### Bugs
 
