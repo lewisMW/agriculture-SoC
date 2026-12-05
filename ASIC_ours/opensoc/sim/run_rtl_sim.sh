@@ -3,7 +3,8 @@
 # run_rtl_sim.sh -- RTL simulation of the open SoC with Icarus Verilog.
 #
 # Usage: sim/run_rtl_sim.sh <test> [plusargs...]
-#   tests: boot jtag flash_none flash_ok flash_bad memtest io flashprog sensing (sim/tb_opensoc.v),
+#   tests: boot jtag flash_none flash_ok flash_bad flash_busy memtest io irq ramirq flashprog
+#          sensing (sim/tb_opensoc.v; ramirq needs the 4-block build),
 #          rtc (unit test of rtl/rtc_control_2.v, sim/tb_rtc_control_2.v),
 #          ram (unit test of rtl/opensoc_ram.v, sim/tb_opensoc_ram.v),
 #          all (every test above, one after the other)
@@ -21,7 +22,7 @@ ROOT="$(dirname "$SD")"
 TEST="${1:?usage: run_rtl_sim.sh <test> [plusargs]}"; shift
 if [ "$TEST" = all ]; then
     rc=0
-    for t in boot flash_none flash_bad flash_ok memtest io flashprog jtag sensing rtc ram; do
+    for t in boot flash_none flash_bad flash_busy flash_ok memtest io irq ramirq flashprog jtag sensing rtc ram; do
         RUN_DIR="${RUN_DIR_BASE:-$SD/run}/$t" "$0" "$t" "$@" | tail -1 || rc=1
     done
     exit $rc
@@ -29,6 +30,7 @@ fi
 RUN="${RUN_DIR:-$SD/run/$TEST}"
 mkdir -p "$RUN"
 PLUS=(); [ $# -gt 0 ] && PLUS=("$@")
+EXTRA_DEF=""
 
 # the test programs in the flash
 SWT="$ROOT/sw/tests"
@@ -40,6 +42,13 @@ case "$TEST" in
     memtest)    RAMEND=0x20002000u; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) RAMEND=0x20001000u ;; esac
                 make -s -C "$SWT" BUILD="$RUN/sw" EXTRA_CFLAGS="-DRAM_END=$RAMEND" memtest >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/memtest.flash.hex") ;;
+    flash_busy) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/hello.flash.hex")
+                EXTRA_DEF="+define+OF_FLASH_BUSY_NS=3000000" ;;
+    ramirq)     make -s -C "$SWT" BUILD="$RUN/sw" ramirq >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/ramirq.flash.hex") ;;
+    irq)        make -s -C "$SWT" BUILD="$RUN/sw" irq >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/irq.flash.hex") ;;
     io)         make -s -C "$SWT" BUILD="$RUN/sw" io >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/io.flash.hex") ;;
     sensing)    make -s -C "$SWT" BUILD="$RUN/sw" sensing >/dev/null || exit 1
@@ -59,7 +68,7 @@ else
     echo "$SD/spiflash_model.v" >> "$RUN/files.f"
     echo "$SD/tb_opensoc.v" >> "$RUN/files.f"
 fi
-for d in ${DEFINES:-}; do echo "$d" >> "$RUN/files.f"; done
+for d in ${DEFINES:-} ${EXTRA_DEF:-}; do echo "$d" >> "$RUN/files.f"; done
 
 cd "$RUN" || exit 1
 iverilog -g2012 -s "$TOP" -o sim.vvp -c files.f > compile.log 2>&1 || { cat compile.log; echo "TEST $TEST FAIL (compile)"; exit 1; }

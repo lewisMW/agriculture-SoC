@@ -20,7 +20,11 @@
 //               program buffer and read them back (first and last word of the
 //               RAM), resume; then a debug-module
 //               system reset (ndmreset): the system restarts (banner again,
-//               reset seen by the processor) and the debug link stays up.
+//               reset seen by the processor) and the debug link stays up;
+//               "reset halt" (halt-on-reset + ndmreset: the processor stops at
+//               0x0 and the ROM does not run); a program written to RAM over
+//               JTAG and started there by writing dpc and resuming (it drives
+//               GPIO pad 0 high and the LED).
 //   sensing     a program from the flash (+flash=<hex>) runs the sensing path;
 //               the bench checks its UART output (see sw/tests/sensing).
 //   flash_ok    a program from the flash (+flash=<hex>) boots and prints
@@ -28,12 +32,26 @@
 //   flash_none  no flash on the board (IO1 pulled up, nothing answers):
 //               "flash: no image", debugger wait loop.
 //   flash_bad   an image with a bad checksum (+flash=<hex>): "bad checksum".
+//               (boot, flash_none, flash_bad: the ROM makes exactly three
+//               attempts, about 20 ms apart, then waits for the debugger.)
+//   flash_long  an image whose header claims one word more than the RAM of
+//               the build: "bad length" (three attempts), debugger loop.
+//   flash_busy  the flash answers nothing for its first 3 ms (compile with
+//               +define+OF_FLASH_BUSY_NS=3000000): the first attempt fails, the
+//               second boots the program ("hello from flash").
+//   ramirq      a program from the flash (sw/tests/ramirq.c) runs a RAM test
+//               from RAM while the bench forces the timer interrupt line high
+//               in the address phase or in the wait state of RAM reads, 100
+//               times; the handler must run exactly once for each.
 //   memtest     a RAM test program from the flash (sw/tests/memtest.c):
 //               "MEMTEST PASS".
 //   io          a program from the flash (sw/tests/io.c) drives two patterns on
 //               the 22 general GPIO pads (checked here pad by pad), reads a
 //               pattern the bench drives on them, and echoes characters the
 //               bench sends to the UART receiver (pad 5).
+//   irq         a program from the flash (sw/tests/irq.c) takes the machine
+//               timer interrupt, then the UART's receive interrupt (external
+//               IRQ 1) for a character the bench sends: "IRQ PASS".
 //   flashprog   FLASH_PROG high: the chip is held in reset, the FTDI's lines
 //               reach the flash (GPIO 3 -> 39, 4 -> 40, 2 -> 41) and the flash's
 //               IO1 comes back on GPIO 1 only while CSB is low; the bench reads
@@ -106,6 +124,9 @@ module tb_opensoc;
         assign gpio_in[gi] = (gpio_inp_dis[gi] === 1'b1 || dm === 3'b000) ? 1'b0 : pad[gi];
     end endgenerate
 
+    // pad 0 strongly driven high by the chip (not just its pull-up)
+    wire dut_pad0_strong = (gpio_oeb[0] === 1'b0) && ({gpio_dm2[0], gpio_dm1[0], gpio_dm0[0]} === 3'b110) && (gpio_out[0] === 1'b1);
+
     // board side
     assign pad[38] = clk;
     reg uart_rx_drv = 1'b1;
@@ -161,6 +182,7 @@ module tb_opensoc;
     integer uart_count = 0;
     reg [8*256-1:0] uart_line;
     integer uart_line_len = 0;
+    integer n_flash_lines = 0;       // lines starting "flash: " (one per flash attempt)
     reg [7:0] rx_byte;
     integer bi;
     initial begin
@@ -184,6 +206,8 @@ module tb_opensoc;
                 end
                 if (rx_byte == 8'h0a) begin
                     $display("[%0t] UART: %0s", $time, uart_line);
+                    if (uart_line_len >= 7 && ((uart_line >> (8 * (uart_line_len - 7))) & {56{1'b1}}) == "flash: ")
+                        n_flash_lines = n_flash_lines + 1;
                     uart_line = 0;
                     uart_line_len = 0;
                 end else if (rx_byte != 8'h0d) begin
@@ -237,6 +261,17 @@ module tb_opensoc;
         sens_irq_q <= (dut.u_soc.sensing_irq === 1'b1);
     end
 `endif
+
+    // the ROM's flash attempts so far must be n (each prints one "flash: " line)
+    task check_flash_tries(input integer n);
+        begin
+            if (n_flash_lines != n) begin
+                $display("[%0t] ERROR: %0d flash attempts reported, expected %0d", $time, n_flash_lines, n);
+                errors = errors + 1;
+            end else
+                $display("[%0t] %0d flash attempts as expected", $time, n);
+        end
+    endtask
 
     // ---- resets -------------------------------------------------------------------
     // Power-on: porb_l and resetb_l low, the clock already running; then the
@@ -471,7 +506,7 @@ module tb_opensoc;
         reg [31:0] st;
         begin
             check_boot_to_wait;
-            wait_uart("waiting for debugger\n", 5000);
+            wait_uart("flash: no image\n", 5000);     // (the ROM retries: connect now)
             jtag_connected = 1'b1;
             cur_ir = 5'bxxxxx;
             jtag_reset;
@@ -545,6 +580,42 @@ module tb_opensoc;
             dmi_write(DM_DMCONTROL, 32'h4000_0001);
             wait_dmstatus(17, 20);
             dmi_write(DM_DMCONTROL, 32'h0000_0001);
+            // "reset halt": halt-on-reset requested, then a system reset; the
+            // processor must stop at the reset vector before running the ROM
+            dmi_write(DM_DMCONTROL, 32'h0000_0009);      // setresethaltreq
+            dmi_write(DM_DMCONTROL, 32'h0000_0003);      // ndmreset
+            dmi_write(DM_DMCONTROL, 32'h0000_0001);
+            t0 = uart_count;
+            wait_dmstatus(9, 50);                        // allhalted
+            dmi_write(DM_DMCONTROL, 32'h1000_0001);      // ackhavereset
+            dmi_write(DM_DATA0, 32'hFFFF_FFFF);
+            dm_exec(32'h7B10_2473);                      // csrr s0, dpc
+            dm_read_gpr(5'd8, v);
+            $display("[%0t] reset halt: dpc = 0x%08h", $time, v);
+            if (v !== 32'h0000_0000) fail("reset halt: the processor did not stop at the reset vector");
+            #(200000);
+            if (uart_count != t0) fail("reset halt: the ROM ran (UART output)");
+            // load a program into RAM over JTAG and start it there: it sets
+            // GPIO bit 0 (pad 0) and the LED and loops
+            dm_mem_write(32'h2000_0000, 32'h4000_22B7);  // lui  t0, 0x40002   (GPIO)
+            dm_mem_write(32'h2000_0004, 32'h0040_0337);  // lui  t1, 0x400     (LED)
+            dm_mem_write(32'h2000_0008, 32'h0013_0313);  // addi t1, t1, 1     (bit 0)
+            dm_mem_write(32'h2000_000C, 32'h0062_A023);  // sw   t1, 0(t0)     OUT
+            dm_mem_write(32'h2000_0010, 32'h0062_A223);  // sw   t1, 4(t0)     OE
+            dm_mem_write(32'h2000_0014, 32'h0000_006F);  // j    .
+            dm_write_gpr(5'd8, 32'h2000_0000);
+            dm_exec(32'h7B14_1073);                      // csrw dpc, s0
+            dmi_write(DM_DMCONTROL, 32'h0000_0005);      // clrresethaltreq
+            dmi_write(DM_DMCONTROL, 32'h4000_0001);      // resume
+            wait_dmstatus(17, 20);
+            dmi_write(DM_DMCONTROL, 32'h0000_0001);
+            #(20000);
+            // (the other GPIO pads are not driven: z, or the pull-up's weak 1)
+            if (gpio_pads[0] !== 1'b1 || dut_pad0_strong !== 1'b1) begin
+                $display("[%0t] ERROR: program loaded over JTAG: GPIO pad 0 is %b, not driven high", $time, gpio_pads[0]);
+                errors = errors + 1;
+            end else $display("[%0t] program loaded over JTAG into RAM runs (GPIO pad 0 driven high)", $time);
+            if (pad[43] !== 1'b1) fail("program loaded over JTAG: LED not on");
         end
     endtask
 
@@ -614,7 +685,7 @@ module tb_opensoc;
     task test_flashprog;
         begin
             check_boot_to_wait;
-            wait_uart("waiting for debugger\n", 5000);
+            wait_uart("flash: no image\n", 5000);
             ftdi_connected = 1'b1;
             flash_prog_drv = 1'b1;
             #2000;
@@ -650,7 +721,7 @@ module tb_opensoc;
             flash_prog_drv = 1'b0;
             ftdi_connected = 1'b0;
             wait_uart("opensoc boot rom\n", 5000);
-            wait_uart("waiting for debugger\n", 5000);
+            wait_uart("flash: no image\n", 5000);
             $display("[%0t] chip booted after FLASH_PROG", $time);
         end
     endtask
@@ -661,6 +732,58 @@ module tb_opensoc;
 `endif
     initial $sdf_annotate(`SDF_FILE, dut, , "sdf_annotate.log", `SDF_MTM);
 `endif
+
+    // ---- ramirq: interrupts aimed at RAM read wait states --------------------
+    integer n_forced = 0, n_acked = 0, gap = 0, n_at_aphase = 0, n_at_wait = 0;
+    reg     irq_forced = 1'b0, ramirq_on = 1'b0, ack_q = 1'b0;
+`ifndef GL
+    always @(posedge clk) if (ramirq_on) begin
+        #1;
+        if (irq_forced) begin
+            if (gpio_pads[0] !== ack_q) begin          // the handler's acknowledge
+                ack_q = gpio_pads[0];
+                n_acked = n_acked + 1;
+                release dut.u_soc.timer_irq;
+                irq_forced = 1'b0;
+                gap = 0;
+            end
+        end else if (n_forced < 100) begin
+            gap = gap + 1;
+            // alternately: in a RAM read's address phase (the processor sees
+            // the registered request in the wait state), or in the wait state
+            if (gap > 150 + (n_forced * 37) % 211) begin
+                if (n_forced % 2 == 0 && dut.u_soc.u_ram.aphase === 1'b1 && dut.u_soc.u_ram.ahbls_hwrite === 1'b0) begin
+                    force dut.u_soc.timer_irq = 1'b1;
+                    irq_forced = 1'b1; n_forced = n_forced + 1; n_at_aphase = n_at_aphase + 1;
+                end else if (n_forced % 2 == 1 && dut.u_soc.u_ram.rd_q === 1'b1) begin
+                    force dut.u_soc.timer_irq = 1'b1;
+                    irq_forced = 1'b1; n_forced = n_forced + 1; n_at_wait = n_at_wait + 1;
+                end
+            end
+        end
+    end
+`endif
+
+    task test_ramirq;
+        begin
+`ifdef GL
+            fail("ramirq needs the RTL (it forces an internal net)");
+`else
+            check_boot_to_wait;
+            wait_uart("flash: booting\n", 20000);
+            wait_uart("ramirq go\n", 20000);
+            ack_q = gpio_pads[0];
+            ramirq_on = 1'b1;
+            // the program's own count of handler entries must be 100 (0x64)
+            wait_uart("ramirq 00000064\nRAMIRQ PASS\n", 100000);
+            ramirq_on = 1'b0;
+            $display("[%0t] ramirq: %0d interrupts forced (%0d in a RAM read address phase, %0d in its wait state), %0d acknowledged",
+                     $time, n_forced, n_at_aphase, n_at_wait, n_acked);
+            if (n_forced != 100) fail("fewer than 100 interrupts forced");
+            if (n_acked != n_forced) fail("not every forced interrupt was acknowledged");
+`endif
+        end
+    endtask
 
     initial begin : main
         if (!$value$plusargs("test=%s", testname)) testname = "boot";
@@ -677,13 +800,28 @@ module tb_opensoc;
         if (testname == "boot" || testname == "flash_none") begin
             check_boot_to_wait;
             wait_uart("flash: no image\n", 5000);
-            wait_uart("waiting for debugger\n", 5000);
+            wait_uart("waiting for debugger\n", 150000);
+            check_flash_tries(3);
         end else if (testname == "jtag") begin
             test_jtag;
         end else if (testname == "flash_bad") begin
             check_boot_to_wait;
             wait_uart("flash: bad checksum\n", 20000);
-            wait_uart("waiting for debugger\n", 5000);
+            wait_uart("waiting for debugger\n", 150000);
+            check_flash_tries(3);
+        end else if (testname == "flash_long") begin
+            check_boot_to_wait;
+            wait_uart("flash: bad length\n", 20000);
+            wait_uart("waiting for debugger\n", 150000);
+            check_flash_tries(3);
+        end else if (testname == "flash_busy") begin
+            check_boot_to_wait;
+            wait_uart("flash: no image\n", 20000);
+            wait_uart("flash: booting\n", 150000);
+            wait_uart("hello from flash\n", 20000);
+            check_flash_tries(2);
+        end else if (testname == "ramirq") begin
+            test_ramirq;
         end else if (testname == "flash_ok") begin
             check_boot_to_wait;
             wait_uart("flash: booting\n", 20000);
@@ -692,6 +830,13 @@ module tb_opensoc;
             check_boot_to_wait;
             wait_uart("flash: booting\n", 20000);
             wait_uart("MEMTEST PASS\n", 100000);
+        end else if (testname == "irq") begin
+            check_boot_to_wait;
+            wait_uart("flash: booting\n", 20000);
+            wait_uart("irq timer ok\n", 20000);
+            wait_uart("irq uart\n", 5000);
+            #20000 uart_send("q");
+            wait_uart("IRQ PASS\n", 5000);
         end else if (testname == "io") begin
             test_io;
         end else if (testname == "flashprog") begin

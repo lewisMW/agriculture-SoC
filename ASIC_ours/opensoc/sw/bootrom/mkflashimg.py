@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""mkflashimg.py <program.bin> <out.hex> [--bad-checksum]
+"""mkflashimg.py <program.bin> <out.hex> [--bad-checksum] [--claim-length=<n>]
 
 Makes a flash image for the open SoC's boot ROM from a program linked to run
 at 0x2000_0000: a 16-byte header (magic "OSOC", length, checksum = sum of the
 program's 32-bit words modulo 2^32, reserved 0) and the program, padded to a
 multiple of 4 bytes. The output is one byte per line in hex (the format of
 the flash model of the simulations); write the same bytes to the board's
-flash from address 0. --bad-checksum spoils the checksum (for the test).
+flash from address 0. --bad-checksum spoils the checksum, --claim-length=<n>
+writes n as the length in the header (both for the tests of the ROM's checks).
 """
 import sys
 
@@ -22,7 +23,11 @@ def main():
     s = sum(int.from_bytes(prog[i:i + 4], "little") for i in range(0, len(prog), 4)) & 0xFFFFFFFF
     if "--bad-checksum" in sys.argv:
         s ^= 1
-    hdr = (0x434F534F).to_bytes(4, "little") + len(prog).to_bytes(4, "little") + s.to_bytes(4, "little") + bytes(4)
+    length = len(prog)
+    for a in sys.argv:
+        if a.startswith("--claim-length="):
+            length = int(a.split("=", 1)[1], 0)
+    hdr = (0x434F534F).to_bytes(4, "little") + length.to_bytes(4, "little") + s.to_bytes(4, "little") + bytes(4)
     with open(args[1], "w") as f:
         for b in hdr + prog:
             f.write("%02x\n" % b)

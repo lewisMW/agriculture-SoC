@@ -14,3 +14,4 @@ scripts/design_clk.spec
 scripts/timingReports/
 scripts/*.old
 scripts/pm.ob
+scripts/*.antenna.lef

@@ -11,7 +11,7 @@
 #            (Cadence/outputs/openframe_project_wrapper_gate_power.v), whose
 #            DFFRAM blocks have no supply pins yet and whose ADC_VREF net is
 #            not yet on analog_io[15]
-#   test     boot, flash_none, flash_bad, flash_ok, memtest, io, flashprog, jtag,
+#   test     boot, flash_none, flash_bad, flash_busy, flash_ok, memtest, io, irq, flashprog, jtag,
 #            sensing (see sim/tb_opensoc.v)
 #   sdf      annotate with this SDF file (default: unit-delay cells, no timing);
 #            the corner of the triplets: max (default), typ or min. An SDF from
@@ -59,6 +59,7 @@ mkdir -p "$RUN"
 AGRI="$ROOT/../../agriculture_soc_main"
 
 PLUS=()
+EXTRA_DEF=""
 SWT="$ROOT/sw/tests"
 case "$TEST" in
     flash_ok)   make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
@@ -68,12 +69,18 @@ case "$TEST" in
     memtest)    RAMEND=0x20002000u; case "${DEFINES:-}" in *OPENSOC_RAM_2BLK*) RAMEND=0x20001000u ;; esac
                 make -s -C "$SWT" BUILD="$RUN/sw" EXTRA_CFLAGS="-DRAM_END=$RAMEND" memtest >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/memtest.flash.hex") ;;
+    flash_busy) make -s -C "$SWT" BUILD="$RUN/sw" hello >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/hello.flash.hex")
+                EXTRA_DEF="+define+OF_FLASH_BUSY_NS=3000000" ;;
+    irq)        make -s -C "$SWT" BUILD="$RUN/sw" irq >/dev/null || exit 1
+                PLUS+=("+flash=$RUN/sw/irq.flash.hex") ;;
     io)         make -s -C "$SWT" BUILD="$RUN/sw" io >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/io.flash.hex") ;;
     sensing)    make -s -C "$SWT" BUILD="$RUN/sw" sensing >/dev/null || exit 1
                 PLUS+=("+flash=$RUN/sw/sensing.flash.hex") ;;
     flash_none) PLUS+=("+noflash") ;;
     boot|jtag|flashprog) ;;
+    ramirq) echo "ramirq forces an internal net: RTL only"; exit 2 ;;
     *) echo "unknown test $TEST"; exit 2 ;;
 esac
 
@@ -81,7 +88,7 @@ XOPTS=""
 {
     echo "+define+GL"
     echo "+define+USE_POWER_PINS"
-    for d in ${DEFINES:-}; do echo "$d"; done
+    for d in ${DEFINES:-} ${EXTRA_DEF:-}; do echo "$d"; done
     if [ -n "$SDF" ]; then
         case "$CORNER" in max) MTM=MAXIMUM ;; typ) MTM=TYPICAL ;; min) MTM=MINIMUM ;; *) echo "corner max|typ|min"; exit 2 ;; esac
         if [ "$KIND" = pnr ]; then

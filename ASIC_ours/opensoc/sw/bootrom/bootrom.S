@@ -4,17 +4,26 @@
  * 1. Set up the UART (115200 baud from the board's 10 MHz clock) and print
  *    a banner.
  * 2. Turn the board's LED on (GPIO bit 22).
- * 3. Try the board's SPI flash: read a 16-byte header and a program with
- *    the plain read command (03h) from flash address 0, copy the program to
- *    RAM at 0x2000_0000, check the header's magic word and the program's
- *    checksum, and jump to 0x2000_0000. Header (little-endian words):
+ * 3. Try the board's SPI flash: wake it from deep power-down (ABh), read a
+ *    16-byte header and a program with the plain read command (03h) from
+ *    flash address 0, copy the program to RAM at 0x2000_0000, check the
+ *    header's magic word and the program's checksum, and jump to
+ *    0x2000_0000. Header (little-endian words):
  *      +0  magic      0x434F534F ("OSOC")
- *      +4  length     program length in bytes: 4 .. 8192, a multiple of 4
+ *      +4  length     program length in bytes: 4 .. RAM_MAX, a multiple of 4
  *      +8  checksum   sum of the program's 32-bit words, modulo 2^32
  *      +12 reserved   0
  *    then the program itself (sw/bootrom/mkflashimg.py makes such an image).
- * 4. Without a valid image (no flash, erased flash, bad header, bad
- *    checksum) print why and wait in a loop for the debugger.
+ * 4. Without a valid image (no flash, erased flash, a flash still busy or
+ *    asleep, bad header, bad checksum) print why, and try again: three
+ *    attempts in all, about 20 ms apart (a fixed count: the ROM cannot loop
+ *    for ever here). After the third, print "waiting for debugger" and wait
+ *    in a loop for the debugger.
+ *
+ * RAM_MAX is the RAM size of the build: 8192 (four DFFRAM blocks), or 4096
+ * when assembled with -DRAM_MAX_BYTES=4096 for the OPENSOC_RAM_2BLK build
+ * (the Makefile makes both images; the ROM module holds both and the define
+ * picks one).
  *
  * Traps go to 0x0000_0004 (mtvec at reset): print "trap" and wait for the
  * debugger as well.
@@ -28,7 +37,10 @@
     .equ GPIO_BASE,  0x40002000
     .equ SPI_BASE,   0x40003000
     .equ RAM_BASE,   0x20000000
-    .equ RAM_MAX,    8192           /* the largest RAM the SoC is built with */
+#ifndef RAM_MAX_BYTES
+#define RAM_MAX_BYTES 8192
+#endif
+    .equ RAM_MAX,    RAM_MAX_BYTES  /* the RAM of this build */
 
     /* uart_mini and spi_mini (libfpga) register offsets */
     .equ R_CSR,   0
@@ -51,6 +63,8 @@
     .equ LED_MASK, (1 << 22)
 
     .equ FLASH_MAGIC, 0x434F534F
+    .equ FLASH_TRIES, 3
+    .equ FLASH_WAIT,  100000    /* loops of 2+ cycles: 20 ms or more at 10 MHz */
 
     .section .text.vectors, "ax"
     .option push
@@ -87,8 +101,23 @@ _start:
     sw      t1, GPIO_OE(t0)
 
     /* ---- flash ---------------------------------------------------------- */
+    /* Up to FLASH_TRIES attempts, FLASH_WAIT apart: a flash that is still busy
+       with the last page or sector written to it (FLASH_PROG released early),
+       or one left in deep power-down, answers nothing to a read, and one read
+       can go wrong; each looks like a bad image once. */
+    li      s6, FLASH_TRIES
+flash_try:
     li      t0, SPI_CSR_DESEL   /* software chip select, deselected */
     sw      t0, R_CSR(s1)
+    li      t0, SPI_CSR_SEL     /* release from deep power-down (ABh), a no-op otherwise */
+    sw      t0, R_CSR(s1)
+    li      a0, 0xAB
+    jal     ra, spi_xfer
+    li      t0, SPI_CSR_DESEL
+    sw      t0, R_CSR(s1)
+    li      t0, 100             /* tRES1, 3 us at most: 100 loops of 2+ cycles */
+1:  addi    t0, t0, -1
+    bnez    t0, 1b
     li      t0, SPI_CSR_SEL     /* select */
     sw      t0, R_CSR(s1)
     li      a0, 0x03            /* read from address 0 */
@@ -147,6 +176,12 @@ flash_fail_desel:
     jal     ra, puts
     mv      a0, a1
     jal     ra, puts
+    addi    s6, s6, -1          /* another try, after FLASH_WAIT */
+    beqz    s6, debug_wait
+    li      t0, FLASH_WAIT
+1:  addi    t0, t0, -1
+    bnez    t0, 1b
+    j       flash_try
 debug_wait:
     la      a0, msg_wait
     jal     ra, puts

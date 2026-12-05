@@ -66,7 +66,7 @@ IDCODE `0x10001001` (no JEDEC manufacturer code).
 
 | Address | Size | |
 |---|---|---|
-| `0x0000_0000` | 4 kbyte window | boot ROM (524 bytes used; the rest reads 0) |
+| `0x0000_0000` | 4 kbyte window | boot ROM (576 bytes used; the rest reads 0) |
 | `0x2000_0000` | 8 kbyte | RAM: four DFFRAM512x32 blocks of 2 kbyte (`u_blk0` at the bottom). With `+define+OPENSOC_RAM_2BLK` two blocks, 4 kbyte. A read takes two cycles (one wait state), a write one |
 | `0x4000_0000` | 4 kbyte | UART (libfpga `uart_mini`) |
 | `0x4000_1000` | 4 kbyte | timer (`hazard3_riscv_timer`: `mtime`/`mtimecmp`, counting microseconds at 10 MHz) |
@@ -159,14 +159,20 @@ through a two-flop synchroniser.
 ## Boot ROM (`sw/bootrom`)
 
 At reset the ROM sets the UART to 115200 baud (from 10 MHz), prints `opensoc boot rom`,
-turns the LED on and reads the board's flash with the plain read command (`03h`) from
-address 0: a 16-byte header (magic `0x434F534F` "OSOC", program length in bytes (4 to 8192,
+turns the LED on, wakes the board's flash from deep power-down (`ABh`, harmless otherwise)
+and reads it with the plain read command (`03h`) from address 0: a 16-byte header (magic
+`0x434F534F` "OSOC", program length in bytes (4 to the RAM size of the build, 8192 or 4096,
 a multiple of 4), checksum = sum of the program's 32-bit words modulo 2^32, a reserved word)
 and the program, which it copies to `0x2000_0000`. If the magic, the length and the checksum
 are right it prints `flash: booting` and jumps to `0x2000_0000`; otherwise it prints why
-(`flash: no image`, `bad length`, `bad checksum`) and `waiting for debugger`, and loops. A
-trap before the program sets its own trap vector prints `trap` and loops as well. The ROM
-uses no RAM.
+(`flash: no image`, `bad length`, `bad checksum`) and tries again: three attempts in all,
+about 31 ms apart at 10 MHz (a flash still busy with its last write, or one bad read, then
+costs one attempt). After the third it prints `waiting for debugger` and loops; with no
+flash at all that line comes 68 ms after the reset (simulated); a debugger can halt the
+processor at any time before or after. A trap before the program sets
+its own trap vector prints `trap` and loops as well. The ROM uses no RAM; it is 576 bytes.
+The ROM module holds two images that differ only in the largest program length accepted:
+`+define+OPENSOC_RAM_2BLK` selects the one for 4 kbyte of RAM.
 
 `sw/bootrom/mkflashimg.py program.bin image.hex` makes a flash image from a program linked
 for `0x2000_0000` (`sw/tests/ram.ld` and `crt0.S` show how).
@@ -175,7 +181,7 @@ Build (needs clang and ld.lld with the RISC-V target, for example conda-forge's 
 `lld` and `llvm-tools`):
 
 ```
-make -C sw/bootrom          # rebuilds bootrom.hex and rtl/opensoc_bootrom.v
+make -C sw/bootrom          # rebuilds bootrom.hex, bootrom_2blk.hex and rtl/opensoc_bootrom.v
 make -C sw/bootrom check    # rebuilds into build/ and compares with the checked-in files
 ```
 
@@ -200,14 +206,18 @@ RTC alone) print `TEST <name> PASS` or `FAIL`:
 
 | Test | What it checks |
 |---|---|
-| `boot` | power-on, the 64-edge reset hold, the banner on the UART pad, the LED pad high, "no image" with an erased flash, the wait loop |
-| `flash_none` | no flash on the board: "no image" |
-| `flash_bad` | an image with a wrong checksum: "bad checksum", wait loop |
+| `boot` | power-on, the 64-edge reset hold, the banner on the UART pad, the LED pad high, "no image" three times with an erased flash, the debugger loop |
+| `flash_none` | no flash on the board: "no image" three times, then the debugger loop |
+| `flash_bad` | an image with a wrong checksum: "bad checksum" three times, then the debugger loop |
+| `flash_busy` | a flash that answers nothing for its first 3 ms: the first attempt fails, the second boots the program |
+| `flash_long` | an image whose header claims one word more than the RAM of the build: "bad length", three attempts, then the debugger loop |
+| `ramirq` | a RAM test running from RAM while the bench forces the timer interrupt line in the address phase or the wait state of RAM reads, 100 times: the handler runs exactly once for each and the RAM test holds (RTL only, 4-block build) |
 | `flash_ok` | a program loaded from the flash runs from RAM and prints |
 | `memtest` | a RAM test program from the flash: word, halfword and byte accesses over blocks 1-3, store-then-load |
 | `io` | a program from the flash drives two patterns on the 22 general GPIO pads (checked pad by pad), reads a pattern driven on them, and echoes characters sent to the UART receiver |
+| `irq` | a program from the flash takes the machine timer interrupt, then the UART's receive interrupt on external IRQ 1 (checked through `meinext`) |
 | `flashprog` | FLASH_PROG: the chip is held in reset, the flash's JEDEC ID is read through the pass-through from the FTDI's pads, the chip boots after the release |
-| `jtag` | over the JTAG pads: IDCODE, DTMCS, `dmstatus`, halt, a register read, RAM words written and read back through the program buffer (first and last block), resume, then `ndmreset`: the system restarts and the debug link stays up |
+| `jtag` | over the JTAG pads: IDCODE, DTMCS, `dmstatus`, halt, a register read, RAM words written and read back through the program buffer (first and last block), resume, then `ndmreset`: the system restarts and the debug link stays up; "reset halt" (the processor stops at the reset vector, the ROM does not run); a program written to RAM over JTAG and started by writing `dpc` and resuming |
 | `sensing` | a program from the flash sets a fast RTC tick, checks the time runs and LOAD, enables polling and the sensing interrupt; RTC alarms start conversions, the samples reach the FIFO, the interrupt handler reads them and the program prints them |
 | `ram` | `opensoc_ram` alone with an AHB master: every word written, then directed cases (back-to-back reads, read after write to the same word and to another block, byte and halfword writes, a write straight after a read, idle cycles) and 20,000 random pipelined transfers, all checked against a shadow copy; a read must take exactly one wait state, a write none |
 | `rtc` | `rtc_control_2` alone: power-on, registers, alarm period, period change, offset 0, polling paused and resumed, LOAD, the time kept through an APB reset, cleared by power-on |
@@ -230,6 +240,25 @@ cells without reset (the processor's register file, the FIFOs' data) start as X,
 gate models' X-pessimism stops the processor in its first instructions, which the RTL and
 the chip do not do.
 
+## Known behaviour
+
+- The debug module and the JTAG transport are reset by the power-on reset only, so debug
+  state survives the reset pad and FLASH_PROG: a debugger that leaves a halt request or
+  "halt on reset" set makes the chip halt after every reset-pad press until power-off or
+  until a debugger clears it.
+- The debug module's `hartreset` resets the processor only, not the bus (as in Hazard3's
+  example SoC): a slave may finish a transfer that the reset processor no longer expects.
+  Any reset during a RAM write can leave that word half-written (latch RAM); nothing relies
+  on RAM contents after a reset.
+- The general GPIO pads 1, 2, 4, 7, 9, 10 and 24-35, and pad 42 (the flash's IO1 while its
+  select is high) are inputs without a pull after reset: floating on a bare header (input
+  leakage only), as in the nanosoc chip. Pads 36/37 (the flash's IO2/IO3) are driven high
+  at all times, which suits single-SPI use of the flash.
+- JTAG IDCODE `0x10001001` has manufacturer field 0 (OpenOCD reports an invalid
+  manufacturer but works). There are no hardware breakpoints (`BREAKPOINT_TRIGGERS 0`), so
+  no breakpoints in the ROM; software breakpoints in RAM work (Zifencei is on).
+- The UART runs at 114,943 baud from 10 MHz (-0.2 %).
+
 ## What is verified, and what is not
 
 Verified in RTL simulation (Icarus Verilog 13, behavioural models of the DFFRAM block, the
@@ -238,10 +267,13 @@ clean (waivers for unchanged third-party and team files in `sim/lint_waivers.vlt
 with its reason). Elaboration: Xcelium 24.09 and Genus 22.10 (`read_hdl -sv`) without
 errors.
 
-Gate level: the tests run on a synthesis netlist of an earlier state of this RTL (unit
-delay) as a check of the runner; the routed design's netlist and SDF are for the build's
+Gate level: every test of the whole chip above passes on Genus's netlist of this RTL with unit delays
+(random initial state), and `memtest` with the synthesis SDF as well (the only
+timing-check messages there are reset removal at the reset synchronisers' release, which
+the synthesis SDF, with ideal clocks and no reset buffering, cannot meet; static timing of
+the routed design checks it). The routed design's netlist and SDF are for the build's
 sign-off.
 
-Not verified: the timer interrupt and the UART interrupt; a real debugger (OpenOCD) on
+Not verified: the sensing interrupt together with the UART one; a real debugger (OpenOCD) on
 the JTAG port; the ADC's analog behaviour (the model makes its own input); the flash
 programming flow end to end; any timing (that is the build flow's sign-off).

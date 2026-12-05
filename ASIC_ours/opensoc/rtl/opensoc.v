@@ -10,7 +10,7 @@
 //   u_ahb      ahbl_splitter (libfpga): ROM, RAM and the APB bridge
 //   u_rom      opensoc_rom: the synthesised boot ROM
 //   u_ram      opensoc_ram: DFFRAM512x32 blocks u_ram/u_blk0, u_blk1, ...
-//   u_apb_br   ahbl_to_apb (libfpga) and u_apb ahb apb_splitter (libfpga)
+//   u_apb_br   ahbl_to_apb (libfpga) and u_apb apb_splitter (libfpga)
 //   u_uart     uart_mini (libfpga)
 //   u_timer    hazard3_riscv_timer (mtime/mtimecmp, 1 us tick)
 //   u_gpio     opensoc_gpio (own): out, output enable, in
@@ -20,8 +20,8 @@
 //              rtc_control_2 of this directory)
 //
 // Memory map (also in ../README.md):
-//   0x0000_0000  boot ROM, 4 kbyte window (OPENSOC_ROM_WORDS words implemented,
-//                the rest reads 0)
+//   0x0000_0000  boot ROM, 4 kbyte window (the generated table in
+//                opensoc_bootrom.v; the rest of the window reads 0)
 //   0x2000_0000  RAM, 2 kbyte per DFFRAM512x32 block: 8 kbyte (4 blocks), or
 //                4 kbyte (2 blocks) with +define+OPENSOC_RAM_2BLK
 //   0x4000_0000  APB, one 4 kbyte slot per peripheral:

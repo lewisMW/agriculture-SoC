@@ -1,5 +1,5 @@
 # Test programs of the open SoC: run from RAM, loaded by the boot ROM from the
-# board's flash. make [BUILD=dir] hello|sensing|memtest|io builds <name>.elf/.bin/.lst and
+# board's flash. make [BUILD=dir] hello|sensing|memtest|io|irq|ramirq builds <name>.elf/.bin/.lst and
 # the flash images <name>.flash.hex (and <name>.badsum.hex, a spoiled checksum)
 # for the simulation's flash model.
 TOOLCHAIN ?=
@@ -14,7 +14,7 @@ CFLAGS := $(ARCH) $(EXTRA_CFLAGS) -Os -ffreestanding -nostdlib -fno-builtin -Wal
           -Wl,-T,ram.ld -Wl,--build-id=none -Wl,--no-relax
 MKIMG  := ../bootrom/mkflashimg.py
 
-hello sensing memtest io: %: $(BUILD)/%.flash.hex
+hello sensing memtest io irq ramirq: %: $(BUILD)/%.flash.hex
 
 $(BUILD)/%.elf: %.c crt0.S ram.ld opensoc.h
 	mkdir -p $(BUILD)
@@ -29,5 +29,5 @@ $(BUILD)/%.flash.hex: $(BUILD)/%.elf $(MKIMG)
 clean:
 	rm -rf build
 
-.PHONY: hello sensing memtest io clean
+.PHONY: hello sensing memtest io irq ramirq clean
 .PRECIOUS: $(BUILD)/%.elf
