@@ -1,0 +1,25 @@
+//-----------------------------------------------------------------------------
+// Accelerator Subsystem Filelist for the FPGA
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Abstract : The sensing peripheral for an FPGA build (system_FPGA.flist).
+//            An FPGA has no analog front end and no sky130 cells, so the SAR
+//            ADC (sar_adc.v, sar_comp_latch.v, sarlogic) is replaced by a
+//            digital stand-in with the same sar_adc module name and ports.
+//-----------------------------------------------------------------------------
+
+// DESIGN_TOP accelerator_subsystem
+
+// ============= Verilog library extensions ===========
++libext+.v+.vlib
+
+// Everything except the SAR ADC
+-f $(SOCLABS_PROJECT_DIR)/flist/project/accelerator_digital.flist
+
+// SAR ADC stand-in: module sar_adc, timed like the real converter
+$(ACCELERATOR_DIR)/ADC/fpga/sar_adc_fpga.v
+
+// dummy_amux / dummy_pll with bodies (the originals are empty outside
+// SIMULATION, which Vivado keeps as black boxes: DRC INBB-3 in opt_design)
+$(ACCELERATOR_DIR)/Dummy/fpga/dummy_amux.v
+$(ACCELERATOR_DIR)/Dummy/fpga/dummy_pll.v
