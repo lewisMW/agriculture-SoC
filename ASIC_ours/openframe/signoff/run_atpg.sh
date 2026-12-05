@@ -14,7 +14,11 @@
 #         pattern and never q = qn), serial scan format (every bit shifted in at
 #         gpio_in[24] and out at gpio_out[0]), hierarchical netlist. A check of the
 #         ADC's logic at gate level only: no tester can drive the pseudo-input, so
-#         these patterns are not for production and are not committed
+#         these patterns are not for production and are not committed. A second
+#         pass takes the faults this one aborted (the clock divider's falling-edge
+#         flops depend on rising-edge flops within one capture pulse) and allows up
+#         to SEQDEPTH (4) more capture clocks per test: each must end tested or
+#         proven redundant, and its multi-capture tests are simulated too
 #
 # Usage: ./run_atpg.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
@@ -22,6 +26,7 @@
 #              <out>/net, whose SDF is also used) instead of writing it again
 #   PARTS=     "full adc" (default), or one of them
 #   SDF_MTM=   MAXIMUM (default, slow), TYPICAL or MINIMUM
+#   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
 #   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus)
 #
 # Inputs:
@@ -47,7 +52,7 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 1 ] || { sed -n '2,45p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,52p' "$0"; exit 2; }
 OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 TOP=openframe_project_wrapper
 ADC=u_nanosoc_chip_u_system.u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_u_adc
@@ -149,31 +154,92 @@ EOF
         grep -h -A3 "^ *Global Statistics" "$f" | tail -1 | sed 's/^Total Static/Global      /' | tee -a "$SUM"
         grep -h -A6 "Final Pattern Statistics" "$f" | grep -E "Scan|Logic|Total" | tee -a "$SUM"
     fi
-    local V="$W/testresults/verilog" M TB TF="" n=1 x
+    local V="$W/testresults/verilog" M x
     M=$(ls "$V"/VER.FULLSCAN.$EXP.mainsim.v 2>/dev/null) || { say "$P: no vectors (see $W/modus.out)"; return 1; }
+    # the test sections in order (…ts1.verilog, …ts2.verilog, …)
+    simulate "$W" "$NET" "$PSDF" "$M" "$W/patsim.log" \
+        $(ls "$V"/VER.FULLSCAN.$EXP.data.*.verilog | sed -E 's/.*\.ts([0-9]+)\.verilog$/\1 &/' | sort -n | cut -d' ' -f2)
+    local simok=$?
+    grep -q "There are 4 controllable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
+      && grep -q "There are 4 observable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
+      && [ $simok -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
+      && { say "$P: PASS"; return 0; }
+    say "$P: FAIL"; return 1
+}
+
+# simulate <work dir> <netlist> <sdf> <Modus testbench> <log> <test files, in order>:
+# the vectors in Xcelium with the SDF; 0 only if every test passes with no miscompare
+simulate () {
+    local W=$1 NET=$2 PSDF=$3 M=$4 LOG=$5 TB TF="" n=1 x; shift 5
     # (Modus names the testbench after the work directory: <dir>_FULLSCAN_<experiment>)
     TB=$(sed -n 's/^ *module \([A-Za-z0-9_]*\) *;.*/\1/p' "$M" | head -1)
-    # the test sections in order (…ts1.verilog, …ts2.verilog, …)
-    for x in $(ls "$V"/VER.FULLSCAN.$EXP.data.*.verilog | sed -E 's/.*\.ts([0-9]+)\.verilog$/\1 &/' | sort -n | cut -d' ' -f2); do
-        TF="$TF +TESTFILE$n=$x"; n=$((n+1)); done
-    cat > "$W/sdf_ann.v" <<EOF
+    for x in "$@"; do TF="$TF +TESTFILE$n=$x"; n=$((n+1)); done
+    cat > "$W/sdf_ann_$(basename "$LOG" .log).v" <<EOF
 module sdf_ann;
-  initial \$sdf_annotate("$PSDF", $TB.${TOP}_inst, , "$W/sdf_annotate.log", "$MTM");
+  initial \$sdf_annotate("$PSDF", $TB.${TOP}_inst, , "$W/sdf_annotate_$(basename "$LOG" .log).log", "$MTM");
 endmodule
 EOF
     ( cd "$W" && xrun -64bit +access+r +xmstatus +HEARTBEAT +FAILSET -timescale 1ns/1ps -nonotifier $TF \
-        -l "$W/patsim.log" "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-        "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" "$NET" "$M" "$W/sdf_ann.v" \
+        -l "$LOG" "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
+        "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" "$NET" "$M" "$W/sdf_ann_$(basename "$LOG" .log).v" \
         -top $TB -top sdf_ann < /dev/null > /dev/null 2>&1 )
     say "pattern simulation (SDF $MTM):"
-    grep -E "Total Number of (Tests|Cycles|Compares)|Total (Passed|Failed) Tests|Total Miscompares|Annotated = " "$W/patsim.log" | tee -a "$SUM"
-    say "SDF instances not found: $(grep -c SDFINF "$W/patsim.log")"
-    grep -q "There are 4 controllable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
-      && grep -q "There are 4 observable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
-      && grep -q "Total Miscompares: *0 *$" "$W/patsim.log" && grep -q "Total Failed Tests: *0 *$" "$W/patsim.log" \
-      && [ "$(grep -c SDFINF "$W/patsim.log")" -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
-      && { say "$P: PASS"; return 0; }
-    say "$P: FAIL"; return 1
+    grep -E "Total Number of (Tests|Cycles|Compares)|Total (Passed|Failed) Tests|Total Miscompares|Annotated = " "$LOG" | tee -a "$SUM"
+    say "SDF instances not found: $(grep -c SDFINF "$LOG")"
+    grep -q "Total Miscompares: *0 *$" "$LOG" && grep -q "Total Failed Tests: *0 *$" "$LOG" \
+      && [ "$(grep -c SDFINF "$LOG")" -eq 0 ]
+}
+
+# modus <work dir> <name>: run <work dir>/<name>_body.tcl in Modus, stopping on an error
+modus () {
+    local W=$1 N=$2
+    # a failing command leaves Modus at its prompt: catch it and exit
+    printf 'if {[catch {source %s/%s_body.tcl} e]} { puts "RUN_ERROR: $e"; exit 1 }\nexit 0\n' "$W" "$N" > "$W/$N.tcl"
+    ( cd "$W" && timeout 4h "$MODUS" -file "$W/$N.tcl" < /dev/null > "$W/$N.out" 2>&1 )
+    # (Modus echoes the script, so only a line that starts with RUN_ERROR is one)
+    if grep -q "^RUN_ERROR" "$W/$N.out"; then
+        say "Modus stopped on an error ($W/$N.out):"
+        grep -h -E "^ +[0-9]+ ERROR \(|^RUN_ERROR" "$W/$N.out" | head -4 | tee -a "$SUM"
+        return 1
+    fi
+}
+
+# ---- the ADC part's second pass: faults the single-capture run gave up on (aborted:
+# the divider's falling-edge flops take their inputs from rising-edge flops in the same
+# capture pulse), again with up to SEQDEPTH capture clocks per test and more time per
+# fault; each must end tested or proven redundant, and the new tests are simulated
+run_adcseq () {
+    local NET=$1 PSDF=$2 W="$OUT/adc" EXP=${TOP}_atpg L="$OUT/adc/testresults/logs" f ids
+    say "== adc, second pass: aborted faults with up to ${SEQDEPTH:-4} capture clocks"
+    cat > "$W/aborted_body.tcl" <<EOF
+set_db workdir $W
+report_faults -testmode FULLSCAN -experiment $EXP -faultstatus untested -hierstart $ADC -reportdetails yes
+EOF
+    modus "$W" aborted || return 1
+    f=$(ls -t "$L"/log_report_faults_FULLSCAN_${EXP}_* 2>/dev/null | head -1)
+    ids=$(awk '$2 ~ /^A/ && $1 ~ /^[0-9]+$/ {print $1}' "$f" | sort -un)
+    if [ -z "$ids" ]; then say "adc, second pass: no aborted fault"; return 0; fi
+    echo "$ids" > "$W/aborted.list"
+    say "adc, second pass: $(echo $ids | wc -w) aborted fault(s): $(echo $ids)"
+    cat > "$W/seq_body.tcl" <<EOF
+set_db workdir $W
+set_option stdout summary
+create_logic_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -sequentialdepth ${SEQDEPTH:-4} -maxfaultcputime 30 -resolveuntestables all
+report_faults -testmode FULLSCAN -experiment $EXP -faults $(echo $ids | tr ' ' ',') -reportdetails yes
+write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog -scanformat serial -useppis yes \\
+    -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
+    -scantimeunits ns -scanperiod 100 -limittimeplates no -outputfilename adcseq
+EOF
+    modus "$W" seq || return 1
+    f=$(ls -t "$L"/log_report_faults_FULLSCAN_${EXP}_* | head -1)
+    # status letters: T tested, R redundant; anything else is still open
+    local open; open=$(awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") && $2 !~ /^(T|R)/' "$f" | sort -u)
+    awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") {print "  fault "$1": "$2" "$3" "$NF}' "$f" | sort -u | tee -a "$SUM"
+    local V="$W/testresults/verilog"
+    simulate "$W" "$NET" "$PSDF" "$V/adcseq.mainsim.v" "$W/patsim_seq.log" \
+        $(ls "$V"/adcseq.[0-9]*.verilog | sed -E 's/.*\.([0-9]+)\.verilog$/\1 &/' | sort -n | cut -d' ' -f2) || { say "adc, second pass: FAIL (simulation)"; return 1; }
+    [ -z "$open" ] && { say "adc, second pass: PASS, every aborted fault now tested or proven redundant"; return 0; }
+    say "adc, second pass: FAIL, still open:"; echo "$open" | tee -a "$SUM"; return 1
 }
 
 rc=0
@@ -194,7 +260,8 @@ for P in $PARTS; do
         run_part adc "$OUT/$TOP.hier.v" "$SDF" \
             "# the comparator's decision, mocked: one pseudo-input on the latch outputs
 CUTPOINTS \"$ADC.comp\" = +comp_mock, \"$ADC.comp_n\" = -comp_mock;" \
-            "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1 ;;
+            "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1
+        run_adcseq "$OUT/$TOP.hier.v" "$SDF" || rc=1 ;;
     *) say "unknown part $P"; rc=1 ;;
     esac
 done
