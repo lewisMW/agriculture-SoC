@@ -12,7 +12,9 @@
 #         decision mocked (cut points on the latch outputs, one pseudo-input,
 #         q true and qn complemented, so that ATPG picks the decision of each
 #         pattern and never q = qn), serial scan format (every bit shifted in at
-#         gpio_in[24] and out at gpio_out[0]), hierarchical netlist
+#         gpio_in[24] and out at gpio_out[0]), hierarchical netlist. A check of the
+#         ADC's logic at gate level only: no tester can drive the pseudo-input, so
+#         these patterns are not for production and are not committed
 #
 # Usage: ./run_atpg.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
@@ -105,9 +107,12 @@ EOF
 }
 
 # ---- one part: Modus, then the patterns in Xcelium ----------------------------
-# run_part <name> <netlist> <sdf> <pinassign additions> <create_logic_tests options> <write_vectors options>
+# run_part <name> <netlist> <sdf> <pinassign additions> <create_logic_tests options> <write_vectors options> <commit: yes|no>
 run_part () {
-    local P=$1 NET=$2 PSDF=$3 PADD=$4 CLT=$5 WV=$6 W="$OUT/$1" EXP=${TOP}_atpg
+    local P=$1 NET=$2 PSDF=$3 PADD=$4 CLT=$5 WV=$6 COMMIT=$7 W="$OUT/$1" EXP=${TOP}_atpg CMT=""
+    # patterns that need a pseudo-input (the mocked comparator) cannot be applied by a
+    # tester; commit_tests rightly refuses them (TBD-049), so they are not committed
+    [ "$COMMIT" = yes ] && CMT="commit_tests -inexperiment $EXP -testmode FULLSCAN"
     mkdir -p "$W"
     { cat "$PA_GENUS" "$SD/atpg/pinassign_extra"; printf '%s\n' "$PADD"; } > "$W/$TOP.FULLSCAN.pinassign"
     cat > "$W/body.tcl" <<EOF
@@ -123,14 +128,18 @@ create_logic_tests -experiment $EXP -testmode FULLSCAN $CLT
 write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog $WV \\
     -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
     -scantimeunits ns -scanperiod 100 -limittimeplates no
-commit_tests -inexperiment $EXP -testmode FULLSCAN
+$CMT
 EOF
     # a failing command leaves Modus at its prompt: catch it and exit
     printf 'if {[catch {source %s/body.tcl} e]} { puts "RUN_ERROR: $e"; exit 1 }\nexit 0\n' "$W" > "$W/run.tcl"
     ( cd "$W" && timeout 4h "$MODUS" -file "$W/run.tcl" < /dev/null > "$W/modus.out" 2>&1 )
     local L="$W/testresults/logs" f
     say "== $P: ATPG of $NET"
-    grep -h "RUN_ERROR" "$W/modus.out" | head -2 | tee -a "$SUM"
+    # (Modus echoes the script, so only a line that starts with RUN_ERROR is one)
+    if grep -q "^RUN_ERROR" "$W/modus.out"; then
+        say "$P: Modus stopped on an error:"
+        grep -h -E "^ +[0-9]+ ERROR \(|^RUN_ERROR" "$W/modus.out" | head -4 | tee -a "$SUM"
+    fi
     grep -h -E "TSV-567|TSV-568" "$L/log_verify_test_structures_FULLSCAN" 2>/dev/null \
         | sed -E 's/^ *[0-9]+ +//; s/ *\[end.*//' | sort -u | tee -a "$SUM"
     say "chain lengths: $(grep -h "Length:" "$L/log_report_test_structures_FULLSCAN" 2>/dev/null | awk '{print $2}' | sort -n | uniq | tr '\n' ' ')"
@@ -162,7 +171,7 @@ EOF
     grep -q "There are 4 controllable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
       && grep -q "There are 4 observable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
       && grep -q "Total Miscompares: *0 *$" "$W/patsim.log" && grep -q "Total Failed Tests: *0 *$" "$W/patsim.log" \
-      && [ "$(grep -c SDFINF "$W/patsim.log")" -eq 0 ] && ! grep -q RUN_ERROR "$W/modus.out" \
+      && [ "$(grep -c SDFINF "$W/patsim.log")" -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
       && { say "$P: PASS"; return 0; }
     say "$P: FAIL"; return 1
 }
@@ -173,7 +182,7 @@ for P in $PARTS; do
     full)
         strip_pg "$NET_DIR/$TOP.sim.v" "$OUT/$TOP.flat.v"
         python3 "$SD/../sim/sdf_flat_names.py" "$SDF" "$OUT/$TOP.flat.sdf" > "$OUT/sdf_names.log" 2>&1
-        run_part full "$OUT/$TOP.flat.v" "$OUT/$TOP.flat.sdf" "" "" "-scanformat parallel" || rc=1 ;;
+        run_part full "$OUT/$TOP.flat.v" "$OUT/$TOP.flat.sdf" "" "" "-scanformat parallel" yes || rc=1 ;;
     adc)
         if [ ! -s "$OUT/$TOP.hier.v" ]; then
             ( cd "$OUT" && innovus -stylus -no_gui -batch -execute \
@@ -185,7 +194,7 @@ for P in $PARTS; do
         run_part adc "$OUT/$TOP.hier.v" "$SDF" \
             "# the comparator's decision, mocked: one pseudo-input on the latch outputs
 CUTPOINTS \"$ADC.comp\" = +comp_mock, \"$ADC.comp_n\" = -comp_mock;" \
-            "-hierblock $ADC" "-scanformat serial -useppis yes" || rc=1 ;;
+            "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1 ;;
     *) say "unknown part $P"; rc=1 ;;
     esac
 done
