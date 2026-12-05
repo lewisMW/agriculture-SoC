@@ -19,8 +19,8 @@ set_interactive_constraint_modes [get_db constraint_modes .name]
 set_propagated_clock [all_clocks]
 
 # slow = the setup view that is not also a hold view; fast = the hold view that is not also a setup view
-set sv [get_db [get_db analysis_views -if {.is_setup}] .name]
-set hv [get_db [get_db analysis_views -if {.is_hold}] .name]
+set sv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_setup}] .name] scan_*]
+set hv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_hold}] .name] scan_*]
 set slow ""; set fast ""
 foreach v $sv { if {[lsearch -exact $hv $v] < 0 && $slow eq ""} { set slow $v } }
 foreach v $hv { if {[lsearch -exact $sv $v] < 0 && $fast eq ""} { set fast $v } }

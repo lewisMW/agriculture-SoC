@@ -308,7 +308,10 @@ defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
   .bist_out    (soc_bist_out      ),       // soc test status outputs
   .alt_mode    (soc_alt_mode      ),// ALT MODE = UART
   .uart_rxd_i  (soc_uart_rxd_i    ), // UART RXD
-  .uart_txd_o  (soc_uart_txd_o    ), // UART TXD
+  .uart_txd_o  (                  ), // UART TXD: nanosoc_chip leaves it undriven (its
+                                     // txd=rxd placeholder is commented out); ALT mode's
+                                     // TXD is the idle-high constant above, as in
+                                     // nanosoc_chip_cfg's own test bench
   .swd_mode    (soc_swd_mode      ),    // SWD mode
 //`endif
   .clk_i(pad_clk_i),

@@ -29,13 +29,13 @@ read_physical -lef $lef_file_list
 ### Reading Netlist 
 read_netlist $OUT_DIR/${block_name}_gate_power.v
 
-### Read DEF scan chain
+### Initializing the Design 
+init_design
+
+### Read DEF scan chain (needs an initialized design: IMPDF-66)
 if {$DFT == 1} {
     read_def $OUT_DIR/$block_name.def
 }
-
-### Initializing the Design 
-init_design
 
 ## -- Optional per-technology routable layer range, declared by the project's
 ## -- config.tcl. Kept technology-agnostic here: if the project does not set these,
