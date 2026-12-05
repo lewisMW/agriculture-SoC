@@ -31,6 +31,7 @@ Outputs go to `runs/` (gitignored).
 | `trim` | Erick | `Erick_dev` (9 Oct) | MATCH 7/7, `sarcta__C0` black-boxed | clean |
 | `comparator_core` | Erick | `Erick_dev` (9 Oct) + n-well fix | MATCH 17/17, `sarcta__C0` black-boxed | clean |
 | `comparator` (wrapper) | — | generated | MATCH 17/17 | none of its own |
+| `RS_latch` | Erick | 4 Dec (vss source strap + met1 rail) | MATCH, 8 FETs; extracted (426 C, 95 R) | clean |
 | **`sar_afe`**, `sar_afe_r`, `sar_afe_b` (ADC macro) | — | generated | **MATCH, all three** | clean |
 
 The fixes to the team's cells are commits on their branches in the PR stack:
