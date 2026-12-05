@@ -32,7 +32,10 @@ module tb_scan_gl;
   // the ADC's reference comes in on pad 15. In scan mode the comparator's clock follows
   // the test clock and its enable is a scan flop, so the macro's model is clocked: without
   // its reference the model stops the simulation (as it should).
+  // Both of pad 15's analog pins: the reference is on the one config.tcl's adc_vref_pin
+  // chose; the other is not connected inside the wrapper.
   assign analog_io[15] = 1'b1;
+  assign analog_noesd_io[15] = 1'b1;
 
   openframe_project_wrapper dut (
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),

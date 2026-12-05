@@ -154,8 +154,9 @@ if {[llength $sar_afe_inst] != 1} {
 }
 set sar_afe_name [get_db $sar_afe_inst .name]
 # 260 x 429.32 um at (2737.12, 3700): well above the memory blocks, and the
-# analog_io[15] pin (x 2982.12) is exactly above the macro's right-hand vref pin
-# (macro x 243-247), so the reference comes straight down onto it.
+# pad 15's reference pins (analog_io[15] x 2982.12, analog_noesd_io[15] x 2972.92)
+# are above the macro's right-hand side; power_plan.tcl brings the reference down
+# in the met4 band beside them onto the reference ring.
 # power_plan.tcl draws three 20 um rings round it, the outermost reaching 71.6 um
 # from the macro (x 2665.52-3068.72, y 3628.40-4200.92): 53.9 um short of the core
 # ring on the right, 524 um short of the core's top. The vccd2/vssd2 wires come down

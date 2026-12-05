@@ -103,11 +103,22 @@ set constraints_file ../inputs/constraints.sdc
 set DFT 1
 
 # the frame's supplies as named in the wrapper template. The ADC reference comes in
-# on pad 15: that port's own net, analog_io[15], is made a power net here and the
-# macro's vref pin is put on it in power_plan.tcl (the UPF's ADC_VREF net stays
-# empty in the layout; a port cannot be moved onto another supply net in a way that
-# survives write_db/read_db, but a power pin can be moved onto the port's net).
-set vref_net    {analog_io[15]}
+# on pad 15, on one of the pad's two analog pins (adc_vref_pin, below): that port's
+# own net is made a power net here and the macro's vref pin is put on it in
+# power_plan.tcl (the UPF's ADC_VREF net stays empty in the layout; a port cannot be
+# moved onto another supply net in a way that survives write_db/read_db, but a power
+# pin can be moved onto the port's net).
+#   noesd  analog_noesd_io[15], straight to the pad: no series resistance
+#   esd    analog_io[15], through the 150 ohm the frame puts between the pad and this
+#          pin (ESD protection): a reference current of 0.8 mA would lose 120 mV there
+# The choice is a tracked input of the build (signoff/check_macro_supplies.py reads it
+# from here too); the bench models drive both pins.
+set adc_vref_pin noesd
+switch -- $adc_vref_pin {
+    noesd   { set vref_net {analog_noesd_io[15]} }
+    esd     { set vref_net {analog_io[15]} }
+    default { error "config.tcl: adc_vref_pin is \"$adc_vref_pin\"; noesd or esd" }
+}
 set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
 set ground_nets {vssd1 vssd2}
 

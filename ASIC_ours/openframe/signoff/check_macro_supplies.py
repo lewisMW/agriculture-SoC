@@ -25,7 +25,7 @@ Options (defaults in brackets; paths default relative to this script)
   --macro NAME        the macro cell [sar_afe]
   --expect PIN=NET    a supply pin and the top-level net it must be on; repeat for
                       every supply pin. Giving any replaces the whole default:
-                      [vdda=vccd2 vssa=vssd2 vref=analog_io[15]]
+                      [vdda=vccd2 vssa=vssd2 vref=<pad 15's pin, from config.tcl's adc_vref_pin>]
   --top NAME          top cell of the layout netlist [openframe_project_wrapper]
   --instances N       placements of the macro expected in the layout [1]
   --macro-dir DIR     where the macro's views are [../../macros/sar_afe]
@@ -76,7 +76,16 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=analog_io[15]"]
+def vref_pin():
+    """pad 15's pin the reference is on, as ../Cadence/scripts/config.tcl's adc_vref_pin says"""
+    cfg = os.path.join(HERE, "..", "Cadence", "scripts", "config.tcl")
+    m = re.search(r"^set adc_vref_pin\s+(\w+)", open(cfg).read(), re.M) if os.path.exists(cfg) else None
+    if not m:
+        sys.exit("check_macro_supplies.py: no 'set adc_vref_pin' in %s" % cfg)
+    return {"noesd": "analog_noesd_io[15]", "esd": "analog_io[15]"}[m.group(1)]
+
+
+DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=" + vref_pin()]
 TIE_MASTER = re.compile(r"conb", re.I)
 TIE_PINS = {"HI", "LO"}
 

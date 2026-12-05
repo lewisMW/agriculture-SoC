@@ -2,7 +2,7 @@
 # =====================================================================
 # run_ir_drop_analog.sh -- static IR drop and effective resistance of the ADC's
 # supplies (whichever frame nets its vdda and ground pins are on: vccd2 and vssd2
-# since 28 Nov; and the reference net analog_io[15]), from the
+# since 28 Nov; and the reference net, pad 15's analog_noesd_io[15] or analog_io[15]), from the
 # wrapper's pins to the sar_afe macro (../Cadence/scripts/ir_drop_analog.tcl).
 #
 # Usage: ./run_ir_drop_analog.sh <out_dir> [<routed_db_dir>] [VAR=value ...]
@@ -32,7 +32,7 @@ cd "$OUT/work" || exit 2
 innovus -stylus -no_gui -batch -execute "$SETS" -files "$SD/../Cadence/scripts/ir_drop_analog.tcl" \
     -log "$OUT/ir_analog" < /dev/null > /dev/null 2>&1
 [ -f "$OUT/IR_ANALOG_DONE" ] || { echo "the analysis did not finish: see $OUT/ir_analog.log"; grep -a "IR_ANALOG" "$OUT/ir_analog.log"; exit 2; }
-# The rail engine can fail on a task (it does on the reference net's name, analog_io[15],
+# The rail engine can fail on a task (it does on the reference net's name, with its [15],
 # in its report step) and still leave result files behind: say so, and do not call it a pass.
 TOOLFAIL=0
 if grep -a -q -E "VOLTUS-1055|PRL-387" "$OUT/ir_analog.log"; then
@@ -41,7 +41,7 @@ if grep -a -q -E "VOLTUS-1055|PRL-387" "$OUT/ir_analog.log"; then
     echo "         The figures below are what it wrote before that; do not rely on them without reading the log."
 fi
 if [ "$TOOLFAIL" = 0 ] && grep -a -q "PRL-404" "$OUT/ir_analog.log"; then
-    echo "NOTE: one report task had errors (PRL-404; it is the reference net, whose name analog_io[15] the rail engine's"
+    echo "NOTE: one report task had errors (PRL-404; it is the reference net, whose name (pad 15's analog_noesd_io or analog_io pin) the rail engine's"
     echo "      scripts trip over). The analysis itself finished; read the reference net's figure with that in mind."
 fi
 python3 - "$OUT" <<'EOF'

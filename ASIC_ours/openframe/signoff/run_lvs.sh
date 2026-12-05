@@ -10,7 +10,8 @@
 #
 # What differs from the chip:
 #   - Supplies are the frame's (vccd1/vssd1 core; vccd2/vssd2 for the ADC macro's
-#     vdda/vssa; the macro's vref is on the net of pad 15, analog_io[15]).
+#     vdda/vssa; the macro's vref is on the net of pad 15's analog_noesd_io[15] or analog_io[15],
+#     as config.tcl's adc_vref_pin says).
 #   - Each frame supply has several pins on the wrapper's edge, joined outside
 #     it by the frame, so texts of one supply name are one net here
 #     (virtual_connect -name). The core grid itself carries no text: it gets

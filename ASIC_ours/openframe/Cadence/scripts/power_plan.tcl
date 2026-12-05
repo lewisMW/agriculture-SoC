@@ -8,8 +8,8 @@
 ### met5 stripes run over them and drop a via on every strap they cross, and the
 ### grid's own met4 stripes stop at each block. The ADC macro gets a block
 ### ring; its supply and ground, vdda and vssa, are on the frame's second 1.8 V
-### rail, vccd2/vssd2, and its reference comes from the top-edge pad
-### analog_io[15], on that port's own net.
+### rail, vccd2/vssd2, and its reference comes from top-edge pad 15, on the net of
+### the pin config.tcl's adc_vref_pin chooses (analog_noesd_io[15] or analog_io[15]).
 
 ### Global connections
 connect_global_net vccd1 -type pg_pin -pin_base_name VPWR -inst_base_name *
@@ -395,43 +395,63 @@ feed_wire vccd2 met4 $_cx1 2019.31 $_cx2 $_cy2
 feed_via vccd2 met3 met4 $_cx1 2019.31 $_cx2 2042.57
 feed_via vccd2 met4 met5 $_cx1 $_cy1 $_cx2 $_cy2
 puts "power_plan.tcl: vccd2: the clamp pin of the vssd2 pad joined on met4 x $_cx1-$_cx2"
-# The reference (net analog_io[15], see config.tcl): the pad's pin is met2,
-# x 2981.80-2982.44, at the top edge, exactly above the macro's right-hand vref pin.
-# A 2.4 um met2 strap (the widest that keeps clear of the neighbouring pad-control
-# pins) runs from it down to the ring's top side.
+# The reference ($vref_net: pad 15's analog_noesd_io or analog_io pin, config.tcl's
+# adc_vref_pin). Both pins are met2 on the top edge, above the macro's right-hand
+# side (analog_noesd_io[15] x 2972.39-2973.46, analog_io[15] x 2981.80-2982.44).
+# Like vccd2 and vssd2 the feeder runs on met4 in a free band between two sets of the
+# grid, 20 um wide: the band nearest the pin (met4 band 72, x 2953.25-2973.25, for
+# either pin). It stops 2 um short of the grid's stripes and 0.9 um short of the
+# macro's vdda block wires (from x 2974.12), and crosses the vccd2 and vssd2 rings'
+# top sides (met5, other nets) on its way down to the reference ring's top side,
+# which it joins with a via array. At the top, 60 um of met2 down from the pin and a
+# met3 patch from the pin across to the band join it, each overlap covered with vias
+# (y 4705.02-4765.02, under the core rings, where the earlier met3 strap was): the
+# met2's own length hardly counts. The met2 is 2.4 um wide where no other pin of the
+# frame is within 2 um of it, else as wide as the pin.
 lassign [blockring_seg $vref_net top] _rx1 _ry1 _rx2 _ry2
-create_shape -net $vref_net -layer met2 -rect [list 2980.92 4705.02 2983.32 $_die_y2] -shape stripe -status fixed
-create_shape -net $vref_net -layer met3 -rect [list 2970.92 $_ry1 2993.32 4765.02] -shape stripe -status fixed
-update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list 2980.92 4705.02 2983.32 4765.02]] -bottom_layer met2 -top_layer met3
-
-# The stack onto the ring's top side is wanted on the vref block wire, in this 2.4 um
-# box. Given -area, ViaGen takes the wires that pass through the box and drops vias
-# wherever they cross, as large as the crossing allows: the met3 strap is 22.4 um
-# wide and crosses the ring over a vdda block wire on either side as well (on 28 Nov
-# the call deleted the vref block wire's via4 and put a stack of another size in
-# its place). generate_special_via_area_only holds the vias to the box. With the
-# option on, -area has to be four numbers, not a list of boxes: given a list the
-# tool says IMPPP-183 and makes no via at all. If the call leaves no stack, it is
-# made again as before, without the option; the pad clearance check further down
-# then judges what ViaGen made of it.
+set _vpin {}
+foreach _ls [get_db [get_db ports $vref_net] .physical_pins.layer_shapes] {
+    if {[get_db $_ls .layer.name] eq "met2"} { set _vpin [lindex [get_db $_ls .shapes.rect] 0] }
+}
+if {$_vpin eq ""} { error "power_plan.tcl: the reference port $vref_net has no met2 pin" }
+lassign $_vpin _vx1 _vy1 _vx2 _vy2
+set _vxc [expr {($_vx1 + $_vx2) / 2.0}]
+# the band whose middle is nearest the pin
+lassign [grid_band met4 0] _b0 _b0e
+set _vk [expr {round(($_vxc - $_b0 - 10.0) / 40.0)}]
+lassign [grid_band met4 $_vk] _vb1 _vb2
+if {$_vb1 < $_rx1 || $_vb2 > $_rx2} { error "power_plan.tcl: the reference band $_vk (x $_vb1-$_vb2) is not over the reference ring's top side (x $_rx1-$_rx2)" }
+# the met2 strap: 2.4 um round the pin if no other port's pin comes within 2 um
+set _m1 [expr {min($_vx1, $_vxc - 1.2)}]
+set _m2 [expr {max($_vx2, $_vxc + 1.2)}]
+foreach _p [get_db ports] {
+    # (compared here, not in -if: the name has brackets, which an -if string would run)
+    if {[get_db $_p .name] eq $vref_net} continue
+    foreach _ls [get_db $_p .physical_pins.layer_shapes] {
+        if {[get_db $_ls .layer.name] ne "met2"} continue
+        foreach _r [get_db $_ls .shapes.rect] {
+            lassign $_r _px1 _py1 _px2 _py2
+            if {$_py2 > 4700.0 && $_px2 > $_m1 - 2.0 && $_px1 < $_m2 + 2.0} { set _m1 $_vx1; set _m2 $_vx2 }
+        }
+    }
+}
+create_shape -net $vref_net -layer met2 -rect [list $_m1 4705.02 $_m2 $_die_y2] -shape stripe -status fixed
+create_shape -net $vref_net -layer met3 -rect [list [expr {min($_vb1, $_m1)}] 4705.02 [expr {max($_vb2, $_m2)}] 4765.02] -shape stripe -status fixed
+create_shape -net $vref_net -layer met4 -rect [list $_vb1 $_ry1 $_vb2 4765.02] -shape stripe -status fixed
+update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_m1 4705.02 $_m2 4765.02]] -bottom_layer met2 -top_layer met3
+if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference pin's strap" }
+feed_via $vref_net met3 met4 $_vb1 4705.02 $_vb2 4765.02
+# onto the ring: ViaGen given -area drops vias wherever wires of the net cross in the
+# box and as large as the crossing allows; generate_special_via_area_only holds them
+# to the box (and then -area has to be four numbers: a list of boxes gives IMPPP-183
+# and no via at all)
 set_db generate_special_via_area_only true
-if {[catch {update_power_vias -add_vias 1 -nets $vref_net -area [list 2980.92 $_ry1 2983.32 $_ry2] -bottom_layer met3 -top_layer met5} _err]} {
+if {[catch {update_power_vias -add_vias 1 -nets $vref_net -area [list $_vb1 $_ry1 $_vb2 $_ry2] -bottom_layer met4 -top_layer met5} _err]} {
     puts "power_plan.tcl: reference: the area-only via call failed: $_err"
 }
 set_db generate_special_via_area_only false
-set _nv 0
-foreach _v [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M3M4*}] {
-    lassign [lindex [get_db $_v .point] 0] _vx _vy
-    if {$_vx > 2980.92 && $_vx < 2983.32 && $_vy > $_ry1 && $_vy < $_ry2} { incr _nv }
-}
-if {$_nv == 0} {
-    puts "power_plan.tcl: reference: no met3-met4 via from the area-only call; made as before, without the option"
-    update_power_vias -add_vias 1 -nets $vref_net -area [list [list 2980.92 $_ry1 2983.32 $_ry2]] -bottom_layer met3 -top_layer met5
-} else {
-    puts "power_plan.tcl: reference: its stack onto the ring is held to the box x 2980.92-2983.32"
-}
-if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference strap to the ring" }
-puts "power_plan.tcl: reference $vref_net: met2 from the pin down to the ring's top side y $_ry1-$_ry2"
+feed_via $vref_net met4 met5 $_vb1 $_ry1 $_vb2 $_ry2
+puts "power_plan.tcl: reference $vref_net: met2 x $_m1-$_m2 from the pin, met3 across to met4 band $_vk (x $_vb1-$_vb2), down onto the ring's top side y $_ry1-$_ry2"
 
 
 # The grid (pattern and area: see above, before the ADC's ring)

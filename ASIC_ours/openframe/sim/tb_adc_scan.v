@@ -41,7 +41,8 @@ module tb_adc_scan;
   reg         nrst, porb;
   wire [43:0] gout, goeb, ginp_dis, gib, gvtrip, gslow, ghold, gaen, gasel, gapol, gdm2, gdm1, gdm0;
   wire [43:0] analog_io, analog_noesd_io;
-  assign analog_io[15] = 1'b1;   // the ADC's reference (see tb_scan_gl.v)
+  assign analog_io[15] = 1'b1;         // the ADC's reference, on whichever of pad 15's
+  assign analog_noesd_io[15] = 1'b1;   // two pins config.tcl chose (see tb_scan_gl.v)
 
   openframe_project_wrapper dut (
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),

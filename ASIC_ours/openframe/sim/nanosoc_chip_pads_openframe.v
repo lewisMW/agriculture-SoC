@@ -150,7 +150,11 @@ module nanosoc_chip_pads (
   wire vccd2_brd = 1'b1;
 `endif
 `ifndef OF_NO_ADC_VREF
+  // both of pad 15's analog pins: the reference is on one of them, as config.tcl's
+  // adc_vref_pin chose (analog_noesd_io straight from the pad, analog_io through its
+  // 150 ohm); the other is not connected inside the wrapper
   assign analog_io[15] = 1'b1;
+  assign analog_noesd_io[15] = 1'b1;
 `endif
 
   // power-on reset of the frame: released well before the testbench's NRST.
