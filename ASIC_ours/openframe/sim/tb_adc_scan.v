@@ -343,12 +343,34 @@ module tb_adc_scan;
     #5 porb = 1'b1;
 
     // ---- conversions --------------------------------------------------------------
+    // 1. Enter scan mode 
     scan_entry;
+    // 2. Alignment. Shift LFSR. This measures which shift cycle feeds which chain 
+    //    and is required due to mixed-edge chain chain_ACCEL. It finds the relationship between
+    //    a scan-out sample index and a flop position.
     align;
-    scan_entry;   // the alignment loads changed everything: start again from reset
+    // 3. The alignment loads changed everything: start again from reset. The bench keeps
+    //    the state after this reset as the CPU chains' snapshot (see 5).
+    scan_entry;
     for (c = 0; c < ncodes; c = c + 1) begin
+      // 4. The code to convert - mocked comparator outputs.
       code = codes[c];
+      // 5. Trigger one conversion, through the scan pins only. A load shifts a whole
+      //    state into all four chains (SE shifts them together):
+      //    - chain_ACCEL as it is now (FIFO, pointers, ADC state, everything), with only
+      //      three bits changed: manual_trig = 1, which is what an APB write to
+      //      adc_trigger does; poll_enable = 0, so that the RTC timer starts no
+      //      conversion of its own; cal = 0;
+      //    - the CPU's chains back to their snapshot from 3, so that the CPU restarts
+      //      from reset in each capture window instead of from a scrambled state.
+      //    The load is then checked to have landed, bit for bit.
       trigger(1'b0);
+      // 6. Capture clocks (SE low): the chip runs. The control FSM sees the trigger,
+      //    enables the ADC and waits for valid; sarlogic converts against the mock; the
+      //    result goes through the valid synchroniser into the FIFO. This stops once the
+      //    FIFO count has moved, the FSM is idle and sarlogic is back in sWait (24
+      //    clocks here). It then checks that the sensing wrapper's configuration did not
+      //    change, which would mean the CPU wrote it.
       capture;
       $display("ADC_SCAN: conversion %0d, code %02h: %0d capture clocks, FIFO count %0d, result_q %02h",
                c, code, ncap, bus_acc(0), result_q_now(0));
@@ -357,10 +379,23 @@ module tb_adc_scan;
         $display("ADC_SCAN: FAIL, conversion %0d did not finish in %0d capture clocks", c, capmax);
       end
     end
+    // 7. Unload: shift the whole present state out. chain_ACCEL leaves through its
+    //    scan-out pad, gpio_out[0], one bit per shift. The bench records that stream
+    //    and checks it bit for bit against what the flops held. The same state is
+    //    shifted back in behind it, so the unload changes nothing. Below, the FIFO's
+    //    contents are decoded from this stream (what a tester would see), not from
+    //    the probes.
     unload;
     nbad = 0;
     $write("ADC_SCAN: FIFO from the scan-out stream:");
     for (e = 0; e < ncodes; e = e + 1) begin
+      // 8. At this point the FIFO holds all sixteen results. A new state is loaded for every
+      //    conversion (5), but it is chain_ACCEL's own present state with three control
+      //    bits changed, so the FIFO's entries and pointers are carried through each
+      //    load unchanged. The FIFO fills up one entry per conversion (its count goes
+      //    1, 2, ... 16 in the messages above). Sixteen codes is exactly its depth.
+      //    Entry e, bit b sits at chain position P_FIFO[8*e + b] (from
+      //    adc_scan_map.vh); so_acc() picks that bit out of the unload's stream.
       for (b = 0; b < 8; b = b + 1) got[b] = so_acc(P_FIFO[8 * e + b]);
       $write(" %02h", got);
       if (got !== codes[e]) nbad = nbad + 1;
