@@ -14,6 +14,20 @@ include $(SOCLABS_NANOSOC_TECH_DIR)/fpga/makefile.targets
 
 # Vivado Options
 VIVIADO_VERSION  ?= 2021_1
+# Parallel jobs for the Vivado synth/impl runs
+VIVADO_JOBS      ?= 2
+
+# Command that runs a Vivado Tcl script in batch mode (the script path is
+# appended). To use Windows Vivado from WSL, set VIVADO_WIN to the WSL path of
+# its vivado.bat (e.g. /mnt/d/Vivado/2026.1/Vivado/bin/vivado.bat): the flow
+# then runs flows/vivado_windows.sh, which converts the paths Vivado is given.
+ifneq ($(strip $(VIVADO_WIN)),)
+VIVADO_BATCH ?= $(SOCLABS_NANOSOC_TECH_DIR)/flows/vivado_windows.sh
+export VIVADO_WIN
+else
+VIVADO_BATCH ?= vivado -mode batch -source
+endif
+export VIVADO_BATCH
 
 # NanoSoC Synthesis Properties
 NANOSOC_VENDOR   ?= soclabs.org
@@ -57,7 +71,14 @@ ifeq ($(PLATFORM), bare)
 	OUTPUT_DIR ?=  $(IMPLEMENTATION_DIR)/output/$(BOARD_NAME)
 else ifeq ($(PLATFORM), pynq)
 	OUTPUT_DIR ?=  $(IMPLEMENTATION_DIR)/output/$(BOARD_NAME)/overlays
+else ifeq ($(PLATFORM), jtag)
+	OUTPUT_DIR ?=  $(IMPLEMENTATION_DIR)/output/$(BOARD_NAME)
 endif
+
+# Board-specific RTL defines from makefile.targets (e.g. the HCLK frequency).
+# Target-specific, so they reach gen_defines.v only for the FPGA build and
+# never leak into a simulation's defines.
+flist_tcl_nanosoc: NANOSOC_DEFINES += $(FPGA_DEFINES)
 
 # Compile Testcodes and Bootrom
 code:
@@ -86,7 +107,7 @@ package_nanosoc: export FPGA_CORE_REV           = $(NANOSOC_CORE_REV)
 package_nanosoc: code flist_tcl_nanosoc
 	@echo Packaging NanoSoC
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
 	@mkdir -p $(IMP_NANOSOC_DIR)/logs
 	@cp $(RUN_DIR)/vivado.log $(IMP_NANOSOC_DIR)/logs
 	@echo NanoSoC Packaged
@@ -102,22 +123,31 @@ build_nanosoc_design: export FPGA_WRAPPER_NAME       = $(DESIGN_NAME)_wrapper
 build_nanosoc_design: export FPGA_OUTPUT_DIR         = $(OUTPUT_DIR)
 build_nanosoc_design: export FPGA_PINMAP             = $(PINMAP_FILE)
 build_nanosoc_design: export FPGA_IMP_DIR            = $(IMPLEMENTATION_DIR)
+build_nanosoc_design: export FPGA_JOBS               = $(VIVADO_JOBS)
 
 # Synthesise and Implement an FPGA Bitfile
 build_nanosoc_design:
 	@echo Building NanoSoC Design
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/build_design.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/build_design.tcl
 	@cp $(RUN_DIR)/vivado.log $(TARGET_DIR)
 	@echo Built NanoSoC Design
 
 # Move Output Files 
 output_nanosoc_design:
 	@echo Moving NanoSoC Design Files
-	@unzip -u -o $(PROJECT_DIR)/$(DESIGN_NAME).xsa -d $(PROJECT_DIR)/export
 	@mkdir -p $(OUTPUT_DIR)
-	@cp -p $(PROJECT_DIR)/export/$(DESIGN_NAME).bit $(OUTPUT_DIR)
-	@cp -p $(PROJECT_DIR)/export/$(DESIGN_NAME).hwh $(OUTPUT_DIR)
+	@# No cp -p / full unzip: a Windows drive mounted in WSL (/mnt/<d>) refuses
+	@# chmod and utime, which turns a good copy into a failed recipe.
+	@if [ -f $(PROJECT_DIR)/$(DESIGN_NAME).xsa ]; then \
+		mkdir -p $(PROJECT_DIR)/export && \
+		{ unzip -o -q $(PROJECT_DIR)/$(DESIGN_NAME).xsa $(DESIGN_NAME).bit $(DESIGN_NAME).hwh -d $(PROJECT_DIR)/export 2>/dev/null; true; } && \
+		cp $(PROJECT_DIR)/export/$(DESIGN_NAME).bit $(OUTPUT_DIR); \
+	else \
+		echo "No $(DESIGN_NAME).xsa: taking the bitstream from the implementation run"; \
+		cp $(PROJECT_DIR)/$(BOARD_NAME).runs/impl_1/$(DESIGN_NAME)_wrapper.bit $(OUTPUT_DIR)/$(DESIGN_NAME).bit; \
+	fi
+	@if [ -f $(PROJECT_DIR)/export/$(DESIGN_NAME).hwh ]; then cp $(PROJECT_DIR)/export/$(DESIGN_NAME).hwh $(OUTPUT_DIR); fi
 	
 # Build NanoSoC Design Flow
 build_fpga: clean_fpga package_socket package_nanosoc build_nanosoc_design output_nanosoc_design

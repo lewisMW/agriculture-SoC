@@ -11,6 +11,10 @@
 #-----------------------------------------------------------------------------
 
 IMPLEMENTATION_DIR   ?= $(SOCLABS_PROJECT_DIR)/imp/fpga
+
+# Command that runs a Vivado Tcl script in batch mode (script path appended);
+# the NanoSoC flow passes its own (e.g. for Windows Vivado from WSL)
+VIVADO_BATCH         ?= vivado -mode batch -source
 IMP_SOCKET_DIR       ?= $(IMPLEMENTATION_DIR)/socket
 RTL_SOCKET_DIR       ?= $(SOCLABS_SOCDEBUG_TECH_DIR)/socket/vivado_packages
 
@@ -82,7 +86,7 @@ package_uart: export FPGA_CORE_REV           = $(UART_CORE_REV)
 package_uart: flist_uart
 	@echo Packaging UART to AXI Master Component
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
 	@mkdir -p $(UART_IMP_DIR)/logs
 	@cp $(RUN_DIR)/vivado.log $(UART_IMP_DIR)/logs
 	@echo UART to AXI Master Packaged
@@ -114,7 +118,7 @@ package_f232h: export FPGA_CORE_REV           = $(F232H_CORE_REV)
 package_f232h: flist_f232h
 	@echo Packaging F232H FT1248 to AXI Stream Component
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
 	@mkdir -p $(F232H_IMP_DIR)/logs
 	@cp $(RUN_DIR)/vivado.log $(F232H_IMP_DIR)/logs
 	@echo F232H FT1248 to AXI Stream Packaged
@@ -146,7 +150,7 @@ package_streamio: export FPGA_CORE_REV           = $(STREAMIO_CORE_REV)
 package_streamio: flist_streamio
 	@echo Packaging AXI Stream Interface Component
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
 	@mkdir -p $(STREAMIO_IMP_DIR)/logs
 	@cp $(RUN_DIR)/vivado.log $(STREAMIO_IMP_DIR)/logs
 	@echo AXI Stream Interface Packaged
@@ -178,7 +182,7 @@ package_adp_manager: export FPGA_CORE_REV           = $(ADP_MANAGER_CORE_REV)
 package_adp_manager: flist_adp_manager
 	@echo Packaging AXI Stream Interface Component
 	@mkdir -p $(RUN_DIR)
-	@cd $(RUN_DIR); vivado -mode batch -source $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
+	@cd $(RUN_DIR); $(VIVADO_BATCH) $(SOCLABS_SOCTOOLS_FLOW_DIR)/resources/fpga/package_component.tcl
 	@mkdir -p $(ADP_MANAGER_IMP_DIR)/logs
 	@cp $(RUN_DIR)/vivado.log $(ADP_MANAGER_IMP_DIR)/logs
 	@echo AXI Stream Interface Packaged
