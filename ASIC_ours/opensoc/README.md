@@ -235,7 +235,15 @@ to signals inside the licensed version and do not build with this one.
 netlist with Xcelium (the bench then makes no reference into the design and drives the
 supply ports and ADC_VREF): the flat netlist with supply pins of the routed design (from
 `signoff/write_sim_netlist.sh`), or with `KIND=synth` Genus's netlist with supply pins.
-It needs `PDK_ROOT` (the sky130A directory) for the standard-cell models. Every flop and
+It needs `PDK_ROOT` (the sky130A directory) for the standard-cell models. With SDF, set
+`MEM_GATES=1`: the four DFFRAM blocks are then simulated as ChipFoundry's gate netlists
+(OL-DFFRAM `hdl/gl`, from `DFFRAM_ROOT`, fetched by `../openframe/fetch_dffram.sh --sim`),
+each annotated with the block's own SDF for the corner. The behavioural block model changes
+its output with no delay at its clock pin, which the layout clocks 3 ns early (the blocks
+have their own clock tree and a clock-to-output delay of several ns), so with SDF and the
+model the read data races the processor's clock (setup messages on the fetch buffer's
+flops, harmless there but noise); with the gate netlists it does not. A run with them at
+the typical corner (flash_ok) takes about 8.5 minutes and 0.75 GB. Every flop and
 latch of the design starts with a random 0 or 1 (`SEED`, default 1): without that the
 cells without reset (the processor's register file, the FIFOs' data) start as X, and the
 gate models' X-pessimism stops the processor in its first instructions, which the RTL and

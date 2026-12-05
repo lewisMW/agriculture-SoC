@@ -61,7 +61,9 @@
 // into the design (the netlist is flat) and leaves out the checks that need one
 // (the exact 64-edge count, the RAM blocks' contents, internal resets, the
 // sensing monitors); with USE_POWER_PINS it drives the wrapper's supply ports
-// and ADC_VREF (analog_io[15]); with SDF_FILE it annotates the netlist.
+// and ADC_VREF (analog_io[15]); with SDF_FILE it annotates the netlist, and
+// with SDF_MEM_512 as well (MEM_GATES) each DFFRAM block's gate netlist with
+// the block's own SDF.
 // Plusargs: +flash=<hex of bytes> loads the flash model (else it is erased);
 // +noflash removes the flash (CSB/IO lines unconnected, IO1 pulled up);
 // +vcd=<file> dumps the wrapper's top-level signals only.
@@ -731,6 +733,20 @@ module tb_opensoc;
 `define SDF_MTM "MAXIMUM"
 `endif
     initial $sdf_annotate(`SDF_FILE, dut, , "sdf_annotate.log", `SDF_MTM);
+`ifdef SDF_MEM_512
+    // MEM_GATES: the DFFRAM blocks are their gate netlists, each annotated with
+    // the block's own SDF for the corner (each value in it is given three
+    // times with at most a ps between them, so the column does not matter; as
+    // the nanosoc OpenFrame bench, MAXIMUM)
+    initial begin
+        $sdf_annotate(`SDF_MEM_512, dut.u_soc_u_ram_u_blk0, , "sdf_blk0.log", "MAXIMUM");
+        $sdf_annotate(`SDF_MEM_512, dut.u_soc_u_ram_u_blk1, , "sdf_blk1.log", "MAXIMUM");
+`ifndef OPENSOC_RAM_2BLK
+        $sdf_annotate(`SDF_MEM_512, dut.u_soc_u_ram_u_blk2, , "sdf_blk2.log", "MAXIMUM");
+        $sdf_annotate(`SDF_MEM_512, dut.u_soc_u_ram_u_blk3, , "sdf_blk3.log", "MAXIMUM");
+`endif
+    end
+`endif
 `endif
 
     // ---- ramirq: interrupts aimed at RAM read wait states --------------------

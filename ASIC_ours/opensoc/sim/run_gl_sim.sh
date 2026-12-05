@@ -23,6 +23,19 @@
 #   RUN_DIR   default sim/run/gl_<test>
 #   DEFINES   e.g. "+define+OPENSOC_RAM_2BLK" for a two-block netlist
 #   SEED      seed of the design's random initial state (default 1; below)
+#   MEM_GATES=1  (KIND=pnr) the four DFFRAM blocks as ChipFoundry's gate netlists
+#             (OL-DFFRAM hdl/gl/DFFRAM512x32.v, with supply pins as the routed
+#             netlist connects them) in place of the behavioural model, and with
+#             an SDF each block annotated with the block's own SDF of the corner
+#             (timing/sdf/max_ss_100C_1v60, nom_tt_025C_1v80, min_ff_n40C_1v95).
+#             The behavioural model changes Do0 at its CLK pin with no delay,
+#             while the layout clocks the blocks about 3 ns early (they have
+#             their own clock tree and a CLK-to-Do0 delay of several ns): with
+#             SDF that makes the read data race the processor's clock, so runs
+#             with SDF should use MEM_GATES=1. The random initial state below
+#             covers the blocks' storage latches too.
+#   DFFRAM_ROOT  the OL-DFFRAM tree (default ../openframe/ip/OL-DFFRAM, where
+#             ../openframe/fetch_dffram.sh --sim puts it)
 #   XRUN_OPTS default "-nonotifier" with SDF (inputs the bench drives
 #             asynchronously, such as the JTAG pins, make the synchronisers'
 #             first flops report violations; they are counted in the summary)
@@ -88,6 +101,19 @@ case "$TEST" in
     *) echo "unknown test $TEST"; exit 2 ;;
 esac
 
+MEMNET=""; SDF512=""
+if [ -n "${MEM_GATES:-}" ]; then
+    [ "$KIND" = pnr ] || { echo "MEM_GATES=1 needs KIND=pnr (the blocks' supply pins)"; exit 2; }
+    DFFRAM_DIR="${DFFRAM_ROOT:-$ROOT/../openframe/ip/OL-DFFRAM}"
+    MEMNET="$DFFRAM_DIR/hdl/gl/DFFRAM512x32.v"
+    [ -f "$MEMNET" ] || { echo "MEM_GATES=1: no $MEMNET (../openframe/fetch_dffram.sh --sim)"; exit 2; }
+    if [ -n "$SDF" ]; then
+        case "$CORNER" in max) C512=max_ss_100C_1v60 ;; typ) C512=nom_tt_025C_1v80 ;; min) C512=min_ff_n40C_1v95 ;; esac
+        SDF512="$DFFRAM_DIR/timing/sdf/$C512/DFFRAM512x32__$C512.sdf"
+        [ -f "$SDF512" ] || { echo "MEM_GATES=1: no $SDF512 (../openframe/fetch_dffram.sh --sim)"; exit 2; }
+    fi
+fi
+
 XOPTS=""
 {
     echo "+define+GL"
@@ -96,7 +122,11 @@ XOPTS=""
     if [ -n "$SDF" ]; then
         case "$CORNER" in max) MTM=MAXIMUM ;; typ) MTM=TYPICAL ;; min) MTM=MINIMUM ;; *) echo "corner max|typ|min"; exit 2 ;; esac
         if [ "$KIND" = pnr ]; then
-            python3 -I "$ROOT/../openframe/sim/sdf_flat_names.py" "$SDF" "$RUN/netlist.flat.sdf" || exit 2
+            # (its report goes to stderr: stdout of this block is the argument file)
+            # (with MEM_GATES the blocks' CELL entries are left out: their
+            # delays come from their own SDF; the wires to their pins stay)
+            python3 -I "$ROOT/../openframe/sim/sdf_flat_names.py" "$SDF" "$RUN/netlist.flat.sdf" \
+                ${MEM_GATES:+'^DFFRAM512x32$'} >&2 || exit 2
             SDFUSE="$RUN/netlist.flat.sdf"
         else
             SDFUSE="$SDF"
@@ -104,6 +134,7 @@ XOPTS=""
         # (the quotes escaped: xrun's argument files strip plain ones)
         echo "+define+SDF_FILE=\\\"$SDFUSE\\\""
         echo "+define+SDF_MTM=\\\"$MTM\\\""
+        [ -n "$SDF512" ] && echo "+define+SDF_MEM_512=\\\"$SDF512\\\""
         XOPTS="${XRUN_OPTS--nonotifier}"
     else
         echo "+define+FUNCTIONAL"
@@ -115,7 +146,11 @@ XOPTS=""
     echo "$CELLS/sky130_fd_sc_hd.v"
     echo "$SD/spiflash_model.v"
     echo "$SD/tb_opensoc.v"
-    if [ "$KIND" = pnr ]; then
+    if [ "$KIND" = pnr ] && [ -n "$MEMNET" ]; then
+        echo "+define+MEM_GATES"
+        echo "$MEMNET"
+        echo "$AGRI/ADC/sim/sar_afe_model.v"
+    elif [ "$KIND" = pnr ]; then
         echo "$ROOT/../openframe/sim/dffram_pg_models.v"
         echo "$AGRI/ADC/sim/sar_afe_model.v"
     else
