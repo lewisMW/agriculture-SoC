@@ -147,6 +147,28 @@ directory (a check run into an old one can report the old result).
       Either estimate the windows here, or submit an intermediate version early
       so that ChipFoundry return the filled chip and its DRC. Shortening the
       fill-block layer list is the analog team's call.
+      **5 Dec, measured three ways on the layout with scan chains** (the
+      28 Nov layout has the same floorplan):
+      - *Cadence fill deck, Cadence DRC deck, whole wrapper:* every windowed
+        density rule passes after fill (diffusion at 28 % or more in every
+        700 um window); two whole-wrapper minimums of 33 % are missed (met1
+        32.2 %, met3 29.9 %).
+      - *The open PDK's `generate_fill.py` and `check_density.py` (the version
+        that honours the macro's fill blocks), on the 1.8 x 2.0 mm round the
+        macro:* against that script's limits, diffusion fails in every window
+        (20 to 23 % in plain core, limit 33 %), met4 is over its 60 % maximum
+        in a third of the windows (plain core, the power grid), and the
+        windows that hold the macro fall short on li1, met1, met2, met3 and
+        met5 (for example met1 19 to 26 % and met5 32 to 38 %, limits 35 and
+        45 %).
+      - *The same open-PDK fill and check on ChipFoundry's own example design
+        (their template's wrapper), same region:* it fails that script's
+        limits as widely: 123 to 247 of the 340 windows on every layer except
+        poly (ours: 33 to 340).
+      So that script's limits, as they stand, cannot be what decides a
+      tape-out, and which check ChipFoundry does apply is still the question
+      for them. The scripts and logs of the open-PDK runs are not in the
+      repository.
 - [ ] **SWDIO has no pull-up** (left out on purpose: its pad would change drive
       mode at every turn-round of every debug session, which no simulation
       here covers). The probe has to supply one. Decide whether that stays.
