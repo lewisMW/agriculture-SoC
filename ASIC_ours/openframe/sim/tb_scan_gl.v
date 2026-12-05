@@ -61,7 +61,10 @@ module tb_scan_gl;
     gin[se_pin] = 1'b0; gin[test_pin] = tlevel;
     for (i = 0; i < nch; i = i + 1) gin[si_pin[i]] = 1'b0;
     nrst = 1'b0; cycles(20);
-    nrst = 1'b1; cycles(40);
+    // after the reset pin rises: the wrapper holds the chip's reset for 64 clocks
+    // (nrst_hold), then the configuration block takes 9 to settle its mode. A tester
+    // has to wait as long before the first shift.
+    nrst = 1'b1; cycles(100);
   end endtask
 
   // SE high, shift ncyc cycles: inputs change 20 ns after the rising edge,
