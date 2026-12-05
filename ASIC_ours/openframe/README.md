@@ -1725,7 +1725,7 @@ Sign-off of that build on 5 Dec (routed database of 5e1174e; check scripts of aa
 | Check | Result |
 | --- | --- |
 | Stream-out with ChipFoundry's PDK copy | pass |
-| Scan check (`signoff/run_scan_check.sh`) | membership pass; all four chains shift with the expected latency and drive their pads; nothing shifts after a functional reset |
+| Scan check (`signoff/run_scan_check.sh`) | membership pass; all four chains shift with the expected latency and drive their pads; nothing shifts after a functional reset; from scan mode, and from the test mode that TEST falling near the end of the reset hold selects, each of the three reset sources with TEST low brings the pads back to the system configuration |
 | Timing in every view (`signoff/run_sta.sh`) | no failing endpoint; the same slacks as the build's own stage |
 | The links between scan flops at the corners the flow does not check (read-only re-time, 0.05 ns of uncertainty) | fast (as built) +0.054 ns; slow: none failing; cold: one link at -0.015 ns; slow and cold: the same link at -0.078 ns (from the 1 Hz divider into the RTC's control logic, where the chain passes onto the muxed clock). Paths from the scan-in pins are left out: they depend on when the tester changes its data |
 | Set-up at the slow corner with one clock source latency for both edges (read-only re-time) | -0.052 ns at one endpoint, where the flow reports +0.262 ns; the 28 Nov layout -0.164 ns at seven endpoints, where the flow reported +0.130 ns. Clock-tree synthesis stores different latencies for the two edges of the clock and the tightest path is a half-cycle path, so both layouts really close at 50.1 to 50.3 ns and not at 50. At the board's 100 ns there are about 25 ns to spare |

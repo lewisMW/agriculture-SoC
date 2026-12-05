@@ -80,9 +80,14 @@ directory (a check run into an old one can report the old result).
       `SCAN_CHECK: PASS` on all four chains (check that the summary names four:
       a report with no chains passes).
       **5 Dec:** pass, four chains named.
-- [ ] **Recovery from scan and BIST mode at gate level** (not written yet): from
+- [x] **Recovery from scan and BIST mode at gate level**: from
       each mode, the power-on reset with TEST low must bring back the system
       configuration (GPIO 24-27, 7 and 9 inputs again, SE shifting nothing).
+      **5 Dec:** written as a third phase of `sim/tb_scan_gl.v` and run on the
+      routed netlist: from scan mode by each of the three reset sources, and
+      from the test mode that TEST falling 62 to 72 clocks after the reset pin
+      rises selects (11 positions), the pads come back to the system
+      configuration and SE shifts nothing.
 - [x] **No reset clear depends on the test-mode signal** (not in the sign-off
       yet): neither the 64 reset-hold flops nor the configuration block's flops
       are scan cells, and `cfg_scan` is not in the fan-in of their resets.
