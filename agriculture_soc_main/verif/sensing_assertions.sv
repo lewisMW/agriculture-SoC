@@ -141,7 +141,13 @@ module fsm_sva #(
     a_adc_en_states: assert property (@(posedge clk) disable iff (!rstn)
         adc_en == (state == S_ENABLE || state == S_WAIT_START || state == S_WAIT_DONE));
 
-    // only the legal arcs
+    // only the legal arcs. The two three-way successor sets are named nets:
+    // a |=> whose consequent ORs three terms inline never fails in release
+    // 5.054 of the simulator (checked with a stand-alone property; two terms
+    // work), which hid the mutations of a_arc_wstart and a_arc_wdone. Same
+    // meaning.
+    wire after_wstart_ok = (state == S_WAIT_START || state == S_WAIT_DONE || state == S_ERR_TIMEOUT);
+    wire after_wdone_ok  = (state == S_WAIT_DONE  || state == S_WRITE     || state == S_ERR_TIMEOUT);
     a_arc_idle:   assert property (@(posedge clk) disable iff (!rstn)
         (state == S_IDLE)       |=> (state == S_IDLE || state == S_CHECK_FIFO));
     a_arc_check:  assert property (@(posedge clk) disable iff (!rstn)
@@ -149,11 +155,19 @@ module fsm_sva #(
     a_arc_enable: assert property (@(posedge clk) disable iff (!rstn)
         (state == S_ENABLE)     |=> (state == S_WAIT_START));
     a_arc_wstart: assert property (@(posedge clk) disable iff (!rstn)
-        (state == S_WAIT_START) |=> (state == S_WAIT_START || state == S_WAIT_DONE || state == S_ERR_TIMEOUT));
+        (state == S_WAIT_START) |=> after_wstart_ok);
     a_arc_wdone:  assert property (@(posedge clk) disable iff (!rstn)
-        (state == S_WAIT_DONE)  |=> (state == S_WAIT_DONE || state == S_WRITE || state == S_ERR_TIMEOUT));
+        (state == S_WAIT_DONE)  |=> after_wdone_ok);
     a_arc_write:  assert property (@(posedge clk) disable iff (!rstn)
+`ifndef SVA_FSM_UNIT
         (state == S_WRITE)      |=> (state == S_IDLE));
+`else
+        // unit bench only: its FSM-4 case fills the FIFO after the pre-check
+        // (see the header). The machine of FSM/wrapper_control.v then checks
+        // the FIFO again after the write and reports the dropped push (shown
+        // as S_ERR_FULL); FSM/wrapper_control_2.v goes straight to IDLE.
+        (state == S_WRITE)      |=> (state == S_IDLE || (state == S_ERR_FULL && $past(fifo_full))));
+`endif
     a_arc_err:    assert property (@(posedge clk) disable iff (!rstn)
         (state == S_ERR_FULL)   |=> (state == S_IDLE));
     a_arc_timeout: assert property (@(posedge clk) disable iff (!rstn)

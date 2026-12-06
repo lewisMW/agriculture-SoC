@@ -16,8 +16,10 @@
 # Rules: a waiver is never used to raise a number for something a test could
 # reach. A waived item that is nevertheless hit/covered is reported as an ERROR
 # (the reason is wrong), and so is a line/branch waiver that matches nothing.
-# Short file names: adc_apb_wrapper_rev2.v rtc_control_2.v wrapper_control_2.v
-# fifo_apb_adc.v sar_adc.v sarlogic.v (= analog/cadence/sar_adc/sarlogic/functional/verilog.v)
+# Short file names: adc_apb_wrapper_rev1.v or adc_apb_wrapper_rev2.v, rtc_control_2.v,
+# wrapper_control.v or wrapper_control_2.v (the present chip's file or the 2026 one of
+# each pair: SENS_CFG, verif/sens_rtl.mk), fifo_apb_adc.v sar_adc.v
+# sarlogic.v (= analog/cadence/sar_adc/sarlogic/functional/verilog.v)
 # -----------------------------------------------------------------------------
 
 # ---- code coverage -----------------------------------------------------------
@@ -60,3 +62,12 @@ L-15 | lint | sar_afe_model.v:*:*                                  | behavioural
 L-16 | lint | sky130_fd_sc_hd__nand2_1.v:*:*                       | simulation model of a standard cell | 2026-11-15
 L-17 | lint | dummy_amux.v:*:*                                     | behavioural stand-in (Dummy/), replaced by the analog AMUX | 2026-11-15
 L-18 | lint | dummy_pll.v:*:*                                      | behavioural stand-in (Dummy/), replaced by the analog PLL | 2026-11-15
+# The present chip's wrapper and state machine (the first team's files carried forward):
+L-19 | lint | adc_apb_wrapper_rev1.v:UNUSEDSIGNAL:APBACTIVE        | as L-1: APB4 sideband kept for interface parity with nanosoc | 2026-12-06
+L-20 | lint | adc_apb_wrapper_rev1.v:UNUSEDSIGNAL:PPROT            | as L-2: APB4 sideband kept for interface parity | 2026-12-06
+L-21 | lint | adc_apb_wrapper_rev1.v:UNUSEDSIGNAL:analog_passthrough | as L-3: dummy_amux output, no analog path into sar_adc yet | 2026-12-06
+L-22 | lint | adc_apb_wrapper_rev1.v:PINCONNECTEMPTY:ctrl_time_value | as L-4: firmware reads the live time via the RTCDR passthrough | 2026-12-06
+L-23 | lint | adc_apb_wrapper_rev1.v:DECLFILENAME:*                | the file keeps the first team's name and holds module adc_apb_wrapper_rev2, so that its lines keep their authors in git; the file list picks it or adc_apb_wrapper_rev2.v | 2026-12-06
+L-24 | lint | wrapper_control.v:DECLFILENAME:*                     | the file keeps the first team's name and holds module wrapper_control_2 (as L-23); the file list picks it or wrapper_control_2.v | 2026-12-06
+L-25 | lint | wrapper_control.v:COMBDLY:*                          | the first team's output/next-state block assigns with <= inside always @(*); kept as written. Every assignment in it is non-blocking (the one blocking one, which made simulation and synthesis disagree, was changed), so simulation and synthesis agree | 2026-12-06
+L-26 | lint | wrapper_control.v:UNUSEDSIGNAL:state                 | simulation-only view of the state in the 2026 encoding, for the benches and the bound assertions (between translate_off/on; not synthesised) | 2026-12-06
