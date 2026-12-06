@@ -1,8 +1,83 @@
 `timescale 1ns/1ps
 // Module inspired by fpu_apb_wrapper.v
-module adc_apb_wrapper_rev1 #(
+// >>> added: what this file is
+// -----------------------------------------------------------------------------
+// adc_apb_wrapper_rev1x.v
+//
+// The APB slave of the sensing peripheral: the FIFO version of the first
+// wrapper (adc_apb_wrapper_rev1.v) carried forward to today's function. It has
+// the module name, parameters, ports, register map and behaviour of
+// adc_apb_wrapper_rev2.v, so the file list chooses between the two files.
+//
+// The lines of adc_apb_wrapper_rev1.v are kept as they were, in their order.
+// What today's function needs on top of them is in blocks between
+// "// >>> added: ..." and "// <<< added"; a line of the first wrapper that had
+// to change ends in "// [changed] ...". Lines of the first wrapper that today's
+// function has no use for are left out (the dummy ADC, its signals, and the
+// status case after a FIFO pop: the FIFO itself refuses writes while full, so
+// it cannot be full in that cycle).
+//
+// Ties together (as adc_apb_wrapper_rev2.v):
+//   - rtc_control_2  : autonomous PL031-based RTC. Arms a periodic alarm (period
+//                    = alarm_offset seconds) and pulses rtc_trig. Also exposes
+//                    the PL031 registers to firmware via APB passthrough.
+//   - wrapper_control_2 (FSM) : on each trigger runs one ADC conversion and
+//                    pushes the sample into the FIFO. Lets the CPU sleep between
+//                    polls.
+//   - sar_adc      : the 8-bit SAR ADC (agriculture_soc_main/ADC): sarlogic, the
+//                    comparator latch and the sar_afe analog macro, on a clock
+//                    divided from PCLK. Its analog inputs are ADC_VINP/ADC_VINN.
+//   - dummy_amux / dummy_pll : behavioural stand-ins.
+//   - fifo_apb_adc : buffers samples until firmware drains them.
+//
+// Register map (byte offsets from the peripheral base) — keep in sync with
+// software/.../sensing_ip.h:
+//   0x004 status        (RO) [1:0]=FIFO [3:2]=ADC [4]=fifo-drop [5]=rtc-intr
+//                            [6]=ADC conversion timeout (FIX-2), [31:7] = 0
+//   0x008 measurement_hi(RO) upper sample bits (0 for an 8-bit ADC)
+//   0x00C measurement_lo(RO) sample; reading it pops the FIFO
+//   0x100 pll_control   (RW)
+//   0x104 amux          (RW) [1:0] input select
+//   0x108 adc_trigger   (WO) bit0=1 -> manual one-shot sample
+//   0x10C adc_cal       (RW) bit0=1 -> next conversion runs the calibration path
+//   0x110 adc_clkdiv    (RW) [7:0] PCLK cycles per half period of the ADC clock
+//                            (reset ADC_CLK_DIV; 0 selects ADC_CLK_DIV as well)
+//   0x114 adc_samplediv (RW) [7:0] the same while the ADC is sampling: sets the
+//                            length of the sampling phase only; 0 = as adc_clkdiv
+//                            (reset ADC_SAMPLE_DIV: 8, a sampling phase of 16
+//                            PCLK cycles. With 8 cycles at 33 MHz, 240 ns, the
+//                            extracted ADC carries 1.4 % of the previous sample
+//                            over; from 400 ns up it does not)
+//   0x118 irq_enable    (RW) [0] interrupt while the FIFO holds a sample
+//                            [1] interrupt while the FIFO is full (reset 0)
+//   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)
+//   0x220 fifo_clear    (WO) any write flushes the FIFO
+//   0x224 rtc_alarm_off (RW) polling period in RTC seconds (default below)
+//   0x228 rtc_ctrl      (RW) bit0 = autonomous-polling enable (reset = 1)
+//   0x22C rtc_prescale  (RW) PCLK cycles per half period of the RTC's 1 Hz tick,
+//                            i.e. half the PCLK frequency in Hz (reset
+//                            RTC_PRESCALE_RESET). The tick itself is divided
+//                            from PCLK outside this block, from RTC_PRESCALE.
+// Change adc_clkdiv and adc_samplediv only while the ADC is idle.
+// DATA_WIDTH must be 32 (APB with four byte lanes), as in adc_apb_wrapper_rev2.v.
+// -----------------------------------------------------------------------------
+// <<< added
+module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     parameter ADDR_WIDTH = 12,
-    parameter DATA_WIDTH = 32
+    parameter DATA_WIDTH = 32,  // [changed] today's parameters follow
+    // >>> added: today's parameters
+    parameter SAMPLE_WIDTH = 8,
+    parameter [31:0] DEFAULT_ALARM_OFFSET = 32'd5,  // seconds between polls
+    parameter ADC_CLK_DIV  = 4,                     // PCLK cycles per ADC clock half
+                                                    // period at reset (adc_clkdiv)
+    parameter ADC_SAMPLE_DIV = 8,                   // the same while sampling, at
+                                                    // reset (adc_samplediv)
+    parameter [31:0] RTC_PRESCALE_RESET = 32'd5_000_000,  // rtc_prescale at reset:
+                                                    // 1 Hz from a 10 MHz PCLK
+    parameter ADC_CLK_DIV_MAX = 255                 // slowest ADC clock (same unit as
+                                                    // ADC_CLK_DIV) the conversion
+                                                    // timeout must allow for
+    // <<< added
 )
 (
     // Clock and reset signals
@@ -10,6 +85,12 @@ module adc_apb_wrapper_rev1 #(
     input  wire                  PCLK, 
     // Active-low reset signal, used to initialise bus peripherals.
     input  wire                  PRESETn,
+    // >>> added: the RTC's tick, its prescale and the power-on reset
+    input  wire                  CLK1HZ,     // ~1 Hz RTC tick
+    output wire [31:0]           RTC_PRESCALE, // for the divider that makes CLK1HZ:
+                                             // PCLK cycles per half period
+    input  wire                  nPOR,       // power-on reset (survives APB reset) for RTC
+    // <<< added
 
     // Address and control signals
     // Clock signal which synchronises bus operations
@@ -25,6 +106,15 @@ module adc_apb_wrapper_rev1 #(
     input wire                   APBACTIVE, //TODO
     input wire [2:0]             PPROT,     //TODO
     input wire [3:0]             PSTRB,     //TODO
+    // >>> added: the interrupt and the ADC's analog inputs
+    // (PSTRB is in use now: byte-lane writes, see strb_merge below.)
+    // Interrupt: level, high while a condition enabled in irq_enable holds
+    // (FIFO not empty, FIFO full). Reading the samples out clears it.
+    output wire                  IRQ,
+    // SAR ADC analog inputs: analog nets from the pads, straight to sar_afe
+    input  wire                  ADC_VINP,
+    input  wire                  ADC_VINN,
+    // <<< added
 
     // Data Signals
     // Write data bus. Carries data from master to peripheral during write transaction.
@@ -46,9 +136,22 @@ module adc_apb_wrapper_rev1 #(
     // reg [DATA_WIDTH-1:0] trig_reg;
     // status_reg is used to reflect the FIFO status and ADC data validity.
     reg [DATA_WIDTH-1:0] status_reg;
+    // >>> added: today's registers
+    reg                  cal_reg;           // ADC calibration enable (bit0)
+    reg [7:0]            adc_clkdiv_reg;    // ADC clock divider
+    reg [7:0]            adc_samplediv_reg; // ADC clock divider while sampling
+    reg [1:0]            irq_enable_reg;    // interrupt enables: [0] sample ready, [1] FIFO full
+    reg [DATA_WIDTH-1:0] rtc_prescale_reg;  // RTC tick prescaler
+    reg [DATA_WIDTH-1:0] alarm_offset_reg;  // polling period (RTC seconds)
+    reg                  poll_enable_reg;   // autonomous-polling enable (bit0, reset 1)
+    // <<< added
 
     // Signal used to trigger FIFO reset (generated by ADC triggering write operation)
     reg                  adc_trig;
+    // >>> added: today's name of this one-shot trigger, as the trigger logic
+    // below and the verification benches, assertions and coverage use it
+    wire                 manual_trig = adc_trig;
+    // <<< added
 
     // --------------------------------------------------------------------------
     // FIFO signals
@@ -56,15 +159,51 @@ module adc_apb_wrapper_rev1 #(
     wire                 fifo_full, fifo_empty;
     wire [63:0]          fifo_data_out;
     reg                  fifo_rd_en;   // Used to trigger FIFO read out
-    reg                  fifo_rd_en_delay; // One-cycle delayed version
+    // >>> added: FIFO clear and write; the FIFO holds SAMPLE_WIDTH-bit samples,
+    // the rest of the 64-bit measurement reads 0
+    reg                  fifo_clear;       // 1-cycle pulse on a write to fifo_clear
+    wire                 fifo_write_en;    // from the state machine
+    assign fifo_data_out[63:SAMPLE_WIDTH] = {(64-SAMPLE_WIDTH){1'b0}};
+    // <<< added
 
     // --------------------------------------------------------------------------
-    // ADC data and valid signals generated by dummy_adc
+    // ADC data and valid signals generated by sar_adc
     // --------------------------------------------------------------------------
-    // adc_data_generated: 56-bit ADC data from dummy_adc.
-    wire [55:0] adc_data_generated;
-    // adc_data_vald_out: single-cycle pulse indicating new ADC data is valid.
-    wire adc_data_valid_out;
+    // >>> added: the ADC, the state machine and the trigger
+    wire [SAMPLE_WIDTH-1:0]  adc_result;     // raw result from ADC (its clock domain)
+    wire                    adc_raw_valid;
+    wire                    adc_en;          // from FSM
+
+    wire err_fifo_full;
+    wire err_adc_timeout;                    // FIX-2: sticky, status[6]
+    wire rtc_trig;                           // periodic alarm pulse from RTC
+    wire sample_trig = rtc_trig | manual_trig;
+
+    // ADC valid CDC: sar_adc runs on PCLK / (2*adc_clkdiv), so synchronise its
+    // valid into PCLK and capture the result on the synchronised rising edge.
+    // sar_adc holds result until its next conversion completes, >= 10 ADC
+    // clocks later (constraints: agriculture_soc_main/ADC/sar_adc.sdc).
+    reg  adc_valid_s1, adc_valid_s2, adc_valid_s3;
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) begin
+            adc_valid_s1 <= 1'b0;
+            adc_valid_s2 <= 1'b0;
+            adc_valid_s3 <= 1'b0;
+        end else begin
+            adc_valid_s1 <= adc_raw_valid;
+            adc_valid_s2 <= adc_valid_s1;
+            adc_valid_s3 <= adc_valid_s2;
+        end
+    end
+    wire adc_valid_sync = adc_valid_s2;
+    wire adc_valid_rise = adc_valid_s2 & ~adc_valid_s3;
+
+    reg [SAMPLE_WIDTH-1:0] adc_sample;
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn)          adc_sample <= {SAMPLE_WIDTH{1'b0}};
+        else if (adc_valid_rise) adc_sample <= adc_result;
+    end
+    // <<< added
 
     // --------------------------------------------------------------------------
     // APB addresses for various ADC functionality
@@ -78,6 +217,47 @@ module adc_apb_wrapper_rev1 #(
     localparam PLL_CONTROL_ADDR    = 12'h100;
     localparam AMUX_ADDR           = 12'h104;
     localparam ADC_TRIGGER_ADDR    = 12'h108;
+    // >>> added: today's registers and the RTC region
+    localparam ADC_CAL_ADDR      = 12'h10C;
+    localparam ADC_CLKDIV_ADDR   = 12'h110;
+    localparam ADC_SAMPLEDIV_ADDR = 12'h114;
+    localparam IRQ_ENABLE_ADDR   = 12'h118;
+    localparam FIFO_CLEAR_ADDR   = 12'h220;
+    localparam ALARM_OFFSET_ADDR = 12'h224;
+    localparam RTC_CTRL_ADDR     = 12'h228;
+    localparam RTC_PRESCALE_ADDR = 12'h22C;
+
+    // RTC region: 0x200-0x21F. Forwarded to rtc_control_2 with the address
+    // translated down to PL031 word space (0x200 -> RTCDR, 0x204 -> RTCMR, ...).
+    // Decode on the FULL PADDR width: a 12-bit mask on a wider PADDR aliased the
+    // RTC region at every 0x?200 (0x1200, 0x2200, ...) while every other
+    // register correctly reads as unmapped there (bug F5).
+    localparam [ADDR_WIDTH-1:0] RTC_REGION_BASE = 'h200;
+    wire rtc_region = (PADDR[ADDR_WIDTH-1:5] == RTC_REGION_BASE[ADDR_WIDTH-1:5]);
+
+    wire        ctrl_intr_flag;
+    wire [11:0] rtc_paddr   = {4'h0, PADDR[7:0]};   // 0x2xx -> 0x0xx
+    // The PL031 has no PSTRB, so a sub-word write can't be merged: it is
+    // dropped (the access still completes normally, like an unmapped write —
+    // no PSLVERR, by design) instead of writing the stray lanes.
+    wire        rtc_partial_wr = PWRITE & (PSTRB != 4'hF);
+    wire        rtc_psel    = PSEL & rtc_region & ~rtc_partial_wr;
+    // RTCCR.start is set-only at this interface (FIX-3, 2026-11-16): a firmware
+    // write to 0x20C (RTCCR) is forwarded with bit 0 forced to 1, so writing 0
+    // is a no-op and RTCCR keeps reading 1. The real ARM PL031 clears start on
+    // a write of 0 (measured on the ARM PL031: RTCCR then reads 0) and stops the counter,
+    // while rtc_control_2 still believes the RTC is running (rtc_enabled stays
+    // set until nPOR): the alarm can then never match and sampling silently
+    // falls back to the watchdog against a frozen RTCDR. Firmware sets the time
+    // with RTCLR and pauses sampling with RTC_CTRL; it never needs to stop the
+    // counter. Only nPOR stops/resets the RTC. Deliberate deviation from the
+    // PL031 - documented in sensing_ip.h.
+    wire        rtc_wr_ccr  = PWRITE & (PADDR[4:2] == 3'd3);
+    wire [DATA_WIDTH-1:0] rtc_pwdata = rtc_wr_ccr ? (PWDATA | {{(DATA_WIDTH-1){1'b0}}, 1'b1}) : PWDATA;
+    wire [31:0] rtc_prdata;
+    wire        rtc_pready;
+    wire        rtc_pslverr;
+    // <<< added
 
     // --------------------------------------------------------------------------
     // APB control signals
@@ -86,22 +266,46 @@ module adc_apb_wrapper_rev1 #(
     assign read_enable = PSEL & ~PWRITE & PENABLE;
     wire write_enable;
     assign write_enable = PSEL & PWRITE & PENABLE;
+    // >>> added: byte-lane write strobes
+    // Byte-lane write strobes (bug F6: PSTRB used to be ignored, so a STRB/STRH
+    // rewrote all 32 bits from whatever was on the other lanes). Multi-byte
+    // registers (pll, amux, alarm_offset, rtc_prescale) update only the strobed
+    // lanes; the byte-0 registers (cal, rtc_ctrl, adc_trigger, adc_clkdiv,
+    // adc_samplediv, irq_enable) act only when byte lane 0 is strobed;
+    // fifo_clear (write-any-value) acts on any strobed lane.
+    wire strb0 = PSTRB[0];
+    function [DATA_WIDTH-1:0] strb_merge;
+        input [DATA_WIDTH-1:0] cur;
+        input [DATA_WIDTH-1:0] wdata;
+        input [3:0]            strb;
+        integer b;
+        begin
+            strb_merge = cur;
+            for (b = 0; b < DATA_WIDTH/8; b = b + 1)
+                if (strb[b]) strb_merge[8*b +: 8] = wdata[8*b +: 8];
+        end
+    endfunction
+    // <<< added
 
     // --------------------------------------------------------------------------
     // Instantiate FIFO module
     // --------------------------------------------------------------------------
-    fifo_apb_adc fifo (
+    // >>> added: today's FIFO width and depth, and its instance name
+    fifo_apb_adc #(
+        .DATA_WIDTH(SAMPLE_WIDTH),
+        .DEPTH(16)
+    ) u_fifo (
+    // <<< added
         .clk          (PCLK),
         .rst_n        (PRESETn),
-        .adc_wr_en    (adc_data_valid_out & ~fifo_full),
-        .adc_data     (adc_data_generated),
+        .adc_wr_en    (fifo_write_en),  // [changed] the state machine writes the FIFO
+        .adc_data     (adc_sample),     // [changed] the captured ADC sample
         .fifo_full    (fifo_full),
         .apb_rd_en    (fifo_rd_en),
-        .apb_rd_data  (fifo_data_out),
+        .apb_rd_data  (fifo_data_out[SAMPLE_WIDTH-1:0]),  // [changed] SAMPLE_WIDTH bits
         .fifo_empty   (fifo_empty),
-        .fifo_clear   ()
+        .fifo_clear   (fifo_clear)      // [changed] connected
     );
-    //TODO: FIFO CLEAR
 
     // --------------------------------------------------------------------------
     // APB Read Logic
@@ -114,7 +318,23 @@ module adc_apb_wrapper_rev1 #(
                 STATUS_REG_ADDR:     PRDATA = status_reg;
                 MEASUREMENT_HI_ADDR: PRDATA = {fifo_data_out[63:32]}; 
                 MEASUREMENT_LO_ADDR: PRDATA = fifo_data_out[31:0];
+                // >>> added: the registers are readable, and today's registers
+                PLL_CONTROL_ADDR:    PRDATA = pll_reg;
+                AMUX_ADDR:           PRDATA = amux_reg;
+                ADC_CAL_ADDR:        PRDATA = {{(DATA_WIDTH-1){1'b0}}, cal_reg};
+                ADC_CLKDIV_ADDR:     PRDATA = {{(DATA_WIDTH-8){1'b0}}, adc_clkdiv_reg};
+                ADC_SAMPLEDIV_ADDR:  PRDATA = {{(DATA_WIDTH-8){1'b0}}, adc_samplediv_reg};
+                IRQ_ENABLE_ADDR:     PRDATA = {{(DATA_WIDTH-2){1'b0}}, irq_enable_reg};
+                ALARM_OFFSET_ADDR:   PRDATA = alarm_offset_reg;
+                RTC_CTRL_ADDR:       PRDATA = {{(DATA_WIDTH-1){1'b0}}, poll_enable_reg};
+                RTC_PRESCALE_ADDR:   PRDATA = rtc_prescale_reg;
+                default:             PRDATA = {DATA_WIDTH{1'b0}};
+                // <<< added
             endcase
+            // >>> added: the RTC region reads the PL031 (no address above is in it)
+            if (rtc_region)
+                PRDATA = rtc_prdata;
+            // <<< added
         end
     end
 
@@ -135,29 +355,20 @@ module adc_apb_wrapper_rev1 #(
     end
 
     // --------------------------------------------------------------------------
-    // Generate a delay signal (delayed by one clock cycle for status updates)
-    // --------------------------------------------------------------------------
-    always @(posedge PCLK or negedge PRESETn) begin
-        if (!PRESETn)
-            fifo_rd_en_delay <= 1'b0;
-        else
-            fifo_rd_en_delay <= fifo_rd_en;
-    end
-
-    // --------------------------------------------------------------------------
     // Status register update: reflects FIFO status and ADC data validity
-    // Use the delay signal Fiforud_en-d to determine if a departure has just occurred
     // --------------------------------------------------------------------------
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) begin
             status_reg <= 32'b0;
         end else begin
-            if (fifo_rd_en_delay)
-                status_reg[1:0] <= fifo_empty ? 2'b00 : 2'b01;
-            else
                 status_reg[1:0] <= fifo_empty ? 2'b00 : (fifo_full ? 2'b10 : 2'b01);
-            status_reg[3:2] <= adc_data_valid_out ? 2'b01 : 2'b00;
+            status_reg[3:2] <= adc_en ? 2'b01 : 2'b00;  // [changed] ADC running vs idle
             status_reg[31:4] <= 28'b0;
+            // >>> added: today's status bits (they override the zero above)
+            status_reg[4]    <= err_fifo_full;            // last sample dropped (FIFO full)
+            status_reg[5]    <= ctrl_intr_flag;           // RTC interrupt pending
+            status_reg[6]    <= err_adc_timeout;          // last conversion timed out (FIX-2)
+            // <<< added
         end
     end
 
@@ -170,7 +381,7 @@ module adc_apb_wrapper_rev1 #(
         if (!PRESETn)
             pll_reg <= {DATA_WIDTH{1'b0}};
         else if (write_enable && (PADDR == PLL_CONTROL_ADDR))
-            pll_reg <= PWDATA;
+            pll_reg <= strb_merge(pll_reg, PWDATA, PSTRB);  // [changed] strobed byte lanes only
     end
 
     // AMUX control write
@@ -178,7 +389,7 @@ module adc_apb_wrapper_rev1 #(
         if (!PRESETn)
             amux_reg <= {DATA_WIDTH{1'b0}};
         else if (write_enable && (PADDR == AMUX_ADDR))
-            amux_reg <= PWDATA;
+            amux_reg <= strb_merge(amux_reg, PWDATA, PSTRB);  // [changed] strobed byte lanes only
     end
 
     // ADC trigger write: When APB write address is ADC_TRIGGER_ADDR,
@@ -188,7 +399,7 @@ module adc_apb_wrapper_rev1 #(
             // trig_reg <= {DATA_WIDTH{1'b0}};
             adc_trig <= 1'b0;
         end else begin
-            if (write_enable && (PADDR == ADC_TRIGGER_ADDR)) begin
+            if (write_enable && strb0 && (PADDR == ADC_TRIGGER_ADDR)) begin  // [changed] needs byte lane 0
                 // trig_reg <= PWDATA;
                 adc_trig <= PWDATA[0]; // Use the lowest bit as the trigger signal
             end else begin
@@ -197,13 +408,82 @@ module adc_apb_wrapper_rev1 #(
         end
     end
 
+    // >>> added: today's registers
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) cal_reg <= 1'b0;
+        else if (write_enable && strb0 && (PADDR == ADC_CAL_ADDR)) cal_reg <= PWDATA[0];
+    end
+
+    // ADC clock: PCLK cycles per half period of sar_clk, in general and while
+    // the ADC samples. sar_adc reads both on the falling edge of PCLK.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) adc_clkdiv_reg <= ADC_CLK_DIV;
+        else if (write_enable && strb0 && (PADDR == ADC_CLKDIV_ADDR)) adc_clkdiv_reg <= PWDATA[7:0];
+    end
+
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) adc_samplediv_reg <= ADC_SAMPLE_DIV;
+        else if (write_enable && strb0 && (PADDR == ADC_SAMPLEDIV_ADDR)) adc_samplediv_reg <= PWDATA[7:0];
+    end
+
+    // Interrupt enables, and the interrupt itself: registered, so it falls
+    // three PCLK cycles after the read of measurement_lo that empties the FIFO.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) irq_enable_reg <= 2'b00;
+        else if (write_enable && strb0 && (PADDR == IRQ_ENABLE_ADDR)) irq_enable_reg <= PWDATA[1:0];
+    end
+
+    reg irq_reg;
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) irq_reg <= 1'b0;
+        else          irq_reg <= (irq_enable_reg[0] & ~fifo_empty) | (irq_enable_reg[1] & fifo_full);
+    end
+    assign IRQ = irq_reg;
+
+    // RTC tick prescaler. The divider is outside (it also has to exist where
+    // this block is used with an external CLK1HZ). Reset by nPOR like the RTC
+    // itself, not by PRESETn: a system reset must not change the tick's rate.
+    always @(posedge PCLK or negedge nPOR) begin
+        if (!nPOR) rtc_prescale_reg <= RTC_PRESCALE_RESET;
+        else if (write_enable && (PADDR == RTC_PRESCALE_ADDR)) rtc_prescale_reg <= strb_merge(rtc_prescale_reg, PWDATA, PSTRB);
+    end
+    assign RTC_PRESCALE = rtc_prescale_reg;
+
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) alarm_offset_reg <= DEFAULT_ALARM_OFFSET;
+        else if (write_enable && (PADDR == ALARM_OFFSET_ADDR)) alarm_offset_reg <= strb_merge(alarm_offset_reg, PWDATA, PSTRB);
+    end
+
+    // Autonomous-polling enable. Resets to 1 (polling on). Firmware clears bit0
+    // to pause autonomous sampling (RTC counter keeps running); sets it to resume.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) poll_enable_reg <= 1'b1;
+        else if (write_enable && strb0 && (PADDR == RTC_CTRL_ADDR)) poll_enable_reg <= PWDATA[0];
+    end
+
+    // FIFO clear (1-cycle pulse) on a write to fifo_clear.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) fifo_clear <= 1'b0;
+        else          fifo_clear <= (write_enable && (|PSTRB) && (PADDR == FIFO_CLEAR_ADDR));  // write-any-value: any strobed lane
+    end
+    // <<< added
+
     // --------------------------------------------------------------------------
     // APB response logic: Always ready for transmission, no errors occur
     // --------------------------------------------------------------------------
-    always @(posedge PCLK) begin
-        PREADY <= 1'b1;
+    // >>> added: why the RTC region is the exception
+    // Wrapper-local registers never stall. The RTC passthrough inserts wait
+    // states (PREADY low) when an access collides with an autonomous arm cycle,
+    // instead of returning PSLVERR — so an unguarded RTC access can no longer
+    // fault/hang the CPU. Forward rtc_pready for RTC-region accesses; everything
+    // else completes immediately. PSLVERR is tied off in rtc_control_2 (never
+    // errors) but kept wired for interface parity.
+    // A dropped partial RTC write never reaches rtc_control_2: complete it here.
+    // <<< added
+    always @(*) begin  // [changed] combinational: the RTC passthrough can stall
+        PREADY = (rtc_region & ~rtc_partial_wr) ? rtc_pready : 1'b1;  // [changed]
     end
-    assign PSLVERR = 1'b0;
+    assign PSLVERR = (rtc_region & ~rtc_partial_wr) ? rtc_pslverr : 1'b0;  // [changed]
 
     // --------------------------------------------------------------------------
     // Debug Output
@@ -218,25 +498,152 @@ module adc_apb_wrapper_rev1 #(
             $display("ADC_TRIGGER: %h", PWDATA);
     end
 `endif
+    // >>> added: today's simulation-only trace and checks
+`ifdef SENSING_DEBUG
+    // Trace of the sampling path. Enable with EXTRA_DEFINES=+define+SENSING_DEBUG.
+    always @(posedge PCLK) if (PRESETn) begin
+        if (write_enable)
+            $display("[SENS %0t] APB WR  addr=0x%03h data=0x%08h", $time, PADDR, PWDATA);
+        if (read_enable && (PADDR == STATUS_REG_ADDR))
+            $display("[SENS %0t] APB RD  status=0x%08h (fifo=%0d adc=%0d) cnt=%0d",
+                     $time, status_reg, status_reg[1:0], status_reg[3:2], u_fifo.count);
+        if (rtc_trig)
+            $display("[SENS %0t] rtc_trig      poll_en=%b cnt=%0d", $time, poll_enable_reg, u_fifo.count);
+        if (manual_trig)
+            $display("[SENS %0t] manual_trig   cnt=%0d", $time, u_fifo.count);
+        if (fifo_clear)
+            $display("[SENS %0t] fifo_clear    (cnt was %0d)", $time, u_fifo.count);
+        if (fifo_write_en)
+            $display("[SENS %0t] fifo_push     data=0x%02h cnt=%0d full=%b", $time, adc_sample, u_fifo.count, fifo_full);
+    end
+`endif
+
+`ifdef SENSING_CHECK
+    // ------------------------------------------------------------------------
+    // Automatic plausibility checks on the ADC output stream.
+    //
+    // WHY: the sensing firmware tests only assert that the FIFO becomes
+    // non-empty after a trigger - they never look at the sample VALUE. A run
+    // with a completely dead converter (every code 0x00) still printed
+    // "Test Passed!". These checks validate the ANALOG result instead: driven
+    // by a differential sine (VCM 0.9 V, +/-0.4 V; sar_ams_shim's in the AMS
+    // flow, the behavioural sar_afe model's in plain RTL simulation) the codes
+    // must stay inside a plausible band, move smoothly between samples, and
+    // never sit at a rail.
+    //
+    // Enable with EXTRA_DEFINES=+define+SENSING_CHECK. Any violation prints a
+    // line starting "SENSING_CHECK FAIL", so a run is clean iff that string is
+    // absent from the log.
+    //
+    // Bounds are deliberately loose - they are here to catch a broken or
+    // stuck converter, not to grade linearity. Observed good runs sit in
+    // 0x73..0xb7 with steps <= ~26 LSB.
+    // ------------------------------------------------------------------------
+    localparam [7:0]  CHK_LO      = 8'h20;  // plausible code band
+    localparam [7:0]  CHK_HI      = 8'hE0;
+    localparam integer CHK_MAXSTEP = 48;    // max |delta| between consecutive samples
+    localparam integer CHK_STUCK   = 12;    // identical samples in a row => stuck
+
+    reg [7:0] chk_prev;
+    reg       chk_have_prev;
+    integer   chk_n, chk_same, chk_fail, chk_delta;
+
+    initial begin
+        chk_have_prev = 1'b0;
+        chk_n = 0; chk_same = 0; chk_fail = 0;
+    end
+
+    always @(posedge PCLK) if (PRESETn && fifo_write_en) begin
+        chk_n = chk_n + 1;
+
+        if (adc_sample == 8'h00 || adc_sample == 8'hFF) begin
+            $display("SENSING_CHECK FAIL [%0t] sample %0d at rail: 0x%02h",
+                     $time, chk_n, adc_sample);
+            chk_fail = chk_fail + 1;
+        end else if (adc_sample < CHK_LO || adc_sample > CHK_HI) begin
+            $display("SENSING_CHECK FAIL [%0t] sample %0d outside band 0x%02h..0x%02h: 0x%02h",
+                     $time, chk_n, CHK_LO, CHK_HI, adc_sample);
+            chk_fail = chk_fail + 1;
+        end
+
+        if (chk_have_prev) begin
+            chk_delta = (adc_sample > chk_prev) ? (adc_sample - chk_prev)
+                                                : (chk_prev - adc_sample);
+            if (chk_delta > CHK_MAXSTEP) begin
+                $display("SENSING_CHECK FAIL [%0t] sample %0d jumped %0d LSB (0x%02h -> 0x%02h)",
+                         $time, chk_n, chk_delta, chk_prev, adc_sample);
+                chk_fail = chk_fail + 1;
+            end
+            if (adc_sample == chk_prev) chk_same = chk_same + 1;
+            else                        chk_same = 0;
+            if (chk_same == CHK_STUCK) begin
+                $display("SENSING_CHECK FAIL [%0t] stuck: %0d identical samples at 0x%02h",
+                         $time, CHK_STUCK + 1, adc_sample);
+                chk_fail = chk_fail + 1;
+            end
+        end
+
+        chk_prev      = adc_sample;
+        chk_have_prev = 1'b1;
+
+        if ((chk_n % 8) == 0)
+            $display("SENSING_CHECK: %0d samples, %0d failures so far (last 0x%02h)",
+                     chk_n, chk_fail, adc_sample);
+    end
+`endif
+    // <<< added
 
     // --------------------------------------------------------------------------
     // Instantiate ADC and AMUX modules.
     // --------------------------------------------------------------------------
     wire analog_passthrough;
-    dummy_adc #(
-        .DATA_WIDTH(56),   // Set dummy_adc data width to 56 bits to match FIFO.（zero padding atm）
-        .RAND_SEED(1)
-    ) adc_inst (
-        .STATUS_REG_ADDR(status_reg),
-        .MEASUREMENT    (adc_data_generated), // ADC data output.
-        .ADC_TRIGGER    (adc_trig),
-        .ANALOG_IN      (analog_passthrough),
-        .clk            (PCLK),
-        .reset          (~PRESETn),         // Note: dummy_adc reset is active high.
-        .DATA_VALID_OUT (adc_data_valid_out) // New data valid output.
+    // >>> added: the SAR ADC, in place of the first wrapper's dummy_adc
+    // The SAR ADC: sarlogic, the comparator latch and the sar_afe macro, on a
+    // clock divided from PCLK inside sar_adc. Instance path for the physical
+    // flow and sar_adc.sdc: <this instance>/u_adc.
+    //
+    // With SAR_AMS defined (Xcelium AMS flow) sar_ams_shim takes its place. The
+    // shim supplies the macro, drives a differential sine onto its inputs and
+    // instantiates this same sar_adc, whose sar_afe the amsd file binds to a
+    // SPICE netlist (or leaves on its Verilog-AMS view).
+`ifdef SAR_AMS
+    sar_ams_shim #(
+        .RESULT_WIDTH(SAMPLE_WIDTH),
+        .CLK_DIV(ADC_CLK_DIV)
+    ) u_adc (
+        .clk       (PCLK),
+        .rstn      (PRESETn),
+        .en        (adc_en),
+        .cal       (cal_reg),
+        .clk_div    (adc_clkdiv_reg),
+        .sample_div (adc_samplediv_reg),
+        .ANALOG_IN (analog_passthrough),
+        .valid     (adc_raw_valid),
+        .result    (adc_result)
     );
+`else
+    sar_adc #(
+        .CLK_DIV(ADC_CLK_DIV)
+    ) u_adc (
+        .clk    (PCLK),
+        .rstn   (PRESETn),
+        .en     (adc_en),
+        .cal    (cal_reg),
+        .clk_div    (adc_clkdiv_reg),
+        .sample_div (adc_samplediv_reg),
+        .valid  (adc_raw_valid),
+        .result (adc_result),
+        .vinp   (ADC_VINP),
+        .vinn   (ADC_VINN)
+    );
+`endif
+    // <<< added
 
     dummy_amux amux_inst (
+        // >>> added: today's port list of dummy_amux
+        .clk                (PCLK),
+        .reset              (~PRESETn),
+        // <<< added
         .INPUT_SEL          (amux_reg[1:0]), 
         .ANALOG_PASSTHROUGH (analog_passthrough)
     );
@@ -246,5 +653,55 @@ dummy_pll pll(
     .clk(PCLK),
     .reset(PRESETn)
 );
+
+    // >>> added: the sampling state machine and the RTC control
+    // CONV_TIMEOUT (FIX-2): 4x a calibration (42 sar_clk, the longest legal
+    // conversion) at 2*TMO_DIV PCLK per sar_clk. TMO_DIV is the slowest ADC
+    // clock the timeout allows for: ADC_CLK_DIV_MAX (default 255, the largest
+    // value an 8-bit divider register can hold), never less than ADC_CLK_DIV.
+    // Sizing it for the slowest clock rather than for ADC_CLK_DIV keeps the
+    // timeout correct if the ADC clock divider is made firmware-programmable:
+    // a timeout sized for the default divider would fire on every conversion
+    // at a slower ADC clock and drop every sample. The cost is detection
+    // latency for a dead ADC only: 85680 PCLK at the default (2.6 ms at
+    // 33 MHz), against poll periods of seconds.
+    localparam integer TMO_DIV      = (ADC_CLK_DIV_MAX > ADC_CLK_DIV) ? ADC_CLK_DIV_MAX : ADC_CLK_DIV;
+    localparam integer CONV_TIMEOUT = 4 * 42 * 2 * TMO_DIV;
+    wrapper_control_2 #(.CONV_TIMEOUT(CONV_TIMEOUT)) u_ctrl (
+        .clk           (PCLK),
+        .rstn          (PRESETn),
+        .sample_trig   (sample_trig),
+        .fifo_full     (fifo_full),
+        .fifo_write_en (fifo_write_en),
+        .adc_en        (adc_en),
+        .adc_valid     (adc_valid_sync),
+        .err_fifo_full (err_fifo_full),
+        .err_adc_timeout(err_adc_timeout)
+    );
+
+    rtc_control_2 #(
+        .DATA_WIDTH(32),
+        .ADDR_WIDTH(12)
+    ) u_rtc (
+        .PCLK            (PCLK),
+        .PRESETn         (PRESETn),
+        .CLK1HZ          (CLK1HZ),
+        .nPOR            (nPOR),
+        .alarm_offset    (alarm_offset_reg),
+        .poll_enable     (poll_enable_reg),
+        .ctrl_time_value (),                 // firmware reads live time via passthrough (RTCDR)
+        .ctrl_intr_flag  (ctrl_intr_flag),
+        .rtc_trig        (rtc_trig),
+        // APB passthrough (address-translated RTC region)
+        .PSEL            (rtc_psel),
+        .PENABLE         (PENABLE),
+        .PWRITE          (PWRITE),
+        .PADDR           (rtc_paddr),
+        .PWDATA          (rtc_pwdata),
+        .PRDATA          (rtc_prdata),
+        .PREADY          (rtc_pready),
+        .PSLVERR         (rtc_pslverr)
+    );
+    // <<< added
 
 endmodule
