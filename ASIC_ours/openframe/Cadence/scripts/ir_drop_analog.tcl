@@ -1,7 +1,7 @@
 # =====================================================================
 # ir_drop_analog.tcl -- static IR drop and resistance of the ADC's supplies (the frame
-# nets its vdda and ground pins are on, vccd2 and vssd2, and the reference net
-# analog_io[15]) of the routed
+# nets its vdda and ground pins are on, vccd2 and vssd2, and the reference net,
+# pad 15's analog_noesd_io[15] or analog_io[15]) of the routed
 # OpenFrame wrapper, with Innovus' early rail analysis.
 #
 #   innovus -stylus -no_gui -batch \
@@ -139,7 +139,8 @@ set_rail_analysis_config -method era_static -accuracy xd -analysis_view $VIEW \
 set_pg_nets -net $NET(vdda) -voltage $VDDA -threshold [expr {$VDDA - $_lim}]
 set_pg_nets -net $NET(vref) -voltage $VREF -threshold [expr {$VREF - $_lim}]
 set_pg_nets -net $NET(vss)  -voltage 0.0   -threshold $_lim
-# (a plain string: a Tcl list would brace analog_io[15], which the rail engine rejects)
+# (a plain string: a Tcl list would brace the reference's name, analog_noesd_io[15] or
+# analog_io[15], which the rail engine rejects)
 set_rail_analysis_domain -domain_name analog -power_nets "$NET(vdda) $NET(vref)" -ground_nets $NET(vss)
 foreach _p {vdda vref vss} { set_power_pads -net $NET($_p) -format xy -file $PP($_p) }
 set_power_data -format current $_cur

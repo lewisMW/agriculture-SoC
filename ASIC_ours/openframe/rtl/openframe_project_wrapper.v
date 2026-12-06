@@ -73,7 +73,8 @@
 // Supplies: vccd1/vssd1 are the core 1.8 V rails (VDD/VSS of the chip flow);
 // vdda1/vssa1 feed the sar_afe macro's vdda/vss; ADC_VREF is a supply net to the
 // macro's vref pin (see ../Cadence/inputs/openframe_project_wrapper.upf) and
-// is put on the analog_io[15] port and pin in the power plan.
+// is put on pad 15's analog_noesd_io[15] (default) or analog_io[15] port and pin in
+// the power plan (config.tcl's adc_vref_pin).
 //-----------------------------------------------------------------------------
 `ifndef OPENFRAME_IO_PADS
 `define OPENFRAME_IO_PADS 44
@@ -472,7 +473,7 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 `OF_GPIO(17, 3'd0, 1'b0, , 1'b1)
 assign pad_adc_vinp = analog_io[16];
 assign pad_adc_vinn = analog_io[17];
-// analog_io[15] carries ADC_VREF. That is a supply net in the power intent (the
+// analog_noesd_io[15] or analog_io[15] (config.tcl's adc_vref_pin) carries ADC_VREF. That is a supply net in the power intent (the
 // macro's vref is a power pin), so the port is put on it in the power plan
 // (connect_global_net -type net), not in RTL.
 

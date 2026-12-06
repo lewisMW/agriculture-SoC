@@ -10,4 +10,9 @@ sensing_reset_test
 sensing_cal_test
 clock_ctrl_test
 sensing_irq_test
+sensing_poll_period_test
+sensing_wfi_poll_test
+rtc_realtime_test
+sensing_poll_pause_test
+sensing_cal_poll_test
 rtc_warm_reset_test

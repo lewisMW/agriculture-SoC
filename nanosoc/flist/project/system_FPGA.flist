@@ -1,0 +1,44 @@
+//-----------------------------------------------------------------------------
+// Accelerator System Filelist
+// A joint work commissioned on behalf of SoC Labs, under Arm Academic Access license.
+//
+// Contributors
+//
+// David Mapstone (d.a.mapstone@soton.ac.uk)
+//
+// Copyright � 2021-3, SoC Labs (www.soclabs.org)
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Abstract : Verilog Command File for Top-level Accelerator System, FPGA
+//            build: system.flist with the FPGA accelerator list
+//-----------------------------------------------------------------------------
+
+// =============    Accelerator Module search path    =============
+// ! Point this to your accelerator subsystem filelist
+
+// =============    System Component Filelist      ================
+// - Custom Accelerator Filelist
+-f $(SOCLABS_PROJECT_DIR)/flist/project/accelerator_FPGA.flist
+
+// - Primitives IP
+// rtl_primitives (only fifo_vr.sv, unused here) excluded for the same reason
+// as accelerator_wrapper_tech below: SystemVerilog does not parse under -ams.
+// -f $(SOCLABS_PRIMITIVES_TECH_DIR)/flist/rtl_primitives_ip.flist
+
+// - Generic Pad Library
+-f $(SOCLABS_GENERIC_LIB_TECH_DIR)/flist/generic_lib_ip.flist
+
+// - FPGA sram
+-f $(SOCLABS_FPGA_LIB_TECH_DIR)/flist/fpga_lib_mem_ip.flist
+
+// - Accelerator Wrapper IP
+// accelerator_wrapper_tech components are unused in this project (the sensing
+// subsystem talks APB via cmsdk_ahb_to_apb directly). Excluded because their
+// SystemVerilog sources cannot be parsed in the Xcelium AMS flow (-ams makes
+// `logic` a discipline keyword). Re-enable if wrapper components are adopted.
+// -f $(SOCLABS_WRAPPER_TECH_DIR)/flist/accelerator_wrapper_ip.flist
+
+// - Bootrom Code RTL
+$(SOCLABS_PROJECT_DIR)/system/src/bootrom/verilog/bootrom.sv
+
+

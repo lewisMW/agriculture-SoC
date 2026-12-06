@@ -175,6 +175,15 @@ make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 TOOL_CHAIN=GCC 
 }                                     >> "$LOGS/00_bootrom_openframe.log" 2>&1 || fail inputs "$LOGS/00_bootrom_openframe.log"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 \
      flist_genus_nanosoc              >> "$LOGS/00_flist.log"   2>&1 || fail inputs "$LOGS/00_flist.log"
+# The cell library for Modus (../../signoff/run_atpg.sh): the PDK's models with
+# FUNCTIONAL defined and UNIT_DELAY empty. The default models reach the flops'
+# D/SCD/SCE/CLK only through $setuphold's delayed nets, which Modus takes as
+# undriven; the functional flops need UNIT_DELAY defined to parse.
+{ SCV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
+  mkdir -p "$SD/../outputs/atpg" &&
+  { printf '`define FUNCTIONAL\n`define UNIT_DELAY\n'; cat "$SCV/primitives.v" "$SCV/sky130_fd_sc_hd.v"; } \
+      > "$SD/../outputs/atpg/sky130_fd_sc_hd_atpg.v"
+}                                     > "$LOGS/00_atpg_lib.log" 2>&1 || fail inputs "$LOGS/00_atpg_lib.log"
 echo "=== inputs done $(date +%H:%M:%S) ==="
 
 # ---- synthesis ----------------------------------------------------------

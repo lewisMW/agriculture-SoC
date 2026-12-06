@@ -21,6 +21,8 @@ if [ "${LVS_DECK_RAW:-0}" = 1 ]; then cat "$DECK"; exit 0; fi
 TMP=$(mktemp); trap 'rm -f "$TMP" "$TMP.n"' EXIT
 cp "$DECK" "$TMP"
 fix() {
+  # already applied in this PDK copy (some copies ship with fix 1 in place)
+  if grep -q -E "$3" "$TMP"; then return 0; fi
   sed -e "$2" "$TMP" > "$TMP.n"
   if cmp -s "$TMP" "$TMP.n" || ! grep -q -E "$3" "$TMP.n"; then
     echo "ERROR: lvs_deck.sh: fix did not apply: $1" >&2; exit 3
