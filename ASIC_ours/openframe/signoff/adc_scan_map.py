@@ -15,6 +15,12 @@ the test clock pins. Writes:
   - the positions in chain_ACCEL of the sensing wrapper's flops the bench sets or reads
     (P_* localparams; arrays for buses), and the comparator latch's outputs and the ADC
     macro's instance, as macros for the comparator mock.
+With several ADC instances (NUM_ADC_INSTANCES, ADC/extra_adc_instances.md): NADC is
+their number (comparator latches found); ADC_COMP_<i>, ADC_COMPN_<i>, ADC_AFE_<i> name
+instance i's (0 to 3; an instance that does not exist gets instance 0's, unused);
+P_CAL is the per-instance cal bus; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
+(5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
+bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
 Every chain must have polarity 0 throughout (no inverting link); the bench assumes it.
 """
 import re
@@ -22,7 +28,7 @@ import sys
 
 ACC = "chain_ACCEL"
 WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_"
-SINGLE = {"P_MANUAL_TRIG": "manual_trig_reg", "P_POLL_EN": "poll_enable_reg_reg", "P_CAL": "cal_reg_reg"}
+SINGLE = {"P_MANUAL_TRIG": "manual_trig_reg", "P_POLL_EN": "poll_enable_reg_reg"}
 BUSES = {   # name -> (flop pattern with {b} for the bit, width, required)
     "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
     "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
@@ -70,11 +76,22 @@ def main():
         return k
 
     nl = open(net, errors="replace").read()
-    comp = re.search(r"\.Y\((\\\S*_u_adc/comp)\s*\)", nl)
-    compn = re.search(r"\.Y\((\\\S*_u_adc/comp_n)\s*\)", nl)
-    afe = re.search(r"^\s*sar_afe\s+(\\\S+)\s", nl, re.M)
-    if not (comp and compn and afe):
-        sys.exit("adc_scan_map: the comparator latch outputs or the ADC macro not found in %s" % net)
+    # every instance's comparator latch outputs and macro: instance 0 .../u_adc/comp,
+    # instance i .../u_adc/g_adc[i].comp
+    def inst_of(name):
+        m = re.search(r"g_adc\[(\d+)\]\.[^/]*$", name)
+        return int(m.group(1)) if m else 0
+    comp, compn, afe = {}, {}, {}
+    for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp)\s*\)", nl):
+        comp[inst_of(m.group(1))] = m.group(1)
+    for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp_n)\s*\)", nl):
+        compn[inst_of(m.group(1))] = m.group(1)
+    for m in re.finditer(r"^\s*sar_afe\S*\s+(\\\S+)\s", nl, re.M):
+        afe[inst_of(m.group(1))] = m.group(1)
+    nadc = len(comp)
+    if nadc == 0 or sorted(comp) != list(range(nadc)) or sorted(compn) != sorted(comp) or sorted(afe) != sorted(comp):
+        sys.exit("adc_scan_map: the comparator latch outputs or the ADC macros not found consistently in %s (comp %s, comp_n %s, macros %s)"
+                 % (net, sorted(comp), sorted(compn), sorted(afe)))
 
     o = ["// written by signoff/adc_scan_map.py from %s and %s" % (order, rep)]
     o.append("localparam integer NCH = %d;" % len(rep_chains))
@@ -102,17 +119,42 @@ def main():
         o.append("localparam integer %s_W = %d;" % (p, w))
         o.append("integer %s [0:%d];" % (p, w - 1))
         o.append("initial begin %s end" % " ".join("%s[%d] = %d;" % (p, b, k) for b, k in enumerate(ks)))
-    fifo = [find("u_fifo_fifo_mem_reg[%d][%d]" % (e, b)) for e in range(16) for b in range(8)]
-    o.append("integer P_FIFO [0:127];   // entry e, bit b at [8*e + b]")
+    o.append("localparam integer NADC = %d;   // ADC instances" % nadc)
+    # cal: one flop per instance (a bus), or a single flop in a netlist of one instance
+    cal = [find("cal_reg_reg[%d]" % i, False) for i in range(nadc)]
+    if None in cal:
+        cal = [find("cal_reg_reg")] if nadc == 1 else sys.exit("adc_scan_map: no cal_reg_reg[i] for every instance")
+    o.append("integer P_CAL [0:%d];   // instance i's cal bit" % (nadc - 1))
+    o.append("initial begin %s end" % " ".join("P_CAL[%d] = %d;" % (i, k) for i, k in enumerate(cal)))
+    # every instance's trim and result
+    def pre(i):
+        return "u_adc/u_logic_" if i == 0 else "u_adc/g_adc[%d].u_logic_" % i
+    trims = [find(pre(i) + "trim_val_reg[%d]" % b) for i in range(nadc) for b in range(5)]
+    resq = [find(pre(i) + "result_q_reg[%d]" % b) for i in range(nadc) for b in range(8)]
+    stt = [find(pre(i) + "state_reg[%d]" % b) for i in range(nadc) for b in range(3)]
+    o.append("integer P_STATE_ALL [0:%d];   // instance i's sarlogic state, bit b at [3*i + b]" % (3 * nadc - 1))
+    o.append("initial begin %s end" % " ".join("P_STATE_ALL[%d] = %d;" % (j, k) for j, k in enumerate(stt)))
+    o.append("integer P_TRIM_ALL [0:%d];   // instance i, bit b at [5*i + b]" % (5 * nadc - 1))
+    o.append("integer P_RESQ_ALL [0:%d];   // instance i, bit b at [8*i + b]" % (8 * nadc - 1))
     o.append("initial begin")
-    for j in range(0, 128, 8):
+    o.append("  " + " ".join("P_TRIM_ALL[%d] = %d;" % (j, k) for j, k in enumerate(trims)))
+    o.append("  " + " ".join("P_RESQ_ALL[%d] = %d;" % (j, k) for j, k in enumerate(resq)))
+    o.append("end")
+    fw = 8 * nadc
+    fifo = [find("u_fifo_fifo_mem_reg[%d][%d]" % (e, b)) for e in range(16) for b in range(fw)]
+    o.append("localparam integer FIFO_W = %d;   // bits per FIFO entry: 8 per instance" % fw)
+    o.append("integer P_FIFO [0:%d];   // entry e, bit b at [FIFO_W*e + b]" % (16 * fw - 1))
+    o.append("initial begin")
+    for j in range(0, 16 * fw, 8):
         o.append("  " + " ".join("P_FIFO[%d] = %d;" % (j + b, fifo[j + b]) for b in range(8)))
     o.append("end")
-    o.append("`define ADC_COMP  dut.%s " % comp.group(1))
-    o.append("`define ADC_COMPN dut.%s " % compn.group(1))
-    o.append("`define ADC_AFE   dut.%s " % afe.group(1))
+    for i in range(4):
+        k = i if i < nadc else 0
+        o.append("`define ADC_COMP_%d  dut.%s " % (i, comp[k]))
+        o.append("`define ADC_COMPN_%d dut.%s " % (i, compn[k]))
+        o.append("`define ADC_AFE_%d   dut.%s " % (i, afe[k]))
     open(out, "w").write("\n".join(o) + "\n")
-    print("adc_scan_map: %d chains, %s %d flops; written %s" % (len(rep_chains), ACC, len(acc), out))
+    print("adc_scan_map: %d chains, %s %d flops, %d ADC instance(s); written %s" % (len(rep_chains), ACC, len(acc), nadc, out))
 
 
 if __name__ == "__main__":

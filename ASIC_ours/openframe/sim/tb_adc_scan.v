@@ -240,22 +240,32 @@ module tb_adc_scan;
   endfunction
 
   // ---- the comparator mock --------------------------------------------------------
+  // One per ADC instance (NADC of them, adc_scan_map.vh), each on its own macro's
+  // control pins: an instance whose bit of calmask is set is calibrating (it keeps a trim
+  // bit while trima <= trim_target), the others convert `code`.
   reg [7:0] code;
   reg [4:0] trim_target;
-  reg       calmode;
-  wire [7:0] afe_ctlp  = `ADC_AFE .ctlp;
-  wire [4:0] afe_trima = `ADC_AFE .trima;
-  wire mock = calmode ? (afe_trima <= trim_target) : (code >= afe_ctlp);
+  reg [3:0] calmask;
+  wire [7:0] afe_ctlp_0 = `ADC_AFE_0 .ctlp;  wire [4:0] afe_trima_0 = `ADC_AFE_0 .trima;
+  wire [7:0] afe_ctlp_1 = `ADC_AFE_1 .ctlp;  wire [4:0] afe_trima_1 = `ADC_AFE_1 .trima;
+  wire [7:0] afe_ctlp_2 = `ADC_AFE_2 .ctlp;  wire [4:0] afe_trima_2 = `ADC_AFE_2 .trima;
+  wire [7:0] afe_ctlp_3 = `ADC_AFE_3 .ctlp;  wire [4:0] afe_trima_3 = `ADC_AFE_3 .trima;
+  wire mock_0 = calmask[0] ? (afe_trima_0 <= trim_target) : (code >= afe_ctlp_0);
+  wire mock_1 = calmask[1] ? (afe_trima_1 <= trim_target) : (code >= afe_ctlp_1);
+  wire mock_2 = calmask[2] ? (afe_trima_2 <= trim_target) : (code >= afe_ctlp_2);
+  wire mock_3 = calmask[3] ? (afe_trima_3 <= trim_target) : (code >= afe_ctlp_3);
   initial begin
-    force `ADC_COMP  = mock;
-    force `ADC_COMPN = ~mock;
+    force `ADC_COMP_0 = mock_0;  force `ADC_COMPN_0 = ~mock_0;
+    if (NADC > 1) begin force `ADC_COMP_1 = mock_1;  force `ADC_COMPN_1 = ~mock_1; end
+    if (NADC > 2) begin force `ADC_COMP_2 = mock_2;  force `ADC_COMPN_2 = ~mock_2; end
+    if (NADC > 3) begin force `ADC_COMP_3 = mock_3;  force `ADC_COMPN_3 = ~mock_3; end
   end
 
   // the wrapper's configuration flops, as one vector (they must not change in a capture)
   function [31:0] config_now(input dummy); integer b; begin
     config_now = 0;
-    config_now[0] = q_acc(P_CAL);
-    config_now[1] = q_acc(P_POLL_EN);
+    for (b = 0; b < NADC; b = b + 1) config_now[b] = q_acc(P_CAL[b]);
+    config_now[4] = q_acc(P_POLL_EN);
     for (b = 0; b < P_CLKDIV_W; b = b + 1) config_now[8 + b]  = q_acc(P_CLKDIV[b]);
     for (b = 0; b < P_SDIV_W; b = b + 1)   config_now[16 + b] = q_acc(P_SDIV[b]);
     for (b = 0; b < P_IRQEN_W; b = b + 1)  config_now[24 + b] = q_acc(P_IRQEN[b]);
@@ -273,9 +283,19 @@ module tb_adc_scan;
   end endfunction
 
   // capture: SE low, clocks until the FIFO count has moved and the control FSM is idle
-  // with no conversion in flight (sarlogic back in sWait), at most capmax; returns the
-  // number of capture clocks
+  // with no conversion in flight (every instance's sarlogic back in sWait: with several
+  // instances one may still be calibrating when the others are done, and the FSM's held
+  // enable restarts all of them together once they meet in sWait), at most capmax;
+  // returns the number of capture clocks
   integer ncap;
+  integer ci;
+  reg dbg;
+  // every instance's sarlogic in sWait (state 1)
+  function all_wait(input dummy); integer ii; begin
+    all_wait = 1'b1;
+    for (ii = 0; ii < NADC; ii = ii + 1)
+      if ({q_acc(P_STATE_ALL[3 * ii + 2]), q_acc(P_STATE_ALL[3 * ii + 1]), q_acc(P_STATE_ALL[3 * ii])} !== 3'd1) all_wait = 1'b0;
+  end endfunction
   reg [31:0] cfg0;
   reg [7:0] count0;
   task capture; begin
@@ -285,8 +305,14 @@ module tb_adc_scan;
     cfg0 = config_now(0);
     count0 = bus_acc(0);
     ncap = 0;
-    while (ncap < capmax && !(bus_acc(0) !== count0 && bus_acc(1) === 8'd0 && bus_acc(2) === 8'd1)) begin
+    while (ncap < capmax && !(bus_acc(0) !== count0 && bus_acc(1) === 8'd0 && all_wait(0))) begin
       @(posedge clk); ncap = ncap + 1;
+      if (dbg) begin   // +DBG: every instance's sarlogic state, the FSM's state and the FIFO count per capture clock
+        $write("ADC_DBG: clk %0d ctrl %0d count %0d states", ncap, bus_acc(1), bus_acc(0));
+        for (ci = 0; ci < NADC; ci = ci + 1)
+          $write(" %0d", {q_acc(P_STATE_ALL[3 * ci + 2]), q_acc(P_STATE_ALL[3 * ci + 1]), q_acc(P_STATE_ALL[3 * ci])});
+        $display("");
+      end
     end
     repeat (4) @(posedge clk);
     @(negedge clk); #20;        // end in the quiet part of a cycle, after the falling edge
@@ -296,13 +322,13 @@ module tb_adc_scan;
     end
   end endtask
 
-  // load chain_ACCEL as it is with the trigger set (and cal as given), the CPU's chains
-  // as after reset; the load must land
-  task trigger(input cal); begin
+  // load chain_ACCEL as it is with the trigger set (and each instance's cal bit as the
+  // mask gives), the CPU's chains as after reset; the load must land
+  task trigger(input [3:0] cmask); begin
     want_from_now;
     want[ACC][P_MANUAL_TRIG] = 1'b1;
     want[ACC][P_POLL_EN]     = 1'b0;
-    want[ACC][P_CAL]         = cal;
+    for (ci = 0; ci < NADC; ci = ci + 1) want[ACC][P_CAL[ci]] = cmask[ci];
     shift_load;
     probe;
     if (!landed(0)) begin
@@ -326,7 +352,15 @@ module tb_adc_scan;
 
   reg [7:0] codes [0:15];
   reg [7:0] got;
-  integer c, e, b, cal_targets [0:15], nbad;
+  integer c, e, b, a, cal_targets [0:15], nbad;
+  reg [4:0] trim_before [0:3];
+  // instance a's trim / FIFO lane, from the last unload's stream
+  function [4:0] trim_so(input integer inst); integer bb; begin
+    for (bb = 0; bb < 5; bb = bb + 1) trim_so[bb] = so_acc(P_TRIM_ALL[5 * inst + bb]);
+  end endfunction
+  function [7:0] lane_so(input integer entry, input integer inst); integer bb; begin
+    for (bb = 0; bb < 8; bb = bb + 1) lane_so[bb] = so_acc(P_FIFO[FIFO_W * entry + 8 * inst + bb]);
+  end endfunction
   initial begin
     codes[0] = 8'h00; codes[1] = 8'hFF;
     codes[2] = "H"; codes[3] = "e"; codes[4] = "l"; codes[5] = "l"; codes[6] = "o"; codes[7] = " ";
@@ -334,13 +368,14 @@ module tb_adc_scan;
     codes[14] = 8'h00; codes[15] = 8'hFF;
     cal_targets[0] = 0; cal_targets[1] = 31; cal_targets[2] = 5'h15; cal_targets[3] = 5'h0A;
     cal_targets[4] = 5'h10; cal_targets[5] = 5'h0F; cal_targets[6] = 1; cal_targets[7] = 30;
-    gin = 44'b0; nrst = 1'b0; porb = 1'b0; clk = 1'b0; fails = 0; code = 0; trim_target = 0; calmode = 0;
+    gin = 44'b0; nrst = 1'b0; porb = 1'b0; clk = 1'b0; fails = 0; code = 0; trim_target = 0; calmask = 4'b0;
     aligning = 0;
     if (!$value$plusargs("TEST=%d", test_pin)) test_pin = 18;
     if (!$value$plusargs("SE=%d", se_pin)) se_pin = 19;
     if (!$value$plusargs("NCODES=%d", ncodes)) ncodes = 16;
     if (!$value$plusargs("NCAL=%d", ncal)) ncal = 6;
     if (!$value$plusargs("CAPMAX=%d", capmax)) capmax = 2000;
+    dbg = $test$plusargs("DBG");
     #5 porb = 1'b1;
 
     // ---- conversions --------------------------------------------------------------
@@ -365,7 +400,7 @@ module tb_adc_scan;
       //    - the CPU's chains back to their snapshot from 3, so that the CPU restarts
       //      from reset in each capture window instead of from a scrambled state.
       //    The load is then checked to have landed, bit for bit.
-      trigger(1'b0);
+      trigger(4'b0000);
       // 6. Capture clocks (SE low): the chip runs. The control FSM sees the trigger,
       //    enables the ADC and waits for valid; sarlogic converts against the mock; the
       //    result goes through the valid synchroniser into the FIFO. This stops once the
@@ -395,34 +430,84 @@ module tb_adc_scan;
       //    bits changed, so the FIFO's entries and pointers are carried through each
       //    load unchanged. The FIFO fills up one entry per conversion (its count goes
       //    1, 2, ... 16 in the messages above). Sixteen codes is exactly its depth.
-      //    Entry e, bit b sits at chain position P_FIFO[8*e + b] (from
+      //    Entry e, bit b sits at chain position P_FIFO[FIFO_W*e + b] (from
       //    adc_scan_map.vh); so_acc() picks that bit out of the unload's stream.
-      for (b = 0; b < 8; b = b + 1) got[b] = so_acc(P_FIFO[8 * e + b]);
-      $write(" %02h", got);
-      if (got !== codes[e]) nbad = nbad + 1;
+      //    With several ADC instances an entry has a lane of 8 bits per instance; every
+      //    instance converted the same code (each has its own mock on its own macro),
+      //    so every lane must hold it.
+      for (a = 0; a < NADC; a = a + 1) begin
+        got = lane_so(e, a);
+        if (a == 0) $write(" %02h", got); else $write("/%02h", got);
+        if (got !== codes[e]) nbad = nbad + 1;
+      end
     end
     $display("");
     if (nbad) begin
       fails = fails + 1;
-      $display("ADC_SCAN: conversions: FAIL, %0d of %0d FIFO entries differ from the codes", nbad, ncodes);
+      $display("ADC_SCAN: conversions: FAIL, %0d of %0d FIFO lanes differ from the codes", nbad, ncodes * NADC);
     end else
-      $display("ADC_SCAN: conversions: PASS, the FIFO holds the %0d codes in order", ncodes);
+      $display("ADC_SCAN: conversions: PASS, the FIFO holds the %0d codes in order, in all %0d lanes", ncodes, NADC);
 
     // ---- calibrations -------------------------------------------------------------
     scan_entry;
-    calmode = 1;
+    calmask = 4'b1111;
     for (c = 0; c < ncal; c = c + 1) begin
       trim_target = cal_targets[c];
-      trigger(1'b1);
+      trigger(4'b1111);
       capture;
       unload;
-      for (b = 0; b < 5; b = b + 1) got[b] = so_acc(P_TRIM[b]);
-      got[7:5] = 0;
-      if (got[4:0] !== trim_target) begin
+      nbad = 0;
+      $write("ADC_SCAN: calibration %0d, target %02h: trim_val", c, trim_target);
+      for (a = 0; a < NADC; a = a + 1) begin
+        $write(" %02h", trim_so(a));
+        if (trim_so(a) !== trim_target) nbad = nbad + 1;
+      end
+      if (nbad) begin
         fails = fails + 1;
-        $display("ADC_SCAN: calibration %0d, target %02h: FAIL, trim_val %02h from the scan-out (%0d capture clocks)", c, trim_target, got, ncap);
+        $display(" from the scan-out: FAIL, %0d instance(s) off (%0d capture clocks)", nbad, ncap);
       end else
-        $display("ADC_SCAN: calibration %0d, target %02h: PASS, trim_val %02h from the scan-out (%0d capture clocks)", c, trim_target, got, ncap);
+        $display(" from the scan-out: PASS (%0d capture clocks)", ncap);
+    end
+
+    // ---- mixed: some instances convert while the others calibrate ----------------
+    // (the user's 3rd pass, 6 Dec) One capture in which instances 0 and 1 convert and 2
+    // and 3 calibrate, then one the other way round. The barrier must hold the
+    // converting pair, valid and result, until the calibrating pair finish (a
+    // calibration takes 42 sar_clk, a conversion 10), and every instance must then be
+    // back in step. Checked from the unload's stream: the FIFO entry of each capture
+    // has the code in the converting lanes and 0 in the calibrating ones (a
+    // calibration's result reads 0); each calibrating instance's trim is its target;
+    // a converting instance's trim is what it was.
+    if (NADC >= 2) begin
+      scan_entry;
+      for (c = 0; c < 2; c = c + 1) begin
+        calmask = (c == 0) ? 4'b1100 : 4'b0011;
+        if (NADC == 2) calmask = (c == 0) ? 4'b0010 : 4'b0001;
+        code = (c == 0) ? 8'h5A : 8'hC3;
+        trim_target = (c == 0) ? 5'h0B : 5'h16;
+        unload;
+        for (a = 0; a < NADC; a = a + 1) trim_before[a] = trim_so(a);
+        trigger(calmask);
+        capture;
+        unload;
+        nbad = 0;
+        $write("ADC_SCAN: mixed %0d (calibrating mask %b, code %02h, target %02h): FIFO entry %0d lanes", c, calmask, code, trim_target, c);
+        for (a = 0; a < NADC; a = a + 1) begin
+          got = lane_so(c, a);
+          $write(" %02h", got);
+          if (got !== (calmask[a] ? 8'h00 : code)) nbad = nbad + 1;
+        end
+        $write(", trims");
+        for (a = 0; a < NADC; a = a + 1) begin
+          $write(" %02h", trim_so(a));
+          if (trim_so(a) !== (calmask[a] ? trim_target : trim_before[a])) nbad = nbad + 1;
+        end
+        if (nbad) begin
+          fails = fails + 1;
+          $display(": FAIL, %0d mismatch(es) (%0d capture clocks)", nbad, ncap);
+        end else
+          $display(": PASS (%0d capture clocks)", ncap);
+      end
     end
 
     if (fails == 0) $display("ADC_SCAN: PASS");

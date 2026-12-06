@@ -144,6 +144,80 @@ for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $
     puts "route_drc.tcl: after optimisation pass $pass: hold  [slack_line $hold_slacks]"
     puts "route_drc.tcl: after optimisation pass $pass: pins over max_transition $trans"
 }
+
+# ---- max_transition left on a net a memory block drives ----------------------------
+# opt_design does not buffer them: the instruction memory's data outputs (do_lo[...])
+# reach their loads over 1.4 to 1.6 mm with no buffer, and in the typical view their
+# transition ends a few tens of ps over the libraries' 1.5 ns (5 Dec: five pins, 6 Dec:
+# two, then three in the build of a100c5a, unchanged by two optimisation passes).
+# Each such net gets one strong buffer near its driver: eco_add_repeater puts it on
+# the net (one tenth of the way from the driver), the filler and decap cells within
+# 10 um of it are taken out (the rows are full here), place_detail legalises the
+# buffer alone, the changed nets are rerouted in ECO mode and the gaps filled as after
+# an optimisation pass. Only nets whose driver is a block's pin, only while a
+# violation remains; everything is checked again below as for the rest of the stage.
+# (Tried on the a100c5a database, 6 Dec: both nets cleared, 0 pins over, setup and
+# hold unchanged, no new placement violation.)
+if {[dict get $trans ALL] > 0} {
+    set _bnets {}
+    set fh [open $REPORT_DIR/max_transition_06_buffer_in.rpt w]; close $fh
+    of_max_transition $REPORT_DIR/max_transition_06_buffer_in.rpt
+    set fh [open $REPORT_DIR/max_transition_06_buffer_in.rpt r]; set _txt [read $fh]; close $fh
+    foreach {- _pin} [regexp -all -inline -line {^\s*(\S+)\s+[-0-9.]+\s+[-0-9.]+\s+-[0-9.]+\s+\S+\s*$} $_txt] {
+        set _n [get_db pin:$_pin .net]
+        if {$_n eq ""} continue
+        set _d [get_db $_n .drivers]
+        if {[llength $_d] == 1 && [get_db $_d .obj_type] eq "pin" && [get_db $_d .inst.base_cell.class] eq "block"} {
+            lappend _bnets [get_db $_n .name]
+        }
+    }
+    set _bnets [lsort -unique $_bnets]
+    puts "route_drc.tcl: nets driven by a block still over max_transition: [llength $_bnets] $_bnets"
+    if {[llength $_bnets]} {
+        # placement legality before and after: the buffers must add no violation (the
+        # database has two from earlier stages, cells partly outside the core area)
+        proc _place_viol {rpt} {
+            check_place $rpt
+            set fh [open $rpt r]; set t [read $fh]; close $fh
+            if {[regexp {Total instances with placement violations: (\d+)} $t -> n]} { return $n }
+            return 0
+        }
+        set _pv0 [_place_viol $REPORT_DIR/check_place_06_buffer_in.rpt]
+        set _before [get_db insts -if {.name == *FE_ECOC*}]
+        foreach _n $_bnets {
+            if {[catch {eco_add_repeater -net $_n -cells sky130_fd_sc_hd__buf_8 -relative_distance_to_sink 0.9} _e]} {
+                puts "route_drc.tcl: eco_add_repeater on $_n failed: $_e"
+                lappend signoff_fail "no buffer could be added on $_n"
+            }
+        }
+        set _bufs {}
+        foreach _i [get_db insts -if {.name == *FE_ECOC*}] { if {[lsearch -exact $_before $_i] < 0} { lappend _bufs $_i } }
+        set _gone 0
+        foreach _b $_bufs {
+            lassign [lindex [get_db $_b .bbox] 0] _x1 _y1 _x2 _y2
+            foreach _o [get_obj_in_area -areas [list [list [expr {$_x1 - 10}] [expr {$_y1 - 10}] [expr {$_x2 + 10}] [expr {$_y2 + 10}]]] -obj_type inst] {
+                set _c [get_db $_o .base_cell.name]
+                if {[string match sky130_fd_sc_hd__fill_* $_c] || [string match sky130_fd_sc_hd__decap_* $_c] || [string match sky130_ef_sc_hd__decap_* $_c]} {
+                    delete_inst -inst [get_db $_o .name]; incr _gone
+                }
+            }
+        }
+        if {[llength $_bufs]} { place_detail -inst [get_db $_bufs .name] }
+        puts "route_drc.tcl: [llength $_bufs] buffer(s) added ([get_db $_bufs .name] at [get_db $_bufs .location]); $_gone filler/decap cells taken out round them"
+        route_design -global_detail
+        add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
+            -prefix FILLBUF -fill_gap -power_domain PD_TOP
+        set _pv1 [_place_viol $REPORT_DIR/check_place_06_buffered.rpt]
+        puts "route_drc.tcl: placement violations before the buffers $_pv0, after $_pv1"
+        if {$_pv1 > $_pv0} { lappend signoff_fail "the buffers on block-driven nets left [expr {$_pv1 - $_pv0}] placement violation(s) (reports/check_place_06_buffered.rpt)" }
+        set signoff_effort [of_extract]
+        set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+        set trans [of_max_transition $REPORT_DIR/max_transition_06_buffered.rpt]
+        puts "route_drc.tcl: after the buffers: setup [slack_line $setup_slacks]"
+        puts "route_drc.tcl: after the buffers: hold  [slack_line $hold_slacks]"
+        puts "route_drc.tcl: after the buffers: pins over max_transition $trans"
+    }
+}
 # free sites left in the rows (the report lists them; none is expected between cells)
 check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt
 

@@ -256,10 +256,19 @@ for P in $PARTS; do
             [ -s "$OUT/$TOP.routed.v" ] || { say "adc: no hierarchical netlist (see $OUT/hier_netlist.log)"; rc=1; continue; }
             strip_pg "$OUT/$TOP.routed.v" "$OUT/$TOP.hier.v"
         fi
-        grep -q "sar_comp_latch u_latch" "$OUT/$TOP.hier.v" || { say "adc: no comparator latch (sar_comp_latch u_latch) in the netlist"; rc=1; continue; }
-        run_part adc "$OUT/$TOP.hier.v" "$SDF" \
-            "# the comparator's decision, mocked: one pseudo-input on the latch outputs
-CUTPOINTS \"$ADC.comp\" = +comp_mock, \"$ADC.comp_n\" = -comp_mock;" \
+        grep -q -E "sar_comp_latch[_A-Za-z0-9]* u_latch" "$OUT/$TOP.hier.v" || { say "adc: no comparator latch (sar_comp_latch u_latch) in the netlist"; rc=1; continue; }
+        # the comparators' decisions, mocked: one pseudo-input per ADC instance on its
+        # latch's outputs (instance 0 comp/comp_n; instance i g_adc[i].comp/comp_n, an
+        # escaped name in the netlist, which Modus writes with its backslash and without
+        # the trailing space), so that ATPG picks each instance's decisions
+        CUT="# the comparators' decisions, mocked: one pseudo-input per instance on its latch outputs
+CUTPOINTS \"$ADC.comp\" = +comp_mock, \"$ADC.comp_n\" = -comp_mock;"
+        for i in $(grep -o -E 'g_adc\[[0-9]+\]\.comp ' "$OUT/$TOP.hier.v" | tr -dc '0-9\n' | sort -un); do
+            CUT="$CUT
+CUTPOINTS \"$ADC.\\g_adc[$i].comp\" = +comp_mock_$i, \"$ADC.\\g_adc[$i].comp_n\" = -comp_mock_$i;"
+        done
+        say "adc: $(printf '%s\n' "$CUT" | grep -c '^CUTPOINTS') comparator(s) mocked"
+        run_part adc "$OUT/$TOP.hier.v" "$SDF" "$CUT" \
             "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1
         run_adcseq "$OUT/$TOP.hier.v" "$SDF" || rc=1 ;;
     *) say "unknown part $P"; rc=1 ;;
