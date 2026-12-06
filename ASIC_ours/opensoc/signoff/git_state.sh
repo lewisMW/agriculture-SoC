@@ -37,6 +37,10 @@
 #                                         power_plan.tcl, dft_setup.tcl,
 #                                         constraints_scan.sdc ..., ARE inputs)
 #   ASIC_ours/Cadence/signoff/            the stream-out, DRC and LVS scripts
+#   agriculture_soc_main/verif/, AMS/, ADC/sim/, ADC/tb/, */equiv/, the makefiles
+#   and the *_tb.* and tb_* benches       the sensing peripheral's simulation side:
+#                                         the build reads only the files rtl/opensoc.f
+#                                         names (its RTL), which stay inputs
 # Unlike the present design's git_state.sh, a file under ASIC_ours/opensoc that
 # is new and not committed (and not git-ignored) also makes the tree dirty: the
 # open design's file list, RTL and flow are new, and a build of files that are in
@@ -60,7 +64,13 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/io_timing.tcl' ':(exclude)ASIC_ours/openframe/signoff/hold_whatif.tcl'
          ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/signoff/atpg'
          ':(exclude)ASIC_ours/openframe/signoff/signal_reff.tcl'
-         ':(exclude)ASIC_ours/Cadence/signoff' )
+         ':(exclude)ASIC_ours/Cadence/signoff'
+         ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS'
+         ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
+         ':(exclude)agriculture_soc_main/*/equiv'
+         ':(exclude)agriculture_soc_main/[Mm]akefile' ':(exclude)agriculture_soc_main/*/[Mm]akefile'
+         ':(exclude)agriculture_soc_main/*_tb.*' ':(exclude)agriculture_soc_main/*/*_tb.*'
+         ':(exclude)agriculture_soc_main/*/tb_*' )
 # ... and the stage scripts, which the exclusion of nanosoc/ above leaves out
 # (git lets an exclusion win over any positive path, so they are a second list)
 INPUTS2=( nanosoc/asic_flow/Cadence )
