@@ -6,8 +6,9 @@
 # One domain: the whole user area runs on the frame's vccd1/vssd1 (1.8 V). The
 # sar_afe macro's vdda/vssa take the frame's second 1.8 V rail, vccd2/vssd2, and its
 # vref the ADC_VREF supply net, which exists for the power states only: in the
-# layout the macro's vref pin is on the net of the analog_io[15] pad port
-# (config.tcl, power_plan.tcl). No pad cells, so no PD_IO.
+# layout the macro's vref pin is on the net of pad 15's analog_io[15] (default) or
+# analog_noesd_io[15] port (config.tcl's adc_vref_pin, power_plan.tcl). No pad
+# cells, so no PD_IO.
 #
 # The macro's outp/outn go from vccd2 to cells on vccd1, and clk, sample, ctlp/ctln
 # and trima/trimb come the other way, with no level shifter and no isolation cell.

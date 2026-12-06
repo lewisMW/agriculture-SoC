@@ -6,7 +6,8 @@
 #   - its own environment (setup_env.sh: no SoC Labs project set-up, no Arm path);
 #   - no generated file list and no boot-ROM build: the RTL is what
 #     ../../rtl/opensoc.f names (the boot ROM is a checked-in module), and the
-#     first stage only checks that list (tclsh, no licence);
+#     first stage only checks that list (tclsh, no licence) and writes the cell
+#     library for ATPG (../outputs/atpg, as the present flow's first stage);
 #   - after synthesis the build fails if Genus read anything under /opt/arm or
 #     under nanosoc/ other than the flow's stage scripts (check_read_paths below).
 #
@@ -175,6 +176,15 @@ foreach f [dict get \$p incdirs] { puts "incdir \$f" }
 puts "defines [dict get \$p defines]"
 puts "opensoc_flist: [llength [dict get \$p files]] files, [expr {[opensoc_flist_define \$p OPENSOC_RAM_2BLK NONE] eq {NONE} ? 4 : 2}] RAM blocks"
 EOF
+# The cell library for Modus (the present design's ../../../openframe/signoff/
+# run_atpg.sh, which signoff/run_atpg.sh calls): the PDK's models with FUNCTIONAL
+# defined and UNIT_DELAY empty, written as the present flow writes it (its
+# run_flow.sh gives the reasons).
+{ SCV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
+  mkdir -p "$OUT/atpg" &&
+  { printf '`define FUNCTIONAL\n`define UNIT_DELAY\n'; cat "$SCV/primitives.v" "$SCV/sky130_fd_sc_hd.v"; } \
+      > "$OUT/atpg/sky130_fd_sc_hd_atpg.v"
+}                                     > "$LOGS/00_atpg_lib.log" 2>&1 || fail 0_flist "$LOGS/00_atpg_lib.log"
 echo "=== 0_flist done $(date +%H:%M:%S): $(grep -a '^opensoc_flist:' "$LOGS/00_flist.log") ==="
 
 # ---- synthesis ----------------------------------------------------------

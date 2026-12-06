@@ -16,8 +16,11 @@
 //   u_gpio     opensoc_gpio (own): out, output enable, in
 //   u_spi      spi_mini (libfpga): the board's SPI flash
 //   u_sensing  adc_apb_wrapper_rev2 (the team's sensing peripheral with its ADC
-//              and the sar_afe analog macro, unchanged; its RTC is the open
-//              rtc_control_2 of this directory)
+//              and the sar_afe analog macro; its state machine, wrapper and RTC
+//              control are the first digital team's files, brought up to today's
+//              interfaces: agriculture_soc_main/FSM/wrapper_control.v,
+//              Wrapper/adc_apb_wrapper_rev1.v, RTC/rtc_control_v1core.v around
+//              RTC/rtc_control.v; no licensed RTC)
 //
 // Memory map (also in ../README.md):
 //   0x0000_0000  boot ROM, 4 kbyte window (the generated table in
@@ -41,6 +44,8 @@
 //              in step with clk). It is also the sensing peripheral's nPOR: the
 //              RTC time and the 1 Hz divider are cleared by it, as in the
 //              present chip, and not by a debugger's reset.
+//   (por_n is also asserted by the wrapper after a scan test, until the chip
+//   comes out of a reset with scan mode off: opensoc_scan_cfg.v.)
 //   rst_n_sys  rst_n AND NOT the debug module's ndmreset: the processor, the bus,
 //              the memories' controllers and every peripheral (PRESETn).
 //   rst_n_cpu  rst_n_sys AND NOT the debug module's hartreset: the processor.
@@ -631,8 +636,11 @@ spi_mini u_spi (
 // team's accelerator subsystem: half period in clock cycles from the
 // peripheral's rtc_prescale register (reset value for the board's 10 MHz), reset
 // by the peripheral's nPOR only, so a system reset does not change the time
-// base. Its output is a plain flop of this clock domain; the RTC samples it
-// through a synchroniser (rtc_control_2), so it is never used as a clock.
+// base. Its output clocks the RTC's seconds counter (RTC/rtc_control.v counts on
+// CLK1HZ), as in the present chip: a generated clock in the constraints
+// (../Cadence/inputs/constraints.sdc), brought onto the test clock in scan mode.
+// The RTC needs a tick period of at least 32 clock cycles (rtc_prescale >= 16;
+// RTC/rtc_control_v1core.v says why).
 wire [31:0] rtc_prescale;
 reg  [31:0] clk1hz_ctr;
 reg         clk1hz_reg;

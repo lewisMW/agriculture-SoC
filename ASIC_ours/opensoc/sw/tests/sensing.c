@@ -1,5 +1,10 @@
 /* sensing.c -- chip-level test of the sensing path, for simulation.
  *
+ * The RTC is the 2025 RTC control (agriculture_soc_main/RTC/rtc_control_v1core.v
+ * around RTC/rtc_control.v), with its own register map (opensoc.h): RTCDR 0x200,
+ * RTCMR 0x204 (the armed match, read only), RTCLR 0x208 (a load lands on the
+ * second tick after the write).
+ *
  * Sets the RTC's tick fast (prescale 50: one "second" every 100 clocks),
  * checks that the time runs and that a LOAD sets it, then lets the RTC alarm
  * (every 2 ticks) start conversions with the sensing peripheral's interrupt
@@ -49,15 +54,17 @@ int main(void) {
     SENS_ALARM_OFF = 2;
     SENS_FIFO_CLEAR = 1;
 
-    /* the time runs, and LOAD sets it */
-    uint32_t t0 = RTC_TIME;
+    /* the time runs, and LOAD sets it (on the second tick, about 20 us) */
+    uint32_t t0 = RTC_DR;
     wait_us(60);                        /* about 6 ticks */
-    uint32_t t1 = RTC_TIME;
+    uint32_t t1 = RTC_DR;
     if (t1 <= t0) fail("rtc time does not run");
-    RTC_LOAD = 1000;
-    uint32_t t2 = RTC_TIME;
+    RTC_LR = 1000;
+    if (RTC_LR != 1000) fail("rtc load register");
+    uint32_t t2 = RTC_DR, tw = TIMER_MTIME;
+    while (t2 < 1000 && TIMER_MTIME - tw < 40) t2 = RTC_DR;
     if (t2 < 1000 || t2 > 1001) fail("rtc load");
-    if (RTC_ALARM != 2) fail("rtc alarm period");
+    if (SENS_ALARM_OFF != 2) fail("rtc alarm period");
     uart_puts("rtc time ok: ");
     uart_puthex(t0, 8); uart_putc(' ');
     uart_puthex(t1, 8); uart_putc(' ');
@@ -76,6 +83,7 @@ int main(void) {
     while (nsamples < N_WANT)
         if (TIMER_MTIME - start > 2000) fail("timeout: no samples");
     asm volatile ("csrc mstatus, %0" :: "r"(1u << 3));
+    uint32_t tn = RTC_DR, mr = RTC_MR;  /* the last arm: match = time + period - 1 */
 
     for (uint32_t i = 0; i < N_WANT; i++) {
         uart_puts("sample ");
@@ -85,7 +93,8 @@ int main(void) {
         if (samples[i] < 0x10 || samples[i] > 0xf0) fail("sample implausible");
     }
     if (nirq == 0) fail("no interrupt");
-    if (RTC_TIME < 1000 + 2 * N_WANT) fail("rtc time after the alarms");
+    if (tn < 1000 + 2 * N_WANT) fail("rtc time after the alarms");
+    if (mr + 4 < tn || mr > tn + 2) fail("rtc match not near the time");
     uart_puts("SENSING PASS\r\n");
     while (UART_CSR & 2u) ;
     for (;;) ;

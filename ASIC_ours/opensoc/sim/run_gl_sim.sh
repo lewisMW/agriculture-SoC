@@ -10,7 +10,7 @@
 #            with KIND=synth, Genus's netlist with supply pins
 #            (Cadence/outputs/openframe_project_wrapper_gate_power.v), whose
 #            DFFRAM blocks have no supply pins yet and whose ADC_VREF net is
-#            not yet on analog_io[15]
+#            not yet on pad 15's reference pin
 #   test     boot, flash_none, flash_bad, flash_long, flash_busy, flash_ok, memtest, io, irq, flashprog, jtag,
 #            sensing (see sim/tb_opensoc.v)
 #   sdf      annotate with this SDF file (default: unit-delay cells, no timing);
@@ -42,8 +42,8 @@
 # The models: sky130_fd_sc_hd cells with supply pins; the DFFRAM block with
 # supply pins (../openframe/sim/dffram_pg_models.v; KIND=synth: the RTL model
 # sim/dffram512x32_model.v); the team's sar_afe model with supply pins (its vref
-# is analog_io[15], which the bench drives; KIND=synth: the bench forces the
-# netlist's ADC_VREF net).
+# is pad 15's analog_io[15] or analog_noesd_io[15], config.tcl's adc_vref_pin; the
+# bench drives both; KIND=synth: the bench forces the netlist's ADC_VREF net).
 # Initial state: every flop and latch of the design (not of the bench) starts
 # with a random 0 or 1 (xrun -xminit_file "tb_opensoc.dut rand_2state:SEED"), as
 # in silicon. Without it the cells without reset (Hazard3's register file,

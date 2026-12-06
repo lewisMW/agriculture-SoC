@@ -36,12 +36,16 @@
 #define SENS_ALARM_OFF   REG32(SENS_BASE + 0x224)
 #define SENS_RTC_CTRL    REG32(SENS_BASE + 0x228)
 #define SENS_RTC_PRESCALE REG32(SENS_BASE + 0x22c)
-/* its RTC (rtl/rtc_control_2.v) */
-#define RTC_TIME         REG32(SENS_BASE + 0x200)
-#define RTC_ALARM        REG32(SENS_BASE + 0x204)
-#define RTC_LOAD         REG32(SENS_BASE + 0x208)
-#define RTC_STATUS       REG32(SENS_BASE + 0x210)
-#define RTC_ELAPSED      REG32(SENS_BASE + 0x214)
+/* its RTC (agriculture_soc_main/RTC/rtc_control_v1core.v around RTC/rtc_control.v,
+   the 2025 RTC control: the PL031's offsets; README "RTC" says what each does here) */
+#define RTC_DR           REG32(SENS_BASE + 0x200)   /* the time, seconds (read only) */
+#define RTC_MR           REG32(SENS_BASE + 0x204)   /* the armed alarm match: time + period - 1 (read only) */
+#define RTC_LR           REG32(SENS_BASE + 0x208)   /* write: load the time (lands on the 2nd tick); read: last written */
+#define RTC_CR           REG32(SENS_BASE + 0x20c)   /* bit 0 counter enable: reads 1, writes cannot clear it */
+#define RTC_IMSC         REG32(SENS_BASE + 0x210)   /* bit 0 alarm interrupt mask (set at every arm) */
+#define RTC_RIS          REG32(SENS_BASE + 0x214)   /* bit 0 raw alarm flag (read only) */
+#define RTC_MIS          REG32(SENS_BASE + 0x218)   /* bit 0 flag AND mask (read only) */
+#define RTC_ICR          REG32(SENS_BASE + 0x21c)   /* write 1: clear the flag; drops a pending alarm */
 
 /* Hazard3 external interrupt enable array: IRQ 0 sensing, IRQ 1 UART */
 #define IRQ_SENSING 0

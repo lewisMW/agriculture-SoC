@@ -20,15 +20,24 @@
 # third-party files set `default_nettype none and one of them (the timer, read
 # last of them) leaves it set; the team's files rely on implicit nets.
 
-# The team's sensing peripheral and ADC, unchanged
+# The team's sensing peripheral and ADC. The state machine, the wrapper and the RTC
+# control are the first digital team's 2025 files, brought up to today's interfaces
+# in place (each file's header says what changed): FSM/wrapper_control.v declares
+# wrapper_control_2, Wrapper/adc_apb_wrapper_rev1.v declares adc_apb_wrapper_rev2,
+# RTC/rtc_control_v1core.v declares rtc_control_2 around RTC/rtc_control.v. Never
+# list FSM/wrapper_control_2.v, Wrapper/adc_apb_wrapper_rev2.v or RTC/rtc_control_2.v
+# with them: they declare the same modules (the 2026 versions, kept as references;
+# the last one wraps a licensed RTC).
 ../../agriculture_soc_main/FIFO/fifo_apb_adc.v
 ../../agriculture_soc_main/ADC/sar_comp_latch.v
 ../../analog/cadence/sar_adc/sarlogic/functional/verilog.v
 ../../agriculture_soc_main/ADC/sar_adc.v
-../../agriculture_soc_main/FSM/wrapper_control_2.v
+../../agriculture_soc_main/FSM/wrapper_control.v
+../../agriculture_soc_main/RTC/rtc_control.v
+../../agriculture_soc_main/RTC/rtc_control_v1core.v
 ../../agriculture_soc_main/Dummy/dummy_amux.v
 ../../agriculture_soc_main/Dummy/dummy_pll.v
-../../agriculture_soc_main/Wrapper/adc_apb_wrapper_rev2.v
+../../agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v
 
 # ChipFoundry's pad-configuration block (Apache-2.0), as the nanosoc OpenFrame design
 ../openframe/rtl/CF_gpio_config.v
@@ -83,10 +92,10 @@ $HAZARD3/example_soc/libfpga/peris/spi/spi_mini.v
 $HAZARD3/example_soc/soc/peri/hazard3_riscv_timer.v
 
 # This design (every file of it is correct with `default_nettype none)
-rtl/rtc_control_2.v
 rtl/opensoc_bootrom.v
 rtl/opensoc_rom.v
 rtl/opensoc_ram.v
 rtl/opensoc_gpio.v
 rtl/opensoc.v
+rtl/opensoc_scan_cfg.v
 rtl/openframe_project_wrapper.v

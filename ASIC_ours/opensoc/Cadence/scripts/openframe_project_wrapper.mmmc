@@ -6,9 +6,10 @@ source ../../signoff/timing_margins.tcl
 #------------------------------------------------------------------------------
 # The open design's views: those of the present design
 # (ASIC_ours/openframe/Cadence/scripts/openframe_project_wrapper.mmmc, whose header
-# says why each is there and what each corner lacks) without the scan-shift mode
-# and its two views, and with one memory block type, DFFRAM512x32, which has a
-# library for each role (no fallback files). Setup in two views, hold in five:
+# says why each is there and what each corner lacks), its scan-shift mode and two
+# views included, with one memory block type, DFFRAM512x32, which has a library
+# for each role (no fallback files). Setup in two functional views, hold in five
+# (and scan shift in one of each):
 #
 #   view                          cells            setup hold  library set
 #   default_analysis_view_setup   ss 100 C 1.60 V    x         default_libset_max
@@ -90,9 +91,17 @@ create_analysis_view -name typical_analysis_view       -constraint_mode default_
 create_analysis_view -name slow_analysis_view_hold     -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
 create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
 
+# scan shift (the present design's ../../../openframe/Cadence/inputs/constraints_scan.sdc,
+# unchanged: the same pads, test clocks and scan-mode flop name cfg_scan_reg), at the
+# slow and fast corners, as in the present design. Scripts that pick the functional
+# corners from the active views skip the views named scan_*.
+create_constraint_mode -name scan_shift_mode -sdc_files [list ../../../openframe/Cadence/inputs/constraints_scan.sdc]
+create_analysis_view -name scan_shift_setup -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_shift_hold  -constraint_mode scan_shift_mode -delay_corner default_delay_corner_min
+
 # The first setup view and the first hold view are the tool's default views. All of
 # these stay active in every database the flow saves: clock-tree synthesis writes
 # each ACTIVE view its clock latencies, and a view activated later has none.
-set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view] \
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup] \
                   -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
-                               slow_analysis_view_hold slowcold_analysis_view_hold]
+                               slow_analysis_view_hold slowcold_analysis_view_hold scan_shift_hold]
