@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# =====================================================================
+# run_signal_reff.sh -- effective resistance of the ADC's analog inputs, from the
+# wrapper's pins (analog_io[16], analog_io[17]) to the sar_afe macro's vinp and vinn
+# pins, in the routed wiring (signal_reff.tcl extracts it; the resistor network is
+# solved here).
+#
+# Usage: ./run_signal_reff.sh <out_dir> [<routed_db_dir>]
+#   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
+# Prints and writes <out_dir>/signal_reff_summary.txt: per input the resistance
+# from pin to pin, the total capacitance of the net, wire length per layer and the
+# vias. Not in it: the frame's pad and its 150 ohm from the pad to each analog_io pin.
+# Exit 0 when both inputs were solved; it judges nothing.
+# =====================================================================
+set -uo pipefail
+SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ $# -ge 1 ] || { sed -n '2,14p' "$0"; exit 2; }
+OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
+[ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
+DB="$(cd "$DB" && pwd)"; rm -rf "$OUT"; mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
+source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+cd "$OUT/work" || exit 2
+innovus -stylus -no_gui -batch -execute "set DB {$DB}; set OUT {$OUT}" -files "$SD/signal_reff.tcl" \
+    -log "$OUT/signal_reff" < /dev/null > /dev/null 2>&1
+[ -f "$OUT/SIGNAL_REFF_DONE" ] || { echo "the extraction did not finish: see $OUT/signal_reff.log"; grep -a "SIGNAL_REFF" "$OUT/signal_reff.log"; exit 2; }
+python3 - "$OUT" <<'EOF'
+import os, re, sys
+out = sys.argv[1]
+info = open(os.path.join(out, "nets.txt")).read()
+UNIT = {"OHM": 1.0, "KOHM": 1e3, "MOHM": 1e6, "F": 1e15, "PF": 1e3, "FF": 1.0, "NF": 1e6}
+
+def spef_name(s):
+    return s.replace("\\", "")
+
+def solve(n, g, a, b):
+    """effective resistance between nodes a and b of the conductance list g {(i,j): G}"""
+    # Laplacian with node b grounded; inject 1 A at a; R = V(a)
+    idx = [k for k in range(n) if k != b]
+    pos = {k: i for i, k in enumerate(idx)}
+    m = len(idx)
+    A = [[0.0] * m for _ in range(m)]
+    for (i, j), G in g.items():
+        for p, q in ((i, j), (j, i)):
+            if p != b:
+                A[pos[p]][pos[p]] += G
+                if q != b:
+                    A[pos[p]][pos[q]] -= G
+    rhs = [0.0] * m
+    rhs[pos[a]] = 1.0
+    for c in range(m):                       # Gaussian elimination, partial pivoting
+        piv = max(range(c, m), key=lambda r: abs(A[r][c]))
+        if abs(A[piv][c]) < 1e-30:
+            raise ValueError("the network does not join the two ends")
+        A[c], A[piv] = A[piv], A[c]; rhs[c], rhs[piv] = rhs[piv], rhs[c]
+        for r in range(c + 1, m):
+            f = A[r][c] / A[c][c]
+            if f:
+                for k in range(c, m):
+                    A[r][k] -= f * A[c][k]
+                rhs[r] -= f * rhs[c]
+    x = [0.0] * m
+    for r in range(m - 1, -1, -1):
+        x[r] = (rhs[r] - sum(A[r][k] * x[k] for k in range(r + 1, m))) / A[r][r]
+    return x[pos[a]]
+
+rows, bad = [], 0
+for pin in ("vinp", "vinn"):
+    m = re.search(r"^PIN %s NET (\S+) PORT (\S+) INSTPIN (\S+)" % pin, info, re.M)
+    net, port, instpin = m.groups()
+    txt = open(os.path.join(out, pin + ".spef")).read()
+    ru = UNIT[re.search(r"^\*R_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*R_UNIT\s+([\d.]+)", txt, re.M).group(1))
+    cu = UNIT[re.search(r"^\*C_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*C_UNIT\s+([\d.]+)", txt, re.M).group(1))
+    names = {}
+    nm = re.search(r"^\*NAME_MAP\s*\n(.*?)^\*(?:PORTS|D_NET|POWER_NETS|GROUND_NETS)", txt, re.M | re.S)
+    if nm:
+        for line in nm.group(1).splitlines():
+            p = line.split(None, 1)
+            if len(p) == 2:
+                names[p[0]] = spef_name(p[1].strip())
+    def full(tok):
+        # *12:3 or *12/pin or plain names; map the leading *N
+        mm = re.match(r"(\*\d+)(.*)", tok)
+        return spef_name(names.get(mm.group(1), mm.group(1)) + mm.group(2)) if mm else spef_name(tok)
+    dm = re.search(r"^\*D_NET\s+(\S+)\s+([\d.eE+-]+)(.*?)^\*END", txt, re.M | re.S)
+    if not dm:
+        rows.append("%-5s %s: no D_NET in the SPEF" % (pin, net)); bad = 1; continue
+    ctot = float(dm.group(2)) * cu
+    body = dm.group(3)
+    nodes, g = {}, {}
+    def node(tok):
+        k = full(tok)
+        if k not in nodes:
+            nodes[k] = len(nodes)
+        return nodes[k]
+    res = re.search(r"^\*RES\s*\n(.*?)(?=^\*[A-Z]|\Z)", body, re.M | re.S)
+    nres = 0
+    for line in (res.group(1).splitlines() if res else []):
+        p = line.split()
+        if len(p) >= 4:
+            i, j, r = node(p[1]), node(p[2]), float(p[3]) * ru
+            if i == j:
+                continue
+            key = (min(i, j), max(i, j))
+            g[key] = g.get(key, 0.0) + (1.0 / r if r > 0 else 1e9)
+            nres += 1
+    # the two ends: the port node and the macro pin's node (instance:pin; SPEF writes
+    # the hierarchy divider as / and the pin delimiter as :)
+    pins = [k for k in nodes if k.endswith(":" + pin) or k.endswith("/" + pin)]
+    ports = [k for k in nodes if k == spef_name(port)]
+    if len(pins) != 1 or len(ports) != 1:
+        rows.append("%-5s %s: ends not found in the SPEF (port %s: %s; macro pin: %s)" % (pin, net, port, ports, pins)); bad = 1; continue
+    r = solve(len(nodes), g, nodes[ports[0]], nodes[pins[0]])
+    wires = ["%s %s um (w %s)" % w for w in re.findall(r"^WIRE %s (\S+) length_um (\S+) widths_um (.*)$" % pin, info, re.M)]
+    vias = ["%s x%s" % v for v in re.findall(r"^VIA %s (\S+) (\d+)$" % pin, info, re.M)]
+    rows.append("%-5s %-22s %-18s -> %-8s Reff %8.3f ohm   C %7.1f fF   %d resistors, %d nodes" % (pin, net, port, pin, r, ctot, nres, len(nodes)))
+    rows.append("      wires: %s" % "; ".join(wires))
+    rows.append("      vias:  %s" % ("; ".join(vias) or "none"))
+hdr = ["ADC analog inputs: effective resistance from the wrapper's pin to the macro's pin, routed wiring only",
+       "(extraction as the flow's: the LEF's sheet and via resistances unless OF_QRC_TECH; the frame's pad and",
+       " its 150 ohm between each analog_io pad and its pin are NOT included)"]
+open(os.path.join(out, "signal_reff_summary.txt"), "w").write("\n".join(hdr + rows) + "\n")
+print("\n".join(hdr + rows))
+sys.exit(1 if bad else 0)
+EOF
