@@ -59,6 +59,7 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/*.sh' ':(exclude)ASIC_ours/openframe/signoff/*.py'
          ':(exclude)ASIC_ours/openframe/signoff/io_timing.tcl' ':(exclude)ASIC_ours/openframe/signoff/hold_whatif.tcl'
          ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/signoff/atpg'
+         ':(exclude)ASIC_ours/openframe/signoff/signal_reff.tcl'
          ':(exclude)ASIC_ours/Cadence/signoff' )
 # ... and the stage scripts, which the exclusion of nanosoc/ above leaves out
 # (git lets an exclusion win over any positive path, so they are a second list)

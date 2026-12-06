@@ -404,12 +404,31 @@ called unchanged with this design's flow directory (`OF_FLOW_DIR`, set by the wr
 
 | Script here | Runs |
 |---|---|
-| `run_sta.sh <out>` | `../openframe/signoff/run_sta.sh`: every view, the scan-shift views included |
+| `run_sta.sh <out>` | `../openframe/signoff/run_sta.sh`: every view (functional and scan shift, each with setup at two corners and hold at five), and the pins over their max_transition limit in every setup view |
 | `run_lec.sh <out> both` | `../openframe/signoff/run_lec.sh`: RTL to synthesis to routed, scan held off (`u_scan_cfg/cfg_scan_reg` at 0) |
 | `run_scan_check.sh <out>` | `../openframe/signoff/run_scan_check.sh`: chain membership against synthesis, then `../openframe/sim/tb_scan_gl.v` on the routed netlist |
 | `run_atpg.sh <out>` | `../openframe/signoff/run_atpg.sh`: Modus stuck-at patterns for the whole chip and for the ADC, simulated in Xcelium with the SDF |
 | `run_ir_drop_analog.sh <out>` | `../openframe/signoff/run_ir_drop_analog.sh`: the ADC's supplies |
+| `run_signal_reff.sh <out>` | `../openframe/signoff/run_signal_reff.sh`: the ADC's two analog inputs, resistance from the wrapper's pin to the macro's pin, capacitance, wires and vias |
+| `run_lvs.sh <stream> <out>` | `../openframe/signoff/run_lvs.sh`, with this design's expectation for the ADC reference pin |
 | `write_sim_netlist.sh`, `run_io_timing.sh`, `run_stream_out.sh` | this design's (the first two run the present design's Tcl) |
+
+The sign-off stage of the flow (the present design's `route_drc.tcl`) requires hold in ten
+views (the five corners for function and for scan shift) and fails on any pin over its
+max_transition limit in a setup view, after up to two repair passes (`opt_design
+-post_route`), as in the present design. Those passes cannot buffer anything here (the rows
+are full of fillers by then), and the optimiser repairs design rules in the slow view only,
+while the RAM blocks' data outputs rise 1.27 times slower in the typical view (the blocks'
+typical library against their slow one): the build of 6 Dec ended with four pins over the
+limit in the typical view, on two of block 0's outputs. So this design's `cts_setup.tcl`
+and `route_setup.tcl` give the optimiser a 25 % margin on max_transition and max
+capacitance (`opt_drv_margin 0.25`: it aims at 1.125 ns, the check stays at 1.5 ns), which
+makes the clock-tree and route stages buffer those outputs.
+
+The ADC's analog inputs (pads 16 and 17 to the macro's vinp and vinn) are drawn in the power
+plan as fixed 5 um wires on met2, met3 and met4 (the present design's `adc_inputs.tcl`,
+through `Cadence/scripts/adc_inputs.tcl`), and the router leaves them alone; routed as
+ordinary signals in the build of 6 Dec they were 0.14 um wires of 802 and 1,244 ohm.
 
 The ADC reference pin: `set adc_vref_pin esd` in `Cadence/scripts/config.tcl` puts the
 macro's reference on pad 15's `analog_io[15]` (through the frame's 150 ohm series
