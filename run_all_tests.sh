@@ -45,7 +45,9 @@ SOCSIM_TESTS=(adc_trigger_test fifo_drain_test sensing_driver_test rtc_time_test
               adc_autonomous_test pslverr_test fault_recovery_test
               sensing_regmap_test sensing_rtc_regs_test sensing_stress_test
               sensing_sleep_poll_test sensing_reset_test sensing_cal_test
-              clock_ctrl_test sensing_irq_test)
+              clock_ctrl_test sensing_irq_test sensing_poll_period_test
+              sensing_wfi_poll_test rtc_realtime_test sensing_poll_pause_test
+              sensing_cal_poll_test)
 # SOCSIM_ONLY="a_test b_test" runs just those firmware tests (e.g. a rerun).
 if [ -n "${SOCSIM_ONLY:-}" ]; then read -ra SOCSIM_TESTS <<< "$SOCSIM_ONLY"; fi
 
