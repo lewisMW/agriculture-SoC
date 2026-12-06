@@ -111,6 +111,16 @@ proc of_timing_margins {stage} {
     # early and late delays on one path, and the shared clock path counted once
     set_db timing_analysis_type ocv
     set_db timing_analysis_cppr both
+    # Every active view is optimised. opt_design prunes the views it takes to be
+    # dominated (adaptive view pruning) and keeps only its "persistent" lists, which
+    # had default_analysis_view_setup alone for setup: on 6 Dec the sign-off stage's
+    # repair pass never saw a max_transition violation that exists in the typical
+    # view only (the instruction memory's do_lo[3], 1.517 ns against 1.5), and after
+    # the pass the pruned views had no timed paths at all.
+    foreach side {setup hold} {
+        set vs [get_db [get_db analysis_views -if ".is_$side"] .name]
+        set_db opt_view_pruning_${side}_views_persistent_list $vs
+    }
     set n 0
     foreach dc $OF_DELAY_CORNERS {
         # (a corner whose views are not active cannot take a derate)
@@ -211,6 +221,11 @@ proc of_max_transition {rpt} {
         }
         set fh [open $tmp r]; set txt [read $fh]; close $fh
         file delete -force $tmp
+        # a view that times no path checks nothing (after an optimisation that pruned it)
+        if {[sizeof_collection [report_timing -collection -late -view $v -max_paths 1]] == 0} {
+            puts "timing_margins.tcl: max_transition in $v not checked: the view times no path"
+            lappend out $v -1; set all -1; continue
+        }
         # one violation = one "<pin> <required> <actual> <slack> <view>" line, slack negative
         set n [regexp -all -line {^\s*\S+\s+[-0-9.]+\s+[-0-9.]+\s+-[0-9.]+\s+\S+\s*$} $txt]
         set fh [open $rpt a]; puts $fh "## view $v: $n pins over max_transition\n$txt"; close $fh
