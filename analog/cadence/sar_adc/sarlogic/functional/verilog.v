@@ -8,6 +8,11 @@ module sarlogic (
 	input en,
 	input comp,
 	input cal,
+	// Synchronous reset, active high: on a rising edge of clk with srst high
+	// everything goes to its reset value, as with rstn (the calibration trim
+	// too). For the firmware's reset of one ADC instance (sar_adc inst_rst);
+	// rstn stays the system's asynchronous reset. Tie low if unused.
+	input srst,
 	output valid,
 	output [7:0] result,
 	output sample,
@@ -72,11 +77,9 @@ module sarlogic (
 	// en_co_clk changes just after clk rises, while ~clk is low: no glitch.
 	assign clkc = (~clk & en_co_clk);
 
-	// The reset must be asynchronous. In sar_adc, clk is sar_clk, which comes
-	// from a divider that rstn holds still, so no clock edge arrives while
-	// rstn is low and a synchronous reset would never take effect.
-	always @(posedge clk or negedge rstn) begin
-		if (!rstn) begin
+	// Reset values, shared by the asynchronous rstn and the synchronous srst
+	task reset_regs;
+		begin
 			state <= sInit;
 			mask <= 0;
 			trim_mask <= 0;
@@ -89,6 +92,18 @@ module sarlogic (
 			trim_val <= 0;
 			calibrate <= 0;
 			res_valid <= 0;
+		end
+	endtask
+
+	// The system reset must be asynchronous. In sar_adc, clk is sar_clk, which
+	// comes from a divider that rstn holds still, so no clock edge arrives while
+	// rstn is low and a synchronous reset would never take effect. srst is
+	// different: the divider runs while it is high, so it acts at the next edge.
+	always @(posedge clk or negedge rstn) begin
+		if (!rstn) begin
+			reset_regs;
+		end else if (srst) begin
+			reset_regs;
 		end else begin
 			case (state)
 				// Initial state of fsm.

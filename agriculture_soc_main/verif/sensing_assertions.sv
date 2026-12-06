@@ -479,6 +479,7 @@ bind rtc_control_2 rtc_sva u_rtc_sva (
 module sar_sva (
     input logic       clk,
     input logic       rstn,
+    input logic       srst,         // synchronous reset (firmware reset of one instance)
     input logic [2:0] state,
     input logic       valid,
     input logic [7:0] result
@@ -497,9 +498,9 @@ module sar_sva (
         state <= S_CAL)
         else $error("sarlogic illegal state %0d", state);
 
-    // result is updated only by the clock edge that leaves sDone
+    // result is updated only by the clock edge that leaves sDone, or by srst
     a_result_only_in_done: assert property (@(posedge clk) disable iff (!rstn)
-        (past_ok && !$stable(result)) |-> ($past(state) == S_DONE))
+        (past_ok && !$stable(result)) |-> ($past(state) == S_DONE || $past(srst)))
         else $error("sarlogic result changed outside sDone");
 
     // valid is low again one sar_clk after a conversion starts sampling
@@ -509,7 +510,7 @@ module sar_sva (
 endmodule
 
 bind sarlogic sar_sva u_sar_sva (
-    .clk(clk), .rstn(rstn), .state(state), .valid(valid), .result(result)
+    .clk(clk), .rstn(rstn), .srst(srst), .state(state), .valid(valid), .result(result)
 );
 
 // ── Comparator clock gating (sar_adc; clk = PCLK, sar_clk moves on its

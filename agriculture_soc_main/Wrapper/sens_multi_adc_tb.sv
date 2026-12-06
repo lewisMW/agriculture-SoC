@@ -338,7 +338,7 @@ module sens_multi_adc_tb #(
         for (int k = 0; k < N; k++) begin
             wait_idle();
             wr(A_INST_RST, 1 << k);
-            cyc(10);
+            cyc(2 * 2 * ADC_CLK_DIV + 4);   // srst is synchronous: it acts at the next sar_clk edge
             check(!uut.u_adc.inst_wait[k] && !uut.u_adc.inst_done[k] && !uut.u_adc.inst_valid[k] &&
                   uut.u_adc.inst_result[8*k +: 8] == 8'h00,
                   $sformatf("MA-6 reset %0d: held in reset (not idle, valid and result 0)", k));

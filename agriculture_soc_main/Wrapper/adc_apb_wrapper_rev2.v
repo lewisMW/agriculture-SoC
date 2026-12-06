@@ -365,7 +365,8 @@ module adc_apb_wrapper_rev2 #(
         else if (write_enable && strb0 && (PADDR == ADC_INST_EN_ADDR)) adc_inst_en_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
 
-    // ADC instance resets (sar_adc inst_rst), level: bit i holds instance i's
+    // ADC instance resets (sar_adc inst_rst, sarlogic's synchronous srst: it acts
+    // at the next ADC clock edge), level: bit i holds instance i's
     // sarlogic in reset until it is cleared. Meanwhile the instance takes no
     // part in captures (as if disabled). Its calibration trim is lost: run a
     // calibration of it after the release. Safe at any time; an instance put

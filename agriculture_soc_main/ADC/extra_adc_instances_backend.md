@@ -15,7 +15,7 @@ topology's macro, which does not exist yet, and a one-line frontend change).
 
 | File | Change |
 | --- | --- |
-| `analog/cadence/sar_adc/sarlogic/functional/verilog.v` | two new outputs, `in_wait`, `in_done` (state decodes); no other change |
+| `analog/cadence/sar_adc/sarlogic/functional/verilog.v` | two new outputs, `in_wait`, `in_done` (state decodes); a synchronous reset input `srst` |
 | `agriculture_soc_main/ADC/sar_adc.v` | `NUM_ADC_INSTANCES`; ports `inst_en`, `inst_rst`; `cal` and `result` per instance; barrier, combined valid/sample |
 | `agriculture_soc_main/Wrapper/adc_apb_wrapper_rev2.v` | registers `adc_inst_en` 0x11C, `adc_inst_num` 0x120, `adc_inst_rst` 0x124; `adc_cal` per instance; FIFO 8*N bits |
 | `agriculture_soc_main/ADC/fpga/sar_adc_fpga.v` | FPGA stand-in: same new ports |
@@ -37,25 +37,21 @@ full chain runs again: synthesis, P&R, STA, LEC, ATPG and the scan tests, DRC/LV
 IR drop, precheck, and the gate-level simulations.
 
 1. **Synthesis.** New logic, all small:
-   - sarlogic: `in_wait`/`in_done` (two state decodes);
+   - sarlogic: `in_wait`/`in_done` (two state decodes) and a synchronous reset
+     input `srst` (a reset term in front of its flops' D inputs);
    - sar_adc: the barrier (a few gates on `en`), `valid` and `sample` gated by the
      instance's active bit, the result lane gated to 0 when inactive;
    - wrapper: `adc_inst_en` (1 flop, reset 1), `adc_inst_rst` (1 flop, reset 0),
      their read mux. `adc_cal` stays one flop. FIFO width unchanged (8 bits).
    Trial synthesis of `sar_adc` alone (`ADC/syn/sar_adc_genus.tcl`, tt corner):
-   58 sequential cells, no latch inferred, no loop breaker, `u_afe` bound to the
-   macro cell and preserved, `u_latch` preserved, clocks `clk`, `sar_clk`,
-   `sar_clkc` as before.
-2. **A new asynchronous reset path.** sarlogic's reset is now
-   `PRESETn & ~adc_inst_rst_reg[0]`, an AND of the reset with a PCLK flop (it was
-   `PRESETn` directly). Please check:
-   - **DFT:** `fix_dft_violations -async_reset` (`dft_setup.tcl`) should put a
-     test-mode control on it; confirm in the DFT report, otherwise sarlogic's
-     flops lose controllability of their reset in scan mode and ATPG coverage on
-     the ADC drops.
-   - **STA:** recovery/removal from that flop (PCLK, rising edge) to sarlogic's
-     flops (`sar_clk`). Same relation as `en` and `cal` (half a PCLK period;
-     `sar_adc.sdc`, "Master -> sar_clk"): make sure no constraint false-paths it.
+   no latch inferred, no loop breaker, `u_afe` bound to the macro cell and
+   preserved, `u_latch` preserved, clocks `clk`, `sar_clk`, `sar_clkc` as before.
+2. **Resets: unchanged.** sarlogic's asynchronous reset is still `PRESETn`
+   directly; the reset tree and the scan reset handling see no change. The
+   firmware's reset of one instance (`adc_inst_rst`) is sarlogic's synchronous
+   reset `srst`: a data path from a PCLK flop to sarlogic's flops (`sar_clk`),
+   the same half-PCLK relation as `en` and `cal` (`sar_adc.sdc`, "Master ->
+   sar_clk"). Nothing to add to the constraints; make sure none false-paths it.
 3. **LEC** (`run_lec.sh`): RTL vs netlist as usual. The new outputs and registers
    are ordinary logic.
 4. **ATPG and scan** (`run_atpg.sh`, `run_scan_check.sh`, `run_adc_scan_test.sh`):
@@ -142,7 +138,9 @@ Instances 1..N-1 are `u_adc/g_adc[i].u_logic`, `g_adc[i].u_latch`, `g_adc[i].u_a
 ### Contacts and owners
 
 - `sarlogic`'s Cadence symbol and compiled functional view (`symbol.oa`,
-  `netlist.oa`) still have the old pins: the analog team updates them. No backend
+  `netlist.oa`) still have the old pins (new: outputs `in_wait`, `in_done`; input
+  `srst`): the analog team updates them, and ties `srst` low in their own benches
+  (`tb_sarlogic`, `sar_adc/top`). No backend
   input reads them.
 - Enabling N > 1 at chip level, and the macro choice per instance: frontend, once
   the second topology's macro exists.

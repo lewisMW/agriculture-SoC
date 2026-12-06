@@ -41,6 +41,10 @@
 //   inst_en[i]  enables instance i.
 //   inst_rst[i] holds instance i's sarlogic in reset (level; its state,
 //               valid, result and calibration trim). Nothing else is reset.
+//               It is sarlogic's synchronous reset (srst): it acts at the
+//               next rising edge of sar_clk (the divider runs meanwhile), and
+//               rstn, the asynchronous reset, stays the system's alone, so the
+//               reset tree and the scan configuration are as with one ADC.
 //               An instance is active when it is enabled and not held in
 //               reset. One that is not gets no en (it stays in, or after its
 //               current conversion returns to, sWait; or it sits in reset), is
@@ -221,9 +225,8 @@ module sar_adc #(
 
     wire [NADC-1:0]   inst_valid, inst_sample, inst_wait, inst_done, inst_go;
     wire [8*NADC-1:0] inst_result;
-    // Instance resets: the common reset, or the instance's own (an AND of two
-    // asynchronous active-low resets; inst_rst comes from a flop).
-    wire [NADC-1:0] inst_rstn = {NADC{rstn}} & ~inst_rst;
+    // inst_rst is each sarlogic's synchronous reset (srst, below); rstn goes
+    // to every sarlogic as it is.
     wire [NADC-1:0] inst_act  = inst_en & ~inst_rst;        // takes part in captures
     wire           all_wait = &(inst_wait | ~inst_act);   // inactive ones count as there
     wire           all_done = &(inst_done | ~inst_act);
@@ -250,7 +253,8 @@ module sar_adc #(
 
     sarlogic u_logic (
         .clk    (sar_clk),
-        .rstn   (inst_rstn[0]),
+        .rstn   (rstn),
+        .srst   (inst_rst[0]),
         .en     (inst_go[0]),
         .comp   (comp),
         .cal    (cal[0]),
@@ -315,7 +319,8 @@ module sar_adc #(
 
             sarlogic u_logic (
                 .clk    (sar_clk),
-                .rstn   (inst_rstn[g]),
+                .rstn   (rstn),
+                .srst   (inst_rst[g]),
                 .en     (inst_go[g]),
                 .comp   (comp),
                 .cal    (cal[g]),
