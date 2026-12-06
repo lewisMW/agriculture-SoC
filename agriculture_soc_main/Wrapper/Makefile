@@ -14,6 +14,8 @@
 #   make params   WRP-7: directed + gap with ADDR_WIDTH=12, DEFAULT_ALARM_OFFSET=1
 #   make adcdiv   ADC-6: closure bench at ADC_CLK_DIV = 1, 2, 8, 255 (slowest)
 #   make rob      ROB-1: illegal-state recovery (no coverage models bound)
+#   make multi    MA-1..6: several ADC instances (sens_multi_adc_tb) at
+#                 NUM_ADC_INSTANCES = 1..4 (+SVA)
 #   make xsafe    ROB-2: directed bench with randomised initial values, 5 seeds
 #
 #   STUB_RTC=1    PL031 stand-in (no ARM IP; NOT sign-off)
@@ -28,13 +30,15 @@ GAP_FILES  = ./sens_gap_tb.sv $(SENS_DUT) $(SVA_FILE)
 CLO_FILES  = ./sens_closure_tb.sv $(SENS_DUT) $(SVA_FILE)
 SOAK_FILES = ./sens_soak_tb.sv $(SENS_DUT) $(SVA_FILE)
 ROB_FILES  = ./sens_rob_tb.sv $(SENS_DUT)
+MULTI_FILES = ./sens_multi_adc_tb.sv $(SENS_DUT) $(SVA_FILE)
 
 SEEDS     ?= 10
 SEED_LIST  = $(shell seq 1 $(SEEDS))
 ADC_DIVS  ?= 1 2 8 255
+ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
-.PHONY: all rand sva gap clo soak params adcdiv rob xsafe clean
+.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe clean
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -69,6 +73,10 @@ params:
 # is sized for (255): no good conversion may time out there either.
 adcdiv:
 	$(foreach d,$(ADC_DIVS),$(call tb_run,wrap_clo_div$(d),sens_closure_tb,$(CLO_FILES),$(RTC_INC) --assert -GADC_CLK_DIV=$(d),+adc_only)$(newline))
+
+# Several ADC instances: one build per NUM_ADC_INSTANCES.
+multi:
+	$(foreach n,$(ADC_NUMS),$(call tb_run,wrap_multi_n$(n),sens_multi_adc_tb,$(MULTI_FILES),$(RTC_INC) --assert -GN=$(n),)$(newline))
 
 rob:
 	$(call tb_run,wrap_rob,sens_rob_tb,$(ROB_FILES),$(RTC_INC),)

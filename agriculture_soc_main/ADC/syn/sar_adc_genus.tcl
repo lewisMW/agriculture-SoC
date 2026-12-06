@@ -9,6 +9,7 @@
 #
 # On the Cadence box, from an empty run directory:
 #   genus -no_gui -batch -files <repo>/agriculture_soc_main/ADC/syn/sar_adc_genus.tcl
+# NUM_ADC_INSTANCES=<n> in the environment elaborates n converters (default 1).
 # Reports go to ./reports (summary.rpt first), the netlist and SDC to ./outputs.
 #-----------------------------------------------------------------------------
 set REPO [file normalize [file join [file dirname [info script]] .. .. ..]]
@@ -24,7 +25,8 @@ read_hdl [list \
     $REPO/agriculture_soc_main/ADC/sar_adc.v \
     $REPO/agriculture_soc_main/ADC/sar_comp_latch.v \
     $REPO/analog/cadence/sar_adc/sarlogic/functional/verilog.v]
-elaborate sar_adc
+set NADC [expr {[info exists ::env(NUM_ADC_INSTANCES)] ? $::env(NUM_ADC_INSTANCES) : 1}]
+elaborate sar_adc -parameters [list [list NUM_ADC_INSTANCES $NADC]]
 check_design -unresolved > reports/check_design_unresolved.rpt
 read_sdc $REPO/agriculture_soc_main/ADC/syn/sar_adc_top.sdc
 

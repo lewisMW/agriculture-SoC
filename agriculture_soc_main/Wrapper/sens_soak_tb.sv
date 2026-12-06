@@ -288,7 +288,7 @@ module sens_soak_tb #(
             else if (k < 76) begin n_op[10]++; xfer(1'b0, 16'h200 + 4 * $urandom_range(0, 7), 0, 0, r); end
             else if (k < 80) begin n_op[11]++; xfer(1'b0, {$urandom_range(0, 3), 2'b00} | 16'h100, 0, 0, r); end
             else if (k < 83) begin                                     // unmapped
-                logic [15:0] un [5] = '{16'h000, 16'h010, 16'h11C, 16'h230, 16'hFFC};
+                logic [15:0] un [5] = '{16'h000, 16'h010, 16'h128, 16'h230, 16'hFFC};   // 0x128: first after the ADC instance registers
                 n_op[12]++;
                 xfer($urandom_range(0, 1), un[$urandom_range(0, 4)], $urandom, 4'hF, r);
             end
@@ -362,7 +362,7 @@ module sens_soak_tb #(
     initial begin
         int unsigned seed = 1;
         if ($value$plusargs("seed=%d", seed)) ;
-        #3_000_000_000;
+        #(64'd3_000_000_000);   // sized: an unsized literal is 32-bit signed and 3e9 wraps negative (Xcelium: delay 0, the watchdog fired at time 0)
         $display("WATCHDOG TIMEOUT");
         $display("\n=== SENS-SOAK[seed%0d]: %0d PASSED, %0d FAILED (TIMEOUT) ===", seed, pass_count, fail_count + 1);
         $finish;

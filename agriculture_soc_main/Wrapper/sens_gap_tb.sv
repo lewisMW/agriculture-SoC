@@ -471,7 +471,7 @@ module sens_gap_tb #(
         manual_sample(ok2);
         snapshot(s0);
         n0 = sb.size();
-        resv = '{16'h000, 16'h010, 16'h0FC, 16'h11C, 16'h1FC, 16'h230, 16'hFFC};
+        resv = '{16'h000, 16'h010, 16'h0FC, 16'h128, 16'h1FC, 16'h230, 16'hFFC};   // 0x128: first after the ADC instance registers
         foreach (resv[j]) begin
             rd(resv[j], d);
             check(d == 32'h0, $sformatf("T3 reserved 0x%03h reads 0", resv[j]));

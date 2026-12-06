@@ -19,12 +19,16 @@
 // software/.../sensing_ip.h:
 //   0x004 status        (RO) [1:0]=FIFO [3:2]=ADC [4]=fifo-drop [5]=rtc-intr
 //                            [6]=ADC conversion timeout (FIX-2), [31:7] = 0
-//   0x008 measurement_hi(RO) upper sample bits (0 for an 8-bit ADC)
-//   0x00C measurement_lo(RO) sample; reading it pops the FIFO
+//   0x008 measurement_hi(RO) upper sample bits (0: at most 4 x 8 bits)
+//   0x00C measurement_lo(RO) sample: ADC instance i in [8i+7:8i], all from the
+//                            same capture (a disabled instance's lane is 0);
+//                            reading it pops the FIFO
 //   0x100 pll_control   (RW)
 //   0x104 amux          (RW) [1:0] input select
 //   0x108 adc_trigger   (WO) bit0=1 -> manual one-shot sample
-//   0x10C adc_cal       (RW) bit0=1 -> next conversion runs the calibration path
+//   0x10C adc_cal       (RW) [NUM_ADC_INSTANCES-1:0] bit i = 1 -> instance i's next
+//                            conversion runs the calibration path (one instance:
+//                            bit0, as before)
 //   0x110 adc_clkdiv    (RW) [7:0] PCLK cycles per half period of the ADC clock
 //                            (reset ADC_CLK_DIV; 0 selects ADC_CLK_DIV as well)
 //   0x114 adc_samplediv (RW) [7:0] the same while the ADC is sampling: sets the
@@ -35,6 +39,13 @@
 //                            over; from 400 ns up it does not)
 //   0x118 irq_enable    (RW) [0] interrupt while the FIFO holds a sample
 //                            [1] interrupt while the FIFO is full (reset 0)
+//   0x11C adc_inst_en   (RW) [NUM_ADC_INSTANCES-1:0] ADC instance enables (reset
+//                            all 1); the other bits read 0
+//   0x120 adc_inst_num  (RO) NUM_ADC_INSTANCES
+//   0x124 adc_inst_rst  (RW) [NUM_ADC_INSTANCES-1:0] bit i = 1 holds ADC instance i
+//                            in reset (its state, result and calibration trim);
+//                            meanwhile it takes no part in captures, lane 0
+//                            (reset 0)
 //   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)
 //   0x220 fifo_clear    (WO) any write flushes the FIFO
 //   0x224 rtc_alarm_off (RW) polling period in RTC seconds (default below)
@@ -43,12 +54,16 @@
 //                            i.e. half the PCLK frequency in Hz (reset
 //                            RTC_PRESCALE_RESET). The tick itself is divided
 //                            from PCLK outside this block, from RTC_PRESCALE.
-// Change adc_clkdiv and adc_samplediv only while the ADC is idle.
+// Change adc_clkdiv, adc_samplediv and adc_inst_en only while the ADC is idle.
+//
+// NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;
+// agriculture_soc_main/ADC/extra_adc_instances.md); a FIFO entry holds all
+// their results, SAMPLE_WIDTH = 8 * NUM_ADC_INSTANCES bits.
 // -----------------------------------------------------------------------------
 module adc_apb_wrapper_rev2 #(
     parameter ADDR_WIDTH = 12,
     parameter DATA_WIDTH = 32,
-    parameter SAMPLE_WIDTH = 8,
+    parameter NUM_ADC_INSTANCES = 1,                // ADC instances, 1..4
     parameter [31:0] DEFAULT_ALARM_OFFSET = 32'd5,  // seconds between polls
     parameter ADC_CLK_DIV  = 4,                     // PCLK cycles per ADC clock half
                                                     // period at reset (adc_clkdiv)
@@ -105,7 +120,13 @@ module adc_apb_wrapper_rev2 #(
     localparam ADC_CLKDIV_ADDR   = 12'h110;
     localparam ADC_SAMPLEDIV_ADDR = 12'h114;
     localparam IRQ_ENABLE_ADDR   = 12'h118;
+    localparam ADC_INST_EN_ADDR  = 12'h11C;
+    localparam ADC_INST_NUM_ADDR = 12'h120;
+    localparam ADC_INST_RST_ADDR = 12'h124;
     localparam FIFO_CLEAR_ADDR   = 12'h220;
+
+    // One FIFO entry: every ADC instance's 8-bit result
+    localparam SAMPLE_WIDTH = 8 * NUM_ADC_INSTANCES;
     localparam ALARM_OFFSET_ADDR = 12'h224;
     localparam RTC_CTRL_ADDR     = 12'h228;
     localparam RTC_PRESCALE_ADDR = 12'h22C;
@@ -128,7 +149,7 @@ module adc_apb_wrapper_rev2 #(
     // rewrote all 32 bits from whatever was on the other lanes). Multi-byte
     // registers (pll, amux, alarm_offset, rtc_prescale) update only the strobed
     // lanes; the byte-0 registers (cal, rtc_ctrl, adc_trigger, adc_clkdiv,
-    // adc_samplediv, irq_enable) act only when byte lane 0 is strobed;
+    // adc_samplediv, irq_enable, adc_inst_en, adc_inst_rst) act only when byte lane 0 is strobed;
     // fifo_clear (write-any-value) acts on any strobed lane.
     wire strb0 = PSTRB[0];
     function [DATA_WIDTH-1:0] strb_merge;
@@ -148,10 +169,13 @@ module adc_apb_wrapper_rev2 #(
     // --------------------------------------------------------------------------
     reg [DATA_WIDTH-1:0] pll_reg;
     reg [DATA_WIDTH-1:0] amux_reg;
-    reg                  cal_reg;           // ADC calibration enable (bit0)
+    reg [NUM_ADC_INSTANCES-1:0] cal_reg;    // ADC calibration enable, per instance
     reg [7:0]            adc_clkdiv_reg;    // ADC clock divider
     reg [7:0]            adc_samplediv_reg; // ADC clock divider while sampling
     reg [1:0]            irq_enable_reg;    // interrupt enables: [0] sample ready, [1] FIFO full
+    reg [NUM_ADC_INSTANCES-1:0] adc_inst_en_reg; // ADC instance enables (reset all 1)
+    reg [NUM_ADC_INSTANCES-1:0] adc_inst_rst_reg; // ADC instance resets (level, reset 0)
+    wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_reg; // in captures
     reg [DATA_WIDTH-1:0] rtc_prescale_reg;  // RTC tick prescaler
     reg [DATA_WIDTH-1:0] alarm_offset_reg;  // polling period (RTC seconds)
     reg                  poll_enable_reg;   // autonomous-polling enable (bit0, reset 1)
@@ -247,14 +271,18 @@ module adc_apb_wrapper_rev2 #(
             end else begin
                 case (PADDR)
                     STATUS_REG_ADDR:   PRDATA = status_reg;
-                    MEASUREMENT_HI:    PRDATA = {DATA_WIDTH{1'b0}};              // 8-bit sample: no high word
-                    MEASUREMENT_LO:    PRDATA = {{(DATA_WIDTH-SAMPLE_WIDTH){1'b0}}, fifo_data_out};
+                    MEASUREMENT_HI:    PRDATA = {DATA_WIDTH{1'b0}};              // <= 32-bit sample: no high word
+                    // (part-select: with 4 instances there are no spare bits to pad)
+                    MEASUREMENT_LO:    PRDATA[SAMPLE_WIDTH-1:0] = fifo_data_out;
                     PLL_CONTROL_ADDR:  PRDATA = pll_reg;
                     AMUX_ADDR:         PRDATA = amux_reg;
-                    ADC_CAL_ADDR:      PRDATA = {{(DATA_WIDTH-1){1'b0}}, cal_reg};
+                    ADC_CAL_ADDR:      PRDATA[NUM_ADC_INSTANCES-1:0] = cal_reg;
                     ADC_CLKDIV_ADDR:   PRDATA = {{(DATA_WIDTH-8){1'b0}}, adc_clkdiv_reg};
                     ADC_SAMPLEDIV_ADDR: PRDATA = {{(DATA_WIDTH-8){1'b0}}, adc_samplediv_reg};
                     IRQ_ENABLE_ADDR:   PRDATA = {{(DATA_WIDTH-2){1'b0}}, irq_enable_reg};
+                    ADC_INST_EN_ADDR:  PRDATA[NUM_ADC_INSTANCES-1:0] = adc_inst_en_reg;
+                    ADC_INST_NUM_ADDR: PRDATA = NUM_ADC_INSTANCES;
+                    ADC_INST_RST_ADDR: PRDATA[NUM_ADC_INSTANCES-1:0] = adc_inst_rst_reg;
                     ALARM_OFFSET_ADDR: PRDATA = alarm_offset_reg;
                     RTC_CTRL_ADDR:     PRDATA = {{(DATA_WIDTH-1){1'b0}}, poll_enable_reg};
                     RTC_PRESCALE_ADDR: PRDATA = rtc_prescale_reg;
@@ -314,8 +342,8 @@ module adc_apb_wrapper_rev2 #(
     end
 
     always @(posedge PCLK or negedge PRESETn) begin
-        if (!PRESETn) cal_reg <= 1'b0;
-        else if (write_enable && strb0 && (PADDR == ADC_CAL_ADDR)) cal_reg <= PWDATA[0];
+        if (!PRESETn) cal_reg <= {NUM_ADC_INSTANCES{1'b0}};
+        else if (write_enable && strb0 && (PADDR == ADC_CAL_ADDR)) cal_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
 
     // ADC clock: PCLK cycles per half period of sar_clk, in general and while
@@ -328,6 +356,24 @@ module adc_apb_wrapper_rev2 #(
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_samplediv_reg <= ADC_SAMPLE_DIV;
         else if (write_enable && strb0 && (PADDR == ADC_SAMPLEDIV_ADDR)) adc_samplediv_reg <= PWDATA[7:0];
+    end
+
+    // ADC instance enables (sar_adc inst_en): a disabled instance takes no part
+    // in a capture and its lane of the sample reads 0. Change only while idle.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) adc_inst_en_reg <= {NUM_ADC_INSTANCES{1'b1}};
+        else if (write_enable && strb0 && (PADDR == ADC_INST_EN_ADDR)) adc_inst_en_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
+    end
+
+    // ADC instance resets (sar_adc inst_rst, sarlogic's synchronous srst: it acts
+    // at the next ADC clock edge), level: bit i holds instance i's
+    // sarlogic in reset until it is cleared. Meanwhile the instance takes no
+    // part in captures (as if disabled). Its calibration trim is lost: run a
+    // calibration of it after the release. Safe at any time; an instance put
+    // in reset during a capture reads 0 in that sample.
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) adc_inst_rst_reg <= {NUM_ADC_INSTANCES{1'b0}};
+        else if (write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR)) adc_inst_rst_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
 
     // Interrupt enables, and the interrupt itself: registered, so it falls
@@ -395,7 +441,7 @@ module adc_apb_wrapper_rev2 #(
         if (fifo_clear)
             $display("[SENS %0t] fifo_clear    (cnt was %0d)", $time, u_fifo.count);
         if (fifo_write_en)
-            $display("[SENS %0t] fifo_push     data=0x%02h cnt=%0d full=%b", $time, adc_sample, u_fifo.count, fifo_full);
+            $display("[SENS %0t] fifo_push     data=0x%0h cnt=%0d full=%b", $time, adc_sample, u_fifo.count, fifo_full);
     end
 `endif
 
@@ -425,50 +471,63 @@ module adc_apb_wrapper_rev2 #(
     localparam integer CHK_MAXSTEP = 48;    // max |delta| between consecutive samples
     localparam integer CHK_STUCK   = 12;    // identical samples in a row => stuck
 
-    reg [7:0] chk_prev;
-    reg       chk_have_prev;
-    integer   chk_n, chk_same, chk_fail, chk_delta;
+    // Each ADC instance's lane is checked on its own; a disabled instance's
+    // lane (0) is skipped, and its history restarts when it is enabled again.
+    reg [7:0] chk_prev [0:NUM_ADC_INSTANCES-1];
+    reg [NUM_ADC_INSTANCES-1:0] chk_have_prev;
+    integer   chk_same [0:NUM_ADC_INSTANCES-1];
+    integer   chk_n, chk_fail, chk_delta, chk_l;
+    reg [7:0] chk_s;
 
     initial begin
-        chk_have_prev = 1'b0;
-        chk_n = 0; chk_same = 0; chk_fail = 0;
+        chk_have_prev = {NUM_ADC_INSTANCES{1'b0}};
+        chk_n = 0; chk_fail = 0;
+        for (chk_l = 0; chk_l < NUM_ADC_INSTANCES; chk_l = chk_l + 1) chk_same[chk_l] = 0;
     end
 
     always @(posedge PCLK) if (PRESETn && fifo_write_en) begin
         chk_n = chk_n + 1;
 
-        if (adc_sample == 8'h00 || adc_sample == 8'hFF) begin
-            $display("SENSING_CHECK FAIL [%0t] sample %0d at rail: 0x%02h",
-                     $time, chk_n, adc_sample);
-            chk_fail = chk_fail + 1;
-        end else if (adc_sample < CHK_LO || adc_sample > CHK_HI) begin
-            $display("SENSING_CHECK FAIL [%0t] sample %0d outside band 0x%02h..0x%02h: 0x%02h",
-                     $time, chk_n, CHK_LO, CHK_HI, adc_sample);
-            chk_fail = chk_fail + 1;
-        end
+        for (chk_l = 0; chk_l < NUM_ADC_INSTANCES; chk_l = chk_l + 1) begin
+            chk_s = adc_sample[8*chk_l +: 8];
+            if (!adc_inst_act[chk_l]) begin
+                chk_have_prev[chk_l] = 1'b0;
+                chk_same[chk_l]      = 0;
+            end else begin
+                if (chk_s == 8'h00 || chk_s == 8'hFF) begin
+                    $display("SENSING_CHECK FAIL [%0t] sample %0d lane %0d at rail: 0x%02h",
+                             $time, chk_n, chk_l, chk_s);
+                    chk_fail = chk_fail + 1;
+                end else if (chk_s < CHK_LO || chk_s > CHK_HI) begin
+                    $display("SENSING_CHECK FAIL [%0t] sample %0d lane %0d outside band 0x%02h..0x%02h: 0x%02h",
+                             $time, chk_n, chk_l, CHK_LO, CHK_HI, chk_s);
+                    chk_fail = chk_fail + 1;
+                end
 
-        if (chk_have_prev) begin
-            chk_delta = (adc_sample > chk_prev) ? (adc_sample - chk_prev)
-                                                : (chk_prev - adc_sample);
-            if (chk_delta > CHK_MAXSTEP) begin
-                $display("SENSING_CHECK FAIL [%0t] sample %0d jumped %0d LSB (0x%02h -> 0x%02h)",
-                         $time, chk_n, chk_delta, chk_prev, adc_sample);
-                chk_fail = chk_fail + 1;
-            end
-            if (adc_sample == chk_prev) chk_same = chk_same + 1;
-            else                        chk_same = 0;
-            if (chk_same == CHK_STUCK) begin
-                $display("SENSING_CHECK FAIL [%0t] stuck: %0d identical samples at 0x%02h",
-                         $time, CHK_STUCK + 1, adc_sample);
-                chk_fail = chk_fail + 1;
+                if (chk_have_prev[chk_l]) begin
+                    chk_delta = (chk_s > chk_prev[chk_l]) ? (chk_s - chk_prev[chk_l])
+                                                          : (chk_prev[chk_l] - chk_s);
+                    if (chk_delta > CHK_MAXSTEP) begin
+                        $display("SENSING_CHECK FAIL [%0t] sample %0d lane %0d jumped %0d LSB (0x%02h -> 0x%02h)",
+                                 $time, chk_n, chk_l, chk_delta, chk_prev[chk_l], chk_s);
+                        chk_fail = chk_fail + 1;
+                    end
+                    if (chk_s == chk_prev[chk_l]) chk_same[chk_l] = chk_same[chk_l] + 1;
+                    else                          chk_same[chk_l] = 0;
+                    if (chk_same[chk_l] == CHK_STUCK) begin
+                        $display("SENSING_CHECK FAIL [%0t] lane %0d stuck: %0d identical samples at 0x%02h",
+                                 $time, chk_l, CHK_STUCK + 1, chk_s);
+                        chk_fail = chk_fail + 1;
+                    end
+                end
+
+                chk_prev[chk_l]      = chk_s;
+                chk_have_prev[chk_l] = 1'b1;
             end
         end
-
-        chk_prev      = adc_sample;
-        chk_have_prev = 1'b1;
 
         if ((chk_n % 8) == 0)
-            $display("SENSING_CHECK: %0d samples, %0d failures so far (last 0x%02h)",
+            $display("SENSING_CHECK: %0d samples, %0d failures so far (last 0x%0h)",
                      chk_n, chk_fail, adc_sample);
     end
 `endif
@@ -499,7 +558,8 @@ module adc_apb_wrapper_rev2 #(
 `ifdef SAR_AMS
     sar_ams_shim #(
         .RESULT_WIDTH(SAMPLE_WIDTH),
-        .CLK_DIV(ADC_CLK_DIV)
+        .CLK_DIV(ADC_CLK_DIV),
+        .NUM_ADC_INSTANCES(NUM_ADC_INSTANCES)
     ) u_adc (
         .clk       (PCLK),
         .rstn      (PRESETn),
@@ -507,13 +567,16 @@ module adc_apb_wrapper_rev2 #(
         .cal       (cal_reg),
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
+        .inst_en   (adc_inst_en_reg),
+        .inst_rst  (adc_inst_rst_reg),
         .ANALOG_IN (analog_passthrough),
         .valid     (adc_raw_valid),
         .result    (adc_result)
     );
 `else
     sar_adc #(
-        .CLK_DIV(ADC_CLK_DIV)
+        .CLK_DIV(ADC_CLK_DIV),
+        .NUM_ADC_INSTANCES(NUM_ADC_INSTANCES)
     ) u_adc (
         .clk    (PCLK),
         .rstn   (PRESETn),
@@ -521,6 +584,8 @@ module adc_apb_wrapper_rev2 #(
         .cal    (cal_reg),
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
+        .inst_en    (adc_inst_en_reg),
+        .inst_rst   (adc_inst_rst_reg),
         .valid  (adc_raw_valid),
         .result (adc_result),
         .vinp   (ADC_VINP),
