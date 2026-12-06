@@ -23,8 +23,16 @@ set OUT [file normalize $OUT]
 read_db $DB
 source [file dirname [info script]]/timing_margins.tcl
 
-set AFE [get_db insts -if {.base_cell.name == sar_afe}]
-if {[llength $AFE] != 1} { puts "SIGNAL_REFF_ERROR: expected one sar_afe instance, found [llength $AFE]"; exit 1 }
+# the ADC macros: every block with vinp and vinn pins (one per ADC instance, sar_afe
+# today), in the order of their instance number (u_afe, then g_adc[1].u_afe, ...)
+set AFES {}
+foreach _i [get_db insts -if {.base_cell.class == block}] {
+    if {[get_db $_i .pins */vinp] ne "" && [get_db $_i .pins */vinn] ne ""} { lappend AFES $_i }
+}
+if {[llength $AFES] == 0} { puts "SIGNAL_REFF_ERROR: no ADC macro (a block with vinp and vinn pins)"; exit 1 }
+proc afe_index {name} { if {[regexp {g_adc\[([0-9]+)\]\.u_afe$} $name -> k]} { return $k }; return 0 }
+set AFES [lsort -command {apply {{a b} { expr {[afe_index [get_db $a .name]] - [afe_index [get_db $b .name]]} }}} $AFES]
+set AFE [lindex $AFES 0]
 
 # the extraction, at the effort the flow signs off with
 set_db extract_rc_engine post_route
@@ -41,7 +49,11 @@ foreach pin {vinp vinn} {
     if {$ports eq ""} { set ports [get_db [get_db ports -if ".net.name == $nname"]] }
     if {[llength $ports] != 1} { puts "SIGNAL_REFF_ERROR: $pin: net $nname has [llength $ports] wrapper ports"; exit 1 }
     set loads [concat [get_db $net .drivers] [get_db $net .loads]]
-    puts $fh "PIN $pin NET $nname PORT [get_db $ports .name] INSTPIN [get_db $p .name] TERMS [llength $loads] [get_db $loads .name]"
+    foreach a $AFES {
+        set ap [get_db $a .pins */$pin]
+        if {[get_db $ap .net.name] ne $nname} { puts "SIGNAL_REFF_ERROR: [get_db $ap .name] is not on $nname"; exit 1 }
+        puts $fh "PIN $pin NET $nname PORT [get_db $ports .name] INSTPIN [get_db $ap .name] ADC [afe_index [get_db $a .name]] TERMS [llength $loads]"
+    }
     # wire length and width per layer: routed wires, and the fixed ones drawn in the
     # power plan (special wires: the inputs since 6 Dec, Cadence/scripts/adc_inputs.tcl),
     # each rectangle counted as its long side by its short side

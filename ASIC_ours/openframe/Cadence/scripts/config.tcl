@@ -77,9 +77,32 @@ foreach _m $dffram_macros {
     lappend DFFRAM_LIBS_SLOW [dffram_lib $_m slow]
     lappend DFFRAM_LIBS_FAST [dffram_lib $_m fast]
 }
-# the region sizes for the RTL (written only when they change)
-set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region\n"
+# ADC instances (agriculture_soc_main/ADC/extra_adc_instances.md): the sensing
+# peripheral's NUM_ADC_INSTANCES, 1 to 4, all sampling as one unit. Instance 0 is
+# u_adc/u_afe (u_logic, u_latch), instance i > 0 u_adc/g_adc[i].u_afe and so on.
+# adc_macros names the analog front-end macro of each instance, instance 0 first:
+# today every one is sar_afe (the RTL's per-instance choice is a stub in sar_adc.v
+# that instantiates sar_afe for all). A macro is found by name under
+# ../../../macros/*/ (adc_macro_file): <macro>.lef, .gds, .cdl and
+# <macro>__<corner>.lib; its pins are assumed to be sar_afe's (vinp/vinn on its
+# left edge, supplies vdda/vssa/vref). The floorplan puts the instances in a row,
+# instance 0 at the top right and the others to its left (floorplan.tcl).
+# Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
+set adc_instances 4
+set adc_macros {sar_afe sar_afe sar_afe sar_afe}
+if {$adc_instances < 1 || $adc_instances > 4} { error "config.tcl: adc_instances is $adc_instances; 1 to 4" }
+if {[llength $adc_macros] != $adc_instances} { error "config.tcl: adc_macros names [llength $adc_macros] macros for $adc_instances instances" }
+proc adc_macro_file {macro suffix} {
+    set f [glob -nocomplain [file normalize ../../../macros]/*/$macro$suffix]
+    if {[llength $f] != 1} { error "config.tcl: [llength $f] files $macro$suffix under ASIC_ours/macros (one expected)" }
+    return [lindex $f 0]
+}
+set adc_macro_set [lsort -unique $adc_macros]
+
+# the region sizes and the ADC instances for the RTL (written only when they change)
+set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region,\n// and the number of ADC instances (adc_instances)\n"
 foreach _n {OF_IMEM_AW OF_DMEM_AW OF_EXPRAM_L_AW OF_EXPRAM_H_AW} _v $of_mem_aw { append _vh "`define $_n $_v\n" }
+append _vh "`define OF_ADC_INSTANCES $adc_instances\n"
 file mkdir ../outputs
 set _old ""
 if {[file exists ../outputs/of_mem_config.vh]} { set _f [open ../outputs/of_mem_config.vh r]; set _old [read $_f]; close $_f }
@@ -87,9 +110,15 @@ if {$_old ne $_vh} { set _f [open ../outputs/of_mem_config.vh w]; puts -nonewlin
 
 set sar_afe_dir [file normalize ../../../macros/sar_afe]
 lappend lib_search_path_list $sar_afe_dir [file normalize ../inputs]
-set SAR_AFE_LIB sar_afe__tt_025C_1v80.lib
+# the ADC macros' libraries, one file per macro in adc_macros (synthesis: tt 25 C)
+set SAR_AFE_LIBS {}
+foreach _m $adc_macro_set {
+    set _l [adc_macro_file $_m __tt_025C_1v80.lib]
+    lappend SAR_AFE_LIBS [file tail $_l]
+    if {[lsearch -exact $lib_search_path_list [file dirname $_l]] < 0} { lappend lib_search_path_list [file dirname $_l] }
+}
 
-set syn_lib_list [list $BASE_LIB {*}$DFFRAM_LIBS $SAR_AFE_LIB]
+set syn_lib_list [list $BASE_LIB {*}$DFFRAM_LIBS {*}$SAR_AFE_LIBS]
 
 set block_name openframe_project_wrapper
 set LOG_DIR ../logs
@@ -128,7 +157,9 @@ foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
 # the frame's two power-connection blocks (met3 obstructions in LEF; their GDS
 # joins the frame's vccd1/vssd1 pins to the core ring at fixed positions)
 set OPENFRAME_LEF [list [file normalize ../inputs/vccd1_connection.lef] [file normalize ../inputs/vssd1_connection.lef]]
-set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${OPENFRAME_LEF} $sar_afe_dir/sar_afe.lef]
+set ADC_LEF {}
+foreach _m $adc_macro_set { lappend ADC_LEF [adc_macro_file $_m .lef] }
+set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${OPENFRAME_LEF} {*}$ADC_LEF]
 
 set bottom_routing_layer 2   ;# met1
 set top_routing_layer    5   ;# met4; met5 is for the power grid only

@@ -36,27 +36,43 @@ set VIEW ""
 set _hold [get_db [get_db analysis_views -if {.is_hold}] .name]
 foreach _v [get_db [get_db analysis_views -if {.is_setup}] .name] { if {[lsearch -exact $_hold $_v] >= 0} { set VIEW $_v; break } }
 
-set AFE [get_db insts -if {.base_cell.name == sar_afe}]
-if {[llength $AFE] != 1} { puts "IR_ANALOG_ERROR: expected one sar_afe instance"; exit 1 }
+# The ADC macros: every block with a vdda and a vref supply pin (one per ADC
+# instance: sar_afe today, any macro of the same supplies later). Each draws IVDDA_MA
+# and IVREF_MA; they share the nets.
+set AFES {}
+foreach _i [get_db insts -if {.base_cell.class == block}] {
+    set _pgn [get_db $_i .base_cell.pg_base_pins.base_name]
+    if {[lsearch -exact $_pgn vdda] >= 0 && [lsearch -exact $_pgn vref] >= 0} { lappend AFES $_i }
+}
+if {[llength $AFES] == 0} { puts "IR_ANALOG_ERROR: no ADC macro (a block with vdda and vref pins)"; exit 1 }
+set AFE [lindex $AFES 0]
 set AFE_NAME [get_db $AFE .name]
-# the macro's supply pins and the nets they are on. The ground pin is vssa on the
+set AFE_NAMES [get_db $AFES .name]
+# the macros' supply pins and the nets they are on. The ground pin is vssa on the
 # macro without a digital supply (28 Nov) and vss on the earlier one; either way it
-# is kept under the name vss below.
-foreach _p {vdda vref vss} {
-    set _pg [get_db $AFE .pg_pins -if ".base_name == $_p"]
-    if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $AFE .pg_pins -if {.base_name == vssa}] }
-    if {$_pg eq ""} { puts "IR_ANALOG_ERROR: the ADC macro has no $_p pin"; exit 1 }
-    set NET($_p) [get_db $_pg .net.name]
+# is kept under the name vss below. Every macro on the same nets.
+foreach _a $AFES {
+    foreach _p {vdda vref vss} {
+        set _pg [get_db $_a .pg_pins -if ".base_name == $_p"]
+        if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $_a .pg_pins -if {.base_name == vssa}] }
+        if {$_pg eq ""} { puts "IR_ANALOG_ERROR: ADC macro [get_db $_a .name] has no $_p pin"; exit 1 }
+        set _nn [get_db $_pg .net.name]
+        if {[info exists NET($_p)] && $NET($_p) ne $_nn} { puts "IR_ANALOG_ERROR: ADC macro [get_db $_a .name]'s $_p is on $_nn, the first macro's on $NET($_p)"; exit 1 }
+        set NET($_p) $_nn
+    }
 }
 puts "IR_ANALOG: $AFE_NAME: vdda on $NET(vdda), vref on $NET(vref), vss on $NET(vss); currents $IVDDA_MA mA (vdda), $IVREF_MA mA (vref)"
+puts "IR_ANALOG: macros [llength $AFES]: $AFE_NAMES (each draws those currents)"
 puts "IR_ANALOG: limit $LIMIT_MV mV"
 
 # ---- 1. the ADC's currents, as power on each of its supply nets ---------------
 set_db power_method static
 set_db power_write_static_currents true
 set_db power_output_dir $OUT/power
-set_power [expr {$VDDA * $IVDDA_MA}] -insts $AFE_NAME -pg_net $NET(vdda)
-set_power [expr {$VREF * $IVREF_MA}] -insts $AFE_NAME -pg_net $NET(vref)
+foreach _a $AFE_NAMES {
+    set_power [expr {$VDDA * $IVDDA_MA}] -insts $_a -pg_net $NET(vdda)
+    set_power [expr {$VREF * $IVREF_MA}] -insts $_a -pg_net $NET(vref)
+}
 report_power -view $VIEW -out_file $OUT/power.rpt
 set _cur {}
 foreach _p {vdda vref vss} {
@@ -131,8 +147,8 @@ foreach _p {vdda vref vss} {
 
 # ---- 4. rail analysis, with effective resistance ------------------------------
 set _lim [expr {$LIMIT_MV / 1000.0}]
-# the effective-resistance report covers the instances listed in this file: the ADC
-set _fh [open $OUT/reff_insts.txt w]; puts $_fh $AFE_NAME; close $_fh
+# the effective-resistance report covers the instances listed in this file: the ADC macros
+set _fh [open $OUT/reff_insts.txt w]; foreach _a $AFE_NAMES { puts $_fh $_a }; close $_fh
 set_rail_analysis_config -method era_static -accuracy xd -analysis_view $VIEW \
     -power_grid_libraries [list $OUT/pgv/techonly.cl] -temperature $TEMP -report_voltage_drop true \
     -enable_reff_analysis true -write_instance_reff_report $OUT/reff_insts.txt

@@ -248,7 +248,10 @@ if [ -n "${RTL:-}" ]; then
     DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1"
     FLIST="$SD/openframe_rtl.flist"
     B="$OPENFRAME_GL_RUN/rtl_build"; mkdir -p "$B"
-    printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n' > "$OPENFRAME_GL_RUN/of_mem_config.vh"
+    # (the ADC instances as the build has them: config.tcl's adc_instances)
+    NADC=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
+    [ -n "$NADC" ] || { echo "no adc_instances in Cadence/scripts/config.tcl"; exit 2; }
+    printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n`define OF_ADC_INSTANCES %s\n' "$NADC" > "$OPENFRAME_GL_RUN/of_mem_config.vh"
     ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all
     { make -C "$SD/../sw/bootrom" OUT="$B" $ROMT &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \

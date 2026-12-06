@@ -33,13 +33,19 @@ create_supply_set PD_TOP.SS_TOP    -function {power vccd1}    -function {ground 
 create_supply_set PD_TOP.SS_ANALOG -function {power vccd2}    -function {ground vssd2} -update
 create_supply_set PD_TOP.SS_VREF   -function {power ADC_VREF} -function {ground vssd2} -update
 
-# the analog macro: vdda (everything in it, the comparator too) and vssa (its only
-# ground) on the second rail, vref on the reference net. It has no vdd or vss pin.
-set sar_afe_inst u_nanosoc_chip/u_system/u_ss_expansion/u_region_exp/u_ss_accelerator/sensor_wrapper/u_adc/u_afe
-connect_supply_net vccd2 -ports [list $sar_afe_inst/vdda]
-connect_supply_net vssd2 -ports [list $sar_afe_inst/vssa]
-create_supply_port $sar_afe_inst/vref -direction inout
-connect_supply_net ADC_VREF -ports $sar_afe_inst/vref
+# the analog macros, one per ADC instance (config.tcl's adc_instances, which Genus
+# has when it reads this file; Innovus reads the file Genus writes, loop resolved):
+# vdda (everything in it, the comparator too) and vssa (its only ground) on the
+# second rail, vref on the reference net. They have no vdd or vss pin. Instance 0
+# is u_adc/u_afe, instance i > 0 u_adc/g_adc[i].u_afe.
+if {[info exists adc_instances]} { set _n_adc $adc_instances } else { set _n_adc 1 }
+for {set _i 0} {$_i < $_n_adc} {incr _i} {
+  set sar_afe_inst u_nanosoc_chip/u_system/u_ss_expansion/u_region_exp/u_ss_accelerator/sensor_wrapper/u_adc/[expr {$_i == 0 ? "u_afe" : "g_adc\[$_i\].u_afe"}]
+  connect_supply_net vccd2 -ports [list $sar_afe_inst/vdda]
+  connect_supply_net vssd2 -ports [list $sar_afe_inst/vssa]
+  create_supply_port $sar_afe_inst/vref -direction inout
+  connect_supply_net ADC_VREF -ports $sar_afe_inst/vref
+}
 
 # power states: everything is always on, and at the same corner; slow/typical/fast
 # as in the chip-level intent (1.8 V rails, 1.8 V second rail and reference)

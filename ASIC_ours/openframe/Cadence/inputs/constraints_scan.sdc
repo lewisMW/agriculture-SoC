@@ -33,15 +33,25 @@ set_case_analysis 1 [get_ports {gpio_in[19]}]          ;# SE
 set_case_analysis 1 [get_ports {resetb_l porb_l}]
 set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
 
-# the ADC's NAND latch: cut its loop at the same arc as sar_adc.sdc does in the
-# functional mode (that file is not read here: its clocks do not exist in scan mode)
-set sar_adc_m [get_cells -quiet -hierarchical -filter "ref_name == sar_afe"]
-if {[sizeof_collection $sar_adc_m] != 1} {
-    error "constraints_scan.sdc: expected one sar_afe instance, found [sizeof_collection $sar_adc_m]"
+# the ADC's NAND latches: cut each one's loop at the same arc as sar_adc.sdc does
+# in the functional mode (that file is not read here: its clocks do not exist in
+# scan mode). One latch beside each ADC macro (config.tcl's adc_macros; u_latch
+# beside u_afe, g_adc[i].u_latch beside g_adc[i].u_afe).
+if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells sar_afe }
+set scan_adc_n 0
+foreach scan_adc_c $scan_adc_cells {
+    foreach_in_collection scan_adc_m [get_cells -quiet -hierarchical -filter "ref_name == $scan_adc_c"] {
+        set scan_adc_p [string map {[ \\[ ] \\]} [string range [get_object_name $scan_adc_m] 0 end-5]]
+        set scan_adc_nqn [get_cells -quiet ${scan_adc_p}u_latch/u_nand_qn]
+        if {[sizeof_collection $scan_adc_nqn] != 1} { error "constraints_scan.sdc: no u_latch/u_nand_qn beside [get_object_name $scan_adc_m]" }
+        set_disable_timing -from B -to Y $scan_adc_nqn
+        incr scan_adc_n
+    }
 }
-set sar_adc_nqn [get_cells -quiet [string range [get_object_name $sar_adc_m] 0 end-5]u_latch/u_nand_qn]
-if {[sizeof_collection $sar_adc_nqn] != 1} { error "constraints_scan.sdc: no u_latch/u_nand_qn beside the sar_afe instance" }
-set_disable_timing -from B -to Y $sar_adc_nqn
+if {[info exists adc_instances] && $scan_adc_n != $adc_instances} {
+    error "constraints_scan.sdc: $scan_adc_n ADC macros found, config.tcl has $adc_instances"
+}
+if {$scan_adc_n == 0} { error "constraints_scan.sdc: no ADC macro found ($scan_adc_cells)" }
 
 # scan data: P0[0..3] in (gpio 24-27), P1 out (gpio 0, 7, 8, 9); the frame's pads
 # are outside the wrapper, so the ports are the boundary, as in constraints.sdc

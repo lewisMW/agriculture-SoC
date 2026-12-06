@@ -129,14 +129,21 @@ set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 # from the launching clock edge, so where the tool counts the clock's insertion
 # delay in it, about 4 ns of the 15 are that; on the 19 Nov database the pins
 # had 11.3 to 12.5 ns of slack against it.) Not scaled with EXTCLK_PERIOD: the
-# requirement is the DAC's, in ns.
+# requirement is the DAC's, in ns. On every ADC instance (sar_adc.sdc found them:
+# sar_adc_ip(i) is instance i's prefix, sar_adc_n_inst their number).
 set ADC_DAC_MAX_DELAY 15.0
-set adc_ctl_pins [get_pins [list ${sar_adc_p}u_afe/sample ${sar_adc_p}u_afe/ctlp\[*\] ${sar_adc_p}u_afe/ctln\[*\] \
-                                 ${sar_adc_p}u_afe/trima\[*\] ${sar_adc_p}u_afe/trimb\[*\]]]
-if {[sizeof_collection $adc_ctl_pins] != 27} {
-    error "constraints.sdc: expected 27 control pins on ${sar_adc_p}u_afe, found [sizeof_collection $adc_ctl_pins]"
+for {set adc_i 0} {$adc_i < $sar_adc_n_inst} {incr adc_i} {
+    set adc_pp [sar_adc_pat $sar_adc_ip($adc_i)]
+    # (one pattern per get_pins: see sar_adc_pat in sar_adc.sdc)
+    set adc_ctl_pins [get_pins ${adc_pp}u_afe/sample]
+    foreach adc_bus {ctlp ctln trima trimb} {
+        set adc_ctl_pins [add_to_collection $adc_ctl_pins [get_pins ${adc_pp}u_afe/${adc_bus}\[*\]]]
+    }
+    if {[sizeof_collection $adc_ctl_pins] != 27} {
+        error "constraints.sdc: expected 27 control pins on $sar_adc_ip($adc_i)u_afe, found [sizeof_collection $adc_ctl_pins]"
+    }
+    set_max_delay $ADC_DAC_MAX_DELAY -to $adc_ctl_pins
 }
-set_max_delay $ADC_DAC_MAX_DELAY -to $adc_ctl_pins
 
 # SWD <-> system clock crossings are multicycle, as in the chip-level constraints
 set_multicycle_path 2 -setup -end -from [get_clocks $SWDCLK] -to [get_clocks $EXTCLK]

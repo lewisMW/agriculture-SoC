@@ -27,7 +27,8 @@ Options (defaults in brackets; paths default relative to this script)
                       every supply pin. Giving any replaces the whole default:
                       [vdda=vccd2 vssa=vssd2 vref=<pad 15's pin, from config.tcl's adc_vref_pin>]
   --top NAME          top cell of the layout netlist [openframe_project_wrapper]
-  --instances N       placements of the macro expected in the layout [1]
+  --instances N       placements of the macro expected in the layout [as many as
+                      ../Cadence/scripts/config.tcl's adc_macros names the macro]
   --macro-dir DIR     where the macro's views are [../../macros/sar_afe]
   --lef FILE          [<macro-dir>/<macro>.lef]
   --lib FILE          repeatable [<macro-dir>/<macro>__*.lib]
@@ -83,6 +84,15 @@ def vref_pin():
     if not m:
         sys.exit("check_macro_supplies.py: no 'set adc_vref_pin' in %s" % cfg)
     return {"noesd": "analog_noesd_io[15]", "esd": "analog_io[15]"}[m.group(1)]
+
+
+def config_instances(macro):
+    """how many ADC instances use <macro>: ../Cadence/scripts/config.tcl's adc_macros"""
+    cfg = os.path.join(HERE, "..", "Cadence", "scripts", "config.tcl")
+    m = re.search(r"^set adc_macros\s+\{([^}]*)\}", open(cfg).read(), re.M) if os.path.exists(cfg) else None
+    if not m:
+        sys.exit("check_macro_supplies.py: no 'set adc_macros {...}' in %s" % cfg)
+    return m.group(1).split().count(macro)
 
 
 DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=" + vref_pin()]
@@ -615,13 +625,15 @@ def main():
     ap.add_argument("--macro", default="sar_afe")
     ap.add_argument("--expect", action="append", metavar="PIN=NET")
     ap.add_argument("--top", default="openframe_project_wrapper")
-    ap.add_argument("--instances", type=int, default=1)
+    ap.add_argument("--instances", type=int, default=None)
     ap.add_argument("--macro-dir", default=os.path.join(HERE, "..", "..", "macros", "sar_afe"))
     ap.add_argument("--lef")
     ap.add_argument("--lib", action="append")
     ap.add_argument("--verilog", action="append")
     ap.add_argument("--cvc-power", default=os.path.join(HERE, "..", "cf", "cvc.power.openframe_project_wrapper"))
     a = ap.parse_args()
+    if a.instances is None:
+        a.instances = config_instances(a.macro)
     if bool(a.netlists) == a.views_only:
         print(__doc__)
         return 2

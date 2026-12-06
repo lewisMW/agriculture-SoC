@@ -305,6 +305,11 @@ defparam u_nanosoc_chip.u_system.IMEM_RAM_ADDR_W     = `OF_IMEM_AW;
 defparam u_nanosoc_chip.u_system.DMEM_RAM_ADDR_W     = `OF_DMEM_AW;
 defparam u_nanosoc_chip.u_system.EXPRAM_L_RAM_ADDR_W = `OF_EXPRAM_L_AW;
 defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
+// The number of ADC instances in the sensing peripheral (NUM_ADC_INSTANCES, 1 to
+// 4; agriculture_soc_main/ADC/extra_adc_instances.md), from the same file:
+// config.tcl's adc_instances. Nothing between here and the peripheral passes it
+// down, so it is set on the peripheral itself.
+defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.NUM_ADC_INSTANCES = `OF_ADC_INSTANCES;
 
   nanosoc_chip u_nanosoc_chip (
 //`ifdef ASIC_TEST_PORTS

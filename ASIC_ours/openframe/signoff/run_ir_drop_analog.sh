@@ -52,7 +52,10 @@ m = re.search(r"^IR_ANALOG: (\S+): vdda on (\S+), vref on (\S+), vss on (\S+); c
 if not m:
     sys.exit("no IR_ANALOG line in the log")
 inst, nvdda, nvref, nvss, ivdda, ivref = m.groups()
-ivdda, ivref = float(ivdda), float(ivref)
+# every macro draws the given currents: the nets carry their sum
+mm = re.search(r"^IR_ANALOG: macros (\d+):", log, re.M)
+nmac = int(mm.group(1)) if mm else 1
+ivdda, ivref = nmac * float(ivdda), nmac * float(ivref)
 lim = float(re.search(r"^IR_ANALOG: limit ([\d.]+) mV", log, re.M).group(1))
 states = sorted(glob.glob(os.path.join(out, "rail", "analog_*")), key=os.path.getmtime)
 if not states:
@@ -73,7 +76,7 @@ for net, kind, cur in ((nvdda, "vdda", ivdda), (nvref, "vref", ivref), (nvss, "v
     rows.append("%-14s %-13s %7.3f mA  worst %s %8.3f mV  drop/I %6.3f ohm  Reff %s ohm  %s"
                 % (net, kind, cur, "drop  " if nom > 0 else "bounce", drop, drop / cur if cur else 0.0,
                    "%.3f-%.3f" % (rb, rw) if rb is not None else "n/a", "OVER LIMIT" if drop > lim else "ok"))
-hdr = ["macro %s; limit %.1f mV per net; state %s" % (inst, lim, st),
+hdr = ["%d ADC macro(s) (first %s), each with the given currents; limit %.1f mV per net; state %s" % (nmac, inst, lim, st),
        "Reff: effective resistance from the wrapper's pins to the macro's best and worst pin;",
        "drop/I: the same with the current spread over the macro's pins, as drawn"]
 open(os.path.join(out, "ir_analog_summary.txt"), "w").write("\n".join(hdr + rows) + "\n")

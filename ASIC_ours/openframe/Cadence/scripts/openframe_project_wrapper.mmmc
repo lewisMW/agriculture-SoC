@@ -123,11 +123,15 @@ set SC_LIB_SLOWCOLD ${sc_lib_dir}/sky130_fd_sc_hd__ss_n40C_1v60.lib
 set SC_LIB_TYPICAL  ${sc_lib_dir}/sky130_fd_sc_hd__tt_100C_1v80.lib
 set SC_LIB_FAST     ${sc_lib_dir}/sky130_fd_sc_hd__ff_100C_1v95.lib
 set SC_LIB_COLD     ${sc_lib_dir}/sky130_fd_sc_hd__ff_n40C_1v95.lib
-set AFE_LIB_SLOW    ${sar_afe_dir}/sar_afe__ss_100C_1v60.lib
-set AFE_LIB_TYPICAL ${sar_afe_dir}/sar_afe__tt_100C_1v80.lib
-set AFE_LIB_FAST    ${sar_afe_dir}/sar_afe__ff_100C_1v95.lib
+# the ADC macros' libraries: one per macro in config.tcl's adc_macros
+set AFE_LIB_SLOW {}; set AFE_LIB_TYPICAL {}; set AFE_LIB_FAST {}
+foreach _m $adc_macro_set {
+    lappend AFE_LIB_SLOW    [adc_macro_file $_m __ss_100C_1v60.lib]
+    lappend AFE_LIB_TYPICAL [adc_macro_file $_m __tt_100C_1v80.lib]
+    lappend AFE_LIB_FAST    [adc_macro_file $_m __ff_100C_1v95.lib]
+}
 foreach _l [concat $DFFRAM_LIBS_SLOW $DFFRAM_LIBS $DFFRAM_LIBS_FAST $DFFRAM_LIBS_COLD \
-        [list $SC_LIB_SLOW $SC_LIB_SLOWCOLD $SC_LIB_TYPICAL $SC_LIB_FAST $SC_LIB_COLD $AFE_LIB_SLOW $AFE_LIB_TYPICAL $AFE_LIB_FAST]] {
+        [list $SC_LIB_SLOW $SC_LIB_SLOWCOLD $SC_LIB_TYPICAL $SC_LIB_FAST $SC_LIB_COLD {*}$AFE_LIB_SLOW {*}$AFE_LIB_TYPICAL {*}$AFE_LIB_FAST]] {
     if {![file exists $_l]} { error "openframe_project_wrapper.mmmc: no timing library $_l" }
 }
 
@@ -137,35 +141,35 @@ create_library_set -name default_libset_max\
    -timing\
     [list $SC_LIB_SLOW \
     {*}$DFFRAM_LIBS_SLOW \
-    $AFE_LIB_SLOW \
+    {*}$AFE_LIB_SLOW \
     {*}$io_max_libs ]
 
 create_library_set -name slowcold_libset_max\
    -timing\
     [list $SC_LIB_SLOWCOLD \
     {*}$DFFRAM_LIBS_SLOW \
-    $AFE_LIB_SLOW \
+    {*}$AFE_LIB_SLOW \
     {*}$io_max_libs ]
 
 create_library_set -name cold_libset_min\
    -timing\
     [list $SC_LIB_COLD \
     {*}$DFFRAM_LIBS_COLD \
-    $AFE_LIB_FAST \
+    {*}$AFE_LIB_FAST \
     {*}$io_min_libs ]
 
 create_library_set -name default_libset_min\
    -timing\
     [list $SC_LIB_FAST \
     {*}$DFFRAM_LIBS_FAST \
-    $AFE_LIB_FAST \
+    {*}$AFE_LIB_FAST \
     {*}$io_min_libs ]
 
 create_library_set -name typical_libset\
    -timing\
     [list $SC_LIB_TYPICAL \
     {*}$DFFRAM_LIBS \
-    $AFE_LIB_TYPICAL \
+    {*}$AFE_LIB_TYPICAL \
     {*}$io_typical_libs ]
 
 create_timing_condition -name default_mapping_tc_2\

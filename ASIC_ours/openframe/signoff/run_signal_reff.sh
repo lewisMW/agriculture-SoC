@@ -64,9 +64,13 @@ def solve(n, g, a, b):
     return x[pos[a]]
 
 rows, bad = [], 0
+res_by = {}            # (adc, pin) -> ohm
+cap_by = {}
 for pin in ("vinp", "vinn"):
-    m = re.search(r"^PIN %s NET (\S+) PORT (\S+) INSTPIN (\S+)" % pin, info, re.M)
-    net, port, instpin = m.groups()
+    ms = re.findall(r"^PIN %s NET (\S+) PORT (\S+) INSTPIN (\S+) ADC (\d+)" % pin, info, re.M)
+    if not ms:
+        rows.append("%-5s: no PIN line" % pin); bad = 1; continue
+    net, port = ms[0][0], ms[0][1]
     txt = open(os.path.join(out, pin + ".spef")).read()
     ru = UNIT[re.search(r"^\*R_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*R_UNIT\s+([\d.]+)", txt, re.M).group(1))
     cu = UNIT[re.search(r"^\*C_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*C_UNIT\s+([\d.]+)", txt, re.M).group(1))
@@ -78,7 +82,6 @@ for pin in ("vinp", "vinn"):
             if len(p) == 2:
                 names[p[0]] = spef_name(p[1].strip())
     def full(tok):
-        # *12:3 or *12/pin or plain names; map the leading *N
         mm = re.match(r"(\*\d+)(.*)", tok)
         return spef_name(names.get(mm.group(1), mm.group(1)) + mm.group(2)) if mm else spef_name(tok)
     dm = re.search(r"^\*D_NET\s+(\S+)\s+([\d.eE+-]+)(.*?)^\*END", txt, re.M | re.S)
@@ -103,18 +106,28 @@ for pin in ("vinp", "vinn"):
             key = (min(i, j), max(i, j))
             g[key] = g.get(key, 0.0) + (1.0 / r if r > 0 else 1e9)
             nres += 1
-    # the two ends: the port node and the macro pin's node (instance:pin; SPEF writes
-    # the hierarchy divider as / and the pin delimiter as :)
-    pins = [k for k in nodes if k.endswith(":" + pin) or k.endswith("/" + pin)]
     ports = [k for k in nodes if k == spef_name(port)]
-    if len(pins) != 1 or len(ports) != 1:
-        rows.append("%-5s %s: ends not found in the SPEF (port %s: %s; macro pin: %s)" % (pin, net, port, ports, pins)); bad = 1; continue
-    r = solve(len(nodes), g, nodes[ports[0]], nodes[pins[0]])
+    if len(ports) != 1:
+        rows.append("%-5s %s: the port %s is not in the SPEF" % (pin, net, port)); bad = 1; continue
     wires = ["%s %s um (w %s)" % w for w in re.findall(r"^WIRE %s (\S+) length_um (\S+) widths_um (.*)$" % pin, info, re.M)]
     vias = ["%s x%s" % v for v in re.findall(r"^VIA %s (\S+) (\d+)$" % pin, info, re.M)]
-    rows.append("%-5s %-22s %-18s -> %-8s Reff %8.3f ohm   C %7.1f fF   %d resistors, %d nodes" % (pin, net, port, pin, r, ctot, nres, len(nodes)))
+    rows.append("%-5s %-14s C %7.1f fF (the whole net)  %d resistors, %d nodes" % (pin, net, ctot, nres, len(nodes)))
     rows.append("      wires: %s" % "; ".join(wires))
     rows.append("      vias:  %s" % ("; ".join(vias) or "none"))
+    for (_n, _p, instpin, adc) in ms:
+        # the macro pin's node: instance:pin (SPEF delimiter :, divider /)
+        inst = spef_name(instpin.rsplit("/", 1)[0])
+        cand = [k for k in nodes if k == inst + ":" + pin or k == inst + "/" + pin]
+        if len(cand) != 1:
+            rows.append("      ADC %s: the pin %s is not in the SPEF (%d matches)" % (adc, instpin, len(cand))); bad = 1; continue
+        res_by[(int(adc), pin)] = solve(len(nodes), g, nodes[ports[0]], nodes[cand[0]])
+adcs = sorted({a for (a, _) in res_by})
+rows.append("per ADC, from the wrapper's pin to the macro's pin:")
+for a in adcs:
+    rp, rn = res_by.get((a, "vinp")), res_by.get((a, "vinn"))
+    if rp is None or rn is None:
+        rows.append("  ADC %d: incomplete" % a); bad = 1; continue
+    rows.append("  ADC %d  vinp %8.3f ohm   vinn %8.3f ohm   difference %6.3f ohm (%.1f %%)" % (a, rp, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
 hdr = ["ADC analog inputs: effective resistance from the wrapper's pin to the macro's pin, routed wiring only",
        "(extraction as the flow's: the LEF's sheet and via resistances unless OF_QRC_TECH; the frame's pad and",
        " its 150 ohm between each analog_io pad and its pin are NOT included)"]
