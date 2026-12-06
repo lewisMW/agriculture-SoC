@@ -24,11 +24,13 @@
 #
 #   make lec      Conformal RTL-to-RTL equivalence of adc_apb_wrapper_rev1.v
 #                 against adc_apb_wrapper_rev2.v (submodules black-boxed),
-#                 ADDR_WIDTH 12 and 16 (equiv/lec_wrapper.do; needs Conformal)
+#                 ADDR_WIDTH 12 and 16, NUM_ADC_INSTANCES 1, 2 and 4
+#                 (LEC_NUMS; needs Conformal)
 #   make equiv    the two wrappers side by side on the same inputs, every output
-#                 and 19 internal registers compared twice a cycle: the directed
+#                 and 21 internal registers compared twice a cycle: the directed
 #                 and the random bench run through both (equiv/), and a long
-#                 random run (equiv/equiv_long_tb.sv; EQ_SEEDS, EQ_OPS)
+#                 random run (equiv/equiv_long_tb.sv; EQ_SEEDS, EQ_OPS), also
+#                 with 2 and 4 ADC instances (EQ_SEEDS16)
 #
 #   STUB_RTC=1    PL031 stand-in (no ARM IP; NOT sign-off)
 # Explicit file lists - never glob (rev0 and both files of module
@@ -115,6 +117,7 @@ EQ_SEEDS   ?= 1 2
 EQ_SEEDS16 ?= 3
 EQ_OPS     ?= 20000
 LEC        ?= lec
+LEC_NUMS   ?= 1 2 4
 
 # like tb_run, but the build log is not printed (it may quote licensed sources)
 define eq_run
@@ -137,8 +140,10 @@ equiv: equiv-prep
 	$(call eq_run,eq_rand,adc_apb_wrapper_rand_tb,$(EQ_DIR)/eq_rand_tb.v $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC))
 	$(call eq_run,eq_long,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC))
 	$(call eq_run,eq_long16,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16)
+	$(call eq_run,eq_long16n2,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16 -GN=2)
+	$(call eq_run,eq_long16n4,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16 -GN=4)
 	@np=0; nf=0; \
-	 for r in eq_dir eq_dir16 eq_rand $(foreach s,$(EQ_SEEDS),eq_long:$(s)) $(foreach s,$(EQ_SEEDS16),eq_long16:$(s)); do \
+	 for r in eq_dir eq_dir16 eq_rand $(foreach s,$(EQ_SEEDS),eq_long:$(s)) $(foreach s,$(EQ_SEEDS16),eq_long16:$(s) eq_long16n2:$(s) eq_long16n4:$(s)); do \
 	    b=$${r%%:*}; s=$${r#*:}; a=""; [ "$$s" = "$$r" ] || a="+seed=$$s +ops=$(EQ_OPS)"; \
 	    $(EQ_DIR)/obj_$$b/V$$b $$a > run_wrap_$${b}_$$s.log 2>&1; \
 	    e="$$(grep -E '^EQUIV: ' run_wrap_$${b}_$$s.log | tail -1)"; o="$$(grep -E '^=== ' run_wrap_$${b}_$$s.log | tail -1)"; \
@@ -153,29 +158,35 @@ equiv: equiv-prep
 # logic itself is compared: every output, every flop, every black-box input.
 # The flop and the two instances whose names differ are paired by renaming
 # rules. ADDR_WIDTH 12 (the module's default, the open SoC) and 16 (the nanosoc
-# chip, through equiv/lec_top16.v). LEC names the Conformal executable.
+# chip), each with NUM_ADC_INSTANCES from LEC_NUMS: a top made from
+# equiv/lec_top16.v sets both. LEC names the Conformal executable.
+LEC_CFGS = $(foreach n,$(LEC_NUMS),$(foreach aw,12 16,n$(n)_aw$(aw)))
 lec:
 	@mkdir -p $(EQ_DIR)/lec
-	@for aw in 12 16; do \
-	    if [ $$aw = 16 ]; then top=lec_top16; g="$(CURDIR)/equiv/lec_top16.v "; else top=adc_apb_wrapper_rev2; g=""; fi; \
-	    { echo "set log file lec_$$aw.log -replace"; \
+	@for c in $(LEC_CFGS); do \
+	    n=$${c#n}; n=$${n%%_*}; aw=$${c##*_aw}; \
+	    sed -e "s/\[15:0\] PADDR/[$$((aw-1)):0] PADDR/" -e "s/^module lec_top16 /module lec_top /" \
+	        -e "s/#(.ADDR_WIDTH(16), .DATA_WIDTH(32))/#(.ADDR_WIDTH($$aw), .DATA_WIDTH(32), .NUM_ADC_INSTANCES($$n))/" \
+	        equiv/lec_top16.v > $(EQ_DIR)/lec/lec_top_$$c.v; \
+	    grep -q "NUM_ADC_INSTANCES($$n)" $(EQ_DIR)/lec/lec_top_$$c.v || { echo "lec: no top for $$c"; exit 1; }; \
+	    { echo "set log file lec_$$c.log -replace"; \
 	      echo "set undefined cell black_box -noascend -both"; \
 	      echo "add notranslate modules fifo_apb_adc sar_adc wrapper_control_2 rtc_control_2 dummy_amux dummy_pll -both"; \
-	      echo "read design -verilog2k -golden $$g$(CURDIR)/adc_apb_wrapper_rev2.v"; \
-	      echo "read design -verilog2k -revised $$g$(CURDIR)/adc_apb_wrapper_rev1.v"; \
-	      echo "set root module $$top -both"; \
+	      echo "read design -verilog2k -golden lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev2.v"; \
+	      echo "read design -verilog2k -revised lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev1.v"; \
+	      echo "set root module lec_top -both"; \
 	      echo 'add renaming rule r_trig "manual_trig" "adc_trig" -golden'; \
 	      echo 'add renaming rule r_amux "u_amux" "amux_inst" -golden'; \
 	      echo 'add renaming rule r_pll "/u_pll" "/pll" -golden'; \
 	      echo "set mapping method -unreach"; echo "set system mode lec"; echo "report unmapped points"; \
 	      echo "add compared points -all"; echo "compare"; echo "report compare data -summary"; \
-	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$aw.do; \
-	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$aw.do > lec_$$aw.out 2>&1 ); \
-	    cp $(EQ_DIR)/lec/lec_$$aw.log lec_wrapper_$$aw.log 2>/dev/null; \
-	    sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$aw.log | grep -E '^[A-Z]' | sed "s/^/ADDR_WIDTH $$aw: /"; \
+	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$c.do; \
+	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$c.do > lec_$$c.out 2>&1 ); \
+	    cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log 2>/dev/null; \
+	    sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$c.log | grep -E '^[A-Z]' | sed "s/^/$$c: /"; \
 	done; \
-	np=0; nf=0; for aw in 12 16; do \
-	    s="$$(sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$aw.log | grep -E '^[A-Z]' | grep -v '^Compared points')"; \
+	np=0; nf=0; for c in $(LEC_CFGS); do \
+	    s="$$(sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$c.log | grep -E '^[A-Z]' | grep -v '^Compared points')"; \
 	    if [ -n "$$s" ] && ! echo "$$s" | grep -qv '^Equivalent '; then np=$$((np+1)); else nf=$$((nf+1)); fi; \
 	done; echo "=== WRAP-LEC: $$np PASSED, $$nf FAILED ==="; [ $$nf = 0 ]
 

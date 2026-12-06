@@ -10,11 +10,13 @@ task eq_cmp(input [8*24-1:0] where);
         r = {`EQ_R_PRDATA, `EQ_R_PREADY, `EQ_R_PSLVERR, `EQ_R_IRQ, `EQ_R_PRESC,
              uut.status_reg, uut.pll_reg, uut.amux_reg, uut.cal_reg, uut.adc_clkdiv_reg,
              uut.adc_samplediv_reg, uut.irq_enable_reg, uut.alarm_offset_reg, uut.poll_enable_reg,
+             uut.adc_inst_en_reg, uut.adc_inst_rst_reg,
              uut.manual_trig, uut.fifo_clear, uut.fifo_rd_en, uut.adc_sample, uut.u_fifo.count,
              uut.u_ctrl.state, uut.u_rtc.state, uut.adc_en, uut.fifo_write_en, uut.rtc_trig};
         x = {X_PRDATA, X_PREADY, X_PSLVERR, X_IRQ, X_PRESC,
              uut_x.status_reg, uut_x.pll_reg, uut_x.amux_reg, uut_x.cal_reg, uut_x.adc_clkdiv_reg,
              uut_x.adc_samplediv_reg, uut_x.irq_enable_reg, uut_x.alarm_offset_reg, uut_x.poll_enable_reg,
+             uut_x.adc_inst_en_reg, uut_x.adc_inst_rst_reg,
              uut_x.manual_trig, uut_x.fifo_clear, uut_x.fifo_rd_en, uut_x.adc_sample, uut_x.u_fifo.count,
              uut_x.u_ctrl.state, uut_x.u_rtc.state, uut_x.adc_en, uut_x.fifo_write_en, uut_x.rtc_trig};
         eq_n = eq_n + 1;

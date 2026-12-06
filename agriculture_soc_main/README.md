@@ -90,8 +90,8 @@ For the chip itself, change the two lines `FSM/wrapper_control.v` and
 |---|---|
 | `make -C FSM equiv-states` | the two state machines, exhaustively: every reachable state of the product machine, every input and an asynchronous reset from each, outputs and the state/counter/flag correspondence compared (`FSM/equiv/bfs.cpp`), for conversion timeouts 1 to 1344; no difference when the FIFO fills only by the machine's own writes, none before the documented one when it fills freely |
 | `make -C FSM equiv-rand` | the two state machines in random co-simulation, with asynchronous resets and reset glitches, outputs and registers compared three times a cycle (`FSM/equiv/eq_rand_tb.sv`) |
-| `make -C Wrapper lec LEC=<Conformal lec>` | the two wrappers by Conformal RTL-to-RTL equivalence, their submodules as black boxes, at `ADDR_WIDTH` 12 and 16: every output, flop and black-box input |
-| `make -C Wrapper equiv` | the two wrappers side by side in one simulation on the same inputs: the directed and the random wrapper benches and a long random run, every output and 19 registers compared twice a cycle (`Wrapper/equiv/`) |
+| `make -C Wrapper lec LEC=<Conformal lec>` | the two wrappers by Conformal RTL-to-RTL equivalence, their submodules as black boxes, at `ADDR_WIDTH` 12 and 16 with `NUM_ADC_INSTANCES` 1, 2 and 4 (`LEC_NUMS`): every output, flop and black-box input |
+| `make -C Wrapper equiv` | the two wrappers side by side in one simulation on the same inputs: the directed and the random wrapper benches and a long random run (also with 2 and 4 ADC instances), every output and 21 registers compared twice a cycle (`Wrapper/equiv/`) |
 
 ## Acceptance regression
 

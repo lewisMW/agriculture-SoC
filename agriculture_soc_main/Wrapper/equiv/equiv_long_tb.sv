@@ -7,9 +7,10 @@
 // idle stretches for conversions and RTC alarms, bursts of random APB pins
 // (protocol violations), and asynchronous PRESETn and nPOR pulses at random
 // moments, also in the middle of transfers.
-//   +seed=<n>  +ops=<n>
+//   +seed=<n>  +ops=<n>; parameter N = NUM_ADC_INSTANCES (1..4)
 module equiv_long_tb;
     parameter ADDR_WIDTH = 12;
+    parameter N = 1;                        // NUM_ADC_INSTANCES
 
     reg                   PCLK = 0, CLK1HZ = 0, PRESETn = 0, nPOR = 0;
     reg                   PSEL = 0, PENABLE = 0, PWRITE = 0, APBACTIVE = 1;
@@ -20,13 +21,15 @@ module equiv_long_tb;
     wire [31:0]           PRDATA, X_PRDATA, R_PRESC, X_PRESC;
     wire                  PREADY, PSLVERR, R_IRQ, X_PREADY, X_PSLVERR, X_IRQ;
 
-    adc_apb_wrapper_rev2 #(.ADDR_WIDTH(ADDR_WIDTH), .DATA_WIDTH(32), .DEFAULT_ALARM_OFFSET(32'd1)) uut (
+    adc_apb_wrapper_rev2 #(.ADDR_WIDTH(ADDR_WIDTH), .DATA_WIDTH(32), .DEFAULT_ALARM_OFFSET(32'd1),
+                           .NUM_ADC_INSTANCES(N)) uut (
         .PCLK(PCLK), .CLK1HZ(CLK1HZ), .RTC_PRESCALE(R_PRESC), .PRESETn(PRESETn), .nPOR(nPOR),
         .PSEL(PSEL), .PADDR(PADDR), .PENABLE(PENABLE), .PWRITE(PWRITE), .PWDATA(PWDATA),
         .PRDATA(PRDATA), .PREADY(PREADY), .PSLVERR(PSLVERR),
         .APBACTIVE(APBACTIVE), .PPROT(PPROT), .PSTRB(PSTRB), .IRQ(R_IRQ),
         .ADC_VINP(1'b0), .ADC_VINN(1'b0));
-    adc_apb_wrapper_rev1_dut #(.ADDR_WIDTH(ADDR_WIDTH), .DATA_WIDTH(32), .DEFAULT_ALARM_OFFSET(32'd1)) uut_x (
+    adc_apb_wrapper_rev1_dut #(.ADDR_WIDTH(ADDR_WIDTH), .DATA_WIDTH(32), .DEFAULT_ALARM_OFFSET(32'd1),
+                               .NUM_ADC_INSTANCES(N)) uut_x (
         .PCLK(PCLK), .CLK1HZ(CLK1HZ), .RTC_PRESCALE(X_PRESC), .PRESETn(PRESETn), .nPOR(nPOR),
         .PSEL(PSEL), .PADDR(PADDR), .PENABLE(PENABLE), .PWRITE(PWRITE), .PWDATA(PWDATA),
         .PRDATA(X_PRDATA), .PREADY(X_PREADY), .PSLVERR(X_PSLVERR),
@@ -72,16 +75,17 @@ module equiv_long_tb;
         begin
             k = rnd(100);
             if (k < 60) begin
-                case (rnd(16))
+                case (rnd(19))
                     0: a = 'h004;  1: a = 'h008;  2: a = 'h00C;  3: a = 'h00C;
                     4: a = 'h100;  5: a = 'h104;  6: a = 'h108;  7: a = 'h10C;
                     8: a = 'h110;  9: a = 'h114; 10: a = 'h118; 11: a = 'h220;
-                   12: a = 'h224; 13: a = 'h228; 14: a = 'h22C; default: a = 'h004;
+                   12: a = 'h224; 13: a = 'h228; 14: a = 'h22C; 15: a = 'h11C;
+                   16: a = 'h120; 17: a = 'h124; default: a = 'h004;
                 endcase
             end else if (k < 85) a = 'h200 + 4 * rnd(8);                 // PL031 registers
             else if (k < 95) begin                                          // unmapped
                 case (rnd(6))
-                    0: a = 'h000; 1: a = 'h010; 2: a = 'h11C; 3: a = 'h230; 4: a = 'h300; default: a = 'h0FC;
+                    0: a = 'h000; 1: a = 'h010; 2: a = 'h128; 3: a = 'h230; 4: a = 'h300; default: a = 'h0FC;
                 endcase
             end else a = rnd(1 << ADDR_WIDTH);                              // anywhere (also unaligned)
             pick_addr = a;
@@ -93,7 +97,9 @@ module equiv_long_tb;
         begin
             pick_data = $random(seed);
             if (rnd(4) != 0) case (a)
-                'h108, 'h10C, 'h228: pick_data = rnd(4);
+                'h108, 'h228:       pick_data = rnd(4);
+                'h10C, 'h11C:       pick_data = rnd(16);             // adc_cal, adc_inst_en: per instance
+                'h124:              pick_data = (rnd(4) == 0) ? rnd(16) : 0;   // adc_inst_rst, mostly released
                 'h110, 'h114:       pick_data = (rnd(8) == 0) ? (rnd(2) ? 32'd0 : 32'd255) : 1 + rnd(6);
                 'h118:              pick_data = rnd(4);
                 'h224:              pick_data = rnd(4);
