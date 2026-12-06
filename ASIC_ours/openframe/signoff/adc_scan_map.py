@@ -22,7 +22,11 @@ import sys
 
 ACC = "chain_ACCEL"
 WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_"
-SINGLE = {"P_MANUAL_TRIG": "manual_trig_reg", "P_POLL_EN": "poll_enable_reg_reg", "P_CAL": "cal_reg_reg"}
+# each: the names the flop has had (the first one present counts): the trigger flop is
+# manual_trig in the 2026 wrapper and adc_trig in the first wrapper carried forward, and the
+# calibration bit became a vector, one bit per ADC instance (bit 0 = the first instance)
+SINGLE = {"P_MANUAL_TRIG": ("manual_trig_reg", "adc_trig_reg"), "P_POLL_EN": ("poll_enable_reg_reg",),
+          "P_CAL": ("cal_reg_reg", "cal_reg_reg[0]")}
 BUSES = {   # name -> (flop pattern with {b} for the bit, width, required)
     "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
     "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
@@ -64,10 +68,14 @@ def main():
     where = {f: k for k, f in enumerate(acc)}
 
     def find(suffix, required=True):
-        k = where.get(WRAP + suffix)
-        if k is None and required:
-            sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, suffix, ACC))
-        return k
+        names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
+        for s in names:
+            k = where.get(WRAP + s)
+            if k is not None:
+                return k
+        if required:
+            sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
+        return None
 
     nl = open(net, errors="replace").read()
     comp = re.search(r"\.Y\((\\\S*_u_adc/comp)\s*\)", nl)
