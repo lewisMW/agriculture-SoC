@@ -14,7 +14,11 @@
 #
 # Groups (in run order):
 #   lint    verilator --lint-only (informational; -Wall warnings don't fail the run)
-#   unit    block TBs: FIFO, FSM, RTC, Wrapper (+rand, +sva), full-SoC check/reset_rand
+#   unit    block TBs: FIFO, FSM, RTC, Wrapper (+rand, +sva), the first team's 2025
+#           benches, the acceptance regression (three configurations), full-SoC
+#           check/reset_rand. The benches build what the present chip builds;
+#           SENS_CFG=ref2026 ./run_all_tests.sh builds the 2026 modules instead
+#           (agriculture_soc_main/verif/sens_rtl.mk)
 #   cov     functional coverage runs (verif/cov) + merged report
 #   uvm     UVM benches (FIFO, full sensing peripheral) — slow first build
 #   nsccov  nanosoc system coverage harness + ADP self-checking tests
@@ -203,7 +207,18 @@ if [ "$DO_UNIT" = 1 ]; then
   run_step fifo-rand     gate "$SOC/FIFO"  "make rand"
   run_step fsm-directed  gate "$SOC/FSM"   "make all"
   run_step fsm-seq       gate "$SOC/FSM"   "make seq"
+  # the first digital team's own 2025 benches, unchanged, on the modules they were
+  # written for (verif/first_team/Makefile; needs the git history)
+  run_step first-team    gate "$SOC/verif/first_team" "make all"
+  # the open SoC's RTC control (RTC/rtc_control_v1core.v over RTC/rtc_control.v)
+  run_step rtc-v1core    gate "$SOC/RTC"   "make v1core"
+  # black-box acceptance regression of the whole peripheral (verif/acceptance):
+  # the open SoC's configuration needs no licensed block; the present chip's and
+  # the 2026 reference configuration follow below
+  run_step acceptance-open gate "$SOC" "verif/acceptance/acceptance.sh $REPO --config open --run $OUT/acceptance-open --clean"
   if need_arm; then
+    run_step acceptance-present gate "$SOC" "verif/acceptance/acceptance.sh $REPO --config present --run $OUT/acceptance-present --clean"
+    run_step acceptance-ref2026 gate "$SOC" "verif/acceptance/acceptance.sh $REPO --config ref2026 --run $OUT/acceptance-ref2026 --clean"
     run_step rtc-directed     gate "$SOC/RTC"     "make all"
     run_step rtc-rand         gate "$SOC/RTC"     "make rand"
     run_step wrapper-directed gate "$SOC/Wrapper" "make all"
@@ -212,7 +227,7 @@ if [ "$DO_UNIT" = 1 ]; then
     run_step soc-check        gate "$SOC"         "make check"
     run_step soc-reset-rand   gate "$SOC"         "make reset_rand"
   else
-    for s in rtc-directed rtc-rand wrapper-directed wrapper-rand wrapper-sva soc-check soc-reset-rand; do skip $s "needs ARM IP"; done
+    for s in acceptance-present acceptance-ref2026 rtc-directed rtc-rand wrapper-directed wrapper-rand wrapper-sva soc-check soc-reset-rand; do skip $s "needs ARM IP"; done
   fi
 fi
 
