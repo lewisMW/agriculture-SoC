@@ -18,7 +18,8 @@
 # propagated, 5 % early / late derates with the shared clock path's pessimism
 # removed, 0.1 ns of clock uncertainty (0.5 ns for hold at the memory blocks),
 # setup in the slow and typical views, hold in five views (fast at -40 C and
-# 100 C, typical, slow at 100 C and -40 C). The wires are extracted as they were
+# 100 C, typical, slow at 100 C and -40 C), and scan shift at the same corners; no pin over its max_transition limit
+# in any setup view. The wires are extracted as they were
 # on 19 Nov, from the LEF's capacitance table at effort low: timing_margins.tcl
 # says why, and what that leaves uncovered.
 #
@@ -27,7 +28,8 @@
 # the database (${block_name}_signoff.stamp: the commit, and checks=pass or fail)
 # that ../../signoff/run_stream_out.sh reads. It fails when a check could not be
 # run or its report is missing, when DRC or antenna violations remain, when
-# setup or hold slack is negative in any view, and when the tool has warned that a
+# setup or hold slack is negative in any view, when a pin is over its max_transition
+# limit, and when the tool has warned that a
 # generated clock lost its source latency. The database is written either way, so that a
 # failure can be looked at. Nothing of an earlier run survives: this stage's
 # reports are moved to ../reports/previous and the old database to
@@ -118,9 +120,12 @@ set signoff_effort [of_extract]
 set_db opt_hold_target_slack 0.05
 set_db opt_setup_target_slack 0.1
 set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+set trans [of_max_transition $REPORT_DIR/max_transition_06_route_in.rpt]
 puts "route_drc.tcl: setup slack per view (ns): [slack_line $setup_slacks]"
 puts "route_drc.tcl: hold slack per view (ns):  [slack_line $hold_slacks]"
-for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $hold_slacks ALL] < 0)} {incr pass} {
+puts "route_drc.tcl: pins over max_transition: $trans"
+# (opt_design repairs design-rule violations, max_transition among them, with setup)
+for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $hold_slacks ALL] < 0 || [dict get $trans ALL] != 0)} {incr pass} {
     opt_design -post_route -setup -hold
     set n [drc_count $REPORT_DIR/drc_06_post_opt$pass.rpt]
     if {$n > 0} {
@@ -134,8 +139,10 @@ for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $
         -prefix FILLOPT$pass -fill_gap -power_domain PD_TOP
     set signoff_effort [of_extract]
     set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+    set trans [of_max_transition $REPORT_DIR/max_transition_06_post_opt$pass.rpt]
     puts "route_drc.tcl: after optimisation pass $pass: setup [slack_line $setup_slacks]"
     puts "route_drc.tcl: after optimisation pass $pass: hold  [slack_line $hold_slacks]"
+    puts "route_drc.tcl: after optimisation pass $pass: pins over max_transition $trans"
 }
 # free sites left in the rows (the report lists them; none is expected between cells)
 check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt
@@ -205,10 +212,20 @@ puts "route_drc.tcl: final setup slack per view (ns): [slack_line $setup_slacks]
 puts "route_drc.tcl: final hold slack per view (ns):  [slack_line $hold_slacks]"
 foreach {_v _x} $setup_slacks { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "setup slack [format %.3f $_x] ns in $_v" } }
 foreach {_v _x} $hold_slacks  { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "hold slack [format %.3f $_x] ns in $_v" } }
-# hold has to have been analysed in the fast, cold and slow views: a database
-# whose views are the old two would otherwise pass on what it never looked at
+# hold has to have been analysed in the fast, cold and slow views, functional and
+# scan shift: a database with fewer views would otherwise pass on what it never
+# looked at
 set n_hold_views [expr {[llength $hold_slacks]/2 - 1}]
-if {$n_hold_views < 5} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 5" }
+if {$n_hold_views < 10} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 10" }
+# pins over their max_transition limit (reports/max_transition_06_signoff.rpt)
+set trans [of_max_transition $REPORT_DIR/max_transition_06_signoff.rpt]
+set n_trans [dict get $trans ALL]
+puts "route_drc.tcl: pins over max_transition per view: $trans"
+if {$n_trans < 0} {
+    lappend signoff_fail "max_transition could not be checked in every setup view"
+} elseif {$n_trans > 0} {
+    lappend signoff_fail "$n_trans pins over max_transition (reports/max_transition_06_signoff.rpt)"
+}
 # The timer's warning that it could not trace a generated clock (sar_clk, sar_clkc,
 # clk1hz) back to its source in some view and used a source latency of 0: every
 # hold number of that clock in that view is then wrong. Seen during post-CTS hold
@@ -254,7 +271,7 @@ foreach _st {1_synth 2_place 3_cts 4_route} {
 }
 set _lines [list "db=${block_name}_signoff" "commit=$_commit" "dirty=$_dirty" "allow_dirty=$_allow" {*}$_stages \
     "time=[clock seconds]" "date=[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S %z}]" \
-    "drc=$n" "antenna=$n_ant" "setup_wns=$ws" "hold_wns=$wh" \
+    "drc=$n" "antenna=$n_ant" "max_transition=$n_trans" "setup_wns=$ws" "hold_wns=$wh" \
     "setup_views=[slack_line $setup_slacks]" "hold_views=[slack_line $hold_slacks]" \
     "extraction_effort=$signoff_effort" "extraction_tech=[expr {[of_qrc_tech] eq "" ? "LEF capacitance table" : [of_qrc_tech]}]" \
     "derate=$OF_DERATE" "generated_clock_latency_warnings=$n_ta1018" "clocks_made_propagated_here=$n_ideal" \

@@ -188,6 +188,39 @@ proc of_view_slacks {side} {
     return $out
 }
 
+# of_max_transition <report>: the pins over their max_transition limit, in every
+# active setup view (the tool checks design rules in the late views only; it
+# refuses a hold view), all into <report>. Returns {view count ...} with the total
+# as the last pair, under the name ALL. A view whose check cannot be run counts as
+# -1 and makes ALL -1: a check that did not run must not read as none found.
+# The limit is the libraries' (1.5 ns for sky130_fd_sc_hd). The 5 Dec build ended
+# with five violations in the typical view and the 6 Dec one with two, on the
+# instruction memory's data outputs (do_lo[...]: driven by the block itself over
+# 1.4 to 1.6 mm with no buffer), while the route stage had ended with none; the
+# sign-off stage did not look.
+proc of_max_transition {rpt} {
+    set fh [open $rpt w]; close $fh
+    set out {}; set all 0
+    foreach v [get_db [get_db analysis_views -if {.is_setup}] .name] {
+        set tmp $rpt.$v
+        file delete -force $tmp
+        if {[catch { report_constraint -drv_violation_type max_transition -all_violators -view $v > $tmp } e]
+            || ![file exists $tmp]} {
+            puts "timing_margins.tcl: max_transition in $v could not be checked: $e"
+            lappend out $v -1; set all -1; continue
+        }
+        set fh [open $tmp r]; set txt [read $fh]; close $fh
+        file delete -force $tmp
+        # one violation = one "<pin> <required> <actual> <slack> <view>" line, slack negative
+        set n [regexp -all -line {^\s*\S+\s+[-0-9.]+\s+[-0-9.]+\s+-[0-9.]+\s+\S+\s*$} $txt]
+        set fh [open $rpt a]; puts $fh "## view $v: $n pins over max_transition\n$txt"; close $fh
+        lappend out $v $n
+        if {$all >= 0} { incr all $n }
+    }
+    lappend out ALL $all
+    return $out
+}
+
 # The memory blocks' input pins, by kind: where the 19 Nov build's worst hold
 # and setup paths end, and where the hold requirement grows fastest from the
 # fast corner to the slow one (data-in hold 0.5 to 0.8 ns fast, 1.3 to 2.3 ns

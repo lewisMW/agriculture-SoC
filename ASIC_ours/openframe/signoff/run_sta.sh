@@ -5,7 +5,8 @@
 #
 # Usage: ./run_sta.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
-# Prints <out_dir>/sta_summary.txt. Exit 0 only if no view has a failing endpoint.
+# Prints <out_dir>/sta_summary.txt. Exit 0 only if no view has a failing endpoint
+# and no setup view a pin over its max_transition limit (<out_dir>/max_transition.rep).
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,4 +22,5 @@ innovus -stylus -no_gui -batch -execute "set DB {$DB}; set OUT {$OUT}" -files "$
 [ -f "$OUT/STA_DONE" ] || { echo "the analysis did not finish: see $OUT/sta.log"; exit 2; }
 cat "$OUT/sta_summary.txt"
 sed -n '/^# DRV/,+10p' "$OUT/timing_summary.rep"
-! grep -qE "failing endpoints [1-9]" "$OUT/sta_summary.txt"
+grep -q "pins over max_transition" "$OUT/sta_summary.txt" || { echo "no max_transition lines in the summary"; exit 2; }
+! grep -qE "failing endpoints [1-9]|pins over max_transition ([1-9]|unchecked)" "$OUT/sta_summary.txt"
