@@ -1,0 +1,70 @@
+# =====================================================================
+# signal_reff.tcl -- the routed wires of the ADC's analog inputs: from the
+# wrapper's pins (the frame's analog_io pads) to the sar_afe macro's vinp and vinn
+# pins. These are signal nets (dont_touch, never buffered), so the rail analysis
+# of ir_drop_analog.tcl does not see them; their resistance comes from the
+# router's extraction instead.
+#
+#   innovus -stylus -no_gui -batch -execute "set DB <routed db>; set OUT <dir>" -files signal_reff.tcl
+#   (run_signal_reff.sh does this and solves the network for the effective resistance)
+#
+# Writes OUT/<pin>.spef (the net's resistor and capacitor network), OUT/nets.txt
+# (per macro pin: the net, its two ends as SPEF names, wire length and width per
+# layer, vias by kind) and SIGNAL_REFF_DONE last.
+#
+# The extraction is the flow's own (timing_margins.tcl): effort low, from the
+# technology LEF's sheet resistance per layer and its via resistances (or the
+# technology file OF_QRC_TECH names). The frame is not in it: the pad, and the
+# 150 ohm the frame puts between each analog_io pad and its pin, come on top.
+# =====================================================================
+foreach v {DB OUT} { if {![info exists $v]} { puts "SIGNAL_REFF_ERROR: set $v with -execute"; exit 1 } }
+file mkdir $OUT
+set OUT [file normalize $OUT]
+read_db $DB
+source [file dirname [info script]]/timing_margins.tcl
+
+set AFE [get_db insts -if {.base_cell.name == sar_afe}]
+if {[llength $AFE] != 1} { puts "SIGNAL_REFF_ERROR: expected one sar_afe instance, found [llength $AFE]"; exit 1 }
+
+# the extraction, at the effort the flow signs off with
+set_db extract_rc_engine post_route
+if {[of_qrc_tech] eq ""} { set_db extract_rc_effort_level low } else { set_db extract_rc_effort_level [of_extract_effort] }
+extract_rc
+
+set fh [open $OUT/nets.txt w]
+foreach pin {vinp vinn} {
+    set p [get_db $AFE .pins */$pin]
+    if {$p eq ""} { puts "SIGNAL_REFF_ERROR: the ADC macro has no $pin pin"; exit 1 }
+    set net [get_db $p .net]
+    set nname [get_db $net .name]
+    set ports [get_db $net .drivers -if {.obj_type == port}]
+    if {$ports eq ""} { set ports [get_db [get_db ports -if ".net.name == $nname"]] }
+    if {[llength $ports] != 1} { puts "SIGNAL_REFF_ERROR: $pin: net $nname has [llength $ports] wrapper ports"; exit 1 }
+    set loads [concat [get_db $net .drivers] [get_db $net .loads]]
+    puts $fh "PIN $pin NET $nname PORT [get_db $ports .name] INSTPIN [get_db $p .name] TERMS [llength $loads] [get_db $loads .name]"
+    # wire length and width per layer
+    array unset len; array unset wid
+    foreach w [get_db $net .wires] {
+        set ly [get_db $w .layer.name]
+        if {![info exists len($ly)]} { set len($ly) 0.0; set wid($ly) {} }
+        set len($ly) [expr {$len($ly) + [get_db $w .length]}]
+        set _w [get_db $w .width]
+        if {[lsearch -exact $wid($ly) $_w] < 0} { lappend wid($ly) $_w }
+    }
+    foreach ly [lsort [array names len]] { puts $fh "WIRE $pin $ly length_um [format %.2f $len($ly)] widths_um [lsort -real $wid($ly)]" }
+    array unset nv
+    foreach v [get_db $net .vias] {
+        set k [get_db $v .via_def.name]
+        if {![info exists nv($k)]} { set nv($k) 0 }
+        incr nv($k)
+    }
+    foreach k [lsort [array names nv]] { puts $fh "VIA $pin $k $nv($k)" }
+    if {[catch { write_parasitics -spef_file $OUT/$pin.spef -net_name $nname } e]} {
+        puts "SIGNAL_REFF_ERROR: write_parasitics for $nname: $e"; exit 1
+    }
+    if {![file exists $OUT/$pin.spef]} { puts "SIGNAL_REFF_ERROR: no SPEF written for $nname"; exit 1 }
+}
+close $fh
+set fh [open $OUT/SIGNAL_REFF_DONE w]; puts $fh $DB; close $fh
+puts SIGNAL_REFF_DONE
+exit 0

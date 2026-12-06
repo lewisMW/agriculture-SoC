@@ -747,11 +747,16 @@ foreach _m [of_mem_insts] {
     }
 }
 
+### The ADC's two analog inputs, pad to macro: fixed 5 um wires on met3 and met4,
+### drawn here, after the grid, and left alone by the router (adc_inputs.tcl). Sets
+### adc_input_nets.
+source ../scripts/adc_inputs.tcl
+
 ### The tool's own DRC of what is in the database now: special wires and vias, macros
 ### and pins (cells are not placed yet and are skipped). The loops above see neither
 ### the vias of vccd1/vssd1 (the rails' stacks have met2 and met3 pads, and they pass
 ### the ADC's met3 straps) nor cut spacing. A marker that names one of the ADC's
-### supply nets stops the script. The others are counted: the frame's vccd1/vssd1 pins
+### supply nets or its inputs stops the script. The others are counted: the frame's vccd1/vssd1 pins
 ### against the connection blocks' met3 obstruction are expected, six of them
 ### (route_drc.tcl leaves them out in the same way).
 file mkdir $REPORT_DIR
@@ -761,12 +766,12 @@ set _f [open $REPORT_DIR/drc_power_plan.rpt r]; set _txt [read $_f]; close $_f
 set _all   [regexp -all -line {^(?!Bounds)[A-Za-z][A-Za-z ]*: \( } $_txt]
 set _frame [regexp -all -line {^SHORT: .*Special Wire of Net v(cc|ss)d1 & Blockage of Cell v(cc|ss)d1_connection} $_txt]
 set _names {}
-foreach _n $adc_ring_nets { lappend _names [string map [list \[ \\\[ \] \\\]] $_n] }
+foreach _n [concat $adc_ring_nets $adc_input_nets] { lappend _names [string map [list \[ \\\[ \] \\\]] $_n] }
 set _re [format {^(?!Bounds)[A-Za-z][A-Za-z ]*: \( .*Net (%s)( |$).*$} [join $_names |]]
 set _mine [regexp -all -line -inline $_re $_txt]
-puts "power_plan.tcl: check_drc: $_all markers, $_frame of them frame pin / connection block, [expr {[llength $_mine] / 3}] naming an ADC supply ($REPORT_DIR/drc_power_plan.rpt)"
+puts "power_plan.tcl: check_drc: $_all markers, $_frame of them frame pin / connection block, [expr {[llength $_mine] / 3}] naming an ADC supply or input ($REPORT_DIR/drc_power_plan.rpt)"
 if {[llength $_mine]} {
-    error "power_plan.tcl: check_drc: [expr {[llength $_mine] / 3}] markers name an ADC supply net, the first: [lindex $_mine 0]"
+    error "power_plan.tcl: check_drc: [expr {[llength $_mine] / 3}] markers name an ADC supply or input net, the first: [lindex $_mine 0]"
 }
 if {[catch {delete_markers -all} _err]} { puts "power_plan.tcl: the check's markers stay in the database ($_err)" }
 
