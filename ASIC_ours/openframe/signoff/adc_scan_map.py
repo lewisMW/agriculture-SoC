@@ -31,7 +31,10 @@ BUSES = {   # name -> (flop pattern with {b} for the bit, width, required)
     "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
     "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
     "P_SARSTATE":  ("u_adc/u_logic_state_reg[{b}]", 3, True),
-    "P_CTRLSTATE": ("u_ctrl/state_reg[{b}]", 3, True),
+    # the first state machine carried forward (FSM/wrapper_control.v) keeps its state in
+    # current_state[4:0] (codes 0..8; synthesis removes bit 4 as constant); its "state" is a
+    # translate_off mirror for the benches, not a flop. IDLE is 0 in both machines.
+    "P_CTRLSTATE": ("u_ctrl/current_state_reg[{b}]", 4, True),
     "P_FIFOCOUNT": ("u_fifo_count_reg[{b}]", 5, True),
     "P_WRPTR":     ("u_fifo_wr_ptr_reg[{b}]", 4, True),
     "P_RDPTR":     ("u_fifo_rd_ptr_reg[{b}]", 4, True),
