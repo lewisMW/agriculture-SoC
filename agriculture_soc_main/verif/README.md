@@ -1,11 +1,20 @@
 # Sensing peripheral verification
 
 This directory holds the sign-off flow for the sensing peripheral: the RTC
-controller (`RTC/rtc_control_2.v`), the sampling FSM (`FSM/wrapper_control_2.v`),
-the sample FIFO (`FIFO/fifo_apb_adc.v`) and the APB wrapper that ties them to
-the SAR ADC (`Wrapper/adc_apb_wrapper_rev2.v`). The same RTL is used by the
-standalone SoC in `agriculture_soc_main/` and by the NanoSoC integration in
+controller (`RTC/rtc_control_2.v`), the sampling FSM (`FSM/wrapper_control.v`,
+module `wrapper_control_2`), the sample FIFO (`FIFO/fifo_apb_adc.v`) and the
+APB wrapper that ties them to the SAR ADC (`Wrapper/adc_apb_wrapper_rev1.v`,
+module `adc_apb_wrapper_rev2`). The same RTL is used by the standalone SoC in
+`agriculture_soc_main/` and by the NanoSoC integration in
 `nanosoc/system/src/accelerator_subsystem.v`.
+
+The FSM and the wrapper are the first digital team's files carried forward to
+the function of the modules written in 2026, `FSM/wrapper_control_2.v` and
+`Wrapper/adc_apb_wrapper_rev2.v`, which stay in the tree for comparison and
+are proved equivalent to them ([`../README.md`](../README.md)). Every step
+below builds the present chip's files; `SENS_CFG=ref2026` builds the 2026
+files instead (`sens_rtl.mk`; for `make`, `lint_check.py`,
+`sva_mut/run_mutations.py` and `signoff.py` alike).
 
 ## Design decisions the checks rely on
 
@@ -30,7 +39,8 @@ standalone SoC in `agriculture_soc_main/` and by the NanoSoC integration in
    holds (`IRQ_ENABLE` bit 0: FIFO not empty, bit 1: FIFO full), cleared by
    reading the samples out, a FIFO clear or clearing the enable.
 
-The register map is defined in `Wrapper/adc_apb_wrapper_rev2.v` and
+The register map is defined in `Wrapper/adc_apb_wrapper_rev1.v` (and, the
+same, in `Wrapper/adc_apb_wrapper_rev2.v`) and
 `nanosoc/system/testcodes/sensing_ip.h`.
 
 ## Running it
@@ -87,6 +97,10 @@ tagged `[SUSPECTED RTL BUG <ID>]`. They still count as failures. With
 | `rob` | `Wrapper/sens_rob_tb.sv` | ROB-1: recovery from illegal FSM states |
 | `xsafe` | `Wrapper/` (directed bench, random initial values) | ROB-2: no X propagation from uninitialised registers, 5 seeds |
 | `soc_check`, `soc_reset` | `agriculture_soc_checked_tb.v`, `agriculture_soc_reset_rand_tb.v` | full standalone SoC, including random reset timing |
+| (runner `acceptance-*`) | `verif/acceptance/` | black-box acceptance regression of the whole peripheral in three configurations: the present chip, the open SoC, the 2026 modules |
+| (runner `first-team`) | `verif/first_team/` | the first team's own 2025 benches on the modules they were written for, from git history |
+| (runner `rtc-v1core`) | `RTC/tb_rtc_control_v1core.v` | the open SoC's RTC control (`RTC/rtc_control_v1core.v` over `RTC/rtc_control.v`) |
+| `make -C FSM equiv`, `make -C Wrapper equiv lec` | `FSM/equiv/`, `Wrapper/equiv/` | equivalence of each pair of files (exhaustive state comparison, random co-simulation, Conformal, side-by-side simulation) |
 
 At chip level, the NanoSoC firmware tests in `nanosoc/system/testcodes/`
 (`sensing_*_test`, FW-1..6, `clock_ctrl_test`, `sensing_irq_test`, and the
@@ -115,6 +129,20 @@ and `verif/cov/open_bugs.txt` lists no open bug. The two UVM benches
 (`uvm_fifo`, `uvm_sensing`) were not run, because the build machine has no UVM
 library. The coverage, mutation and lint figures in the table are those of
 22 Nov.
+
+6 Dec 2026, with the first team's state machine and wrapper in the present
+chip (the default of every step since; Verilator 5.054, real PL031): every
+bench passes with the same check counts as on the 2026 modules; SVA mutation
+55 / 55 on the present chip's files and on the 2026 files (after the two
+three-way successor checks of the FSM were given named nets, see
+`sensing_assertions.sv`); code coverage 100 % of lines on the six gated files
+(this Verilator reports no branch points); the functional gate gives the same
+hits and holes for both configurations on that machine (no UVM runs there);
+lint has no unwaived warning in either configuration, apart from the stale
+waiver L-10 with this Verilator; the acceptance regression passes 42 / 42 for
+the present chip and for the 2026 modules, and 38 + the 4 known RTC
+differences for the open SoC; the 20 NanoSoC firmware tests pass under
+Xcelium; the full-SoC `check` and `reset_rand` pass.
 
 ## RTL fixes made during verification
 

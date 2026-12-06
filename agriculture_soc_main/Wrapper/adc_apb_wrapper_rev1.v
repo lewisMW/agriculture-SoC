@@ -2,7 +2,7 @@
 // Module inspired by fpu_apb_wrapper.v
 // >>> added: what this file is
 // -----------------------------------------------------------------------------
-// adc_apb_wrapper_rev1x.v
+// Wrapper/adc_apb_wrapper_rev1.v: holds module adc_apb_wrapper_rev2, not adc_apb_wrapper_rev1
 //
 // The APB slave of the sensing peripheral: the FIFO version of the first
 // wrapper (adc_apb_wrapper_rev1.v) carried forward to today's function. It has

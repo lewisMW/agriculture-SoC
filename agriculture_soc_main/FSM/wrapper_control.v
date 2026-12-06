@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 // -----------------------------------------------------------------------------
-// wrapper_control_v1core.v  (v1core: this header block is added)
+// FSM/wrapper_control.v: holds module wrapper_control_2, not wrapper_control  (v1core: this header block is added)
 //
 // The sampling FSM of the sensing peripheral: module wrapper_control_2, with
 // the name, parameter and ports of FSM/wrapper_control_2.v, so either file
