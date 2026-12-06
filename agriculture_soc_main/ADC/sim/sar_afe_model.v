@@ -74,7 +74,12 @@
 // latch: both HIGH while clk is low (TRST after the falling edge); on the
 // rising edge ONE output falls after TDEC: outn when the vinp side wins
 // (bit = 1), outp otherwise. These are the .lib's clk -> outp/outn arcs
-// (decision 1.0 ns, reset 0.3 ns).
+// (decision 1.0 ns, reset 0.3 ns). A clock pulse shorter than TDEC gives no
+// decision (its falling edge cancels it), so the outputs are never both low
+// and never low after a reset; a clk edge to or from X/Z makes them X until
+// clk is next low. Without this, an X on clk in a gate-level scan shift
+// (0 -> X -> 1: two rising edges and no reset) left both outputs low, and
+// their release together set the zero-delay NAND latch oscillating.
 // -----------------------------------------------------------------------------
 `ifndef SAR_AMS
 module sar_afe #(
@@ -248,27 +253,62 @@ module sar_afe #(
         end
     end
 
-    always @(posedge clk) begin
-        if (sample === 1'b1) begin         // switches closed: compare the inputs
-            vtp = vin_p($realtime * 1.0e-9);
-            vtn = vin_n($realtime * 1.0e-9);
-        end else begin
-            vtp = vtop(vsp, csp, ctlp);
-            vtn = vtop(vsn, csn, ctln);
+    // The comparator as the macro has it: a clean rising edge of clk (0 to 1)
+    // starts a decision, and ONE output falls TDEC later if clk is still high
+    // then: a falling edge before that cancels it (a pulse shorter than the
+    // decision time gives no decision), so an output can never fall after a
+    // reset, and the two outputs are never low together. clk low resets: both
+    // outputs high TRST after clk went low. An edge to or from X/Z is no known
+    // edge: the outputs are X until clk is next low. (Clean clock pulses of at
+    // least TDEC behave exactly as before.)
+    integer gen     = 0;      // clk events so far: a decision is due only if none came since its edge
+    integer n_rst   = 0;      // resets started so far
+    integer dec_tok = -1;     // the event number of a decision now due (set TDEC after its edge)
+    integer rst_tok = -1;     // set TRST after clk went low
+    reg     clk_prev = 1'b0;      // the model starts in reset (outputs high), as with clk low
+
+    always @(clk) begin
+        gen = gen + 1;
+        if (clk === 1'b1 && clk_prev === 1'b0) begin    // rising edge: decide
+            if (sample === 1'b1) begin     // switches closed: compare the inputs
+                vtp = vin_p($realtime * 1.0e-9);
+                vtn = vin_n($realtime * 1.0e-9);
+            end else begin
+                vtp = vtop(vsp, csp, ctlp);
+                vtn = vtop(vsn, csn, ctln);
+            end
+            dec = (vtp + vos - trima * vtrim_lsb) > (vtn - trimb * vtrim_lsb);
+            n_decisions = n_decisions + 1;
+            if (verbose)
+                $display("sar_afe_model %0t: ctlp=%02h trima=%02h vtp=%.4f vtn=%.4f -> %0d",
+                         $time, ctlp, trima, vtp, vtn, dec);
+            dec_tok <= #(tdec) gen;
+        end else if (clk === 1'b0) begin                 // low (from 1 or X): reset
+            n_rst = n_rst + 1;
+            rst_tok <= #(trst) n_rst;
+        end else begin                                   // to or from X/Z: unknown
+            outp_r = 1'bx;
+            outn_r = 1'bx;
         end
-        dec = (vtp + vos - trima * vtrim_lsb) > (vtn - trimb * vtrim_lsb);
-        n_decisions = n_decisions + 1;
-        if (verbose)
-            $display("sar_afe_model %0t: ctlp=%02h trima=%02h vtp=%.4f vtn=%.4f -> %0d",
-                     $time, ctlp, trima, vtp, vtn, dec);
-        if (dec) outn_r <= #(tdec) 1'b0;
-        else     outp_r <= #(tdec) 1'b0;
+        clk_prev = clk;
     end
 
-    always @(negedge clk) begin            // reset: both outputs high
-        outp_r <= #(trst) 1'b1;
-        outn_r <= #(trst) 1'b1;
-    end
+    always @(rst_tok)                      // reset: both outputs high (not while clk is X)
+        if (clk === 1'b0 || clk === 1'b1) begin
+            outp_r = 1'b1;
+            outn_r = 1'b1;
+        end
+
+    always @(dec_tok)                      // the decision, if clk has not moved since its edge
+        if (dec_tok == gen) begin
+            if (outp_r === 1'b1 && outn_r === 1'b1) begin
+                if (dec) outn_r = 1'b0;
+                else     outp_r = 1'b0;
+            end else begin                 // not reset before it (TDEC < TRST): unknown
+                outp_r = 1'bx;
+                outn_r = 1'bx;
+            end
+        end
 
 endmodule
 `endif // SAR_AMS
