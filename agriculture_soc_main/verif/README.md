@@ -88,6 +88,7 @@ tagged `[SUSPECTED RTL BUG <ID>]`. They still count as failures. With
 | `fifo_rand` | `FIFO/fifo_apb_adc_rand_tb.v` | FIFO against a reference model, invariants, random traffic |
 | `fsm`, `fsm_seq` | `FSM/wrapper_control_2_tb.v`, `FSM/wrapper_control_seq_tb.v` | FSM states and sequencing, FSM-1..5 (trigger in every busy state, stuck ADC, FIFO full, no stale sample after a timeout) |
 | `adc`, `adc_cal`, `adc_div` | `ADC/tb/` | SAR ADC digital with a behavioural analog model, ADC-1..5, clock dividers 1/2/4/8 |
+| `adc_model` | `ADC/tb/sar_afe_model_tb.v` (Icarus) | the analog macro's behavioural model alone: decision and reset times, no decision from a clock pulse shorter than the decision time, never both outputs low (also with X on its clock) |
 | `uvm_fifo`, `uvm_sensing` | `verif/uvm/` | UVM benches for the FIFO and the whole peripheral |
 | `rtc`, `rtc_rand`, `rtc_clo` | `RTC/` | RTC controller: directed, random, and closure tests RTC-1..14 |
 | `wrap`, `wrap_rand`, `wrap_sva` | `Wrapper/` | wrapper directed and constrained-random traffic, with bound SVA |

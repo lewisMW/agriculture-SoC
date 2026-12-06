@@ -68,6 +68,7 @@ STEPS = [
     ("adc",         "free", "make -C ADC all",         ["SAR_ADC_TB"]),
     ("adc_cal",     "free", "make -C ADC cal",         ["SAR_ADC_CAL[div4]"]),
     ("adc_div",     "free", "make -C ADC div",         ["SAR_ADC_CAL[div1]", "SAR_ADC_CAL[div2]", "SAR_ADC_CAL[div8]"]),
+    ("adc_model",   "free", "make -C ADC model",       ["SAR_AFE_MODEL"]),
     ("uvm_fifo",    "free", "make -C verif/uvm/fifo build run", ["FIFO-UVM"]),
     ("rtc",         "ip",   "make -C RTC all",         ["RTC"]),
     ("rtc_rand",    "ip",   "make -C RTC rand",        ["RTC-RAND"]),
