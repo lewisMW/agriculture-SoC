@@ -4,15 +4,23 @@ A small RISC-V system for the same ChipFoundry OpenFrame user area (SKY130) as t
 nanosoc design in `../openframe`, built only from open-source parts and the team's own
 RTL, so that the whole design can be published. It keeps the team's sensing peripheral
 (`adc_apb_wrapper_rev2`) with its SAR ADC and the same `sar_afe` analog macro, DFFRAM
-memories and a synthesised boot ROM, and replaces the Arm processor and the Arm real-time
-clock:
+memories, a synthesised boot ROM and the present design's scan chains, and replaces the
+Arm processor and the Arm real-time clock:
 
 - processor: [Hazard3](https://github.com/Wren6991/Hazard3) (RV32IMC), with its RISC-V
   debug module and JTAG transport on four pads;
 - bus parts, UART and SPI controller: Hazard3's example-SoC library
   ([libfpga](https://github.com/Wren6991/libfpga));
-- the RTC behind the sensing peripheral: a new `rtc_control_2` (this directory), built on
-  the team's own counter-and-match logic, in place of the version that wraps a licensed RTC.
+- the RTC behind the sensing peripheral: the first digital team's RTC control of 2025
+  (`agriculture_soc_main/RTC/rtc_control.v`, its own seconds counter and match), given
+  today's interface by `RTC/rtc_control_v1core.v`, in place of the version that wraps a
+  licensed RTC.
+
+The sensing peripheral's state machine and wrapper are the first digital team's too
+(`FSM/wrapper_control.v`, `Wrapper/adc_apb_wrapper_rev1.v`, brought up to today's
+function and interfaces in place; the headers of the files say what changed). Their
+firmware-visible behaviour is that of the 2026 modules, apart from the RTC's registers
+(below).
 
 This directory holds the RTL, the boot ROM, the simulations and (in `Cadence/` and
 `signoff/`) the build flow. Third-party sources are fetched, not copied in.
@@ -25,9 +33,10 @@ This directory holds the RTL, the boot ROM, the simulations and (in `Cadence/` a
 | `ahbl_splitter`, `ahbl_to_apb`, `apb_splitter`, `uart_mini`, `spi_mini` and helpers | libfpga (commit 9d50e12e, Hazard3's `example_soc/libfpga` submodule) | WTFPL-style "do what you want" |
 | `CF_gpio_config` | ChipFoundry, used from `../openframe/rtl/` | Apache-2.0 |
 | `DFFRAM512x32` | ChipFoundry's pre-hardened OL-DFFRAM blocks (`../openframe/fetch_dffram.sh`) | Apache-2.0 |
-| `adc_apb_wrapper_rev2`, `wrapper_control_2`, `fifo_apb_adc`, `sar_adc`, `sar_comp_latch`, `sarlogic`, `dummy_amux`, `dummy_pll` | the team's RTL in `agriculture_soc_main/` and `analog/`, unchanged | the repository's |
+| `adc_apb_wrapper_rev2` (`Wrapper/adc_apb_wrapper_rev1.v`), `wrapper_control_2` (`FSM/wrapper_control.v`), `rtc_control_2` (`RTC/rtc_control_v1core.v`) with `rtc_control` (`RTC/rtc_control.v`), `fifo_apb_adc`, `sar_adc`, `sar_comp_latch`, `sarlogic`, `dummy_amux`, `dummy_pll` | the team's RTL in `agriculture_soc_main/` and `analog/` | the repository's |
 | `sar_afe` | the analog team's macro, `ASIC_ours/macros/sar_afe` | the repository's |
-| `openframe_project_wrapper`, `opensoc`, `opensoc_rom`, `opensoc_bootrom`, `opensoc_ram`, `opensoc_gpio`, `rtc_control_2`; boot ROM; benches | this directory | the repository's |
+| `openframe_project_wrapper`, `opensoc`, `opensoc_rom`, `opensoc_bootrom`, `opensoc_ram`, `opensoc_gpio`, `opensoc_scan_cfg`; boot ROM; benches | this directory | the repository's |
+| scan insertion, scan-shift constraints, power plan, scan check, ATPG, sign-off scripts | the present design's flow in `../openframe` (used unchanged; see "Build flow and sign-off") | the repository's |
 
 The port list of `openframe_project_wrapper` is ChipFoundry's OpenFrame template's
 (Apache-2.0).
@@ -37,6 +46,7 @@ The port list of `openframe_project_wrapper` is ChipFoundry's OpenFrame template
 ```
 openframe_project_wrapper
   nrst_hold            64-flop reset hold
+  u_scan_cfg           opensoc_scan_cfg: scan-test mode and scan pads
   u_gpio_cfg_<n>       CF_gpio_config, one per pad (pads 0, 3, 8, 11 are wired by hand)
   u_soc  opensoc
     u_rst_dbg, u_rst_dmi, u_rst_sys, u_rst_cpu   reset synchronisers
@@ -46,9 +56,12 @@ openframe_project_wrapper
     u_ram/u_blk0 .. u_blk3             DFFRAM512x32 macros
     u_apb      apb_splitter -> u_uart, u_timer, u_gpio, u_spi, u_sensing
     clk1hz_reg                         the RTC's 1 Hz tick
-    u_sensing  adc_apb_wrapper_rev2
+    u_sensing  adc_apb_wrapper_rev2    (Wrapper/adc_apb_wrapper_rev1.v)
+      u_ctrl                           wrapper_control_2 (FSM/wrapper_control.v)
+      u_fifo                           fifo_apb_adc
       u_adc/u_afe                      sar_afe macro
-      u_rtc                            rtc_control_2 (open version)
+      u_rtc                            rtc_control_2 (RTC/rtc_control_v1core.v)
+        u_core                         rtc_control (RTC/rtc_control.v)
 ```
 
 ## Processor configuration
@@ -93,29 +106,40 @@ CSR `+0x0`, DIV `+0x4`, FSTAT `+0x8`, TX `+0xC`, RX `+0x10`.
 23 bits: bits 0-4 are pads 0-4, bits 5-9 pads 7-11, bits 10-21 pads 24-35, bit 22 the LED
 (pad 43, always an output, low after reset). All other bits are inputs after reset.
 
-### RTC (`rtl/rtc_control_2.v`), in the sensing peripheral's window at `0x200`
+### RTC (`agriculture_soc_main/RTC/rtc_control_v1core.v` around `RTC/rtc_control.v`), in the sensing peripheral's window at `0x200`
 
-The time is a seconds counter advanced by the 1 Hz tick; the alarm fires every
-`rtc_alarm_off` seconds (the sensing peripheral's register `0x224`) and, while polling is
-on (`rtc_ctrl`, `0x228`), starts one conversion. The tick's half period in clock cycles
-is the sensing peripheral's `rtc_prescale` (`0x22C`, reset 5,000,000 for 10 MHz).
+The first digital team's RTC control of 2025: a seconds counter clocked by the 1 Hz tick
+(`CLK1HZ`), a match register and comparator, an interrupt flag with mask and clear, and an
+APB register block with the PL031's offsets. The adapter around it (`rtc_control_v1core.v`,
+module `rtc_control_2`) is the control unit it was designed to be driven by: it arms the
+match every `rtc_alarm_off` seconds (the sensing peripheral's register `0x224`; 0 counts as
+1) and, while polling is on (`rtc_ctrl`, `0x228`), starts one conversion per alarm; it also
+makes the RTC's resets and makes each of its clock-domain crossings safe (the file's header
+lists them). The tick's half period in clock cycles is the sensing peripheral's
+`rtc_prescale` (`0x22C`, reset 5,000,000 for 10 MHz); it must be at least 16 (a tick period
+of 32 clock cycles or more).
 
 | Address | Register | |
 |---|---|---|
-| `0x4000_4200` | TIME | seconds since power-on or the last LOAD (read only) |
-| `0x4000_4204` | ALARM | the armed alarm period in seconds (`rtc_alarm_off`, 0 counts as 1) |
-| `0x4000_4208` | LOAD | write: set the time; read: the time |
-| `0x4000_420C` | CTRL | reads 1 (the counter always runs); writes are ignored |
-| `0x4000_4210` | STATUS | bit 0 alarm pending, bit 1 polling enabled |
-| `0x4000_4214` | ELAPSED | seconds since the alarm was armed |
+| `0x4000_4200` | RTCDR | the time: seconds since power-on or the last load (read only) |
+| `0x4000_4204` | RTCMR | the armed alarm match: the time of the last arm + period - 1 (read only; the alarm logic owns it, writes are ignored) |
+| `0x4000_4208` | RTCLR | write: load the time; the counter takes the value on the second tick after the write and counts on from there (a further write within six ticks of a load waits until that load is done). Read: the last value written |
+| `0x4000_420C` | RTCCR | bit 0 counter enable: reads 1; writes cannot stop the counter |
+| `0x4000_4210` | RTCIMSC | bit 0 alarm interrupt mask (set to 1 at every arm) |
+| `0x4000_4214` | RTCRIS | bit 0 the raw alarm flag (read only) |
+| `0x4000_4218` | RTCMIS | bit 0 the flag AND the mask (read only) |
+| `0x4000_421C` | RTCICR | write 1: clear the flag (it clears within a few ticks, through the core's 1 Hz synchroniser); also drops a pending alarm without a sample |
 
-Behaviour, the same as the team's version from the sensing peripheral's side: the time
+Behaviour from the sensing peripheral's side, as with the team's 2026 RTC: the time
 survives a system (APB) reset and is cleared only by the power-on reset (here: the reset
-pad, power-on, FLASH_PROG; not a debugger's system reset); a pending alarm is serviced
-with one sample as soon as polling is on; a changed period re-arms from the change. All
-of it runs on the system clock; the tick is sampled through a two-flop synchroniser. The
-alarm counts ticks since it was armed rather than matching the time of day, so setting
-the time cannot skip or delay an alarm.
+pad, power-on, FLASH_PROG; not a debugger's system reset), and counts again within three
+ticks of it; the alarm matches the time of day (a load that reaches the match early brings
+the alarm early; a match that does not come is served one tick late, so a sample is never
+more than `rtc_alarm_off` + 1 ticks after the arm); while polling is off an alarm stays
+pending and is served with one sample as soon as polling is on; a changed period re-arms
+from the next tick without a sample. Every access to the region takes wait states (4
+typically, under 20), never an error. Firmware: `sw/tests/opensoc.h` (`RTC_DR` ...
+`RTC_ICR`); `sw/tests/sensing.c` loads the time and waits for it to land.
 
 ## Pads
 
@@ -129,8 +153,8 @@ the time cannot skip or delay an alarm.
 | 43 | LED |
 | 20, 21, 22, 23 | JTAG TCK (pad pull-down), TMS (pull-up), TDI (pull-up), TDO |
 | 0-4, 7-11, 24-35 | general GPIO; pads 0, 3, 8, 11 have the pad's pull-up while not driven |
-| 15, 16, 17 | ADC_VREF, ADC_VINP, ADC_VINN (analog) |
-| 18, 19 | reserved: inputs with pull-down |
+| 15, 16, 17 | ADC_VREF, ADC_VINP, ADC_VINN (analog). The reference is on pad 15's `analog_io` pin (through the frame's 150 ohm) by default, or on its `analog_noesd_io` pin: `adc_vref_pin` in `Cadence/scripts/config.tcl` |
+| 18, 19 | TEST, SE of the scan test (pad pull-down; see "Scan test"). Leave them low on a board |
 | 12, 13 | unused (analog mode) |
 
 ## RAM timing
@@ -146,15 +170,78 @@ store-data forwarding multiplexer and byte replication only.
 ## Clocks and resets
 
 One system clock from pad 38. TCK is asynchronous to it; the JTAG transport crosses to the
-system clock inside (Hazard3's asynchronous APB bridge). The 1 Hz tick is a flop of the
-system clock domain that the RTC samples through a synchroniser, not a clock.
+system clock inside (Hazard3's asynchronous APB bridge). The 1 Hz tick (`clk1hz_reg`, a
+divider of the system clock) clocks the RTC's seconds counter, as in the present chip: a
+generated clock, asynchronous to the system clock, that the RTC meets through its own
+synchronisers. The ADC's divided clocks are generated clocks as in the present chip.
 
 The system reset is the frame's master reset AND its power-on reset AND NOT FLASH_PROG,
 held for 64 clock edges in the wrapper. Inside `opensoc` the debug module and the JTAG
 transport are reset by the frame's power-on reset only, so the debugger stays connected
-through every other reset; the debug module's `ndmreset` resets the processor, the bus and
-the peripherals (not the RTC's time), and `hartreset` the processor. Each reset is released
-through a two-flop synchroniser.
+through every other reset (except the first reset after a scan test, below); the debug
+module's `ndmreset` resets the processor, the bus and the peripherals (not the RTC's time),
+and `hartreset` the processor. Each reset is released through a two-flop synchroniser.
+
+## Scan test
+
+The present design's scan chains, with its DFT set-up used unchanged
+(`../openframe/Cadence/scripts/dft_setup.tcl`, run by `Cadence/scripts/dft_setup.tcl` with
+this design's instance names; `../openframe/README.md` has a section on the chains). Muxed
+scan, four chains on the same pads as the present chip; chain 0 (`chain_ACCEL`) is the
+sensing peripheral alone, chains 1-3 the rest. The 64-flop reset hold and `u_scan_cfg` stay
+out of the chains (the present design's `dft_setup.tcl` says why); synthesis adds test
+points that put the ADC's divided clocks and the RTC's tick onto the test clock and hold the
+asynchronous resets that logic makes (the four reset synchronisers, the debugger's resets,
+the RTC's) inactive in scan mode.
+
+| Pad | In scan mode |
+|---|---|
+| 18 TEST | held high through a reset: scan mode from the release of the reset on |
+| 19 SE | shift enable (no effect outside scan mode) |
+| 24, 25, 26, 27 | scan inputs of chains 0-3 (inputs whatever the GPIO block says) |
+| 0, 7, 8, 9 | scan outputs of chains 0-3 (driven strongly) |
+| 38, 20 | the test clocks: the system clock, and TCK for the JTAG transport's flops |
+| 39 | the flash's select, held high: shifting cannot send the board's flash a command |
+| reset pad, power-on reset | held inactive (`resetb_l`, `porb_l` high) |
+
+Entering and leaving: `u_scan_cfg` takes TEST through a two-flop synchroniser and sets scan
+mode at the release of the 64-edge reset hold, from TEST as it was about two clocks before
+(so TEST has to stay high until about 63 clocks after the reset pad rises and may fall any
+time after that: the scan-pad test moves the fall from clock 56 to 72); any reset with TEST
+low (power-on, the reset pad, FLASH_PROG) clears it, and with TEST low every pad behaves as
+without scan. ATPG's scan entry
+(`../openframe/signoff/atpg/scan_entry.seq`) holds TEST high through 20 clocks of reset and
+waits 100 clocks after it.
+
+What scan mode does on this chip that it does not on the present one:
+- the JTAG transport's flops (TCK) form their own clock domain in the chains, like the
+  present chip's SWD port; the debug module, its reset synchronisers and the TAP are reset
+  by the frame's power-on reset, which the tester holds inactive (`porb_l` in ATPG's pin
+  assignment, as on the present chip);
+- the debug logic after a scan test: shifting leaves its flops with whatever was shifted
+  in (a halt request, `ndmreset` ...), and the usual way out of scan mode, the reset pad,
+  does not reset it. So the first reset after scan mode also resets the debug module and
+  the TAP (`soc_scan_seen` in `rtl/opensoc_scan_cfg.v`), and the chip boots as after a
+  power-on; at every other reset the debugger stays connected as before;
+- the 64-flop reset hold is out of the chains, as on the present chip, but here its last
+  stage also resets some flops directly (the sensing peripheral's nPOR: the 1 Hz divider,
+  `rtc_prescale`, the RTC's reset synchronisers), so u_soc's system reset is held
+  inactive in scan mode in the wrapper (`soc_rst_n`), the same test point the scan
+  insertion puts on every other reset made by logic; scan mode is itself cleared by the
+  raw reset, so a reset with TEST low still reaches every flop;
+- the ADC (`u_soc/u_sensing/u_adc`) is kept as a level of hierarchy in synthesis, so that
+  the present design's ATPG can run its ADC part on it;
+- the RAM blocks are not in the chains (hard macros); during shifting their enable and
+  write-enable flops shift too, so the blocks are written at random (their contents after
+  a scan test are garbage, as after power-up) at most once per clock each;
+- the boot ROM is logic, so its table is covered by the chains like any other logic.
+
+On a board: TEST and SE have the pad's pull-down, so a board that leaves pads 18 and 19
+open always boots normally. With TEST high at reset the chip comes up in scan mode: it
+still runs the boot ROM, but the ADC's clock and the RTC's tick run at the system clock,
+pads 0, 7, 8 and 9 drive the chains' outputs, pads 24-27 are inputs, the flash's select
+stays high (so the boot finds no image), and a debugger's resets have no effect. A reset
+with TEST low ends it.
 
 ## Boot ROM (`sw/bootrom`)
 
@@ -203,7 +290,8 @@ rely on implicit nets, come first. Hazard3 needs SystemVerilog parsing in synthe
 (`read_hdl -sv`).
 
 The benches (`sim/tb_opensoc.v` from the wrapper's pads, `sim/tb_rtc_control_2.v` for the
-RTC alone) print `TEST <name> PASS` or `FAIL`:
+RTC alone, `sim/tb_opensoc_scan_pads.v` for the scan pads) print `TEST <name> PASS` or
+`FAIL`:
 
 | Test | What it checks |
 |---|---|
@@ -219,15 +307,16 @@ RTC alone) print `TEST <name> PASS` or `FAIL`:
 | `irq` | a program from the flash takes the machine timer interrupt, then the UART's receive interrupt on external IRQ 1 (checked through `meinext`) |
 | `flashprog` | FLASH_PROG: the chip is held in reset, the flash's JEDEC ID is read through the pass-through from the FTDI's pads, the chip boots after the release |
 | `jtag` | over the JTAG pads: IDCODE, DTMCS, `dmstatus`, halt, a register read, RAM words written and read back through the program buffer (first and last block), resume, then `ndmreset`: the system restarts and the debug link stays up; "reset halt" (the processor stops at the reset vector, the ROM does not run); a program written to RAM over JTAG and started by writing `dpc` and resuming |
-| `sensing` | a program from the flash sets a fast RTC tick, checks the time runs and LOAD, enables polling and the sensing interrupt; RTC alarms start conversions, the samples reach the FIFO, the interrupt handler reads them and the program prints them |
+| `sensing` | a program from the flash sets a fast RTC tick, checks the time runs and that a load (RTCLR) lands, enables polling and the sensing interrupt; RTC alarms start conversions, the samples reach the FIFO, the interrupt handler reads them and the program prints them; the armed match (RTCMR) is near the time |
 | `ram` | `opensoc_ram` alone with an AHB master: every word written, then directed cases (back-to-back reads, read after write to the same word and to another block, byte and halfword writes, a write straight after a read, idle cycles) and 20,000 random pipelined transfers, all checked against a shadow copy; a read must take exactly one wait state, a write none |
-| `rtc` | `rtc_control_2` alone: power-on, registers, alarm period, period change, offset 0, polling paused and resumed, LOAD, the time kept through an APB reset, cleared by power-on |
+| `rtc` | the RTC (`rtc_control_v1core.v` with `rtc_control.v`) alone: power-on (the time counts within three ticks), the registers of its map, alarm period, period change, offset 0, polling paused and resumed, a load landing on the second tick, the time kept through an APB reset, cleared by power-on |
+| `scanpads` | the scan pads before scan insertion: with TEST low the system configuration and no effect of SE, and the reset pad leaves the debug logic alone; with TEST high scan mode at the release, the scan-out pads driven, pads 24-27 reaching the scan inputs, SE the shift enable, the flash's select high, the debug logic's reset inactive; each reset source with TEST low leaves scan mode and resets the debug logic once; TEST falling at each clock round the end of the reset hold |
 
 The team's own benches of the sensing peripheral (`agriculture_soc_main/Wrapper`) can be
-built with this `rtc_control_2` in place of the licensed one where they do not look inside
-the RTC: `adc_apb_wrapper_rev2_tb` (11 checks) and `adc_apb_wrapper_rand_tb` (20 checks, also
-with the team's assertions on the FIFO, control FSM, APB and wrapper) pass. The others refer
-to signals inside the licensed version and do not build with this one.
+built with this RTC in place of the licensed one where they do not look inside the RTC:
+`adc_apb_wrapper_rev2_tb` (11 checks) and `adc_apb_wrapper_rand_tb` (20 checks, also with the
+team's assertions on the FIFO, control FSM, APB and wrapper) pass. The others refer to
+signals inside the licensed version and do not build with this one.
 
 ## Gate-level simulation
 
@@ -267,16 +356,38 @@ the chip do not do.
   manufacturer but works). There are no hardware breakpoints (`BREAKPOINT_TRIGGERS 0`), so
   no breakpoints in the ROM; software breakpoints in RAM work (Zifencei is on).
 - The UART runs at 114,943 baud from 10 MHz (-0.2 %).
+- The RTC (the first team's, see "RTC"): a load lands on the second tick after the RTCLR
+  write, not at once; RTCMR is the armed match (absolute time), read only; RTCRIS/RTCMIS
+  stay set for a tick after a served alarm, and an RTCICR write clears them a few ticks
+  later; every access has wait states; `rtc_prescale` must be at least 16. Its register
+  map is the PL031's offsets, not the 5 Dec open RTC's (TIME/ALARM/LOAD/CTRL/STATUS/ELAPSED:
+  only 0x200 and 0x208 kept their meaning, and the load is no longer immediate).
+- With TEST (pad 18) high at a reset the chip is in scan mode ("Scan test").
 
 ## What is verified, and what is not
 
 Verified in RTL simulation (Icarus Verilog 13, behavioural models of the DFFRAM block, the
 `sar_afe` macro and the board's flash): the tests above. Lint: Verilator 5.054 `-Wall`
-clean (waivers for unchanged third-party and team files in `sim/lint_waivers.vlt`, each
-with its reason). Elaboration: Xcelium 24.09 and Genus 22.10 (`read_hdl -sv`) without
-errors.
+clean (waivers for third-party and team files in `sim/lint_waivers.vlt`, each with its
+reason). Elaboration: Xcelium 24.09 and Genus 22.10 (`read_hdl -sv`) without errors. The
+present design's scan bench (`../openframe/sim/tb_scan_gl.v`) on the RTL, before scan
+insertion: its pad and reset phases pass (the shift phase needs a scan-inserted netlist).
 
-Gate level: see "Build and sign-off results" below (the routed netlist with its SDF).
+Synthesis with scan insertion (`run_flow.sh synth`, about 7 minutes): the scan rule check
+finds 14 violations before the fixes (the ADC's and the RTC's divided clocks, twelve resets
+made by logic) and none after them (51 test points); 3,560 scan flops in four chains,
+`chain_ACCEL` 909 (the sensing peripheral, both clock edges), `chain_TOP_1` 137 (the JTAG
+transport, on TCK), `chain_TOP_2` and `chain_TOP_3` 1,257 each; 69 flops out of scan (the
+64-flop reset hold and `u_scan_cfg`), 98.1 % scannable. On that netlist (floorplanned and
+power-planned in Innovus, not placed): the present design's scan check
+(`signoff/run_scan_check.sh`) passes, membership and shift test of every chain and the
+recovery phases; the merged power plan's own checks pass (each ADC supply one connected
+piece, every grid stripe, no DRC marker on an ADC supply); equivalence of the RTL and that
+netlist with scan held off (`signoff/run_lec.sh`, lec1) passes; and the chip-level bench
+runs `flash_ok` and `sensing` on it at gate level (`KIND=synth`, unit delay) with TEST low.
+
+Gate level: see "Build and sign-off results" below (the routed netlist with its SDF), which
+are of the design before the first team's peripheral and the scan chains came in.
 
 Not verified: the sensing interrupt together with the UART one; a real debugger (OpenOCD) on
 the JTAG port; the ADC's analog behaviour (the model makes its own input); the flash
@@ -284,7 +395,32 @@ programming flow end to end; anything on hardware. The team's four closure bench
 sensing peripheral (sens_gap, sens_closure, sens_soak, sens_rob) do not build against the
 RTC of this design: they probe signals inside the other one.
 
+## Build flow and sign-off
+
+`Cadence/scripts/run_flow.sh` builds the design (file-list check and ATPG cell library,
+synthesis with scan insertion, place, clock tree, route, sign-off stage). The sign-off
+scripts in `signoff/` run on the routed database; those that are the present design's are
+called unchanged with this design's flow directory (`OF_FLOW_DIR`, set by the wrappers):
+
+| Script here | Runs |
+|---|---|
+| `run_sta.sh <out>` | `../openframe/signoff/run_sta.sh`: every view, the scan-shift views included |
+| `run_lec.sh <out> both` | `../openframe/signoff/run_lec.sh`: RTL to synthesis to routed, scan held off (`u_scan_cfg/cfg_scan_reg` at 0) |
+| `run_scan_check.sh <out>` | `../openframe/signoff/run_scan_check.sh`: chain membership against synthesis, then `../openframe/sim/tb_scan_gl.v` on the routed netlist |
+| `run_atpg.sh <out>` | `../openframe/signoff/run_atpg.sh`: Modus stuck-at patterns for the whole chip and for the ADC, simulated in Xcelium with the SDF |
+| `run_ir_drop_analog.sh <out>` | `../openframe/signoff/run_ir_drop_analog.sh`: the ADC's supplies |
+| `write_sim_netlist.sh`, `run_io_timing.sh`, `run_stream_out.sh` | this design's (the first two run the present design's Tcl) |
+
+The ADC reference pin: `set adc_vref_pin esd` in `Cadence/scripts/config.tcl` puts the
+macro's reference on pad 15's `analog_io[15]` (through the frame's 150 ohm series
+resistor; the pin of the signed-off layouts), `noesd` on `analog_noesd_io[15]` (straight to
+the pad). The power plan, the IR-drop analysis and the benches follow it; changing it is a
+change of a build input, so the whole build and sign-off are due again.
+
 ## Build and sign-off results (6 Dec 2026)
+
+(Of the design before the first team's peripheral, the scan chains and the merged power
+plan; the next build repeats all of it.)
 
 The build of the commit that changed the LED pad's hookup (`Cadence/scripts/run_flow.sh`, all
 inputs committed; about 25 minutes), and the checks run on it. 14,252 cells and five macros

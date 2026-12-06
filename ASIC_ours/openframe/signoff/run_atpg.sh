@@ -55,8 +55,9 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,52p' "$0"; exit 2; }
 OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 TOP=openframe_project_wrapper
-ADC=u_nanosoc_chip_u_system.u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_u_adc
-S="$(cd "$SD/../Cadence/scripts" && pwd)"; O="$(cd "$SD/../Cadence/outputs" && pwd)"
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it); OF_ATPG_ADC the ADC's instance in its netlist
+ADC=${OF_ATPG_ADC:-u_nanosoc_chip_u_system.u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_u_adc}
+S="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" && pwd)"; O="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/outputs" && pwd)"
 LIB="$O/atpg/sky130_fd_sc_hd_atpg.v"
 MTM="${SDF_MTM:-MAXIMUM}"; PARTS="${PARTS:-full adc}"
 MODUS="${MODUS:-$([ -x "$HOME/bin/modus" ] && echo "$HOME/bin/modus" || echo modus)}"

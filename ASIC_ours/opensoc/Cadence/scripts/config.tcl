@@ -1,8 +1,9 @@
 # Configuration of the open design (Hazard3 RISC-V SoC, no Arm IP) in the ChipFoundry
 # OpenFrame wrapper. Adapted from ASIC_ours/openframe/Cadence/scripts/config.tcl: the
-# same frame, libraries, ADC macro and supplies; the RTL from the open design's own
-# file list instead of the SoC Labs project's generated one; one memory block type
-# (ChipFoundry's pre-hardened DFFRAM512x32); no scan (DFT 0).
+# same frame, libraries, ADC macro, supplies, reference-pin switch and scan chains
+# (DFT 1, the present design's scan set-up: dft_setup.tcl); the RTL from the open
+# design's own file list instead of the SoC Labs project's generated one; one memory
+# block type (ChipFoundry's pre-hardened DFFRAM512x32).
 # Sourced by every stage (Genus and Innovus) from this directory, and by the .mmmc.
 set process_node 130
 
@@ -70,12 +71,35 @@ set hdl_file_list        [file normalize ../scripts/read_rtl.tcl]
 set custom_hdl_file_list ../inputs/custom_hdl_file_list.tcl
 set top_level_hdl        [file normalize ../outputs/opensoc_top.v]
 set constraints_file     ../inputs/constraints.sdc
-set DFT 0
+# Scan chains (1_synthesis.tcl sources ./dft_setup.tcl, which runs the present
+# design's set-up): four chains, test signals and pads as on the present chip:
+#   TEST gpio_in[18] (test mode, high through reset)  SE gpio_in[19] (shift enable)
+#   scan in gpio_in[24..27], scan out gpio_out[0], [7], [8], [9] (chains 0-3)
+#   test clocks gpio_in[38] (the clock) and gpio_in[20] (TCK)
+#   held during test: resetb_l and porb_l high (inactive)
+# chain 0 (chain_ACCEL) is the sensing peripheral alone. The scan DEF and the chain
+# report go to ../outputs (openframe_project_wrapper.def, ..._scan_chains_44pin.rep).
+set DFT 1
 
 # the frame's supplies as named in the wrapper template. The ADC reference comes in
-# on pad 15: that port's own net, analog_io[15], is made a power net here and the
-# macro's vref pin is put on it in power_plan.tcl (as in the present design).
-set vref_net    {analog_io[15]}
+# on pad 15, on one of the pad's two analog pins (adc_vref_pin, below): that port's
+# own net is made a power net here and the macro's vref pin is put on it in
+# power_plan.tcl (the present design's, sourced unchanged; the UPF's ADC_VREF net
+# stays empty in the layout). The switch and its two values are the present
+# design's (its config.tcl):
+#   noesd  analog_noesd_io[15], straight to the pad: no series resistance
+#   esd    analog_io[15], through the 150 ohm the frame puts between the pad and this
+#          pin (ESD protection): a reference current of 0.8 mA would lose 120 mV there
+# This design keeps esd, the pin of its signed-off layouts, until the analog team
+# decides (the present design's default is noesd). To change it, change the word
+# below: it is a tracked input of the build, so the whole build and sign-off are
+# then due again; the benches drive both pins, so they need no change.
+set adc_vref_pin esd
+switch -- $adc_vref_pin {
+    noesd   { set vref_net {analog_noesd_io[15]} }
+    esd     { set vref_net {analog_io[15]} }
+    default { error "config.tcl: adc_vref_pin is \"$adc_vref_pin\"; noesd or esd" }
+}
 set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
 set ground_nets {vssd1 vssd2}
 

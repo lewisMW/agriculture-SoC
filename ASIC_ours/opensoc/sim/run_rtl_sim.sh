@@ -5,8 +5,10 @@
 # Usage: sim/run_rtl_sim.sh <test> [plusargs...]
 #   tests: boot jtag flash_none flash_ok flash_bad flash_long flash_busy memtest io irq ramirq flashprog
 #          sensing (sim/tb_opensoc.v; ramirq needs the 4-block build),
-#          rtc (unit test of rtl/rtc_control_2.v, sim/tb_rtc_control_2.v),
+#          rtc (unit test of the RTC, agriculture_soc_main/RTC/rtc_control_v1core.v
+#               with RTC/rtc_control.v, sim/tb_rtc_control_2.v),
 #          ram (unit test of rtl/opensoc_ram.v, sim/tb_opensoc_ram.v),
+#          scanpads (the scan-test pads and mode, sim/tb_opensoc_scan_pads.v),
 #          all (every test above, one after the other)
 # Environment:
 #   RUN_DIR   where to compile and run (default sim/run/<test>, git-ignored)
@@ -22,7 +24,7 @@ ROOT="$(dirname "$SD")"
 TEST="${1:?usage: run_rtl_sim.sh <test> [plusargs]}"; shift
 if [ "$TEST" = all ]; then
     rc=0
-    for t in boot flash_none flash_bad flash_long flash_busy flash_ok memtest io irq ramirq flashprog jtag sensing rtc ram; do
+    for t in boot flash_none flash_bad flash_long flash_busy flash_ok memtest io irq ramirq flashprog jtag sensing rtc ram scanpads; do
         RUN_DIR="${RUN_DIR_BASE:-$SD/run}/$t" "$0" "$t" "$@" | tail -1 || rc=1
     done
     exit $rc
@@ -62,10 +64,15 @@ esac
 
 if [ "$TEST" = rtc ]; then
     TOP=tb_rtc_control_2
-    { echo "$ROOT/rtl/rtc_control_2.v"; echo "$SD/tb_rtc_control_2.v"; } > "$RUN/files.f"
+    { echo "$ROOT/../../agriculture_soc_main/RTC/rtc_control.v"; echo "$ROOT/../../agriculture_soc_main/RTC/rtc_control_v1core.v"
+      echo "$SD/tb_rtc_control_2.v"; } > "$RUN/files.f"
 elif [ "$TEST" = ram ]; then
     TOP=tb_opensoc_ram
     { echo "$ROOT/rtl/opensoc_ram.v"; echo "$SD/dffram512x32_model.v"; echo "$SD/tb_opensoc_ram.v"; } > "$RUN/files.f"
+elif [ "$TEST" = scanpads ]; then
+    TOP=tb_opensoc_scan_pads
+    python3 -I "$SD/flist.py" xrun "$ROOT/rtl/opensoc.f" "$ROOT/rtl/opensoc_sim.f" > "$RUN/files.f" || exit 1
+    echo "$SD/tb_opensoc_scan_pads.v" >> "$RUN/files.f"
 else
     TOP=tb_opensoc
     python3 -I "$SD/flist.py" xrun "$ROOT/rtl/opensoc.f" "$ROOT/rtl/opensoc_sim.f" > "$RUN/files.f" || exit 1

@@ -6,8 +6,9 @@
 // verilog/rtl/openframe_project_wrapper.v (Efabless, Apache-2.0) and must not
 // change: the padframe is fixed and the wrapper's pins are placed from its DEF
 // template. Inside: the reset with its 64-edge hold, one CF_gpio_config
-// (ChipFoundry's pad-configuration block) per pad, the FLASH_PROG pass-through
-// and one instance u_soc of opensoc.
+// (ChipFoundry's pad-configuration block) per pad, the FLASH_PROG pass-through,
+// the scan-test mode and pads (u_scan_cfg, opensoc_scan_cfg.v) and one instance
+// u_soc of opensoc.
 //
 // GPIO map (index: wrapper edge). It is laid out for ChipFoundry's Caravel
 // development board, which an OpenFrame chip fits: on that board GPIO 1-4 go to
@@ -44,14 +45,24 @@
 //                   (as in the nanosoc chip; pad 3, the FTDI's CSB, also while
 //                   FLASH_PROG is high).
 //   15-17   top     ADC_VREF, ADC_VINP, ADC_VINN (analog_io)
-//   18, 19  top     reserved: inputs with the pad's pull-down, not used
+//   18, 19  top     TEST, SE (scan test): inputs with the pad's pull-down
 //   12, 13          unused: analog mode, input buffer off (ChipFoundry's setting
 //                   for an unused OpenFrame pad)
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
 // held low for 64 more edges of the clock (the frame's pads may pass no clock
-// while its power-on reset is active). That is u_soc's system reset; u_soc's
-// debug logic is reset by porb_l alone (see opensoc.v).
+// while its power-on reset is active). That is u_soc's system reset (held
+// inactive in scan mode, below); u_soc's debug logic is reset by porb_l alone
+// (see opensoc.v), and also on leaving scan mode (below).
+// Scan test (the present (nanosoc) OpenFrame design's scan insertion and pads,
+// ../Cadence/scripts/dft_setup.tcl): TEST (pad 18) held high through a reset puts
+// the chip in scan mode when its reset is released; any reset with TEST low
+// (power-on, the reset pad, FLASH_PROG) takes it out again. In scan mode SE
+// (pad 19) is the shift enable, pads 24-27 are the scan inputs of chains 0-3
+// (inputs whatever the GPIO block says), pads 0, 7, 8, 9 drive the scan outputs
+// (strongly), and the flash's select (pad 39) is held high, so that shifting
+// cannot send the board's flash a command. The clock (pad 38) and TCK (pad 20)
+// are the test clocks. With TEST low every pad behaves as without scan.
 // porb_h, por_l, resetb_h, gpio_in_h, mask_rev and analog_noesd_io are left
 // unconnected.
 // Supplies: as the present (nanosoc) OpenFrame design: vccd1/vssd1 are the core
@@ -170,6 +181,8 @@ wire [22:0] soc_gpio_oe;
 /* verilator lint_off UNUSEDSIGNAL */
 wire [22:0] soc_gpio_hiz = ~soc_gpio_oe;
 /* verilator lint_on UNUSEDSIGNAL */
+wire        soc_por_n;          // u_soc's power-on reset (the debug logic's)
+wire        soc_rst_n;          // u_soc's system reset: the held reset (below)
 
 // SAR ADC analog inputs: analog pad -> u_soc adc_vinp/adc_vinn ->
 // u_sensing ADC_VINP/ADC_VINN -> sar_adc u_adc -> sar_afe u_afe vinp/vinn.
@@ -181,8 +194,8 @@ opensoc #(
     .CLK_MHZ (10)
 ) u_soc (
     .clk        (pad_clk_i),
-    .por_n      (porb_l),
-    .rst_n      (pad_nrst_i),
+    .por_n      (soc_por_n),
+    .rst_n      (soc_rst_n),
     .tck        (jtag_tck),
     .tms        (jtag_tms),
     .tdi        (jtag_tdi),
@@ -199,6 +212,59 @@ opensoc #(
     .adc_vinp   (pad_adc_vinp),
     .adc_vinn   (pad_adc_vinn)
 );
+
+// ---- scan test: mode and pads ------------------------------------------------
+wire       nrst_raw;            // the raw reset (below)
+wire       pad_test_i;          // GPIO 18
+wire       pad_se_i;            // GPIO 19
+wire       soc_scan_mode;
+wire       soc_scan_seen;
+// hookup pins only: the scan insertion connects them
+/* verilator lint_off UNUSEDSIGNAL */
+wire       soc_scan_enable;
+wire [3:0] soc_scan_in;
+/* verilator lint_on UNUSEDSIGNAL */
+wire [3:0] pad_scan_out;
+opensoc_scan_cfg #(
+    .N (4)
+) u_scan_cfg (
+    .clk             (pad_clk_i),
+    .nrst_raw        (nrst_raw),
+    .porb_n          (porb_l),
+    .rst_released    (pad_nrst_i),
+    .pad_test_i      (pad_test_i),
+    .pad_se_i        (pad_se_i),
+    .pad_scan_in     (soc_gpio_in[13:10]),      // pads 24-27
+    .soc_scan_mode   (soc_scan_mode),
+    .soc_scan_enable (soc_scan_enable),
+    .soc_scan_in     (soc_scan_in),
+    .soc_scan_out    (4'b0000),                 // the chains' ends, after scan insertion
+    .pad_scan_out    (pad_scan_out),
+    .soc_scan_seen   (soc_scan_seen)
+);
+// The debug logic's reset: the power-on reset, and after a scan test until the
+// chip comes out of a reset with scan mode off (opensoc_scan_cfg.v says why).
+assign soc_por_n = porb_l & (soc_scan_mode | ~soc_scan_seen);
+// The system reset, held inactive in scan mode. Some flops take it directly as
+// their asynchronous reset (the sensing peripheral's nPOR: the 1 Hz divider,
+// rtc_prescale, the RTC's reset synchronisers), and the reset hold that makes it
+// is not scanned, so without this the scan rule check finds those resets
+// uncontrollable once the design is mapped. It is the test point the scan
+// insertion puts on every other reset made by logic. Scan mode itself is cleared
+// by the raw reset, so a reset with TEST low still reaches every flop.
+assign soc_rst_n = pad_nrst_i | soc_scan_mode;
+// What the general GPIO pads get: the GPIO block's values, except in scan mode,
+// where bits 0, 5, 6, 7 (pads 0, 7, 8, 9) drive the scan outputs and bits 10-13
+// (pads 24-27) are inputs. (Bits 1-4, 9 and 22 are used through soc_gpio_* by
+// pads of their own kind, below.)
+/* verilator lint_off UNUSEDSIGNAL */
+wire [22:0] pad_gpio_out = soc_scan_mode
+    ? {soc_gpio_out[22:8], pad_scan_out[3:1], soc_gpio_out[4:1], pad_scan_out[0]}
+    : soc_gpio_out;
+wire [22:0] pad_gpio_hiz = soc_scan_mode
+    ? {soc_gpio_hiz[22:14], 4'b1111, soc_gpio_hiz[9:8], 3'b000, soc_gpio_hiz[4:1], 1'b0}
+    : soc_gpio_hiz;
+/* verilator lint_on UNUSEDSIGNAL */
 
 // Pads whose input this design does not use leave io_in open.
 /* verilator lint_off PINCONNECTEMPTY */
@@ -229,8 +295,9 @@ opensoc #(
     .gpio_ib_mode_sel(gpio_ib_mode_sel[IDX]), .gpio_vtrip_sel(gpio_vtrip_sel[IDX]), .gpio_slow_sel(gpio_slow_sel[IDX]), \
     .gpio_holdover(gpio_holdover[IDX]));
 
-// a general GPIO pad: bidirectional, direction from u_soc's GPIO block
-`define OF_IO(INST, IDX, B) `OF_GPIO(INST, IDX, 3'd5, soc_gpio_out[B], soc_gpio_in[B], soc_gpio_hiz[B])
+// a general GPIO pad: bidirectional, direction from u_soc's GPIO block (in scan
+// mode from the scan muxing above)
+`define OF_IO(INST, IDX, B) `OF_GPIO(INST, IDX, 3'd5, pad_gpio_out[B], soc_gpio_in[B], pad_gpio_hiz[B])
 
 // Flash programming. With FLASH_PROG high the chip is in reset (below) and four
 // pads carry the FTDI's SPI lines to the board's flash and back, so that the flash
@@ -270,7 +337,7 @@ wire flash_do = flash_miso;             // GPIO 42, the flash's IO1
 
 // right edge
 // GPIO 0, bit 0: the pull-up while the chip does not drive it
-`OF_GPIO_PU(0, soc_gpio_out[0], soc_gpio_in[0], gpio_loopback_zero[0], soc_gpio_hiz[0])
+`OF_GPIO_PU(0, pad_gpio_out[0], soc_gpio_in[0], gpio_loopback_zero[0], pad_gpio_hiz[0])
 // GPIO 1, bit 1, or the flash's data out to the FTDI while FLASH_PROG is high.
 // The FTDI drives this net itself whenever it is not in SPI mode, so the pad
 // then drives only while the FTDI selects the flash (its CSB low), as a
@@ -289,7 +356,7 @@ wire ftdi_csb_pu = flash_prog | soc_gpio_hiz[3];
 `OF_GPIO(u_gpio_cfg_5, 5, 3'd3, 1'b1, uart_rx, 1'b1)
 `OF_GPIO_NOIN(u_gpio_cfg_6, 6, 3'd4, uart_tx, 1'b0)
 `OF_IO(u_gpio_cfg_7, 7, 5)
-`OF_GPIO_PU(8, soc_gpio_out[6], soc_gpio_in[6], gpio_loopback_zero[8], soc_gpio_hiz[6])
+`OF_GPIO_PU(8, pad_gpio_out[6], soc_gpio_in[6], gpio_loopback_zero[8], pad_gpio_hiz[6])
 `OF_IO(u_gpio_cfg_9, 9, 7)
 `OF_IO(u_gpio_cfg_10, 10, 8)
 `OF_GPIO_PU(11, soc_gpio_out[9], soc_gpio_in[9], gpio_loopback_zero[11], soc_gpio_hiz[9])
@@ -310,9 +377,9 @@ assign pad_adc_vinn = analog_io[17];
 // macro's vref is a power pin), so the port is put on it in the power plan
 // (connect_global_net -type net), not in RTL.
 
-// reserved: inputs with the pad's pull-down (no scan chains in this design)
-`OF_GPIO_NOIN(u_gpio_cfg_18, 18, 3'd2, 1'b0, 1'b1)
-`OF_GPIO_NOIN(u_gpio_cfg_19, 19, 3'd2, 1'b0, 1'b1)
+// TEST and SE (scan test): inputs with the pad's pull-down, low unless driven
+`OF_GPIO(u_gpio_cfg_18, 18, 3'd2, 1'b0, pad_test_i, 1'b1)
+`OF_GPIO(u_gpio_cfg_19, 19, 3'd2, 1'b0, pad_se_i, 1'b1)
 // JTAG. TCK has the pad's pull-down, TMS and TDI the pull-up, so that with no
 // debugger connected the TAP stays in its reset state.
 `OF_GPIO(u_gpio_cfg_20, 20, 3'd2, 1'b0, jtag_tck, 1'b1)
@@ -339,7 +406,8 @@ assign pad_adc_vinn = analog_io[17];
 
 // bottom edge: the clock, the board's flash, the LED
 `OF_GPIO(u_gpio_cfg_38, 38, 3'd1, 1'b0, pad_clk_i, 1'b1)
-`OF_PT_OUT(u_gpio_cfg_39, 39, flash_csb,  ftdi_csb)
+// (the flash's select is held high in scan mode: shifting must not reach the flash)
+`OF_PT_OUT(u_gpio_cfg_39, 39, (flash_csb | soc_scan_mode), ftdi_csb)
 `OF_PT_OUT(u_gpio_cfg_40, 40, flash_sck,  ftdi_sck)
 `OF_PT_OUT(u_gpio_cfg_41, 41, flash_mosi, ftdi_sdi)
 `OF_GPIO(u_gpio_cfg_42, 42, 3'd1, 1'b0, flash_miso, 1'b1)
@@ -357,7 +425,7 @@ assign soc_gpio_in[22] = soc_gpio_out[22];
 // frame's power-on reset so that the chip is in reset from power-up without
 // anything driving the reset pad. The programming strap holds the chip in reset
 // as well: its release starts the chip from the flash it has just had written.
-wire nrst_raw = resetb_l & porb_l & ~flash_prog;
+assign nrst_raw = resetb_l & porb_l & ~flash_prog;
 
 // The chip's reset is held for NRST_HOLD edges of the pad clock after that.
 // While the frame's power-on reset is active its pads may pass nothing, the

@@ -15,3 +15,6 @@ scripts/timingReports/
 scripts/*.old
 scripts/pm.ob
 scripts/*.antenna.lef
+# written by synthesis with scan (write_dft_atpg_other_vendor), into its run directory
+scripts/openframe_project_wrapper.dofile
+scripts/openframe_project_wrapper.testproc

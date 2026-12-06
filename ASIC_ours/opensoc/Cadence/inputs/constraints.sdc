@@ -5,11 +5,12 @@
 # exceptions. What differs:
 #   - the debug port is JTAG on pads 20-23 (TCK, TMS, TDI, TDO) with its own clock,
 #     asynchronous to the system clock, in place of SWD's two-pin port;
-#   - no scan: nothing of constraints_scan.sdc, no cfg_scan case analysis, no
-#     scan-mode false path;
 #   - the multicycle exceptions on the pins leave the JTAG pins out (their paths
-#     are timed against TCK, below);
-#   - the RTC's 1 Hz tick is not a clock here (see below).
+#     are timed against TCK, below).
+# The scan chains are the present design's (dft_setup.tcl): this file is the
+# functional mode, with scan mode held off as there (cfg_scan at 0, below); scan
+# shift is timed in its own mode with the present design's constraints_scan.sdc,
+# used unchanged (openframe_project_wrapper.mmmc).
 # Genus reads this file on the RTL, Innovus on the netlist (and every later read of
 # a saved database reads it again: $ACCELERATOR_DIR has to be set, setup_env.sh).
 set EXTCLK "clk";
@@ -49,25 +50,33 @@ create_clock -name "$JTAGCLK" -period "$JTAGCLK_PERIOD" -waveform "0 [expr $JTAG
 set SAR_ADC_SOURCE {gpio_in[38]}
 source $::env(ACCELERATOR_DIR)/ADC/sar_adc.sdc
 
-# The RTC's tick. In the present design the divider flop clk1hz_reg clocks the
-# RTC's counter, so it is a generated clock there, asynchronous to the system
-# clock. In this design the same divider (clk1hz_reg in ../../rtl/opensoc.v) only
-# feeds a three-flop synchroniser on the system clock (tick_s1..3 in
-# ../../rtl/rtc_control_2.v: "everything here runs on PCLK; CLK1HZ is only
-# sampled"), so nothing is clocked by it: the tick is plain data of the system
-# clock and is timed as such. A generated clock on it would only turn the
-# synchroniser's first stage into an untimed clock-to-data path. The flop has to
-# be there (the sensing peripheral's RTC depends on it), and nothing may use it
-# as a clock: if the RTL changes that, restore the present design's block here.
+# The RTC's tick, as in the present design (its constraints.sdc gives the
+# reasons): the divider flop clk1hz_reg (../../rtl/opensoc.v) clocks the RTC's
+# seconds counter and its reset synchroniser (agriculture_soc_main/RTC/
+# rtc_control.v and rtc_control_v1core.v), so it is a generated clock, for the
+# fastest setting (a toggle every cycle), asynchronous to the system clock: the
+# RTC meets the bus side through its own synchronisers. (Until 6 Dec this design's
+# RTC only sampled the tick on the system clock and this block was left out.)
+set CLK1HZ_DIV 1       ;# system clocks per half period, at the fastest rtc_prescale
 set clk1hz_c [get_cells -quiet -hierarchical *clk1hz_reg_reg]
 if {[sizeof_collection $clk1hz_c] != 1} {
     error "constraints.sdc: expected one clk1hz_reg_reg flop, found [sizeof_collection $clk1hz_c]"
 }
+set clk1hz_q [get_pins -quiet [get_object_name $clk1hz_c]/Q]
+if {[sizeof_collection $clk1hz_q] == 0} {
+    set clk1hz_q [get_pins -quiet [get_object_name $clk1hz_c]/q]    ;# Genus, before mapping
+}
+if {[sizeof_collection $clk1hz_q] != 1} {
+    error "constraints.sdc: no Q pin on [get_object_name $clk1hz_c]"
+}
+create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
+set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
+    -group [get_clocks [list $EXTCLK sar_clk sar_clkc]]
 
 # clock groups: the system clock with the ADC clocks derived from it, and TCK,
 # asynchronous to each other
 set_clock_groups -asynchronous -name tck_async -group [get_clocks $JTAGCLK] \
-    -group [get_clocks [list $EXTCLK sar_clk sar_clkc]]
+    -group [get_clocks [list $EXTCLK sar_clk sar_clkc clk1hz]]
 
 # the uncertainty, on every clock
 set_clock_uncertainty -setup $SETUP_UNCERTAINTY [all_clocks]
@@ -116,6 +125,25 @@ set_false_path -from [get_ports {gpio_loopback_one[*] gpio_loopback_zero[*]}]
 set_false_path -from [get_ports {gpio_in[14]}]
 set_max_delay 15 -from [get_ports {gpio_in[2] gpio_in[3] gpio_in[4] gpio_in[42]}] \
                  -to   [get_ports {gpio_out[1] gpio_oeb[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
+
+# Functional mode: scan off, as in the present design's constraints.sdc (the same
+# lines; its comments give the reasons). cfg_scan (u_scan_cfg, ../../rtl/
+# opensoc_scan_cfg.v) selects the scan-out pads and, through TEST's hookup on the
+# same net, the DFT clock muxes on the generated clocks and the test points on the
+# asynchronous resets. Scan shift has its own mode (openframe_project_wrapper.mmmc).
+set_false_path -setup -through [get_nets soc_scan_mode]
+set cfg_scan_c [get_cells -quiet -hierarchical *cfg_scan_reg]
+if {[sizeof_collection $cfg_scan_c] != 1} {
+    error "constraints.sdc: expected one cfg_scan_reg flop, found [sizeof_collection $cfg_scan_c]"
+}
+set cfg_scan_q [get_pins -quiet [get_object_name $cfg_scan_c]/Q]
+if {[sizeof_collection $cfg_scan_q] == 0} {
+    set cfg_scan_q [get_pins -quiet [get_object_name $cfg_scan_c]/q]   ;# Genus, before mapping
+}
+if {[sizeof_collection $cfg_scan_q] != 1} {
+    error "constraints.sdc: no Q pin on [get_object_name $cfg_scan_c]"
+}
+set_case_analysis 0 $cfg_scan_q
 
 # the system clock's I/O timing, as in the present design
 set_input_delay  -clock [get_clocks $EXTCLK] -add_delay 0.1 $gpio_in_sys

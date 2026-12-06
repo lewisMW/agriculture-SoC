@@ -45,7 +45,7 @@ lint_off -rule UNUSEDSIGNAL -file "*/ip/hazard3/example_soc/libfpga/*"
 // unconnected (they are only read back through the register block itself).
 lint_off -rule PINMISSING -file "*/ip/hazard3/example_soc/libfpga/peris/uart/uart_mini.v"
 
-// --- the team's sensing peripheral and ADC (unchanged) ----------------------
+// --- the team's sensing peripheral and ADC ---------------------------------
 // sarlogic has an initial block (simulation start values; ignored by
 // synthesis, which uses the asynchronous reset in the same file); Verilator
 // counts it as a second driver of each register.
@@ -57,10 +57,34 @@ lint_off -rule UNUSEDSIGNAL -file "*/analog/cadence/sar_adc/sarlogic/functional/
 lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/Dummy/*" -match "*"
 lint_off -rule UNDRIVEN     -file "*/agriculture_soc_main/Dummy/dummy_amux.v" -match "*"
 lint_off -rule EOFNEWLINE   -file "*/agriculture_soc_main/Dummy/*"
-// The wrapper leaves rtc_control_2's ctrl_time_value open and does not use the
-// APB sidebands it keeps for interface parity (APBACTIVE, PPROT).
-lint_off -rule UNUSEDSIGNAL    -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev2.v"
-lint_off -rule PINCONNECTEMPTY -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev2.v"
+// The wrapper (the first team's FIFO wrapper, Wrapper/adc_apb_wrapper_rev1.v,
+// declaring today's adc_apb_wrapper_rev2) leaves rtc_control_2's ctrl_time_value
+// open and does not use the APB sidebands it keeps for interface parity
+// (APBACTIVE, PPROT) or the analog multiplexer's output (analog_passthrough: the
+// ADC takes its inputs straight from the pads), as the 2026 wrapper did.
+lint_off -rule UNUSEDSIGNAL    -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+lint_off -rule PINCONNECTEMPTY -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+// The three files of the first team that declare today's module names keep their
+// own file names (the history of each file stays with it): wrapper_control.v
+// declares wrapper_control_2, adc_apb_wrapper_rev1.v adc_apb_wrapper_rev2 and
+// rtc_control_v1core.v rtc_control_2.
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/FSM/wrapper_control.v"
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/RTC/rtc_control_v1core.v"
+// The state machine is the first team's text: its next-state and output logic is
+// an always @(*) block that assigns only with "<=" (the original author's coding
+// style, kept line for line). With nothing else assigned in the block this is
+// combinational logic in simulation and synthesis alike; the equivalence of the
+// machine with today's was checked exhaustively when it was rebuilt.
+lint_off -rule COMBDLY -file "*/agriculture_soc_main/FSM/wrapper_control.v"
+// Its "state" register is a view in today's encoding for the benches and the
+// bound assertions only (between translate_off and translate_on: not
+// synthesised); nothing in the design reads it.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/FSM/wrapper_control.v" -match "*'state'*"
+// The first team's RTC core has a power-on reset input that it does not use
+// (its counter's reset is nRTCRST, which the adapter around it makes from
+// nPOR); kept as written.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/RTC/rtc_control.v" -match "*'nPOR'*"
 // sar_adc keeps an unused bit of its divider comparison.
 lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/ADC/sar_adc.v"
 

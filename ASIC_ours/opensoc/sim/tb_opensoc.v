@@ -61,7 +61,9 @@
 // into the design (the netlist is flat) and leaves out the checks that need one
 // (the exact 64-edge count, the RAM blocks' contents, internal resets, the
 // sensing monitors); with USE_POWER_PINS it drives the wrapper's supply ports
-// and ADC_VREF (analog_io[15]); with SDF_FILE it annotates the netlist, and
+// and ADC_VREF (both of pad 15's analog pins, analog_io[15] and
+// analog_noesd_io[15]: the reference is on the one config.tcl's adc_vref_pin
+// chose); with SDF_FILE it annotates the netlist, and
 // with SDF_MEM_512 as well (MEM_GATES) each DFFRAM block's gate netlist with
 // the block's own SDF.
 // Plusargs: +flash=<hex of bytes> loads the flash model (else it is erased);
@@ -91,8 +93,11 @@ module tb_opensoc;
 
 `ifdef USE_POWER_PINS
     wire vdd_1 = 1'b1, vss_0 = 1'b0;
-    // ADC_VREF: a supply net of the macro, on analog_io[15]
+    // ADC_VREF: a supply net of the macro, on pad 15's analog_io[15] or
+    // analog_noesd_io[15] (config.tcl's adc_vref_pin): both are driven, as in the
+    // present design's benches; the other one is not connected inside
     assign analog_io[15] = 1'b1;
+    assign analog_noesd_io[15] = 1'b1;
 `ifdef GL_SYNTH
     // the synthesis netlist has the net, but not yet on analog_io[15]
     initial force dut.ADC_VREF = 1'b1;

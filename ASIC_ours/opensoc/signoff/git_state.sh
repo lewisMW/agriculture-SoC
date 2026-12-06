@@ -31,9 +31,11 @@
 #   software/                             the other design; the open one reads none of it
 #   ASIC_ours/openframe/{rtl,sim,sw,cf}/, ASIC_ours/openframe/signoff/ apart from
 #   timing_margins.tcl                    the present design's own sources and
-#                                         sign-off (its Cadence/ scripts and inputs,
-#                                         several of which the open flow sources
-#                                         unchanged, ARE inputs)
+#                                         sign-off, its ATPG files included (its
+#                                         Cadence/ scripts and inputs, several of
+#                                         which the open flow sources unchanged:
+#                                         power_plan.tcl, dft_setup.tcl,
+#                                         constraints_scan.sdc ..., ARE inputs)
 #   ASIC_ours/Cadence/signoff/            the stream-out, DRC and LVS scripts
 # Unlike the present design's git_state.sh, a file under ASIC_ours/opensoc that
 # is new and not committed (and not git-ignored) also makes the tree dirty: the
@@ -56,7 +58,7 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/sw' ':(exclude)ASIC_ours/openframe/cf'
          ':(exclude)ASIC_ours/openframe/signoff/*.sh' ':(exclude)ASIC_ours/openframe/signoff/*.py'
          ':(exclude)ASIC_ours/openframe/signoff/io_timing.tcl' ':(exclude)ASIC_ours/openframe/signoff/hold_whatif.tcl'
-         ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl'
+         ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/signoff/atpg'
          ':(exclude)ASIC_ours/Cadence/signoff' )
 # ... and the stage scripts, which the exclusion of nanosoc/ above leaves out
 # (git lets an exclusion win over any positive path, so they are a second list)

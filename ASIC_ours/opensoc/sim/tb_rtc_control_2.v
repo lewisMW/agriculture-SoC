@@ -1,8 +1,16 @@
 `timescale 1ns/1ps
 // -----------------------------------------------------------------------------
-// tb_rtc_control_2.v -- self-checking unit test of rtl/rtc_control_2.v (the
-// open RTC of the sensing peripheral).
+// tb_rtc_control_2.v -- self-checking unit test of the open SoC's RTC: the
+// rtc_control_2 of agriculture_soc_main/RTC/rtc_control_v1core.v (the 2025 RTC
+// control, RTC/rtc_control.v, with its own register map, instantiated). This is
+// the bench written on 5 Dec for the RTC the open SoC had then, adapted: the
+// alarm checks 3, 4, 5, 6 and 8 are unchanged; 1, 2, 7 and 9 depended on that
+// RTC's register map, load timing or internals and are rewritten for this map:
+// RTCDR 0x000, RTCMR 0x004 (the armed match), RTCLR 0x008 (a load lands on the
+// second tick), RTCCR 0x00C, RTCIMSC 0x010, RTCRIS 0x014, RTCMIS 0x018,
+// RTCICR 0x01C; accesses have wait states (PREADY), never PSLVERR.
 //
+// (the description of 5 Dec follows; checks 1, 2, 7 and 9 as rewritten above)
 // PCLK 10 MHz; CLK1HZ is a much slower clock with its own phase (asynchronous
 // to PCLK). The bench counts CLK1HZ rising edges itself and checks:
 //   1  power-on reset: TIME 0, then TIME = ticks since reset
@@ -64,10 +72,18 @@ module tb_rtc_control_2;
         end
         trig_q <= rtc_trig;
     end
-    // PREADY / PSLVERR
-    always @(posedge PCLK) if (PSEL && (PREADY !== 1'b1 || PSLVERR !== 1'b0)) begin
-        $display("[%0t] ERROR: PREADY/PSLVERR %b/%b", $time, PREADY, PSLVERR);
-        errors = errors + 1;
+    // PSLVERR never; stalls bounded (this RTC has wait states)
+    integer stall = 0;
+    always @(posedge PCLK) begin
+        if (PSEL && PSLVERR !== 1'b0) begin
+            $display("[%0t] ERROR: PSLVERR %b", $time, PSLVERR);
+            errors = errors + 1;
+        end
+        stall = (PSEL && PENABLE && !PREADY) ? stall + 1 : 0;
+        if (stall > 20) begin
+            $display("[%0t] ERROR: stall over 20 PCLK", $time);
+            errors = errors + 1;
+        end
     end
 
     task check(input cond, input [8*80-1:0] msg);
@@ -85,7 +101,7 @@ module tb_rtc_control_2;
             PSEL = 1; PENABLE = 0; PWRITE = 1; PADDR = a; PWDATA = d;
             @(posedge PCLK); #1;
             PENABLE = 1;
-            @(posedge PCLK); #1;
+            @(posedge PCLK); while (!PREADY) @(posedge PCLK); #1;
             PSEL = 0; PENABLE = 0; PWRITE = 0;
         end
     endtask
@@ -96,8 +112,8 @@ module tb_rtc_control_2;
             PSEL = 1; PENABLE = 0; PWRITE = 0; PADDR = a;
             @(posedge PCLK); #1;
             PENABLE = 1;
-            #40 d = PRDATA;
-            @(posedge PCLK); #1;
+            @(posedge PCLK); while (!PREADY) @(posedge PCLK);
+            d = PRDATA; #1;
             PSEL = 0; PENABLE = 0;
         end
     endtask
@@ -118,30 +134,32 @@ module tb_rtc_control_2;
         end
     endtask
 
-    reg [31:0] d, d2;
-    integer k, t_before, trigs_before, ticks_before;
+    reg [31:0] d, d2, d0;
+    integer k, t_before, trigs_before, ticks_before, t0;
 
     initial begin
         // ---- 1. power-on reset ----------------------------------------------
         #333;
         nPOR = 1; PRESETn = 1;
         mid_tick;
-        apb_read(12'h000, d);
-        check(d == ticks, "TIME after power-on is not the tick count");
+        wait_ticks(3);                      // the counter starts within 3 ticks of nPOR
+        apb_read(12'h000, d0); t0 = ticks;
+        check(d0 + 3 >= ticks && d0 <= ticks, "TIME after power-on is not the tick count (less <= 3)");
         wait_ticks(4);
         apb_read(12'h000, d);
-        check(d == ticks, "TIME does not follow the ticks");
+        check(d - d0 == ticks - t0, "TIME does not follow the ticks");
         $display("[%0t] 1 power-on: TIME %0d = ticks %0d", $time, d, ticks);
 
         // ---- 2. registers -----------------------------------------------------
-        apb_read(12'h004, d); check(d == 3, "ALARM is not the armed offset 3");
-        apb_read(12'h008, d2); apb_read(12'h000, d); check(d2 == d, "LOAD does not read the time");
-        apb_read(12'h00C, d); check(d == 1, "CTRL does not read 1");
-        apb_read(12'h010, d); check(d[1] == 1'b1, "STATUS bit 1 is not poll_enable");
-        apb_read(12'h014, d); check(d < 3, "ELAPSED not below the period");
-        apb_read(12'h018, d); check(d == 0, "word 6 not 0");
-        apb_read(12'h01C, d); check(d == 0, "word 7 not 0");
-        apb_write(12'h00C, 32'h0);  apb_read(12'h00C, d); check(d == 1, "CTRL changed by a write");
+        apb_read(12'h004, d2); apb_read(12'h000, d);
+        check(d2 + 1 - d <= 3, "RTCMR is not the armed match (within the period)");
+        apb_write(12'h004, 32'h0BAD); apb_read(12'h004, d); check(d == d2 || d == d2 + 3, "RTCMR written by firmware");
+        apb_read(12'h008, d); check(d == 0, "RTCLR not 0 before a load");
+        apb_read(12'h00C, d); check(d == 1, "RTCCR does not read 1");
+        apb_read(12'h010, d); check(d == 1, "RTCIMSC does not read 1");
+        apb_read(12'h014, d); apb_read(12'h018, d2); check(d < 2 && d2 == d, "RTCRIS/RTCMIS");
+        apb_read(12'h01C, d); check(d == 0, "RTCICR not 0");
+        apb_write(12'h00C, 32'h0);  apb_read(12'h00C, d); check(d == 1, "RTCCR changed by a write");
         $display("[%0t] 2 registers checked", $time);
 
         // ---- 3. alarm period ---------------------------------------------------
@@ -159,7 +177,7 @@ module tb_rtc_control_2;
         @(posedge rtc_trig);
         check(ticks - ticks_before == 5 || ticks - ticks_before == 6, "new offset 5 not armed from the change");
         $display("[%0t] 4 offset 3 -> 5: first trigger %0d ticks after the change", $time, ticks - ticks_before);
-        apb_read(12'h004, d); check(d == 5, "ALARM not 5");
+        apb_read(12'h004, d); apb_read(12'h000, d2); check(d + 1 - d2 <= 5, "RTCMR not within the period 5 ahead");
         wait_ticks(11);
         check(trig_interval == 5, "interval not 5");
 
@@ -170,7 +188,7 @@ module tb_rtc_control_2;
         wait_ticks(6);
         check(trigs - trigs_before == 6, "offset 0 does not trigger every tick");
         check(trig_interval == 1, "offset 0 interval not 1");
-        apb_read(12'h004, d); check(d == 1, "ALARM not 1 for offset 0");
+        apb_read(12'h004, d); apb_read(12'h000, d2); check(d + 1 - d2 <= 1, "RTCMR not the next tick for offset 0");
         $display("[%0t] 5 offset 0: %0d triggers in 6 ticks", $time, trigs - trigs_before);
 
         // ---- 6. polling paused and resumed ------------------------------------------
@@ -196,12 +214,14 @@ module tb_rtc_control_2;
         // ---- 7. LOAD -------------------------------------------------------------------
         mid_tick;
         apb_write(12'h008, 32'd12345);
-        apb_read(12'h000, d);
-        check(d == 12345, "LOAD did not set the time");
+        apb_read(12'h008, d); check(d == 12345, "RTCLR does not read the value written");
         t_before = ticks;
         wait_ticks(3);
         apb_read(12'h000, d);
-        check(d == 12345 + (ticks - t_before), "time after LOAD does not count on");
+        check(d == 12345 + (ticks - t_before) - 2, "LOAD did not set the time (second tick)");
+        wait_ticks(3);
+        apb_read(12'h000, d);
+        check(d == 12345 + (ticks - t_before) - 2, "time after LOAD does not count on");
         wait_ticks(5);
         check(trig_interval == 2, "alarm period changed by LOAD");
         $display("[%0t] 7 LOAD: TIME %0d", $time, d);
@@ -225,12 +245,11 @@ module tb_rtc_control_2;
         mid_tick;
         nPOR = 0; PRESETn = 0;
         #500;
-        check(dut.rtc_time == 0, "power-on reset did not clear the time");
         ticks = 0;
         nPOR = 1; PRESETn = 1;
-        mid_tick;
+        wait_ticks(3);
         apb_read(12'h000, d);
-        check(d == ticks, "TIME after the second power-on");
+        check(d + 3 >= ticks && d <= ticks, "TIME after the second power-on (cleared, less <= 3)");
         $display("[%0t] 9 power-on reset: TIME %0d", $time, d);
 
         if (errors == 0) $display("TEST rtc PASS");
