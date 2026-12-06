@@ -96,11 +96,21 @@ module sens_rob_tb;
         else begin wr(A_TRIG, 32'h1); wait_fsm(when, 2000, ok); end
         check(ok, {"ROB-1 precondition: sampling FSM in ", nm});
         w0 = n_wr;
+`ifdef FSM_V1CORE
+        // FSM/wrapper_control.v: its register is current_state (state is a
+        // view of it in the 2026 encoding); 15 is an unused code of its four live bits
+        force uut.u_ctrl.current_state = 5'd15;
+`else
         force uut.u_ctrl.state = 3'd7;
+`endif
         #0.1;
         check(!uut.adc_en && !uut.fifo_write_en, {"ROB-1 wrapper_control_2 state 7 (from ", nm, "): adc_en and fifo_write_en low"});
         cyc(1);
+`ifdef FSM_V1CORE
+        release uut.u_ctrl.current_state;
+`else
         release uut.u_ctrl.state;
+`endif
         cyc(2);
         check(uut.u_ctrl.state == F_IDLE || uut.u_ctrl.state == 3'd1,
               $sformatf("ROB-1 wrapper_control_2 state 7 (from %s) returns to IDLE (now %0d)", nm, uut.u_ctrl.state));

@@ -7,12 +7,14 @@
 #                                    every state) at the default CLK_DIV = 4
 #   make div        sar_adc_cal_tb rebuilt at CLK_DIV = 1, 2, 8 (ADC-5)
 #
-# Explicit file list (same set as tb/sar_adc_tb.f); never glob.
+# Explicit file list (same set as tb/sar_adc_tb.f); never glob. sar_adc_tb also
+# runs the sampling FSM: FSM_RTL (../verif/sens_rtl.mk; default the present
+# chip's FSM/wrapper_control.v, SENS_CFG=ref2026 for FSM/wrapper_control_2.v).
 # One core, BUILD_ROOT: see ../verif/block_tb.mk.
 # -----------------------------------------------------------------------------
 include ../verif/block_tb.mk
 
-TB_FILES  = $(ADC_FILES) ../FSM/wrapper_control_2.v ./tb/sar_adc_tb.v
+TB_FILES  = $(ADC_FILES) $(FSM_RTL) ./tb/sar_adc_tb.v
 CAL_FILES = $(ADC_FILES) ./tb/sar_adc_cal_tb.sv
 
 DIVS ?= 1 2 8

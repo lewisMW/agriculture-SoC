@@ -8,6 +8,8 @@
 #   - BUILD_ROOT   build directories on another disk (see verilator_1core.mk)
 #   - explicit file lists for the sensing DUT (never glob the block directories:
 #     they hold legacy revisions and other testbenches)
+#   - SENS_CFG=present|ref2026|open, FSM_RTL, WRAP_RTL, RTC_RTL: which file of
+#     each module is built (sens_rtl.mk; default: what the present chip builds)
 #   - $(call tb_run,name,top,files,verilator-flags,run-args): build without
 #     coverage and run; the bench prints its own
 #     "=== NAME: N PASSED, M FAILED ===" line.
@@ -38,15 +40,19 @@ ADC_RTL   = $(AGRI)/ADC/sar_adc.v $(AGRI)/ADC/sar_comp_latch.v \
 ADC_SIM   = $(AGRI)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(AGRI)/ADC/sim/sar_afe_model.v
 ADC_FILES = $(ADC_RTL) $(ADC_SIM)
 
-# The whole sensing peripheral (adc_apb_wrapper_rev2 and everything under it).
-SENS_DUT  = $(AGRI)/Wrapper/adc_apb_wrapper_rev2.v \
-            $(AGRI)/FSM/wrapper_control_2.v $(AGRI)/FIFO/fifo_apb_adc.v \
+# Which file of the state machine, the wrapper and the RTC control: FSM_RTL,
+# WRAP_RTL, RTC_RTL (RTC_RTL includes RTC_FILES where it needs them), FSM_DEFS.
+include $(BLOCK_MK_DIR)sens_rtl.mk
+
+# The whole sensing peripheral (module adc_apb_wrapper_rev2 and everything under it).
+SENS_DUT  = $(WRAP_RTL) \
+            $(FSM_RTL) $(AGRI)/FIFO/fifo_apb_adc.v \
             $(ADC_FILES) $(AGRI)/Dummy/dummy_amux.v $(AGRI)/Dummy/dummy_pll.v \
-            $(AGRI)/RTC/rtc_control_2.v $(RTC_FILES)
+            $(RTC_RTL)
 
 SVA_FILE  = $(VERIF)sensing_assertions.sv
 
-TB_DEFS   = -DSIMULATION
+TB_DEFS   = -DSIMULATION $(FSM_DEFS)
 
 # $(call tb_run,name,top,files,verilator-flags,run-args)
 define tb_run
