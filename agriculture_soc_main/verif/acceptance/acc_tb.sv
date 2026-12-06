@@ -35,6 +35,7 @@ module acc_tb #(
         A_STATUS = 16'h004, A_MEAS_HI = 16'h008, A_MEAS_LO = 16'h00C,
         A_PLL    = 16'h100, A_AMUX    = 16'h104, A_TRIG    = 16'h108, A_CAL    = 16'h10C,
         A_CLKDIV = 16'h110, A_SDIV    = 16'h114, A_IRQEN   = 16'h118,
+        A_INSTEN = 16'h11C, A_INSTNUM = 16'h120, A_INSTRST = 16'h124,   // ADC instances
         A_RTCDR  = 16'h200, A_RTCMR   = 16'h204, A_RTCLR   = 16'h208, A_RTCCR  = 16'h20C,
         A_RTCIMSC= 16'h210, A_RTCRIS  = 16'h214, A_RTCMIS  = 16'h218, A_RTCICR = 16'h21C,
         A_FCLR   = 16'h220, A_ALARM   = 16'h224, A_RTCCTRL = 16'h228, A_PRESC  = 16'h22C;
@@ -232,8 +233,9 @@ module acc_tb #(
     endtask
 
     // ------------------------------------------------------------ helpers
-    // offsets with no register (inside and around the map)
-    logic [15:0] unm_a [9] = '{16'h000, 16'h010, 16'h0FC, 16'h11C, 16'h120, 16'h1FC, 16'h230, 16'h3FC, 16'hFFC};
+    // offsets with no register (inside and around the map); 0x128 and 0x12C are the first
+    // after the ADC instance registers (0x11C-0x124)
+    logic [15:0] unm_a [9] = '{16'h000, 16'h010, 16'h0FC, 16'h128, 16'h12C, 16'h1FC, 16'h230, 16'h3FC, 16'hFFC};
     int unsigned npor2_dly [8] = '{0, 3, 50, 400, 900, 1500, 2100, 2600};
     // FIFO state from STATUS[1:0]: 0 empty, 1 holds samples, 2 full
     task automatic fifo_state(output logic [1:0] s);
@@ -320,6 +322,9 @@ module acc_tb #(
         rd_chk("ADC_CLKDIV reset value",    A_CLKDIV,  R_CLKDIV);
         rd_chk("ADC_SAMPLEDIV reset value", A_SDIV,    R_SDIV);
         rd_chk("IRQ_ENABLE reset value",    A_IRQEN,   32'h0);
+        rd_chk("ADC_INST_EN reset value (the one ADC instance enabled)", A_INSTEN, 32'h1);
+        rd_chk("ADC_INST_NUM reads the number of ADC instances (1)",   A_INSTNUM, 32'h1);
+        rd_chk("ADC_INST_RST reset value",  A_INSTRST, 32'h0);
         rd_chk("FIFO_CLEAR reads 0",        A_FCLR,    32'h0);
         rd_chk("RTC_ALARM_OFF reset value", A_ALARM,   R_ALARM);
         rd_chk("RTC_CTRL reset value",      A_RTCCTRL, 32'h1);
@@ -401,6 +406,8 @@ module acc_tb #(
         rd_chk("CAL unchanged by unmapped writes",  A_CAL,  32'h0);
         rd_chk("CLKDIV unchanged by unmapped writes", A_CLKDIV, R_CLKDIV);
         rd_chk("IRQ_ENABLE unchanged by unmapped writes", A_IRQEN, 32'h0);
+        rd_chk("ADC_INST_EN unchanged by unmapped writes", A_INSTEN, 32'h1);
+        rd_chk("ADC_INST_RST unchanged by unmapped writes", A_INSTRST, 32'h0);
         rd_chk("RTC_CTRL unchanged by unmapped writes", A_RTCCTRL, 32'h0);
         rd_chk("RTC_PRESCALE unchanged by unmapped writes", A_PRESC, P);
         chk(n_slverr == 0, "no PSLVERR on any access", "0", $sformatf("%0d", n_slverr));
