@@ -92,7 +92,7 @@ Instances 1..N-1 are `u_adc/g_adc[i].u_logic`, `g_adc[i].u_latch`, `g_adc[i].u_a
    in its block ring, with its sarlogic and latch next to its digital pins (macro
    README). `sar_afe_r` (mirrored) and `sar_afe_b` (rotated) are the same circuit
    for other positions; the second topology's macro is not known yet. `config.tcl`:
-   LEF and libs of any variant used (today only `sar_afe.lef`).
+   LEF and libs of any variant used (today only `sar_afe.lef`). USER NOTE: ask me how to floorplan and route it.
 5. **Analog nets:** `vinp`/`vinn` and `vref` now go to every macro. They stay plain
    wires (`dont_touch`), longer and branched; each input samples 8.19 pF per
    instance (the analog team has the note on the sampling time). The analog-input
@@ -144,3 +144,6 @@ Instances 1..N-1 are `u_adc/g_adc[i].u_logic`, `g_adc[i].u_latch`, `g_adc[i].u_a
   input reads them.
 - Enabling N > 1 at chip level, and the macro choice per instance: frontend, once
   the second topology's macro exists.
+- USER NOTE: currently the second ADC's macro doesn't exist. We can use the same macro for now,
+  BUT you should add support for it targetting different macros in the future.
+  although you can assume that the power rails, and input pins to sar_afe remains the same.
