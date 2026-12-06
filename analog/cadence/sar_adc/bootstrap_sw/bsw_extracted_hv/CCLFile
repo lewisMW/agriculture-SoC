@@ -19,13 +19,13 @@ filter_res \
 	 -merge_parallel_res false \
 	 -min_res 0.001
 input_db -type pegasus \
-	 -design_cell_name "bootstrap_sw layout_hv_tidy bootstrap_switch_lib" \
-	 -directory_name "/home/jaime/my_project/bsHvTidy_LVS/svdb" \
+	 -design_cell_name "bootstrap_sw layout_hv bootstrap_switch_lib" \
+	 -directory_name "/home/jaime/my_project/bsHv_LVS/svdb" \
 	 -format "DFII" \
 	 -library_definitions_file "/home/jaime/my_project/cds.lib" \
 	 -run_name "bootstrap_sw"
 log_file \
-	 -file_name "/home/jaime/my_project/bsHvTidy_LVS/svdb/qrc.bootstrap_sw.log"
+	 -file_name "/home/jaime/my_project/bsHv_LVS/svdb/qrc.bootstrap_sw.log"
 output_db -type extracted_view \
 	 -cap_component "pcapacitor" \
 	 -cap_property_name "c" \
@@ -43,7 +43,7 @@ output_db -type extracted_view \
 	 -transfer_net_expression true \
 	 -view_name "bsw_extracted_hv"
 output_setup \
-	 -directory_name "/home/jaime/my_project/bsHvTidy_LVS/svdb" \
+	 -directory_name "/home/jaime/my_project/bsHv_LVS/svdb" \
 	 -temporary_directory_name "bootstrap_sw"
 process_technology \
 	 -technology_corner \
