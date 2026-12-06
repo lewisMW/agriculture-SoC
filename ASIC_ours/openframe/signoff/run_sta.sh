@@ -13,9 +13,10 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
+source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 # the database's constraints are read relative to the scripts directory
-cd "$SD/../Cadence/scripts" || exit 2
+cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" || exit 2
 innovus -stylus -no_gui -batch -execute "set DB {$DB}; set OUT {$OUT}" -files "$SD/sta_signoff.tcl" \
     -log "$OUT/sta" < /dev/null > /dev/null 2>&1
 [ -f "$OUT/STA_DONE" ] || { echo "the analysis did not finish: see $OUT/sta.log"; exit 2; }

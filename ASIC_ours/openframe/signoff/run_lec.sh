@@ -21,8 +21,9 @@ set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,19p' "$0"; exit 2; }
 OUT="$1"; WHAT="${2:-both}"; DB="${3:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
-S="$(cd "$SD/../Cadence/scripts" && pwd)"; O="$(cd "$SD/../Cadence/outputs" && pwd)"
-DOF="$S/lec.dofile"; TOP=openframe_project_wrapper; CFG=u_nanosoc_chip_cfg/cfg_scan_reg
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it); OF_LEC_CFG its scan-select flop
+S="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" && pwd)"; O="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/outputs" && pwd)"
+DOF="$S/lec.dofile"; TOP=openframe_project_wrapper; CFG=${OF_LEC_CFG:-u_nanosoc_chip_cfg/cfg_scan_reg}
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 [ -f "$DOF" ] || { echo "no $DOF (synthesis writes it)"; exit 2; }

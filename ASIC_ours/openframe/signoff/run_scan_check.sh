@@ -24,7 +24,8 @@ DFT="$SD/../Cadence/scripts/dft_setup.tcl"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
 [ -f "$REP" ] || { echo "no scan-chain report $REP"; exit 2; }
-source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
+source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 
 # 1. flat netlist with power pins from the routed database
