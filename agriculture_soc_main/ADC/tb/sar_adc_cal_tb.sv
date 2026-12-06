@@ -52,6 +52,10 @@ module sar_adc_cal_tb;
 
     sar_adc #(.CLK_DIV(CLK_DIV)) dut (
         .clk(clk), .rstn(rstn), .en(en), .cal(cal),
+        // 0: the CLK_DIV parameter, no longer sampling phase. Left open, these
+        // read 0 in Verilator but z in an IEEE simulator (Xcelium): the divider
+        // then never toggles and every run timed out.
+        .clk_div(8'd0), .sample_div(8'd0),
         .inst_en(1'b1), .inst_rst(1'b0),   // one instance
         .valid(valid), .result(result),
         .vinp(1'b0), .vinn(1'b0)      // the behavioural macro makes its own input
