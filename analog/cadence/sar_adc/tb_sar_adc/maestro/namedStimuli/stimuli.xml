@@ -2,8 +2,9 @@
 <stimuliset>
     <namedstimuli>
         <stimuliname>rstn</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:39:37:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>bit</srctype>
         <sourcetype>V</sourcetype>
@@ -48,14 +49,14 @@
                 <cdfname>val1</cdfname>
                 <prompt>One value</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>val0</cdfname>
                 <prompt>Zero value</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -83,8 +84,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vdda</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:48:2:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>dc</srctype>
         <sourcetype>V</sourcetype>
@@ -101,15 +103,16 @@
                 <cdfname>vdc</cdfname>
                 <prompt>DC voltage</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue></defvalue>
             </parameter>
         </parameterset>
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vssa</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:48:11:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>dc</srctype>
         <sourcetype>V</sourcetype>
@@ -126,15 +129,16 @@
                 <cdfname>vdc</cdfname>
                 <prompt>DC voltage</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue></defvalue>
             </parameter>
         </parameterset>
     </namedstimuli>
     <namedstimuli>
         <stimuliname>en</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:48:23:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>bit</srctype>
         <sourcetype>V</sourcetype>
@@ -179,14 +183,14 @@
                 <cdfname>val1</cdfname>
                 <prompt>One value</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>val0</cdfname>
                 <prompt>Zero value</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -214,8 +218,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>cal</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:48:47:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>bit</srctype>
         <sourcetype>V</sourcetype>
@@ -260,14 +265,14 @@
                 <cdfname>val1</cdfname>
                 <prompt>One value</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>val0</cdfname>
                 <prompt>Zero value</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -295,8 +300,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>clk</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>05/12/2026;12:12:34:AM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>pulse</srctype>
         <sourcetype>V</sourcetype>
@@ -313,14 +319,14 @@
                 <cdfname>v1</cdfname>
                 <prompt>Voltage 1</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue>0</defvalue>
             </parameter>
             <parameter>
                 <cdfname>v2</cdfname>
                 <prompt>Voltage 2</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue>0</defvalue>
             </parameter>
             <parameter>
@@ -355,8 +361,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vp</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>05/12/2026;12:12:6:AM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>sin</srctype>
         <sourcetype>V</sourcetype>
@@ -370,13 +377,6 @@
                 <defvalue>0</defvalue>
             </parameter>
             <parameter>
-                <cdfname>vdc</cdfname>
-                <prompt>DC voltage</prompt>
-                <datatype>string</datatype>
-                <value>v_cm</value>
-                <defvalue></defvalue>
-            </parameter>
-            <parameter>
                 <cdfname>td</cdfname>
                 <prompt>Delay time</prompt>
                 <datatype>string</datatype>
@@ -384,31 +384,38 @@
                 <defvalue></defvalue>
             </parameter>
             <parameter>
+                <cdfname>vo</cdfname>
+                <prompt>Offset voltage</prompt>
+                <datatype>string</datatype>
+                <value>((vdd_supply - vss_supply) / 2)</value>
+                <defvalue></defvalue>
+            </parameter>
+            <parameter>
                 <cdfname>va</cdfname>
                 <prompt>Amplitude</prompt>
                 <datatype>string</datatype>
-                <value>v1</value>
+                <value>vamp</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>freq</cdfname>
                 <prompt>Frequency</prompt>
                 <datatype>string</datatype>
-                <value>fin_1</value>
+                <value>fin1</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>va2</cdfname>
                 <prompt>Amplitude 2</prompt>
                 <datatype>string</datatype>
-                <value>v2</value>
+                <value>vamp2</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>freq2</cdfname>
                 <prompt>Frequency 2</prompt>
                 <datatype>string</datatype>
-                <value>fin_2</value>
+                <value>fin2</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -422,8 +429,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vn</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>05/12/2026;12:11:47:AM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>sin</srctype>
         <sourcetype>V</sourcetype>
@@ -437,13 +445,6 @@
                 <defvalue>0</defvalue>
             </parameter>
             <parameter>
-                <cdfname>vdc</cdfname>
-                <prompt>DC voltage</prompt>
-                <datatype>string</datatype>
-                <value>v_cm</value>
-                <defvalue></defvalue>
-            </parameter>
-            <parameter>
                 <cdfname>td</cdfname>
                 <prompt>Delay time</prompt>
                 <datatype>string</datatype>
@@ -451,10 +452,17 @@
                 <defvalue></defvalue>
             </parameter>
             <parameter>
+                <cdfname>vo</cdfname>
+                <prompt>Offset voltage</prompt>
+                <datatype>string</datatype>
+                <value>((vdd_supply - vss_supply) / 2)</value>
+                <defvalue></defvalue>
+            </parameter>
+            <parameter>
                 <cdfname>va</cdfname>
                 <prompt>Amplitude</prompt>
                 <datatype>string</datatype>
-                <value>v1</value>
+                <value>vamp</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -468,14 +476,14 @@
                 <cdfname>freq</cdfname>
                 <prompt>Frequency</prompt>
                 <datatype>string</datatype>
-                <value>fin_1</value>
+                <value>fin1</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
                 <cdfname>va2</cdfname>
                 <prompt>Amplitude 2</prompt>
                 <datatype>string</datatype>
-                <value>v2</value>
+                <value>vamp2</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -489,7 +497,7 @@
                 <cdfname>freq2</cdfname>
                 <prompt>Frequency 2</prompt>
                 <datatype>string</datatype>
-                <value>fin_2</value>
+                <value>fin2</value>
                 <defvalue></defvalue>
             </parameter>
             <parameter>
@@ -503,8 +511,9 @@
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vdd</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:48:57:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>dc</srctype>
         <sourcetype>V</sourcetype>
@@ -521,15 +530,16 @@
                 <cdfname>vdc</cdfname>
                 <prompt>DC voltage</prompt>
                 <datatype>string</datatype>
-                <value>vdda</value>
+                <value>vdd_supply</value>
                 <defvalue></defvalue>
             </parameter>
         </parameterset>
     </namedstimuli>
     <namedstimuli>
         <stimuliname>vss</stimuliname>
-        <timeStamp></timeStamp>
+        <timeStamp>04/12/2026;11:49:4:PM</timeStamp>
         <simStopTime>1n</simStopTime>
+        <isourceResistorValue>1k</isourceResistorValue>
         <libname></libname>
         <srctype>dc</srctype>
         <sourcetype>V</sourcetype>
@@ -546,7 +556,7 @@
                 <cdfname>vdc</cdfname>
                 <prompt>DC voltage</prompt>
                 <datatype>string</datatype>
-                <value>vssa</value>
+                <value>vss_supply</value>
                 <defvalue></defvalue>
             </parameter>
         </parameterset>

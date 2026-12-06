@@ -40,6 +40,18 @@
 					<var>fclk
 						<value>1000000</value>
 					</var>
+					<var>fin1
+						<value>40k</value>
+					</var>
+					<var>vamp
+						<value>0.9</value>
+					</var>
+					<var>vamp2
+						<value>0</value>
+					</var>
+					<var>fin2
+						<value>0</value>
+					</var>
 				</vars>
 				<outputs>
 					<output>/vp
@@ -70,6 +82,24 @@
 						<evalType>point</evalType>
 					</output>
 					<output>/I0/cdac_nout
+						<evalType>point</evalType>
+					</output>
+					<output>/I0/vdda
+						<evalType>point</evalType>
+					</output>
+					<output>/I0/vref
+						<evalType>point</evalType>
+					</output>
+					<output>"/"
+						<evalType>point</evalType>
+					</output>
+					<output>/
+						<evalType>point</evalType>
+					</output>
+					<output>/I0/I7/cdac_pout
+						<evalType>point</evalType>
+					</output>
+					<output>/I0/I7/cdac_nout
 						<evalType>point</evalType>
 					</output>
 				</outputs>
@@ -193,7 +223,7 @@
 					<var>M_cycles
 						<value>31</value>
 					</var>
-					<var>fin_1
+					<var>fin1
 						<value>fs*M_cycles/Nfft</value>
 					</var>
 					<var>N_drop
@@ -209,16 +239,16 @@
 						<value>t_start + t_drop + 5u</value>
 					</var>
 					<var>t1
-						<value>t0 + M_cycles/fin_1</value>
+						<value>t0 + M_cycles/fin1</value>
 					</var>
-					<var>vssa
+					<var>vss_supply
 						<value>0</value>
 					</var>
-					<var>vdda
+					<var>vdd_supply
 						<value>1.8</value>
 					</var>
-					<var>v_ref
-						<value>1.8</value>
+					<var>vpp
+						<value>1.8 1.75 1.7 1.6 1.5 1.4 1.3 1.2 1.1 1.0</value>
 					</var>
 					<var>v_cm
 						<value>0.9</value>
@@ -226,13 +256,13 @@
 					<var>t_sim
 						<value>t_start + t_drop + (t1-t0) + 1/fs</value>
 					</var>
-					<var>fin_2
+					<var>fin2
 						<value>0</value>
 					</var>
-					<var>v1
-						<value>v_ref/2</value>
+					<var>vamp
+						<value>vpp/2</value>
 					</var>
-					<var>v2
+					<var>vamp2
 						<value>0</value>
 					</var>
 					<var>tstep
@@ -730,7 +760,7 @@
 				<value>Replace</value>
 			</plottingoption>
 			<plottingoption>plottingmode
-				<value>Replace</value>
+				<value>Append</value>
 			</plottingoption>
 			<plottingoption>plottype
 				<value>None</value>
@@ -786,9 +816,7 @@
 			<copyreferenceresults>1</copyreferenceresults>
 		</incrementalsimsetup>
 		<overwritehistoryname>ExplorerRun.0</overwritehistoryname>
-		<disabledtests>
-			<test>sar_adc_tb_sar_adc_1</test>
-		</disabledtests>
+		<disabledtests></disabledtests>
 		<incrementalsimulationoptions>
 			<incrementalSimulation>0</incrementalSimulation>
 		</incrementalsimulationoptions>

@@ -1,5 +1,6 @@
 TDMCHECKPOINT="1.0"
 keepEmptyCategory type="unknown"
+sar_adc/RS_latch type="cell"
 sar_adc/bootstrap_sw type="cell"
 sar_adc/carray_8b type="cell"
 sar_adc/cdac_8b type="cell"
