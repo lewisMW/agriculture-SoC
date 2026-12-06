@@ -52,6 +52,7 @@ module sar_adc_cal_tb;
 
     sar_adc #(.CLK_DIV(CLK_DIV)) dut (
         .clk(clk), .rstn(rstn), .en(en), .cal(cal),
+        .inst_en(1'b1), .inst_rst(1'b0),   // one instance
         .valid(valid), .result(result),
         .vinp(1'b0), .vinn(1'b0)      // the behavioural macro makes its own input
     );

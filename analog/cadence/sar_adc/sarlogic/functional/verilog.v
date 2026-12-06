@@ -15,7 +15,13 @@ module sarlogic (
 	output [7:0] ctln,
 	output [4:0] trima,
 	output [4:0] trimb,
-	output clkc);
+	output clkc,
+	// Where a conversion can start, for the barrier between several ADC
+	// instances in sar_adc (agriculture_soc_main/ADC/extra_adc_instances.md).
+	// en is read only in these two states.
+	output in_wait,   // in sWait: idle, valid and result held
+	output in_done);  // in sDone: the edge leaving it raises valid, and starts
+	                  // the next conversion if en is high (back-to-back)
 
 	reg calibrate;
 	reg [2:0] state;
@@ -172,6 +178,8 @@ module sarlogic (
 	assign trima = (trim_val | trim_mask); // adding an extra 1 in n-1 after each itt.
 	assign trimb = ~(trim_val | trim_mask); // complement of trim
 	assign sample = (state==sSample) || (state==sCal); // sample trigger (remain on during cal)
+	assign in_wait = (state == sWait);
+	assign in_done = (state == sDone);
 	assign valid = (1 && res_valid); // result is valid and ready to be read
 	assign ctlp = dig_result | mask; // ctl signals for non inverter dac. extra 1 in n-1
 	assign ctln = ~(dig_result | mask); // ctl signals for inverter dac

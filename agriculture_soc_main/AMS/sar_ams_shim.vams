@@ -29,8 +29,9 @@
 `include "disciplines.vams"
 
 module sar_ams_shim #(
-    parameter RESULT_WIDTH = 8,        // must be 8 (sar_adc is an 8-bit ADC)
+    parameter RESULT_WIDTH = 8,        // must be 8 * NUM_ADC_INSTANCES (8-bit converters)
     parameter CLK_DIV      = 4,        // PCLK cycles per SAR clock half-period
+    parameter NUM_ADC_INSTANCES = 1,   // sar_adc's converters, all on the same inputs
     parameter real VDDA_V  = 1.8,      // macro supply (sampling switches and comparator)
     parameter real VREF_V  = 1.8,      // macro CDAC reference (bit-driver inverters)
     parameter real VCM_V   = 0.9,      // input common mode
@@ -66,9 +67,11 @@ module sar_ams_shim #(
     input  wire                    clk,
     input  wire                    rstn,      // active-low
     input  wire                    en,        // held high through the conversion
-    input  wire                    cal,       // calibration mode
+    input  wire [NUM_ADC_INSTANCES-1:0] cal,  // calibration mode, per instance
     input  wire [7:0]              clk_div,   // sar_adc's divider controls (0 = CLK_DIV,
     input  wire [7:0]              sample_div, // 0 = no longer sampling phase)
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // sar_adc's instance enables
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // sar_adc's instance resets
     input  wire                    ANALOG_IN, // digital placeholder, unused
     output wire                    valid,
     output wire [RESULT_WIDTH-1:0] result
@@ -110,7 +113,8 @@ module sar_ams_shim #(
 
     // ── The chip's SAR ADC (same RTL as synthesis) ──────────────────────────
     sar_adc #(
-        .CLK_DIV (CLK_DIV)
+        .CLK_DIV (CLK_DIV),
+        .NUM_ADC_INSTANCES (NUM_ADC_INSTANCES)
     ) u_sar_adc (
         .vdda   (vdda),
         .vssa   (vssa),
@@ -121,6 +125,8 @@ module sar_ams_shim #(
         .cal    (cal),
         .clk_div    (clk_div),
         .sample_div (sample_div),
+        .inst_en    (inst_en),
+        .inst_rst   (inst_rst),
         .valid  (valid),
         .result (result),
         .vinp   (vp),
