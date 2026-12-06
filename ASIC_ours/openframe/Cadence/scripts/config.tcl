@@ -98,6 +98,15 @@ proc adc_macro_file {macro suffix} {
     return [lindex $f 0]
 }
 set adc_macro_set [lsort -unique $adc_macros]
+# With more than one instance the comparator latch's module (sar_comp_latch, kept
+# by dont_touch) is instantiated several times, and Innovus' reorder_scan refuses a
+# netlist that is not unique (IMPSP-9027; the 6 Dec build stopped in placement).
+# Innovus makes its own copy of each such module when the design is read: set here,
+# before 2_pnr_setup.tcl's init_design (Innovus only, and only while no design is
+# loaded; Genus reads this file too).
+if {[llength [info commands place_design]] && [llength [info commands init_design]] && [get_db current_design] eq ""} {
+    set_db init_design_uniquify true
+}
 
 # the region sizes and the ADC instances for the RTL (written only when they change)
 set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region,\n// and the number of ADC instances (adc_instances)\n"
