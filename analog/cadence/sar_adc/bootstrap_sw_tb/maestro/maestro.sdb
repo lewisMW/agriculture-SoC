@@ -41,7 +41,7 @@
 						<value>900m</value>
 					</var>
 					<var>fin
-						<value>30k</value>
+						<value>5k, 10k, 15k, 20k, 25k, 30k</value>
 					</var>
 					<var>Rpad
 						<value>200</value>
@@ -56,7 +56,7 @@
 						<value>0</value>
 					</var>
 					<var>amp
-						<value>1.8</value>
+						<value>1, 1,2, 1.4, 1.6, 1.8</value>
 					</var>
 					<var>td
 						<value>10n</value>
@@ -69,12 +69,6 @@
 					</var>
 					<var>Rvss
 						<value>6</value>
-					</var>
-					<var>Wms
-						<value>1u, 1.2u, 1,4u, 1.8u, 2u, 5u</value>
-					</var>
-					<var>u
-						<value></value>
 					</var>
 				</vars>
 				<outputs>
@@ -136,6 +130,12 @@
 						<evalType>point</evalType>
 					</output>
 					<output>Iout
+						<evalType>point</evalType>
+					</output>
+					<output>Vbcap
+						<evalType>point</evalType>
+					</output>
+					<output>Vswitch
 						<evalType>point</evalType>
 					</output>
 				</outputs>
