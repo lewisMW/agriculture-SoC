@@ -42,18 +42,22 @@ foreach pin {vinp vinn} {
     if {[llength $ports] != 1} { puts "SIGNAL_REFF_ERROR: $pin: net $nname has [llength $ports] wrapper ports"; exit 1 }
     set loads [concat [get_db $net .drivers] [get_db $net .loads]]
     puts $fh "PIN $pin NET $nname PORT [get_db $ports .name] INSTPIN [get_db $p .name] TERMS [llength $loads] [get_db $loads .name]"
-    # wire length and width per layer
+    # wire length and width per layer: routed wires, and the fixed ones drawn in the
+    # power plan (special wires: the inputs since 6 Dec, Cadence/scripts/adc_inputs.tcl),
+    # each rectangle counted as its long side by its short side
     array unset len; array unset wid
-    foreach w [get_db $net .wires] {
+    foreach w [concat [get_db $net .wires] [get_db $net .special_wires]] {
         set ly [get_db $w .layer.name]
+        lassign [lindex [get_db $w .rect] 0] x1 y1 x2 y2
+        set _l [expr {max($x2 - $x1, $y2 - $y1)}]
+        set _w [format %.2f [expr {min($x2 - $x1, $y2 - $y1)}]]
         if {![info exists len($ly)]} { set len($ly) 0.0; set wid($ly) {} }
-        set len($ly) [expr {$len($ly) + [get_db $w .length]}]
-        set _w [get_db $w .width]
+        set len($ly) [expr {$len($ly) + $_l}]
         if {[lsearch -exact $wid($ly) $_w] < 0} { lappend wid($ly) $_w }
     }
     foreach ly [lsort [array names len]] { puts $fh "WIRE $pin $ly length_um [format %.2f $len($ly)] widths_um [lsort -real $wid($ly)]" }
     array unset nv
-    foreach v [get_db $net .vias] {
+    foreach v [concat [get_db $net .vias] [get_db $net .special_vias]] {
         set k [get_db $v .via_def.name]
         if {![info exists nv($k)]} { set nv($k) 0 }
         incr nv($k)

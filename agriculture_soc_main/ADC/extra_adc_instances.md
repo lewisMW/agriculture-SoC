@@ -1,0 +1,92 @@
+## Adding extra ADC + integration
+
+Another ADC shall be added to current subsystem.
+The motivating factor is for 2 (or more) ADC topologies to be compared in their performance. The firmware shall be able to read both and determine this.
+
+To mitigate risk, the system shall not treat them as distinct functional units; instead, the ADCs shall operate in sync (or rather, synchronise between themselves) such that a "capture" signal from SW shall make all relevant ADCs capture.
+
+### Proposed design delta
+
+Only the ADC should need to be duplicated (more specifically, sarlogic, sar_afe, u_latch). The clock divider in sar_adc is not duplicated: all instances run on the same sar_clk. The control FSM (wrapper_control_2) should not need to be duplicated. The data fifo should not need to be duplicated but SHALL be widened from 8 to 8 * NUM_ADC_INSTANCES bits (to account for the extra data).
+
+The APB interface should not need to be duplicated. Currently, the adc data return only occupies 8/32 bits of measurement_lo - bits 15:8 can be used for ADC2, and so on: instance i occupies bits 8*i+7:8*i, up to a total of 4 instances. One read of measurement_lo returns (and pops) all instances' results of the same capture.
+
+### Synchronisation
+
+The ADC instances (sar_adc) shall behave functionally as the same unit. They shall start conversion at the exact same time (controlled by the same signal).
+
+With the current sarlogic a conversion always takes 10 sar_clk periods and a calibration 42, independent of the comparator's decisions. Since calibration is selected per instance (adc_cal, below), instances DO take different amounts of time within one capture: one may calibrate while the others convert. An ADC that finishes early would then write its output and, if the enable signal is held, go on to the next conversion while the others are still running. The instances' results would be out of sync: one capture would hold results of different conversions. The barrier below prevents this; it also covers a future sarlogic (or a different one per topology) whose timing depends on the data. When every instance runs the same procedure they stay in lockstep and the barrier never holds anyone back.
+
+It is thus expected that all ADCs, regardless of current procedure, shall both start at the same cycle, and write their result to the fifo at the same cycle.
+
+Internal to the ADC:
+* **Barrier:** each ADC instance must contain a barrier - all (enabled) instances MUST be ready to start before any can start. sarlogic starts a conversion from two states: sWait (from idle) and sDone (back-to-back, when en is still high as the previous conversion completes). All enabled instances must be in the *same* one of the two: all in sWait, or all in sDone. A mix must not start: an instance in sWait drops its valid on the edge where one in sDone raises its own, so the combined valid would never be high and the capture would time out.
+* **Hold:** if an ADC finishes early, it MUST NOT de-assert its valid or discard its result until all (enabled) others are ready.
+* Current sarlogic keeps both rules via the same mechanism. A future change to either must keep both.
+* sarlogic must be modified to provide this: its state is not visible at its ports (it cannot be decoded from valid/sample/ctlp, e.g. mask stays 0x80 after a calibration), so it gains two outputs, `in_wait` (state == sWait) and `in_done` (state == sDone). An instance's en is then en & (in_wait & all enabled in_wait | in_done & all enabled in_done); with one instance this is en in both states, i.e. unchanged. The sarlogic that is built is the analog team's Cadence functional view analog/cadence/sar_adc/sarlogic/functional/verilog.v; its symbol gets the new pins, these two and the synchronous reset `srst` (Instance reset, below). (analog/cadence/notech/SoC/adc_digital_lib/sarlogic is an older copy without result_q or back-to-back starts; no simulation or synthesis file list outside analog/ reads it.)
+* The ADC shall otherwise share all other input pins - the system reset, en, sar_clk, and the analog inputs vinp/vinn and the reference vref. cal and an instance reset are per instance (sections below).
+* Below, an instance is **active** when it is enabled and not held in its own reset. Only active instances take part in the barrier, valid and sample.
+* Its output adc_valid becomes "all active adcs have output valid".
+* The divider's `sample` input (which selects sample_div while sampling) becomes the OR of the active instances' `sample`. In lockstep all are equal; when one calibrates while the others convert, the calibrating one keeps sampling (sarlogic holds sample high in sCal) and the divider stays on sample_div for it. OR is the safe choice: it can only lengthen a phase, never cut a sampling phase short. The cost is that the others' bit decisions run at the sample_div rate while a calibration is in progress.
+
+In the control FSM:
+* No functional change should be needed, except it needs to be aware of the redefined adc_valid.
+    * By consequence, all adc data will be written to the fifo at once.
+    * Also by consequence, timeout becomes "any (active) ADC stuck": there is still a single timeout counter, and one active instance that never completes holds the combined valid low.
+    * After a capture in which the instances ran different procedures they meet in sWait, not sDone, so the conversion that wrapper_control_2's held adc_en normally starts back to back (its "stale conversion" case) may not start. The FSM already handles an ADC that does not restart: the next trigger then runs one extra conversion first, and stores the one after it. No sample is stale and nothing hangs.
+
+### Instance enable mask
+
+A firmware register enables each instance individually, so that a faulty instance can be taken out without losing the others (a stuck instance would otherwise stall sampling on all of them via the combined valid).
+
+* New register `adc_inst_en` (RW, 0x11C): bit i enables instance i. Bits >= NUM_ADC_INSTANCES read 0 and ignore writes. Reset: all NUM_ADC_INSTANCES bits set.
+* New register `adc_inst_num` (RO, 0x120): NUM_ADC_INSTANCES, so firmware can discover how many lanes are populated.
+* A disabled instance contributes nothing to the controls:
+    * its en is held low, so it stays (or, if mid-conversion, finishes and returns) in sWait;
+    * it is excluded from the barrier (it counts as ready), from the combined valid, and from the OR of sample;
+    * its lane of the fifo data reads 0.
+* If no instance is active the combined valid is 0, so a capture times out (err_adc_timeout) rather than storing an empty sample.
+* Like adc_clkdiv, change it only while the ADC is idle (status[3:2] = 0).
+
+### Per-instance calibration
+
+* `adc_cal` (RW, 0x10C) becomes one bit per instance: bit i set makes instance i's next conversion a calibration. With one instance this is bit 0, as before. Reset 0.
+* Instances can be calibrated separately (e.g. after one is reset, below) while the others keep converting. A capture in which only some calibrate takes as long as a calibration (42 sar_clk); the converting instances' lanes hold their conversion results, the calibrating ones read 0 (as a calibration does today).
+
+### Instance reset
+
+There was no way to reset one converter without resetting the whole sensing peripheral (sar_adc's reset is PRESETn).
+
+* New register `adc_inst_rst` (RW, 0x124), a level: bit i set holds instance i's sarlogic in reset until firmware clears it. Reset 0. Bits >= NUM_ADC_INSTANCES read 0 and ignore writes.
+* Only that sarlogic is reset (its state, valid, result and calibration trim). The shared clock divider, the other instances, the FSM, the FIFO and the registers are untouched; the latch and the macro hold no state.
+* While held, the instance is not active: it is out of the barrier, valid and sample, and its lane reads 0. This is required, not a convenience: an instance in reset sits in sInit, neither sWait nor sDone, and would otherwise stall the barrier for all. It also makes the reset safe at any time; one put in reset during a capture reads 0 in that sample.
+* It is sarlogic's new **synchronous** reset input `srst`, not its asynchronous `rstn`: rstn stays the system reset alone, so the reset tree and the scan configuration are unchanged. srst acts at the next rising edge of sar_clk (the divider keeps running), within one ADC clock period of the register write.
+* On release the instance reaches sWait one sar_clk later and joins the others at their next common start (the barrier).
+* Its calibration trim is back at the reset value: calibrate it (its adc_cal bit) after the release.
+* srst comes from a PCLK flop: the same timing relation to sar_clk as en and cal (half a PCLK period).
+
+### Verification
+
+Wrapper/sens_multi_adc_tb.sv (make multi in Wrapper/; NUM_ADC_INSTANCES = 1..4), with the SVA of verif/sensing_assertions.sv:
+* MA-1 the registers (adc_inst_num, adc_inst_en, adc_cal, adc_inst_rst: reset values, width, byte lane 0).
+* MA-2 lock step: every lane of every sample is its instance's result of that capture; the instances finish on the same edge.
+* MA-3 the enable mask; MA-4 no instance enabled (timeout, recovery).
+* MA-5 the barrier: each instance in turn calibrates while the others convert. The others wait with valid and result held; the capture holds all results of that capture; they are in step afterwards.
+* MA-6 instance reset: held while idle, released, and asserted in the middle of a capture.
+* SVA on every sar_clk edge: no active instance starts without all the others (sar_multi_sva); per instance, sarlogic's own properties (sar_sva binds to every sarlogic).
+* NUM_ADC_INSTANCES = 1 keeps the single-ADC behaviour: the existing benches (ADC, FSM, wrapper, closure) run unchanged against it.
+
+### Design notes:
+A parameter NUM_ADC_INSTANCES shall be used to define the number of instances. value must be between 1-4. NUM_ADC_INSTANCES = 1 must reproduce the current design's behaviour and register map (apart from the three new registers).
+
+The above value will control how many instances are created, as well as the widths of the output data (SAMPLE_WIDTH = 8 * NUM_ADC_INSTANCES in adc_apb_wrapper_rev2).
+
+sar_adc shall use the instance index to instantiate different versions of u_afe, selected per instance with a generate-if on the loop index (a `define is global to the file and cannot select per instance). It is expected that the pins of u_afe remain the same.
+
+**Stub - the second topology's macro:** which macro each instance uses is not yet known. The existing sar_afe, sar_afe_r and sar_afe_b are placement variants (mirrored/rotated) of the *same* circuit, not different topologies. Until the new macro(s) exist, every instance uses sar_afe, and the per-index selection is a single stub point in sar_adc to be filled in. Any new macro needs its LEF/lib/GDS/port file and a behavioural model for simulation (sar_afe_model.v defines only `sar_afe`).
+
+### Other things that change
+
+* **Analog load (note for the analog team):** sharing vinp/vinn means each input samples 8.19 pF per instance (up to 32.8 pF for 4) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
+* **Backend (brief):** instance 0 keeps its names (u_logic, u_latch, u_afe), so NUM_ADC_INSTANCES = 1 changes no instance name. Instances 1..N-1 are g_adc[i].u_logic, g_adc[i].u_latch and g_adc[i].u_afe, so for them sar_adc.sdc, adc_inputs.tcl, the power intent (connect_supply_net on each u_afe), check_macro_supplies.py, the LEC/ATPG scripts and the floorplan must follow. Each sarlogic and latch belongs next to its own macro; sar_clk and en fan out to all of them.
+* **Other places that assume one 8-bit sample:** the SENSING_CHECK and SENSING_DEBUG blocks in adc_apb_wrapper_rev2, sar_ams_shim (AMS flow), sensing_ip.h (lane layout, adc_cal per instance, the three new registers) and the sensing testbenches.

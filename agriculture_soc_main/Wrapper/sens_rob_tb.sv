@@ -66,14 +66,19 @@ module sens_rob_tb;
         while (i < tmo) begin if (uut.u_ctrl.state == s) begin ok = 1; return; end cyc(1); i++; end
     endtask
 
-    // Force the RTC FSM to an unused encoding for one cycle.
+    // Force the RTC FSM to an unused encoding for one cycle. The value is
+    // forced from a module-level variable: IEEE 1800 does not allow an
+    // automatic variable (the task argument) on the right of a force,
+    // which is continuous (Verilator accepts it; Xcelium does not).
+    logic [4:0] upset_val;
     task automatic upset_rtc(input logic [4:0] bad, input logic [4:0] when, input string nm);
         bit ok;
         int unsigned t0, w0, t1;
         wait_rtc(when, 2000, ok);
         check(ok, {"ROB-1 precondition: RTC FSM in ", nm});
         t0 = n_trig; w0 = n_wr;
-        force uut.u_rtc.state = bad;
+        upset_val = bad;
+        force uut.u_rtc.state = upset_val;
         cyc(1);
         release uut.u_rtc.state;
         cyc(2);

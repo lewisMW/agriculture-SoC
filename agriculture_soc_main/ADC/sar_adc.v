@@ -31,6 +31,41 @@
 // which synthesis has flattened this level (names then become u_adc_<name>);
 // u_latch keeps its level because it is dont_touch.
 //
+// Several converters (NUM_ADC_INSTANCES, 1..4; design notes in
+// extra_adc_instances.md next to this file). Each instance is a sarlogic, a
+// latch and a macro; the clock divider is shared, so all run on one sar_clk
+// and share rstn, en, vinp/vinn and the supplies. Instance 0 keeps the
+// names above (u_logic, u_latch, u_afe), so with NUM_ADC_INSTANCES = 1 the
+// design is the single-ADC one, instance names included. Instance i >= 1 is
+// g_adc[i].u_logic, g_adc[i].u_latch, g_adc[i].u_afe.
+//   inst_en[i]  enables instance i.
+//   inst_rst[i] holds instance i's sarlogic in reset (level; its state,
+//               valid, result and calibration trim). Nothing else is reset.
+//               It is sarlogic's synchronous reset (srst): it acts at the
+//               next rising edge of sar_clk (the divider runs meanwhile), and
+//               rstn, the asynchronous reset, stays the system's alone, so the
+//               reset tree and the scan configuration are as with one ADC.
+//               An instance is active when it is enabled and not held in
+//               reset. One that is not gets no en (it stays in, or after its
+//               current conversion returns to, sWait; or it sits in reset), is
+//               left out of the barrier, valid and sample below, and its lane
+//               of result reads 0.
+//   cal[i]      instance i's next conversion is a calibration (42 sar_clk
+//               instead of 10).
+//   result      instance i's result in bits 8*i+7:8*i.
+//   valid       all active instances have valid high (0 if none is active).
+//   sample      (to the divider) any active instance is sampling.
+//   Barrier     an instance's en is held low unless every active instance is
+//               where it is: all in sWait, or all in sDone (sarlogic reads en
+//               only in these two states). One that finishes early (a
+//               conversion while another calibrates) so waits in sWait with
+//               valid high and its result held, and the others join it there;
+//               in step, all start together from sWait or, back to back, from
+//               sDone. Mixed sWait/sDone must not start: the one in sWait would
+//               drop valid on the edge where the one in sDone raises it, and
+//               the combined valid would never rise. With one instance it
+//               passes en through in both states.
+//
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
 //     FALLING edge of clk. N is set at run time:
@@ -109,7 +144,8 @@
 module sar_adc #(
     parameter CLK_DIV  = 4, // clk cycles per sar_clk half period (>= 1) when the
                             // clk_div port is 0
-    parameter DIV_BITS = 8  // width of clk_div, sample_div and the divider
+    parameter DIV_BITS = 8, // width of clk_div, sample_div and the divider
+    parameter NUM_ADC_INSTANCES = 1 // converters, 1..4 (see the header)
 )(
 `ifdef USE_POWER_PINS
     inout  wire       vdd,      // core rail: the comparator latch's two cells
@@ -123,11 +159,14 @@ module sar_adc #(
     input  wire       clk,      // PCLK
     input  wire       rstn,     // active-low, asynchronous
     input  wire       en,       // start / hold conversions (wrapper_control_2 adc_en)
-    input  wire       cal,      // next conversion runs the comparator calibration
+    input  wire [NUM_ADC_INSTANCES-1:0] cal, // per instance: next conversion is a calibration
     input  wire [DIV_BITS-1:0] clk_div,     // clk cycles per sar_clk half period; 0 = CLK_DIV
     input  wire [DIV_BITS-1:0] sample_div,  // the same while sampling; 0 = as clk_div
-    output wire       valid,    // conversion complete (sar_clk domain)
-    output wire [7:0] result,   // last result, held until the next one (sar_clk domain)
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // instance enables (static, clk domain)
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // hold instance in reset (level, clk domain)
+    output wire       valid,    // conversion complete: all enabled instances (sar_clk domain)
+    output wire [8*NUM_ADC_INSTANCES-1:0] result, // last results, instance i in [8i+7:8i],
+                                // held until the next ones (sar_clk domain)
     input  wire       vinp,     // analog input, + side
     input  wire       vinn      // analog input, - side
 );
@@ -148,7 +187,7 @@ module sar_adc #(
     // taking effect in mid-count ends the half period at once instead of
     // letting the counter run on.
     // ------------------------------------------------------------------------
-    wire              sample;                      // from sarlogic, below
+    wire              sample;                      // any enabled instance sampling, below
     localparam integer DIV_PARAM = (CLK_DIV < 1) ? 1 : CLK_DIV;
     wire [DIV_BITS-1:0] div_base = (clk_div == {DIV_BITS{1'b0}}) ? DIV_PARAM[DIV_BITS-1:0] : clk_div;
     wire [DIV_BITS-1:0] div_now  = (sample && (sample_div != {DIV_BITS{1'b0}})) ? sample_div : div_base;
@@ -174,7 +213,36 @@ module sar_adc #(
     end
 
     // ------------------------------------------------------------------------
-    // SAR state machine
+    // The instances together: barrier, valid, sample, result lanes (header)
+    // ------------------------------------------------------------------------
+    localparam integer NADC = NUM_ADC_INSTANCES;
+    generate
+        if (NADC < 1 || NADC > 4) begin : g_bad_num_adc_instances
+            // elaboration fails here, in simulation and in synthesis
+            NUM_ADC_INSTANCES_must_be_1_to_4 u_error ();
+        end
+    endgenerate
+
+    wire [NADC-1:0]   inst_valid, inst_sample, inst_wait, inst_done, inst_go;
+    wire [8*NADC-1:0] inst_result;
+    // inst_rst is each sarlogic's synchronous reset (srst, below); rstn goes
+    // to every sarlogic as it is.
+    wire [NADC-1:0] inst_act  = inst_en & ~inst_rst;        // takes part in captures
+    wire           all_wait = &(inst_wait | ~inst_act);   // inactive ones count as there
+    wire           all_done = &(inst_done | ~inst_act);
+    assign inst_go = {NADC{en}} & inst_act &
+                     ((inst_wait & {NADC{all_wait}}) | (inst_done & {NADC{all_done}}));
+    assign valid   = (|inst_act) & (&(inst_valid | ~inst_act));
+    assign sample  = |(inst_sample & inst_act);
+    genvar g;
+    generate
+        for (g = 0; g < NADC; g = g + 1) begin : g_lane
+            assign result[8*g +: 8] = inst_act[g] ? inst_result[8*g +: 8] : 8'h00;
+        end
+    endgenerate
+
+    // ------------------------------------------------------------------------
+    // Instance 0: SAR state machine
     // ------------------------------------------------------------------------
     wire       comp;            // latched comparator decision
     wire       comp_n;
@@ -186,17 +254,20 @@ module sar_adc #(
     sarlogic u_logic (
         .clk    (sar_clk),
         .rstn   (rstn),
-        .en     (en),
+        .srst   (inst_rst[0]),
+        .en     (inst_go[0]),
         .comp   (comp),
-        .cal    (cal),
-        .valid  (valid),
-        .result (result),
-        .sample (sample),
+        .cal    (cal[0]),
+        .valid  (inst_valid[0]),
+        .result (inst_result[7:0]),
+        .sample (inst_sample[0]),
         .ctlp   (ctlp),
         .ctln   (ctln),
         .trima  (trima),
         .trimb  (trimb),
-        .clkc   (clkc)
+        .clkc   (clkc),
+        .in_wait(inst_wait[0]),
+        .in_done(inst_done[0])
     );
 
     // ------------------------------------------------------------------------
@@ -224,7 +295,7 @@ module sar_adc #(
 `endif
         .vinp   (vinp),
         .vinn   (vinn),
-        .sample (sample),
+        .sample (inst_sample[0]),
         .clk    (clkc),
         .ctlp   (ctlp),
         .ctln   (ctln),
@@ -233,6 +304,72 @@ module sar_adc #(
         .outp   (outp),
         .outn   (outn)
     );
+
+    // ------------------------------------------------------------------------
+    // Instances 1 .. N-1: the same three blocks, on the same sar_clk, rstn,
+    // cal, inputs and supplies
+    // ------------------------------------------------------------------------
+    generate
+        for (g = 1; g < NADC; g = g + 1) begin : g_adc
+            wire       comp, comp_n;
+            wire [7:0] ctlp, ctln;
+            wire [4:0] trima, trimb;
+            wire       clkc;
+            wire       outp, outn;
+
+            sarlogic u_logic (
+                .clk    (sar_clk),
+                .rstn   (rstn),
+                .srst   (inst_rst[g]),
+                .en     (inst_go[g]),
+                .comp   (comp),
+                .cal    (cal[g]),
+                .valid  (inst_valid[g]),
+                .result (inst_result[8*g +: 8]),
+                .sample (inst_sample[g]),
+                .ctlp   (ctlp),
+                .ctln   (ctln),
+                .trima  (trima),
+                .trimb  (trimb),
+                .clkc   (clkc),
+                .in_wait(inst_wait[g]),
+                .in_done(inst_done[g])
+            );
+
+            sar_comp_latch u_latch (
+`ifdef USE_POWER_PINS
+                .vdd  (vdd),
+                .vss  (vss),
+`endif
+                .outp (outp),
+                .outn (outn),
+                .q    (comp),
+                .qn   (comp_n)
+            );
+
+            // STUB: the analog front end of instance g. Every instance uses
+            // sar_afe until the other topologies' macros exist; select them
+            // here by index (if (g == 1) <macro> u_afe (...); else ...), with
+            // the same pins.
+            sar_afe u_afe (
+`ifdef SAR_ADC_PG
+                .vdda   (vdda),
+                .vssa   (vssa),
+                .vref   (vref),
+`endif
+                .vinp   (vinp),
+                .vinn   (vinn),
+                .sample (inst_sample[g]),
+                .clk    (clkc),
+                .ctlp   (ctlp),
+                .ctln   (ctln),
+                .trima  (trima),
+                .trimb  (trimb),
+                .outp   (outp),
+                .outn   (outn)
+            );
+        end
+    endgenerate
 
 endmodule
 

@@ -94,6 +94,7 @@ tagged `[SUSPECTED RTL BUG <ID>]`. They still count as failures. With
 | `wrap`, `wrap_rand`, `wrap_sva` | `Wrapper/` | wrapper directed and constrained-random traffic, with bound SVA |
 | `gap`, `params` | `Wrapper/sens_gap_tb.sv` | APB4 protocol, byte strobes, register map, reset behaviour, the interrupt and the clock registers (T14); `params` reruns it at other parameter values |
 | `clo`, `adcdiv` | `Wrapper/sens_closure_tb.sv` | WRP-1..5 and ADC-6 at wrapper level; `adcdiv` repeats ADC-6 at ADC clock dividers 1, 2, 8 and 255 (the slowest clock the conversion timeout is sized for) |
+| `multi` | `Wrapper/sens_multi_adc_tb.sv` | MA-1..6: NUM_ADC_INSTANCES = 1..4 at wrapper level: the instance registers, every lane of every sample, the enable mask, no instance enabled, the barrier (one instance calibrates while the others convert) and the per-instance reset ([ADC/extra_adc_instances.md](../ADC/extra_adc_instances.md)) |
 | `soak` | `Wrapper/sens_soak_tb.sv` | WRP-6: 2000+ sample periods per seed under random firmware traffic, including the clock registers and the interrupt enables |
 | `rob` | `Wrapper/sens_rob_tb.sv` | ROB-1: recovery from illegal FSM states |
 | `xsafe` | `Wrapper/` (directed bench, random initial values) | ROB-2: no X propagation from uninitialised registers, 5 seeds |

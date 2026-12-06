@@ -173,14 +173,14 @@ int main(void)
     /* ---- unmapped offsets: read 0, writes ignored, no fault ---- */
     R32(BASE + 0x100) = 0xCAFEF00Du;
     {
-        static const uint32_t un[5] = {0x000, 0x010, 0x11C, 0x230, 0xFFC};
+        static const uint32_t un[5] = {0x000, 0x010, 0x128, 0x230, 0xFFC};   /* 0x128: first after the ADC instance registers */
         ok = 1;
         for (i = 0; i < 5; i++) {
             if (R32(BASE + un[i]) != 0) ok = 0;
             R32(BASE + un[i]) = 0xFFFFFFFFu;
             if (R32(BASE + un[i]) != 0) ok = 0;
         }
-        SC_CHECK(ok, "unmapped 0x000/0x010/0x11C/0x230/0xFFC read 0 after writes");
+        SC_CHECK(ok, "unmapped 0x000/0x010/0x128/0x230/0xFFC read 0 after writes");
     }
     SC_CHECK(R32(BASE + 0x100) == 0xCAFEF00Du, "unmapped writes left PLL_CONTROL alone");
 

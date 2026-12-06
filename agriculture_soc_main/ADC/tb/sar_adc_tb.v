@@ -59,6 +59,8 @@ module sar_adc_tb;
         .cal    (cal),
         .clk_div    (clk_div_r),
         .sample_div (sample_div_r),
+        .inst_en    (1'b1),      // one instance
+        .inst_rst   (1'b0),
         .valid  (valid),
         .result (result),
         .vinp   (1'b0),        // the behavioural macro makes its own input

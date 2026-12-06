@@ -10,16 +10,19 @@ typedef struct
     volatile uint32_t RESERVED0;         // 0x000 - (unused or reserved)
     volatile uint32_t status_reg;        // 0x004
     volatile uint32_t measurement_high;  // 0x008
-    volatile uint32_t measurement_low;   // 0x00C
+    volatile uint32_t measurement_low;   // 0x00C - one sample: ADC instance i in [8i+7:8i] (SENSING_SAMPLE_LANE); reading pops the FIFO
     volatile uint32_t RESERVED1[60];     // 0x010 padding to 0x100
     volatile uint32_t pll_control;       // 0x100
     volatile uint32_t amux;              // 0x104
     volatile uint32_t adc_trigger;       // 0x108 - bit0=1 -> manual one-shot sample
-    volatile uint32_t adc_cal;           // 0x10C - bit0=1 -> next conversion calibrates
+    volatile uint32_t adc_cal;           // 0x10C - [n-1:0] bit i = 1 -> ADC instance i's next conversion calibrates
     volatile uint32_t adc_clkdiv;        // 0x110 - [7:0] system-clock cycles per half period of the ADC clock (reset 4)
     volatile uint32_t adc_samplediv;     // 0x114 - [7:0] the same while the ADC samples; 0 = as adc_clkdiv (reset 8)
     volatile uint32_t irq_enable;        // 0x118 - interrupt enables: [0] FIFO holds a sample, [1] FIFO full (reset 0)
-    volatile uint32_t RESERVED2[57];     // 0x11C padding to 0x200
+    volatile uint32_t adc_inst_en;       // 0x11C - [n-1:0] ADC instance enables (reset all 1); change only while the ADC is idle
+    volatile uint32_t adc_inst_num;      // 0x120 - (RO) number of ADC instances n, 1..4
+    volatile uint32_t adc_inst_rst;      // 0x124 - [n-1:0] bit i = 1 holds ADC instance i in reset (reset 0); calibrate it again after the release
+    volatile uint32_t RESERVED2[54];     // 0x128 padding to 0x200
     volatile uint32_t rtc_dr;            // 0x200 - RTC Data Register
     volatile uint32_t rtc_mr;            // 0x204 - RTC Match Register
     volatile uint32_t rtc_lr;            // 0x208 - RTC Load Register
@@ -52,7 +55,7 @@ typedef struct
 #define STATUS_ADC_RUNNING    0x01
 
 // ADC_CAL
-#define ADC_CAL_ENABLE        0x01
+#define ADC_CAL_ENABLE        0x01   // instance 0; instance i is (1u << i)
 
 // ADC_TRIGGER
 #define ADC_TRIGGER_ONESHOT   0x01
@@ -83,6 +86,10 @@ typedef struct
 #ifndef SENSING_RTC_PRESCALE_RESET
 #define SENSING_RTC_PRESCALE_RESET 5000000u
 #endif
+
+// MEASUREMENT_LO: one 8-bit result per ADC instance, all from the same capture.
+// A disabled instance's lane reads 0.
+#define SENSING_SAMPLE_LANE(sample, i) (((sample) >> (8u * (i))) & 0xFFu)
 
 #define GET_FIFO_STATUS(status_reg)    ((status_reg) & STATUS_FIFO_MASK)
 #define GET_ADC_STATUS(status_reg)     (((status_reg) & STATUS_ADC_MASK) >> STATUS_ADC_SHIFT)
