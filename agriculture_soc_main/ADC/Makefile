@@ -10,6 +10,10 @@
 #                                    X on its clock): decision and reset times,
 #                                    a pulse shorter than the decision time, X on
 #                                    the clock, a glitch (M1-M7) (the old macro)
+#   make quad       sar_adc_quad_tb  four instances on the macros: input pairs,
+#                                    trims crossed at every macro, calibration
+#                                    against offsets, the two kinds of a pair
+#                                    compared over a sweep, inst_rst (Q1-Q5)
 #   make macro-model sar_macro_model_tb the model of the macros on the core
 #                                    (sar_macro, sar_macro_hv and the mirrored
 #                                    cells side by side, Icarus): decision and
@@ -29,11 +33,12 @@ TB_FILES  = $(ADC_FILES) $(FSM_RTL) ./tb/sar_adc_tb.v
 CAL_FILES = $(ADC_FILES) ./tb/sar_adc_cal_tb.sv
 
 DIVS ?= 1 2 8
+QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div model macro-model clean
+.PHONY: all cal div quad model macro-model clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -44,6 +49,9 @@ cal:
 # ADC-5: one build per divider; each prints its own summary line.
 div:
 	$(foreach d,$(DIVS),$(call tb_run,sar_adc_cal_div$(d),sar_adc_cal_tb,$(CAL_FILES),-GCLK_DIV=$(d),)$(newline))
+
+quad:
+	$(call tb_run,sar_adc_quad,sar_adc_quad_tb,$(QUAD_FILES),$(QUAD_DEFS),)
 
 model:
 	@mkdir -p $(OBJ)

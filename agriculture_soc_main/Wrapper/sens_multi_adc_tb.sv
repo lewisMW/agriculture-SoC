@@ -68,14 +68,24 @@ module sens_multi_adc_tb #(
     always #2000 CLK1HZ = ~CLK1HZ;     // 400 PCLK per RTC "second"
 
     // Each instance's macro model: DC input, -0.6 + 0.4 k V. And each
-    // instance's trima (its calibration trim), for MA-6.
+    // instance's trima (its calibration trim, sarlogic's), for MA-6.
+    // sar_adc puts the macro of instance k > 0 in a generate block with the
+    // escaped name \g_adc[k] (beside the g_adc loop that holds its sarlogic),
+    // so each is named here; odd instances are sar_macro_hv, whose model is
+    // sar_macro under u_core.
     wire [4:0] trima [N];
     for (genvar k = 0; k < N; k++) begin : g_inst
         if (k == 0) begin : g0
             initial begin #1; uut.u_adc.u_afe.mode = 2; uut.u_adc.u_afe.vdc = -0.6; end
             assign trima[k] = uut.u_adc.trima;
         end else begin : gk
-            initial begin #1; uut.u_adc.g_adc[k].u_afe.mode = 2; uut.u_adc.g_adc[k].u_afe.vdc = -0.6 + 0.4 * k; end
+            if (k == 1) begin : m1
+                initial begin #1; uut.u_adc.\g_adc[1] .u_afe.u_core.mode = 2; uut.u_adc.\g_adc[1] .u_afe.u_core.vdc = -0.6 + 0.4 * k; end
+            end else if (k == 2) begin : m2
+                initial begin #1; uut.u_adc.\g_adc[2] .u_afe.mode = 2; uut.u_adc.\g_adc[2] .u_afe.vdc = -0.6 + 0.4 * k; end
+            end else begin : m3
+                initial begin #1; uut.u_adc.\g_adc[3] .u_afe.u_core.mode = 2; uut.u_adc.\g_adc[3] .u_afe.u_core.vdc = -0.6 + 0.4 * k; end
+            end
             assign trima[k] = uut.u_adc.g_adc[k].trima;
         end
     end

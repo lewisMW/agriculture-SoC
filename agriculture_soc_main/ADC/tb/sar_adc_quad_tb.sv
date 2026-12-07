@@ -24,7 +24,11 @@
 // The macro's model ignores the voltages on vp/vn (digital wires); the bench
 // writes each model's input (mode 3, vext_p/vext_n), the same for the two
 // converters of a pair. Paths to the models and the logic: AFE0..AFE3 and
-// LOGIC0..LOGIC3 below (the contract's names; overridable with +define+).
+// LOGIC0..LOGIC3 below (overridable with +define+). sar_adc puts the macros
+// of instances 1..3 in generate blocks named \g_adc[i] (escaped), beside the
+// g_adc loop that holds their sarlogic, so that synthesis names them
+// g_adc[i].u_afe and g_adc[i].u_logic; in simulation the macro is
+// dut.\g_adc[i] .u_afe and the logic dut.g_adc[i].u_logic.
 //
 // Run:  make -C agriculture_soc_main/ADC quad
 // Ends with "=== SAR_ADC_QUAD: N PASSED, M FAILED ===".
@@ -33,19 +37,19 @@
 `define AFE0 dut.u_afe
 `endif
 `ifndef AFE1
-`define AFE1 dut.g_adc[1].u_afe.u_core
+`define AFE1 dut.\g_adc[1] .u_afe.u_core
 `endif
 `ifndef AFE2
-`define AFE2 dut.g_adc[2].u_afe
+`define AFE2 dut.\g_adc[2] .u_afe
 `endif
 `ifndef AFE3
-`define AFE3 dut.g_adc[3].u_afe.u_core
+`define AFE3 dut.\g_adc[3] .u_afe.u_core
 `endif
 `ifndef PIN1
-`define PIN1 dut.g_adc[1].u_afe
+`define PIN1 dut.\g_adc[1] .u_afe
 `endif
 `ifndef PIN3
-`define PIN3 dut.g_adc[3].u_afe
+`define PIN3 dut.\g_adc[3] .u_afe
 `endif
 `define LOGIC0 dut.u_logic
 `define LOGIC1 dut.g_adc[1].u_logic

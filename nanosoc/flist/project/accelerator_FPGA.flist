@@ -4,7 +4,7 @@
 //-----------------------------------------------------------------------------
 // Abstract : The sensing peripheral for an FPGA build (system_FPGA.flist).
 //            An FPGA has no analog front end and no sky130 cells, so the SAR
-//            ADC (sar_adc.v, sar_comp_latch.v, sarlogic) is replaced by a
+//            ADC (sar_adc.v, sarlogic, the macros) is replaced by a
 //            digital stand-in with the same sar_adc module name and ports.
 //-----------------------------------------------------------------------------
 

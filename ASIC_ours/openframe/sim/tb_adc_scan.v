@@ -5,11 +5,13 @@
 // Scan mode is entered as on silicon (TEST high through a reset), as in tb_scan_gl.v.
 // Everything the bench does to the chip after that goes through the scan pins: a load
 // shifts a whole new state into the four chains, and capture clocks (SE low) let the
-// logic run. The sar_afe macro is mocked at the comparator latch's outputs (comp, and
-// comp_n its complement, forced): during a conversion comp = (code >= ctlp), the
-// comparator of a SAR facing an input equal to that code; during a calibration
-// comp = (trima <= trim target), so that the vote keeps a trim bit while the trial
-// value is not above the target.
+// logic run. Each ADC macro (sar_macro or sar_macro_hv; the comparator's latch is
+// inside it) is mocked at its output: the net on its latch_out pin (comp) is forced.
+// During a conversion comp = (code >= ctlp), the comparator of a SAR facing an input
+// equal to that code; during a calibration comp = (sarlogic's trim <= trim target), so
+// that the vote keeps a trim bit while the trial value is not above the target.
+// sarlogic's trim is read on the macro's trimb pin: sar_adc crosses the trims at the
+// macro (the core's trim sense), so the macro's trimb is sarlogic's trima.
 //
 // Conversions: one trigger per code, through the sensing wrapper's own control path:
 // each load sets the wrapper's one-shot manual_trig flop (what an APB write to
@@ -242,23 +244,24 @@ module tb_adc_scan;
   // ---- the comparator mock --------------------------------------------------------
   // One per ADC instance (NADC of them, adc_scan_map.vh), each on its own macro's
   // control pins: an instance whose bit of calmask is set is calibrating (it keeps a trim
-  // bit while trima <= trim_target), the others convert `code`.
+  // bit while sarlogic's trim <= trim_target), the others convert `code`. sarlogic's
+  // trim is on the macro's trimb pin (the trims are crossed at the macro).
   reg [7:0] code;
   reg [4:0] trim_target;
   reg [3:0] calmask;
-  wire [7:0] afe_ctlp_0 = `ADC_AFE_0 .ctlp;  wire [4:0] afe_trima_0 = `ADC_AFE_0 .trima;
-  wire [7:0] afe_ctlp_1 = `ADC_AFE_1 .ctlp;  wire [4:0] afe_trima_1 = `ADC_AFE_1 .trima;
-  wire [7:0] afe_ctlp_2 = `ADC_AFE_2 .ctlp;  wire [4:0] afe_trima_2 = `ADC_AFE_2 .trima;
-  wire [7:0] afe_ctlp_3 = `ADC_AFE_3 .ctlp;  wire [4:0] afe_trima_3 = `ADC_AFE_3 .trima;
-  wire mock_0 = calmask[0] ? (afe_trima_0 <= trim_target) : (code >= afe_ctlp_0);
-  wire mock_1 = calmask[1] ? (afe_trima_1 <= trim_target) : (code >= afe_ctlp_1);
-  wire mock_2 = calmask[2] ? (afe_trima_2 <= trim_target) : (code >= afe_ctlp_2);
-  wire mock_3 = calmask[3] ? (afe_trima_3 <= trim_target) : (code >= afe_ctlp_3);
+  wire [7:0] afe_ctlp_0 = `ADC_AFE_0 .ctlp;  wire [4:0] afe_trim_0 = `ADC_AFE_0 .trimb;
+  wire [7:0] afe_ctlp_1 = `ADC_AFE_1 .ctlp;  wire [4:0] afe_trim_1 = `ADC_AFE_1 .trimb;
+  wire [7:0] afe_ctlp_2 = `ADC_AFE_2 .ctlp;  wire [4:0] afe_trim_2 = `ADC_AFE_2 .trimb;
+  wire [7:0] afe_ctlp_3 = `ADC_AFE_3 .ctlp;  wire [4:0] afe_trim_3 = `ADC_AFE_3 .trimb;
+  wire mock_0 = calmask[0] ? (afe_trim_0 <= trim_target) : (code >= afe_ctlp_0);
+  wire mock_1 = calmask[1] ? (afe_trim_1 <= trim_target) : (code >= afe_ctlp_1);
+  wire mock_2 = calmask[2] ? (afe_trim_2 <= trim_target) : (code >= afe_ctlp_2);
+  wire mock_3 = calmask[3] ? (afe_trim_3 <= trim_target) : (code >= afe_ctlp_3);
   initial begin
-    force `ADC_COMP_0 = mock_0;  force `ADC_COMPN_0 = ~mock_0;
-    if (NADC > 1) begin force `ADC_COMP_1 = mock_1;  force `ADC_COMPN_1 = ~mock_1; end
-    if (NADC > 2) begin force `ADC_COMP_2 = mock_2;  force `ADC_COMPN_2 = ~mock_2; end
-    if (NADC > 3) begin force `ADC_COMP_3 = mock_3;  force `ADC_COMPN_3 = ~mock_3; end
+    force `ADC_COMP_0 = mock_0;
+    if (NADC > 1) force `ADC_COMP_1 = mock_1;
+    if (NADC > 2) force `ADC_COMP_2 = mock_2;
+    if (NADC > 3) force `ADC_COMP_3 = mock_3;
   end
 
   // the wrapper's configuration flops, as one vector (they must not change in a capture)

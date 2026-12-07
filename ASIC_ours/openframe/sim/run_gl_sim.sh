@@ -428,7 +428,7 @@ fi
 # the ADC macro's model ends the run when a supply of the macro is missing or
 # tied wrongly; that is a failure in every scenario, the ones below that expect
 # no program to run included
-grep -a -q "sar_afe_model: ERROR" "$RL" && { grep -a -m3 "sar_afe_model: ERROR" "$RL" | cut -c1-200; echo "    ERROR: the ADC macro's model reports a supply fault"; exit 1; }
+grep -a -q -E "sar_(afe|macro)_model: ERROR" "$RL" && { grep -a -m3 -E "sar_(afe|macro)_model: ERROR" "$RL" | cut -c1-200; echo "    ERROR: the ADC macro's model reports a supply fault"; exit 1; }
 # pass lines: "TEST PASSED" (hello), "Test Passed!" (the project tests), "<NAME>_TEST: PASS" (fault_recovery_test, pslverr_test)
 grep -a -q "^$EXPECT" "$RL" || { echo "    ERROR: the log has no line \"$EXPECT\""; exit 1; }
 [ -n "${NOHOST:-}" ] && { grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" "$RL" && exit 1; exit 0; }

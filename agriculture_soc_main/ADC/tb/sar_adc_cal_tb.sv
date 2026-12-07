@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 // =============================================================================
 // sar_adc_cal_tb.sv -- closure bench for the SAR ADC digital (sar_adc +
-// sarlogic) with the behavioural sar_afe model:
+// sarlogic) with the behavioural model of the macros on the core
+// (ADC/sim/sar_macro_model.v, instance 0 = sar_macro):
 // tests ADC-1 .. ADC-5 (ADC-5 = this bench rebuilt with -GCLK_DIV=1/2/8).
 //
 //   ADC-1  DC inputs for codes 0x00 0x01 0x7F 0x80 0xFE 0xFF, walking-one and
@@ -13,7 +14,7 @@
 //          majority votes (a trial bit is kept when the comparator read 1 in
 //          most of them), and - the point of a calibration - the trim it ends
 //          on cancels the offset. Then ADC-2b drives the comparator decisions
-//          directly (sar_afe mode 3) to check the vote/trim logic bit by bit,
+//          directly (the model's mode 3) to check the vote/trim logic bit by bit,
 //          including the 4:3 and 3:4 majority boundaries. ADC-2c repeats the
 //          calibration against the macro's own trim characteristic (unit
 //          weights 8:4:2:1:1, about +-35 mV), which the model does not have.
@@ -77,7 +78,9 @@ module sar_adc_cal_tb;
         end
     endfunction
 
-    // Ideal code for vinp - vinn = vd with trims ta/tb (see sar_afe_model.v):
+    // Ideal code for vinp - vinn = vd with sarlogic's trims ta/tb (see
+    // sar_macro_model.v; sar_adc crosses them at the macro, so in sarlogic's
+    // terms raising trima lowers the vinp side, as with the old macro):
     // the largest code below x, clamped to 0..255.
     function automatic int exp_code(input real vd, input int ta, input int tb);
         real x;
@@ -150,7 +153,8 @@ module sar_adc_cal_tb;
     // Reference model of the calibration vote, from the comparator samples
     // sarlogic sees: a trial bit is kept when the comparator read 1 in the
     // majority of its 7 samples (the vinp side still wins with the bit set,
-    // and raising trima lowers that side: see sar_afe_model.v and sarlogic's
+    // and raising sarlogic's trima lowers that side: see sar_macro_model.v,
+    // sar_adc's crossing of the trims at the macro, and sarlogic's
     // sCal state).
     int   ref_zeros = 0, ref_ones = 0, n_cal_comp0 = 0, n_cal_comp1 = 0;
     logic [4:0] ref_trim = 5'd0, ref_mask = 5'd0;

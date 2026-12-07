@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 // =============================================================================
 // sar_adc_tb.v -- self-checking RTL testbench of sar_adc with the behavioural
-// sar_afe model (ADC/sim/sar_afe_model.v).
+// model of the macros on the core (ADC/sim/sar_macro_model.v; instance 0 is
+// sar_macro, with its trims crossed against sarlogic's by sar_adc).
 //
 //   1. DC inputs across the range: every code equals the ideal SAR code.
 //   2. Slow full-scale ramp, en held high (sarlogic's back-to-back mode):
@@ -117,7 +118,7 @@ module sar_adc_tb;
     endtask
 
     // Ideal code for vinp - vinn = vd at trims ta/tb: the largest code below
-    // x (see sar_afe_model.v). Sets exp_edge when x lies within 1e-6 LSB of a
+    // x (see sar_macro_model.v). Sets exp_edge when x lies within 1e-6 LSB of a
     // code boundary, where the model's float compare may round the other way.
     reg exp_edge;
     function integer exp_code;

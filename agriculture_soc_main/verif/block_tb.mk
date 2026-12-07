@@ -33,11 +33,12 @@ else
   RTC_INC   = -I$(RTC_IP)
 endif
 
-# SAR ADC: synthesisable sar_adc + latch + sarlogic, and the simulation-only
-# nand2 cell and behavioural sar_afe macro models.
-ADC_RTL   = $(AGRI)/ADC/sar_adc.v $(AGRI)/ADC/sar_comp_latch.v \
+# SAR ADC: synthesisable sar_adc + sarlogic, and the simulation-only
+# behavioural model of the macros (sar_macro, sar_macro_hv, mirrored cells;
+# the comparator's latch is inside them).
+ADC_RTL   = $(AGRI)/ADC/sar_adc.v \
             $(AGRI)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v
-ADC_SIM   = $(AGRI)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(AGRI)/ADC/sim/sar_afe_model.v
+ADC_SIM   = $(AGRI)/ADC/sim/sar_macro_model.v
 ADC_FILES = $(ADC_RTL) $(ADC_SIM)
 
 # Which file of the state machine, the wrapper and the RTC control: FSM_RTL,
