@@ -144,3 +144,10 @@ ASIC_ours/openframe/Cadence/scripts/pm.ob
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+
+# Quantus/Assura form state and editor swap files (per user, regenerated)
+analog/cadence/.QRC.run
+analog/cadence/.qrc.Last.state
+analog/cadence/.preRcx.Last.State
+analog/cadence/.assura_tech.save
+*.swp

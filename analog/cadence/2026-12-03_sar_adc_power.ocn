@@ -1,0 +1,31 @@
+; Supply current / power of tb_sar_adc over the FFT window [t0, t1]
+openResults("<path to run>/psf")
+selectResult('tran)
+printf("outputs: %L\n" outputs())
+
+vdda = 1.8   fclk = 1e6   fs = fclk/10
+t0 = 16.5e-6 + 2/fs + 5e-6
+t1 = t0 + 1024/fs
+printf("window %g .. %g s\n" t0 t1)
+
+; try the spellings OCEAN may use for the source terminal current
+procedure(isig(src)
+  let((w)
+    foreach(n list(strcat(src ":p") strcat(src ".p_$flow") strcat("/" src "/PLUS"))
+      unless(w  w = errset(getData(n))  w = w && car(w)))
+    w))
+
+; source terminal current is + into the source, so a supplying source reads negative
+procedure(iavg(src) -average(clip(isig(src) t0 t1)))
+procedure(ipk(src)  -ymin(clip(isig(src) t0 t1)))
+
+foreach(s '("_vvdda" "_vvdd" "_vvref" "_vvssa")
+  printf("%-8s avg %12.5g A   peak %12.5g A\n" s iavg(s) ipk(s)))
+
+P = vdda*(iavg("_vvdda") + iavg("_vvdd") + iavg("_vvref"))
+vout = or(car(errset(getData("vout"))) car(errset(getData("tb_sar_adc.vout"))) VT("/vout"))
+sinad = spectrumMeasurement(vout t t0 t1 1024 0 50000 0 "Rectangular" 0 0 2 "sinad")
+enob = (sinad - 1.76)/6.02
+printf("P_total %g W\nE/conv  %g J\nSINAD   %g dB   ENOB %g\nFoM_W   %g J/conv-step\n"
+       P P/fs sinad enob P/(2**enob * fs))
+exit()

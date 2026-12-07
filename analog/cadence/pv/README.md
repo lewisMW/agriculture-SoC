@@ -101,6 +101,51 @@ within 10 µs of the previous one carries a +3 % gain error that conversions
 after a longer idle don't have (+0.65 %); the rebuild didn't change it.
 Details are in `agriculture_soc_main/AMS/INTEGRATION.md`.
 
+## Hee's `sar` core: two macro options, `layout` and `layout_hv` (7 Dec 2026)
+
+`sar_adc/sar` is the whole ADC core in one cell: the two `cdac_8b`, the
+comparator, the `RS_latch` and the `vref` decaps. Its pins are `clk`,
+`ctlp<7:0>`, `ctln<7:0>`, `sample`, `trima<4:0>`, `trimb<4:0>`, `vp`, `vn`,
+`latch_out` (to `sarlogic`'s `comp`), `vdda`, `vref` and `vssa`. It has two
+layout views, which differ only in the sampling switch:
+
+| Option | Hierarchy | Switch devices |
+|---|---|---|
+| `sar:layout` | `cdac_8b:layout` → `bootstrap_sw:layout` | 1.8 V `nfet/pfet_01v8_lvt` |
+| `sar:layout_hv` | `cdac_8b:layout_hv` → `bootstrap_sw:layout_hv` | 5 V `nfet/pfet_g5v0d10v5` (Jaime's), Ms W = 5 µm |
+
+Both are DRC clean (no real rules failing; only the 12 density/fill rules) and
+LVS MATCH as of 7 Dec 2026. Extracted views: `sar:av_extracted` and
+`sar:av_extracted_hv`.
+
+**LVS of either option, or of a chip that contains one:**
+- **Use the matching schematic view.** `sar` has one `schematic`; the option is
+  chosen by the CDL view list. For `layout` netlist with `("auCdl" "schematic")`.
+  For `layout_hv` use `("auCdl" "schematic_hv" "schematic")`, so that
+  `bootstrap_sw` comes from `schematic_hv` and the rest from `schematic`. With
+  the plain list, `layout_hv` mismatches on all seven switch devices
+  (`*_g5v0d10v5` in the layout against `*_01v8_lvt` in the CDL).
+  `run_lvs.sh` hard-codes `("auCdl" "schematic")`, so for `layout_hv` use
+  the CDL Out form or edit `simViewList`.
+- **Put one option in a chip, not both.** Both use the cell names `cdac_8b` and
+  `bootstrap_sw`, so the GDS and CDL can hold only one version of each.
+- **Expand m-factors.** The `vref` decaps are two `cap_mim_m3_1` with `m=30`.
+  The CDL needs `*.EXPAND_ON_M_FACTOR`, as the CDL Out form writes it;
+  otherwise LVS reports 58 "missing" capacitors at the `sar` level. `run_lvs.sh`
+  doesn't write the line.
+- **Black-box `sarcta__C0`** (`--blackbox sarcta__C0`), as for the comparator.
+
+**Quantus on `layout_hv`** needs a `sarcta__C0:layout_hv` view (a copy of
+`layout`, now in the library). The black-boxed cell is written into the
+extracted view under the same view name as the layout being extracted. Without
+it the run fails in its OUTPUT stage (LBRCXM-709) and leaves an empty
+`av_extracted_hv`.
+
+**Gain.** Each CDAC top plate has about 780 fF to `vssa` in the extraction,
+nearly all of it in `carray_8b` (about 2.8 fF per 35 fF unit cap, from the
+met2 `vssa` plate under each MIM). With Ctot ≈ 8.97 pF the conversion gain is
+about +8.7%, the same in both options; the HV switch adds about 2 fF.
+
 ## The shuttle's decks and the solid-metal guideline (19 Nov 2026)
 
 ChipFoundry's precheck runs its own KLayout deck on the chip (`sky130A_mr.drc`

@@ -1,0 +1,13 @@
+--pcdbVlog file, Rev:1.0
+
+--TIMESTAMP: 1793002655
+
+#CELL
+* cdac_8b *
+cdacp
+cdacn
+
+#CELL
+* comparator *
+comp
+

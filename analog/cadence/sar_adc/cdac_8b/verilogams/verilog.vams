@@ -22,14 +22,14 @@
 `include "constants.vams"
 `include "disciplines.vams"
 
-module cdac_8b (vin, vout, sample, ctl, ctl_dum, vdda, vssa);
+module cdac_8b (vin, vout, sample, ctl, ctl_dum, vdda, vref, vssa);
 	input vin; // analog input signal
 	input ctl_dum, sample;
 	input [7:0] ctl; // control bus coming form SAR FSM
-	inout vout, vdda, vssa;
+	inout vout, vdda, vref, vssa;
 	logic sample, ctl_dum;
 	logic [7:0] ctl;
-	electrical vin, vout, vdda, vssa;
+	electrical vin, vout, vdda, vref, vssa;
 
 	wire n_dum; 
 	wire [7:0] n;
@@ -44,19 +44,20 @@ module cdac_8b (vin, vout, sample, ctl, ctl_dum, vdda, vssa);
 	// ----------------------------------------------------------------
 	// Capacitor array between comparator input and inverter
 	// ----------------------------------------------------------------
-	carray_8b #(.cu(cu)) c_array (.vtop(vout), .vbottom(n), .vbottom_dum(n_dum));
+	carray_8b #(.cu(cu)) c_array (.vtop(vout), .vbottom(n), .vbottom_dum(n_dum), .vssa(vssa));
 
 	// ----------------------------------------------------------------
-	// inverters between control lines and capacitors bottom plate
+	// inverters between control lines and capacitors bottom plate,
+	// powered from vref like the schematic (vref sets the DAC reference)
 	// ----------------------------------------------------------------
-	inverter invp_dum (.out(n_dum), .in(ctl_dum), .vdd(vdda), .vss(vssa));
-	inverter inv1 (.out(n[0]), .in(ctl[0]), .vdd(vdda), .vss(vssa));
-	inverter inv2 (.out(n[1]), .in(ctl[1]), .vdd(vdda), .vss(vssa));
-	inverter inv3 (.out(n[2]), .in(ctl[2]), .vdd(vdda), .vss(vssa));
-	inverter inv4 (.out(n[3]), .in(ctl[3]), .vdd(vdda), .vss(vssa));
-	inverter inv5 (.out(n[4]), .in(ctl[4]), .vdd(vdda), .vss(vssa));
-	inverter inv6 (.out(n[5]), .in(ctl[5]), .vdd(vdda), .vss(vssa));
-	inverter inv7 (.out(n[6]), .in(ctl[6]), .vdd(vdda), .vss(vssa));
-	inverter inv8 (.out(n[7]), .in(ctl[7]), .vdd(vdda), .vss(vssa));	
+	inverter invp_dum (.out(n_dum), .in(ctl_dum), .vdd(vref), .vss(vssa));
+	inverter inv1 (.out(n[0]), .in(ctl[0]), .vdd(vref), .vss(vssa));
+	inverter inv2 (.out(n[1]), .in(ctl[1]), .vdd(vref), .vss(vssa));
+	inverter inv3 (.out(n[2]), .in(ctl[2]), .vdd(vref), .vss(vssa));
+	inverter inv4 (.out(n[3]), .in(ctl[3]), .vdd(vref), .vss(vssa));
+	inverter inv5 (.out(n[4]), .in(ctl[4]), .vdd(vref), .vss(vssa));
+	inverter inv6 (.out(n[5]), .in(ctl[5]), .vdd(vref), .vss(vssa));
+	inverter inv7 (.out(n[6]), .in(ctl[6]), .vdd(vref), .vss(vssa));
+	inverter inv8 (.out(n[7]), .in(ctl[7]), .vdd(vref), .vss(vssa));	
 
 endmodule
