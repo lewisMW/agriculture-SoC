@@ -65,7 +65,7 @@ library (sar_macro_hv__ss_100C_1v60) {
       }
     }
     pin (sample) {
-      direction : input ; capacitance : 0.08119 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.08375 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vn) {
       direction : input ; capacitance : 0.01751 ; related_power_pin : vdda ; related_ground_pin : vssa ;

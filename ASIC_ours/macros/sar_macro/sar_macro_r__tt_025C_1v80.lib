@@ -65,7 +65,7 @@ library (sar_macro_r__tt_025C_1v80) {
       }
     }
     pin (sample) {
-      direction : input ; capacitance : 0.08309 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.08566 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vn) {
       direction : input ; capacitance : 0.01696 ; related_power_pin : vdda ; related_ground_pin : vssa ;

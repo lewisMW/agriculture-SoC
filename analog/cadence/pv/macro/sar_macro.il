@@ -30,6 +30,9 @@
 ;     the core's met3/capm/via3/met4: met1 vssa plates on the taps and strip
 ;     ends, met2 vdda strips on the gate bars, via stacks up to the vssa and
 ;     vdda met4 straps where the rows have no met3 of the core;
+;   - met1 under each unit capacitor of both arrays: a grounded square below
+;     the unit's own vssa met2 shield (the fill blocks keep the chip's fill
+;     out of the arrays, and the deck's met1 oxide density needs the metal);
 ;   - fill blocks (diffusion, poly, li1, met1 .. met5 fill_block; and cfom,
 ;     cmm1 .. cmm5 waffleDrop, the older layers the open PDK's Magic reads)
 ;     over the two arrays with the gap between them, the inputs' corridor, and
@@ -250,6 +253,41 @@ let((decL decFW decN pitchX vssL vssR vddL vddR sel xi polyEnd params rows k)
       printf("SARMACRO decoupling row y %g .. %g: 4 x nfet_01v8 %d x %g/%g um at x %g, %d stack cuts\n"
              lo hi decN decFW decL xi ncut)))
   printf("SARMACRO decoupling: %d devices, gate area %g um2\n" k k * decN * decFW * decL))
+
+; --------------------------------------------------- met1 under the arrays --
+; The met1 fill block keeps the chip's fill out of the arrays, where the core
+; has almost no met1 (2.5 % of the blocked area; 6 % as the deck's measure,
+; met1 grown by 0.6 um), and two macros in one 700 um window then fail the
+; deck's 80 % (CDR.m1.local.min). Each unit capacitor (mim_cap_adc: 4 x 4 um
+; of capm over a met3 bottom plate over a solid 4.8 um vssa met2 shield; 648
+; units with the dummies, pitch 8.8 um) gets the same met1 square, 4.4 um,
+; centred under its shield and 0.2 um inside the shield's solid part, tied to
+; the shield by four via1 cuts. So the pattern is grounded, regular and the
+; same in both arrays, and the met2 shield lies between it and the top plate
+; everywhere; the gaps between units, where top-plate met4 runs with nothing
+; under it, get no met1.
+procedure(smUnits(master xf)
+  let((res)
+    foreach(i master~>instances
+      let((tr)
+        tr = dbConcatTransform(i~>transform xf)
+        cond(
+          (i~>cellName == "mim_cap_adc" res = cons(tr res))
+          (i~>libName == lib res = append(smUnits(i~>master tr) res)))))
+    res))
+let((units)
+  units = smUnits(core list(0:0 "R0" 1.0))
+  foreach(tr units
+    let((c cx cy)
+      c = dbTransformPoint(2.0:2.0 tr)          ; the unit's centre, core frame
+      unless(dbGetTrueOverlaps(core list(car(c) - 0.6:cadr(c) - 0.6 car(c) + 0.6:cadr(c) + 0.6) list("met2" "drawing") 32)
+        error("met1 under the arrays: no met2 shield under the unit at %L" c))
+      when(dbGetTrueOverlaps(core list(car(c) - 2.7:cadr(c) - 2.7 car(c) + 2.7:cadr(c) + 2.7) list("met1" "drawing") 32)
+        error("met1 under the arrays: the core has met1 within 0.5 um of the square at %L" c))
+      cx = car(c) + dx  cy = cadr(c) + dy
+      smRect("met1" cx - 2.2 cy - 2.2 cx + 2.2 cy + 2.2)
+      smCuts("via" cx - 0.5 cy - 0.5 cx + 0.5 cy + 0.5 0.15 0.5 0.1)))
+  printf("SARMACRO met1 under the arrays: %d unit squares of 4.4 um\n" length(units)))
 
 let((b) b = smBox(0.0 0.0 W H)
   dbCreatePRBoundary(cv list(caar(b):cadar(b) caadr(b):cadar(b) caadr(b):cadadr(b) caar(b):cadadr(b))))
