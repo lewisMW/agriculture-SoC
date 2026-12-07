@@ -31,6 +31,19 @@ set_db opt_hold_target_slack 0.05
 ### address on the falling edge too).
 set_db opt_setup_target_slack 0.1
 
+### Design-rule margin: the optimiser repairs max_transition with a 25 % margin
+### (it aims at 1.125 ns where the libraries' limit is 1.5 ns; the sign-off check
+### in route_drc.tcl still uses the libraries' 1.5 ns). Why: the optimiser repairs
+### design rules in the primary view only (the slow corner), and the memory
+### blocks' data outputs, which the blocks drive themselves over long nets, rise
+### slower in the typical view than in the slow one (the blocks' typical library
+### against their slow one). Builds that passed at the slow corner ended with pins
+### over the limit in the typical views (four in the open variant, six in the
+### 6 Dec build of this design), which the sign-off stage cannot repair, its rows
+### being full of fillers. The setting is kept in the database, so the later
+### stages use it too.
+set_db opt_drv_margin 0.25
+
 ### check_drc: the frame's pins reach 2 um beyond the die edge by design (template
 ### DEF), which check_drc reports as ~880 "Out Of Die" shorts
 set_db check_drc_disable_rules out_of_die

@@ -1,0 +1,123 @@
+
+source ../scripts/config.tcl
+# the sign-off margins' values and procedures (extraction file, effort, derates)
+source ../../signoff/timing_margins.tcl
+
+#------------------------------------------------------------------------------
+# The open design's views: those of the present design
+# (ASIC_ours/openframe/Cadence/scripts/openframe_project_wrapper.mmmc, whose header
+# says why each is there and what each corner lacks), its scan-shift mode
+# included at the same corners as the functional views, with one memory block
+# type, DFFRAM512x32, which has a library for each role (no fallback files).
+# Setup in two views, hold in five, for each of the two modes:
+#
+#   view                          cells            setup hold  library set
+#   default_analysis_view_setup   ss 100 C 1.60 V    x         default_libset_max
+#   slow_analysis_view_hold       ss 100 C 1.60 V          x   default_libset_max
+#   slowcold_analysis_view_hold   ss -40 C 1.60 V          x   slowcold_libset_max
+#   typical_analysis_view         tt 100 C 1.80 V    x     x   typical_libset
+#   default_analysis_view_hold    ff 100 C 1.95 V          x   default_libset_min
+#   cold_analysis_view_hold       ff -40 C 1.95 V          x   cold_libset_min
+#
+# DFFRAM512x32: ss_100C_1v60 (max wires) for the slow views, tt_025C_1v80 (nominal)
+# for typical, ff_n40C_1v95 min wires for the 100 C fast view and max wires for
+# the cold one. sar_afe: no -40 C file; the cold view takes its ff 100 C file and
+# the slowcold view its ss 100 C file, as in the present design.
+# The sign-off stage (route_drc.tcl) requires hold in five views.
+#------------------------------------------------------------------------------
+foreach _r {slow typical fast cold} {
+    set DFFRAM_LIBS_[string toupper $_r] [list [dffram_lib DFFRAM512x32 $_r]]
+}
+set DFFRAM_LIBS $DFFRAM_LIBS_TYPICAL
+foreach {_v _r} {default_analysis_view_setup slow slow_analysis_view_hold slow slowcold_analysis_view_hold slow
+                 typical_analysis_view typical default_analysis_view_hold fast cold_analysis_view_hold cold} {
+    puts "openframe_project_wrapper.mmmc: $_v: DFFRAM512x32 timed with [string range [dffram_lib DFFRAM512x32 $_r] [string length $dffram_dir] end]"
+}
+
+set SC_LIB_SLOW     ${sc_lib_dir}/sky130_fd_sc_hd__ss_100C_1v60.lib
+set SC_LIB_SLOWCOLD ${sc_lib_dir}/sky130_fd_sc_hd__ss_n40C_1v60.lib
+set SC_LIB_TYPICAL  ${sc_lib_dir}/sky130_fd_sc_hd__tt_100C_1v80.lib
+set SC_LIB_FAST     ${sc_lib_dir}/sky130_fd_sc_hd__ff_100C_1v95.lib
+set SC_LIB_COLD     ${sc_lib_dir}/sky130_fd_sc_hd__ff_n40C_1v95.lib
+set AFE_LIB_SLOW    ${sar_afe_dir}/sar_afe__ss_100C_1v60.lib
+set AFE_LIB_TYPICAL ${sar_afe_dir}/sar_afe__tt_100C_1v80.lib
+set AFE_LIB_FAST    ${sar_afe_dir}/sar_afe__ff_100C_1v95.lib
+foreach _l [concat $DFFRAM_LIBS_SLOW $DFFRAM_LIBS $DFFRAM_LIBS_FAST $DFFRAM_LIBS_COLD \
+        [list $SC_LIB_SLOW $SC_LIB_SLOWCOLD $SC_LIB_TYPICAL $SC_LIB_FAST $SC_LIB_COLD $AFE_LIB_SLOW $AFE_LIB_TYPICAL $AFE_LIB_FAST]] {
+    if {![file exists $_l]} { error "openframe_project_wrapper.mmmc: no timing library $_l" }
+}
+
+create_library_set -name default_libset_max  -timing [list $SC_LIB_SLOW     {*}$DFFRAM_LIBS_SLOW $AFE_LIB_SLOW]
+create_library_set -name slowcold_libset_max -timing [list $SC_LIB_SLOWCOLD {*}$DFFRAM_LIBS_SLOW $AFE_LIB_SLOW]
+create_library_set -name cold_libset_min     -timing [list $SC_LIB_COLD     {*}$DFFRAM_LIBS_COLD $AFE_LIB_FAST]
+create_library_set -name default_libset_min  -timing [list $SC_LIB_FAST     {*}$DFFRAM_LIBS_FAST $AFE_LIB_FAST]
+create_library_set -name typical_libset      -timing [list $SC_LIB_TYPICAL  {*}$DFFRAM_LIBS      $AFE_LIB_TYPICAL]
+
+create_timing_condition -name default_mapping_tc_2 -library_sets [list default_libset_min]
+create_timing_condition -name default_mapping_tc_1 -library_sets [list default_libset_max]
+create_timing_condition -name typical_mapping      -library_sets [list typical_libset]
+create_timing_condition -name cold_mapping_tc      -library_sets [list cold_libset_min]
+create_timing_condition -name slowcold_mapping_tc  -library_sets [list slowcold_libset_max]
+
+# One RC corner, from the LEF's capacitance table unless OF_QRC_TECH names an
+# extraction technology file (timing_margins.tcl, of_qrc_tech), as in the present design.
+set _qrc [of_qrc_tech]
+if {$_qrc ne ""} {
+    puts "openframe_project_wrapper.mmmc: extraction technology file $_qrc (OF_QRC_TECH)"
+    create_rc_corner -name default_rc_corner -pre_route_res 1 -post_route_res 1 -pre_route_cap 1 -post_route_cap 1 \
+        -post_route_cross_cap 1 -pre_route_clock_res 0 -pre_route_clock_cap 0 -qrc_tech $_qrc
+} else {
+    puts "openframe_project_wrapper.mmmc: wires from the LEF capacitance table (no extraction technology file)"
+    create_rc_corner -name default_rc_corner -pre_route_res 1 -post_route_res 1 -pre_route_cap 1 -post_route_cap 1 \
+        -post_route_cross_cap 1 -pre_route_clock_res 0 -pre_route_clock_cap 0
+}
+
+create_delay_corner -name default_delay_corner_max  -timing_condition {default_mapping_tc_1} -rc_corner default_rc_corner
+create_delay_corner -name default_delay_corner_ocv  -early_timing_condition {default_mapping_tc_2} \
+    -late_timing_condition {default_mapping_tc_1} -early_rc_corner default_rc_corner -late_rc_corner default_rc_corner
+create_delay_corner -name default_delay_corner_min  -timing_condition default_mapping_tc_2 -rc_corner default_rc_corner
+create_delay_corner -name typical_delay_corner      -timing_condition typical_mapping     -rc_corner default_rc_corner
+create_delay_corner -name cold_delay_corner_min     -timing_condition cold_mapping_tc     -rc_corner default_rc_corner
+create_delay_corner -name slowcold_delay_corner_max -timing_condition slowcold_mapping_tc -rc_corner default_rc_corner
+
+create_constraint_mode -name default_constraint_mode -sdc_files [list ../inputs/constraints.sdc]
+
+create_analysis_view -name default_analysis_view_setup -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
+create_analysis_view -name cold_analysis_view_hold     -constraint_mode default_constraint_mode -delay_corner cold_delay_corner_min
+create_analysis_view -name default_analysis_view_hold  -constraint_mode default_constraint_mode -delay_corner default_delay_corner_min
+create_analysis_view -name typical_analysis_view_setup -constraint_mode default_constraint_mode -delay_corner default_delay_corner_ocv
+create_analysis_view -name typical_analysis_view_hold  -constraint_mode default_constraint_mode -delay_corner default_delay_corner_ocv
+create_analysis_view -name typical_analysis_view       -constraint_mode default_constraint_mode -delay_corner typical_delay_corner
+create_analysis_view -name slow_analysis_view_hold     -constraint_mode default_constraint_mode -delay_corner default_delay_corner_max
+create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_constraint_mode -delay_corner slowcold_delay_corner_max
+
+# scan shift (the present design's ../../../openframe/Cadence/inputs/constraints_scan.sdc,
+# unchanged: the same pads, test clocks and scan-mode flop name cfg_scan_reg), at the
+# same corners as the functional views, as in the present design (its .mmmc says why:
+# a view that is active while the design is optimised is repaired, one only looked at
+# afterwards is not), with the same view names; the sign-off stage (route_drc.tcl)
+# requires hold in ten views. Scripts that pick the functional corners from the active
+# views skip the views named scan_*.
+#   scan_shift_setup          ss 100 C   default_delay_corner_max   (setup)
+#   scan_shift_setup_typical  tt 100 C   typical_delay_corner       (setup)
+#   scan_shift_hold           ff 100 C   default_delay_corner_min
+#   scan_shift_hold_cold      ff -40 C   cold_delay_corner_min
+#   scan_shift_hold_typical   tt 100 C   typical_delay_corner
+#   scan_shift_hold_slow      ss 100 C   default_delay_corner_max
+#   scan_shift_hold_slowcold  ss -40 C   slowcold_delay_corner_max
+create_constraint_mode -name scan_shift_mode -sdc_files [list ../../../openframe/Cadence/inputs/constraints_scan.sdc]
+create_analysis_view -name scan_shift_setup         -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_shift_setup_typical -constraint_mode scan_shift_mode -delay_corner typical_delay_corner
+create_analysis_view -name scan_shift_hold          -constraint_mode scan_shift_mode -delay_corner default_delay_corner_min
+create_analysis_view -name scan_shift_hold_cold     -constraint_mode scan_shift_mode -delay_corner cold_delay_corner_min
+create_analysis_view -name scan_shift_hold_typical  -constraint_mode scan_shift_mode -delay_corner typical_delay_corner
+create_analysis_view -name scan_shift_hold_slow     -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_shift_hold_slowcold -constraint_mode scan_shift_mode -delay_corner slowcold_delay_corner_max
+
+# The first setup view and the first hold view are the tool's default views. All of
+# these stay active in every database the flow saves: clock-tree synthesis writes
+# each ACTIVE view its clock latencies, and a view activated later has none.
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup scan_shift_setup_typical] \
+                  -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
+                               slow_analysis_view_hold slowcold_analysis_view_hold scan_shift_hold \
+                               scan_shift_hold_cold scan_shift_hold_typical scan_shift_hold_slow scan_shift_hold_slowcold]

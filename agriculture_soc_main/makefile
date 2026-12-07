@@ -66,19 +66,25 @@ ADC_SIM_FILES = \
     ./ADC/sim/sky130_fd_sc_hd__nand2_1.v \
     ./ADC/sim/sar_afe_model.v
 
+# The state machine, the wrapper and the RTC control: the files the present chip
+# builds by default (FSM/wrapper_control.v and Wrapper/adc_apb_wrapper_rev1.v,
+# the first team's files carried forward, and RTC/rtc_control_2.v);
+# SENS_CFG=ref2026 for the 2026 modules (verif/sens_rtl.mk).
+include verif/sens_rtl.mk
+
 DESIGN_FILES = \
     ./agriculture_soc.v \
     ./agriculture_soc_tb.v \
     ./AHB/AHBDCD.v \
     ./AHB/AHBMUX.v \
     ./FIFO/fifo_apb_adc.v \
-    ./FSM/wrapper_control_2.v \
+    $(FSM_RTL) \
     $(ADC_FILES) \
     $(ADC_SIM_FILES) \
     ./Dummy/dummy_amux.v \
     ./Dummy/dummy_pll.v \
-    ./RTC/rtc_control_2.v \
-    ./Wrapper/adc_apb_wrapper_rev2.v
+    $(RTC_RTL) \
+    $(WRAP_RTL)
 
 VERILOG_FILES = \
     $(DESIGN_FILES) \
@@ -200,15 +206,15 @@ signoff:
 # -----------------------------------------------------------------------------
 LINT_FREE_FILES = \
     ./FIFO/fifo_apb_adc.v \
-    ./FSM/wrapper_control_2.v \
+    $(FSM_RTL) \
     $(ADC_FILES) \
     $(ADC_SIM_FILES) \
     ./Dummy/dummy_amux.v \
     ./Dummy/dummy_pll.v
 
 LINT_DUT_FILES = \
-    ./Wrapper/adc_apb_wrapper_rev2.v \
-    ./RTC/rtc_control_2.v \
+    $(WRAP_RTL) \
+    $(RTC_RTL) \
     $(LINT_FREE_FILES) \
     $(shell find $(rtc_ip) -type f -name "*.v")
 

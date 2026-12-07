@@ -30,9 +30,15 @@ $(ACCELERATOR_DIR)/FIFO/fifo_apb_adc.v
 // so pointing it at FSM/ or RTC/ would also pull in their per-block
 // testbenches and legacy revisions (wrapper_control_2_tb, tb_rtc_control,
 // rtc_control, ...) as extra top-levels. Matches the standalone makefile.
-$(ACCELERATOR_DIR)/FSM/wrapper_control_2.v
+// The state machine and the wrapper are the first team's files carried forward
+// to today's function: FSM/wrapper_control.v holds module wrapper_control_2 and
+// Wrapper/adc_apb_wrapper_rev1.v module adc_apb_wrapper_rev2. The 2026 files
+// FSM/wrapper_control_2.v and Wrapper/adc_apb_wrapper_rev2.v declare the same
+// modules and stay in the tree for comparison: list one file of each pair,
+// never both (agriculture_soc_main/README.md).
+$(ACCELERATOR_DIR)/FSM/wrapper_control.v
 $(ACCELERATOR_DIR)/RTC/rtc_control_2.v
-$(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_rev2.v
+$(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_rev1.v
 
 // PL031 RTC IP — rtc_control_2.v instantiates the PL031 `Rtc` module. Same IP the
 // standalone SoC uses; it lives under ARM_IP_LIBRARY_PATH, not ACCELERATOR_DIR.

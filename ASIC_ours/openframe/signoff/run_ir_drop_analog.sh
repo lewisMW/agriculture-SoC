@@ -25,7 +25,8 @@ DB="$SD/../Cadence/scripts/openframe_project_wrapper_signoff"
 if [ $# -ge 1 ] && [[ "$1" != *=* ]]; then DB="$1"; shift; fi
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"; rm -rf "$OUT"; mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
-source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
+source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 SETS="set DB {$DB}; set OUT {$OUT}"
 for kv in "$@"; do SETS="$SETS; set ${kv%%=*} {${kv#*=}}"; done
 cd "$OUT/work" || exit 2

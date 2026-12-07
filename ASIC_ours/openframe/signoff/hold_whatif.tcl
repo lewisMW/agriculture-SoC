@@ -163,6 +163,15 @@ proc db_latency_file {view} {
     }
     return ""
 }
+# the constraint modes of the active setup and hold views
+proc wi_active_modes {} {
+    set m {}
+    foreach v [concat [get_db analysis_views -if {.is_setup}] [get_db analysis_views -if {.is_hold}]] {
+        set n [get_db $v .constraint_mode.name]
+        if {[lsearch -exact $m $n] < 0} { lappend m $n }
+    }
+    return $m
+}
 set have [get_db analysis_views .name]
 set old_flow [expr {[lsearch -exact $have cold_analysis_view_hold] < 0}]
 wi_try "views" {
@@ -197,7 +206,10 @@ wi_try "views" {
         set_analysis_view -setup {default_analysis_view_setup typical_analysis_view} \
                           -hold  {cold_analysis_view_hold default_analysis_view_hold typical_analysis_view slow_analysis_view_hold slowcold_analysis_view_hold}
     }
-    set_interactive_constraint_modes [get_db constraint_modes .name]
+    # only the constraint modes of the views now active: the database also has the
+    # scan-shift mode, and naming a mode no active view uses is an error (TCLCMD-1047),
+    # after which no mode is interactive and every later constraint fails
+    set_interactive_constraint_modes [wi_active_modes]
     set_propagated_clock [all_clocks]
     wi_step views
 }
@@ -209,7 +221,7 @@ if {$old_flow && [info exists SLOW_LIBS] && [info exists TYPICAL_LIBS] && [info 
             foreach f $libs { if {![file exists $f]} { error "no file $f" } }
             update_library_set -name $set -timing $libs
         }
-        set_interactive_constraint_modes [get_db constraint_modes .name]
+        set_interactive_constraint_modes [wi_active_modes]
         set_propagated_clock [all_clocks]
         say "# the memory blocks' extracted models are now in every view (step 2 already had them in the two views made here)"
         wi_step models
@@ -386,7 +398,7 @@ if {$RC_SENS} {
         wi_try "wire resistance x $f" {
             update_rc_corner -name default_rc_corner -post_route_res [list $f $f $f]
             of_extract
-            set_interactive_constraint_modes [get_db constraint_modes .name]
+            set_interactive_constraint_modes [wi_active_modes]
             wi_step rc_res_$f
         }
     }

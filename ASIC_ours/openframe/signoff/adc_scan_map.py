@@ -28,12 +28,17 @@ import sys
 
 ACC = "chain_ACCEL"
 WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_"
-SINGLE = {"P_MANUAL_TRIG": "manual_trig_reg", "P_POLL_EN": "poll_enable_reg_reg"}
+# each: the names the flop has had (the first one present counts): the trigger flop is
+# manual_trig in the 2026 wrapper and adc_trig in the first wrapper carried forward
+SINGLE = {"P_MANUAL_TRIG": ("manual_trig_reg", "adc_trig_reg"), "P_POLL_EN": ("poll_enable_reg_reg",)}
 BUSES = {   # name -> (flop pattern with {b} for the bit, width, required)
     "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
     "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
     "P_SARSTATE":  ("u_adc/u_logic_state_reg[{b}]", 3, True),
-    "P_CTRLSTATE": ("u_ctrl/state_reg[{b}]", 3, True),
+    # the first state machine carried forward (FSM/wrapper_control.v) keeps its state in
+    # current_state[4:0] (codes 0..8; synthesis removes bit 4 as constant); its "state" is a
+    # translate_off mirror for the benches, not a flop. IDLE is 0 in both machines.
+    "P_CTRLSTATE": ("u_ctrl/current_state_reg[{b}]", 4, True),
     "P_FIFOCOUNT": ("u_fifo_count_reg[{b}]", 5, True),
     "P_WRPTR":     ("u_fifo_wr_ptr_reg[{b}]", 4, True),
     "P_RDPTR":     ("u_fifo_rd_ptr_reg[{b}]", 4, True),
@@ -70,10 +75,14 @@ def main():
     where = {f: k for k, f in enumerate(acc)}
 
     def find(suffix, required=True):
-        k = where.get(WRAP + suffix)
-        if k is None and required:
-            sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, suffix, ACC))
-        return k
+        names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
+        for s in names:
+            k = where.get(WRAP + s)
+            if k is not None:
+                return k
+        if required:
+            sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
+        return None
 
     nl = open(net, errors="replace").read()
     # every instance's comparator latch outputs and macro: instance 0 .../u_adc/comp,

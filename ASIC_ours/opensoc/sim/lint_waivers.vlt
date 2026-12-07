@@ -1,0 +1,104 @@
+`verilator_config
+// Lint waivers (Verilator) for files this design reads but does not change:
+// Hazard3 and libfpga (fetched, third-party), the team's sensing peripheral and
+// ADC, and the simulation models. Every waiver names the files it applies to
+// and why the warning is not a defect there. The design's own RTL (rtl/) has
+// no waiver here: its few deliberate exceptions are marked in the source.
+// Used by sim/run_lint.sh with "verilator --lint-only -Wall".
+
+// --- all third-party files -------------------------------------------------
+// They have no `timescale (the design's files that do are the team's); the
+// RTL has no delays, so the mixed timescales change nothing.
+lint_off -rule TIMESCALEMOD -file "*/ip/hazard3/*"
+
+// --- Hazard3 ----------------------------------------------------------------
+// The configuration headers (hazard3_config.vh, hazard3_csr_addr.vh,
+// hazard3_ops.vh, rv_opcodes.vh, hazard3_width_const.vh) declare every
+// parameter and constant of the core in every module that includes them; each
+// module uses a few.
+lint_off -rule UNUSEDPARAM -file "*/ip/hazard3/hdl/*"
+// Signals left unused by this configuration (no PMP, no A extension, no
+// counters, no system-bus access, unused bits of decoded fields).
+lint_off -rule UNUSEDSIGNAL -file "*/ip/hazard3/hdl/*"
+lint_off -rule UNUSEDSIGNAL -file "*/ip/hazard3/example_soc/soc/peri/hazard3_riscv_timer.v"
+// Reset synchroniser: its last flop is the downstream asynchronous reset and
+// its stages are each other's data; that is the structure's purpose.
+lint_off -rule SYNCASYNCNET -file "*/ip/hazard3/hdl/debug/cdc/hazard3_reset_sync.v"
+
+// --- libfpga ----------------------------------------------------------------
+// Same reset synchroniser structure (inside uart_mini and spi_mini).
+lint_off -rule SYNCASYNCNET -file "*/ip/hazard3/example_soc/libfpga/common/reset_sync.v"
+// Reduction-style "!vector" and "a || (vector & b)" in the bus splitters and
+// the UART: one-bit logical results of multi-bit operands, as intended.
+lint_off -rule WIDTHTRUNC -file "*/ip/hazard3/example_soc/libfpga/busfabric/*"
+lint_off -rule WIDTHTRUNC -file "*/ip/hazard3/example_soc/libfpga/peris/uart/uart_mini.v"
+// Zero-extension of narrower operands (FIFO levels into 8-bit status fields,
+// one-bit constants in comparisons): value-preserving.
+lint_off -rule WIDTHEXPAND -file "*/ip/hazard3/example_soc/libfpga/*"
+// The bridge's state register has 10 of 16 encodings used; the others cannot
+// be reached (the register is only ever loaded with a listed state).
+lint_off -rule CASEINCOMPLETE -file "*/ip/hazard3/example_soc/libfpga/busfabric/ahbl_to_apb.v"
+// Bridge inputs that APB has no use for (size, burst, protection, lock) and
+// register-block outputs the peripherals do not read.
+lint_off -rule UNUSEDSIGNAL -file "*/ip/hazard3/example_soc/libfpga/*"
+// uart_mini leaves four sticky-status outputs of its generated register block
+// unconnected (they are only read back through the register block itself).
+lint_off -rule PINMISSING -file "*/ip/hazard3/example_soc/libfpga/peris/uart/uart_mini.v"
+
+// --- the team's sensing peripheral and ADC ---------------------------------
+// sarlogic has an initial block (simulation start values; ignored by
+// synthesis, which uses the asynchronous reset in the same file); Verilator
+// counts it as a second driver of each register.
+lint_off -rule MULTIDRIVEN -file "*/analog/cadence/sar_adc/sarlogic/functional/verilog.v"
+lint_off -rule DECLFILENAME -file "*/analog/cadence/sar_adc/sarlogic/functional/verilog.v"
+lint_off -rule UNUSEDSIGNAL -file "*/analog/cadence/sar_adc/sarlogic/functional/verilog.v"
+// Stand-ins with no function (amux, pll): their inputs are unused and the amux
+// output is undriven; the ADC takes its inputs straight from the pads.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/Dummy/*" -match "*"
+lint_off -rule UNDRIVEN     -file "*/agriculture_soc_main/Dummy/dummy_amux.v" -match "*"
+lint_off -rule EOFNEWLINE   -file "*/agriculture_soc_main/Dummy/*"
+// The wrapper (the first team's FIFO wrapper, Wrapper/adc_apb_wrapper_rev1.v,
+// declaring today's adc_apb_wrapper_rev2) leaves rtc_control_2's ctrl_time_value
+// open and does not use the APB sidebands it keeps for interface parity
+// (APBACTIVE, PPROT) or the analog multiplexer's output (analog_passthrough: the
+// ADC takes its inputs straight from the pads), as the 2026 wrapper did.
+lint_off -rule UNUSEDSIGNAL    -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+lint_off -rule PINCONNECTEMPTY -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+// The three files of the first team that declare today's module names keep their
+// own file names (the history of each file stays with it): wrapper_control.v
+// declares wrapper_control_2, adc_apb_wrapper_rev1.v adc_apb_wrapper_rev2 and
+// rtc_control_v1core.v rtc_control_2.
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/FSM/wrapper_control.v"
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v"
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/RTC/rtc_control_v1core.v"
+// The state machine is the first team's text: its next-state and output logic is
+// an always @(*) block that assigns only with "<=" (the original author's coding
+// style, kept line for line). With nothing else assigned in the block this is
+// combinational logic in simulation and synthesis alike; the equivalence of the
+// machine with today's was checked exhaustively when it was rebuilt.
+lint_off -rule COMBDLY -file "*/agriculture_soc_main/FSM/wrapper_control.v"
+// Its "state" register is a view in today's encoding for the benches and the
+// bound assertions only (between translate_off and translate_on: not
+// synthesised); nothing in the design reads it.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/FSM/wrapper_control.v" -match "*'state'*"
+// The first team's RTC core has a power-on reset input that it does not use
+// (its counter's reset is nRTCRST, which the adapter around it makes from
+// nPOR); kept as written.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/RTC/rtc_control.v" -match "*'nPOR'*"
+// sar_adc keeps an unused bit of its divider comparison.
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/ADC/sar_adc.v"
+
+// --- simulation models (never synthesised) ---------------------------------
+// ("-match" is needed for the files of this group that end without a
+// newline, where the plain per-file form is not applied by Verilator 5.054.)
+// The comparator latch is two cross-coupled NAND cells: a deliberate loop.
+lint_off -rule UNOPTFLAT -file "*/agriculture_soc_main/ADC/sim/sky130_fd_sc_hd__nand2_1.v"
+// Behavioural analog model: blocking assignments, #0 waits, real-valued
+// state held between events, and a file named after its role.
+lint_off -rule ZERODLY -file "*/agriculture_soc_main/ADC/sim/sar_afe_model.v" -match "*"
+lint_off -rule BLKSEQ  -file "*/agriculture_soc_main/ADC/sim/sar_afe_model.v" -match "*"
+lint_off -rule LATCH   -file "*/agriculture_soc_main/ADC/sim/sar_afe_model.v" -match "*"
+lint_off -rule UNUSEDSIGNAL -file "*/agriculture_soc_main/ADC/sim/sar_afe_model.v" -match "*"
+lint_off -rule DECLFILENAME -file "*/agriculture_soc_main/ADC/sim/sar_afe_model.v" -match "*"
+// The model of the DFFRAM block is named after the macro, not after its file.
+lint_off -rule DECLFILENAME -file "*/sim/dffram512x32_model.v"

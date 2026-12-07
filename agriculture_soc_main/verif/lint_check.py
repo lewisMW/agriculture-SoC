@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
 """lint_check.py - lint gate for the sensing peripheral.
 
-Runs verilator --lint-only -Wall on adc_apb_wrapper_rev2 and everything under
-it (the PL031 stand-in with STUB_RTC=1, else the ARM PL031 from
+Runs verilator --lint-only -Wall on module adc_apb_wrapper_rev2 and everything
+under it (the PL031 stand-in with STUB_RTC=1, else the ARM PL031 from
 ARM_IP_LIBRARY_PATH) and checks every warning in the peripheral RTL against
 the `lint` waivers in verif/cov/waivers.txt (pattern file:CODE:signal).
 Warnings in simulation models and vendor IP are reported as information.
 
     python3 verif/lint_check.py          (from agriculture_soc_main/)
-Exit 1 on any unwaived warning in the gated files, or a lint waiver that
-matches nothing.
+    SENS_CFG=ref2026 python3 verif/lint_check.py
+SENS_CFG (as verif/sens_rtl.mk): present (default) lints what the present chip
+builds, Wrapper/adc_apb_wrapper_rev1.v and FSM/wrapper_control.v; ref2026 the
+2026 files Wrapper/adc_apb_wrapper_rev2.v and FSM/wrapper_control_2.v. Both
+with RTC/rtc_control_2.v.
+Exit 1 on any unwaived warning in the gated files, or a lint waiver of a linted
+file that matches nothing.
 """
 import fnmatch, glob, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGRI = os.path.dirname(HERE)
 SARLOGIC = os.path.join(AGRI, "../analog/cadence/sar_adc/sarlogic/functional/verilog.v")
-GATED = {"adc_apb_wrapper_rev2.v", "rtc_control_2.v", "wrapper_control_2.v", "fifo_apb_adc.v",
+CFG = os.environ.get("SENS_CFG", "present")
+if CFG == "present":
+    WRAP, FSM = "Wrapper/adc_apb_wrapper_rev1.v", "FSM/wrapper_control.v"
+elif CFG == "ref2026":
+    WRAP, FSM = "Wrapper/adc_apb_wrapper_rev2.v", "FSM/wrapper_control_2.v"
+else:
+    print("lint_check: SENS_CFG must be present or ref2026, not %s" % CFG); sys.exit(2)
+GATED = {os.path.basename(WRAP), "rtc_control_2.v", os.path.basename(FSM), "fifo_apb_adc.v",
          "sar_adc.v", "sar_comp_latch.v", "sarlogic.v"}
 
 def short(path):
     return "sarlogic.v" if os.path.abspath(path) == os.path.abspath(SARLOGIC) else os.path.basename(path)
 
-files = ["Wrapper/adc_apb_wrapper_rev2.v", "RTC/rtc_control_2.v", "FIFO/fifo_apb_adc.v", "FSM/wrapper_control_2.v",
+files = [WRAP, "RTC/rtc_control_2.v", "FIFO/fifo_apb_adc.v", FSM,
          "ADC/sar_adc.v", "ADC/sar_comp_latch.v", SARLOGIC, "ADC/sim/sky130_fd_sc_hd__nand2_1.v",
          "ADC/sim/sar_afe_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
 extra = []
@@ -70,12 +82,15 @@ for w in warns:
     else:
         info.append(w)
 
-print("===== LINT (verilator -Wall, top adc_apb_wrapper_rev2, %s) =====" % ("PL031 stand-in" if os.environ.get("STUB_RTC") == "1" else "real PL031"))
+print("===== LINT (verilator -Wall, top adc_apb_wrapper_rev2, %s, %s: %s %s) =====" % (
+    "PL031 stand-in" if os.environ.get("STUB_RTC") == "1" else "real PL031", CFG, WRAP, FSM))
 for e in errors: print("ERROR  " + e)
 for w in hole:   print("HOLE   %s:%d %s %s" % (w[0], w[1], w[2], w[4]))
 for i, w in waived: print("WAIVED %-5s %s:%d %s %s" % (i, w[0], w[1], w[2], w[3]))
 for w in info:   print("INFO   %s:%d %s %s (outside the gated RTL)" % (w[0], w[1], w[2], w[4]))
-stale = [wv for wv in waivers if wv["used"] == 0 and not wv["f"].startswith(("pl031_stub", "dummy_", "sar_afe", "sky130"))]
+linted = {short(f) for f in files}
+stale = [wv for wv in waivers if wv["used"] == 0 and not wv["f"].startswith(("pl031_stub", "dummy_", "sar_afe", "sky130"))
+         and any(fnmatch.fnmatch(f, wv["f"]) for f in linted)]   # waivers of files not linted here do not count
 for wv in stale: print("ERROR  lint waiver %s (%s:%s:%s) matches no warning (stale?)" % (wv["id"], wv["f"], wv["c"], wv["s"]))
 bad = len(hole) + len(errors) + len(stale)
 print("LINT: %d warnings, %d waived, %d unwaived in the peripheral RTL, %d info" % (len(warns), len(waived), len(hole), len(info)))
