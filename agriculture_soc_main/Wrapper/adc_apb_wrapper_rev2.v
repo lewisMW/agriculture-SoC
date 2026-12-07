@@ -47,6 +47,18 @@
 //                            in reset (its state, result and calibration trim);
 //                            meanwhile it takes no part in captures, lane 0
 //                            (reset 0)
+//   0x130 adc_trima     (RO) instance i in [8i+4:8i]: the code on ADC instance i's
+//                            trima pin, in the macro's sense: sarlogic's trimb, or
+//                            the override below
+//   0x134 adc_trimb     (RO) the same for trimb: sarlogic's trima, the code its
+//                            calibration found (16 after reset; 0 or 31: the
+//                            calibration ran to an end stop), or the override
+//   0x138 adc_trima_ovr (RW) instance i in [8i+4:8i]: the trima code instance i's
+//                            macro takes while its adc_trim_ovr bit is set (reset 0)
+//   0x13C adc_trimb_ovr (RW) the same for trimb (reset 0)
+//   0x140 adc_trim_ovr  (RW) [NUM_ADC_INSTANCES-1:0] bit i = 1: instance i's macro
+//                            takes adc_trima_ovr/adc_trimb_ovr instead of its
+//                            calibration's codes (reset 0)
 //   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)
 //   0x220 fifo_clear    (WO) any write flushes the FIFO
 //   0x224 rtc_alarm_off (RW) polling period in RTC seconds (default below)
@@ -55,7 +67,8 @@
 //                            i.e. half the PCLK frequency in Hz (reset
 //                            RTC_PRESCALE_RESET). The tick itself is divided
 //                            from PCLK outside this block, from RTC_PRESCALE.
-// Change adc_clkdiv, adc_samplediv and adc_inst_en only while the ADC is idle.
+// Change adc_clkdiv, adc_samplediv, adc_inst_en and the trim override (0x138-0x140)
+// only while the ADC is idle.
 //
 // NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;
 // agriculture_soc_main/ADC/extra_adc_instances.md); a FIFO entry holds all
@@ -124,6 +137,11 @@ module adc_apb_wrapper_rev2 #(
     localparam ADC_INST_EN_ADDR  = 12'h11C;
     localparam ADC_INST_NUM_ADDR = 12'h120;
     localparam ADC_INST_RST_ADDR = 12'h124;
+    localparam ADC_TRIMA_ADDR     = 12'h130;
+    localparam ADC_TRIMB_ADDR     = 12'h134;
+    localparam ADC_TRIMA_OVR_ADDR = 12'h138;
+    localparam ADC_TRIMB_OVR_ADDR = 12'h13C;
+    localparam ADC_TRIM_OVR_ADDR  = 12'h140;
     localparam FIFO_CLEAR_ADDR   = 12'h220;
 
     // One FIFO entry: every ADC instance's 8-bit result
@@ -150,7 +168,8 @@ module adc_apb_wrapper_rev2 #(
     // rewrote all 32 bits from whatever was on the other lanes). Multi-byte
     // registers (pll, amux, alarm_offset, rtc_prescale) update only the strobed
     // lanes; the byte-0 registers (cal, rtc_ctrl, adc_trigger, adc_clkdiv,
-    // adc_samplediv, irq_enable, adc_inst_en, adc_inst_rst) act only when byte lane 0 is strobed;
+    // adc_samplediv, irq_enable, adc_inst_en, adc_inst_rst, adc_trim_ovr) act only when byte lane 0 is strobed;
+    // the trim override codes (one instance per byte lane) update only the strobed lanes;
     // fifo_clear (write-any-value) acts on any strobed lane.
     wire strb0 = PSTRB[0];
     function [DATA_WIDTH-1:0] strb_merge;
@@ -177,6 +196,22 @@ module adc_apb_wrapper_rev2 #(
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_en_reg; // ADC instance enables (reset all 1)
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_rst_reg; // ADC instance resets (level, reset 0)
     wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_reg; // in captures
+    reg [5*NUM_ADC_INSTANCES-1:0] trima_ovr_reg; // trim override codes, instance i in [5i+4:5i]
+    reg [5*NUM_ADC_INSTANCES-1:0] trimb_ovr_reg;
+    reg [NUM_ADC_INSTANCES-1:0]   trim_ovr_reg;  // trim override enables (reset 0)
+    wire [5*NUM_ADC_INSTANCES-1:0] adc_mac_trima; // the codes on the macros' trim pins (sar_adc)
+    wire [5*NUM_ADC_INSTANCES-1:0] adc_mac_trimb;
+    // The five-bit codes in byte lanes, instance i in [8i+4:8i], for the read mux
+    wire [8*NUM_ADC_INSTANCES-1:0] trima_lanes, trimb_lanes, trima_ovr_lanes, trimb_ovr_lanes;
+    genvar tl;
+    generate
+        for (tl = 0; tl < NUM_ADC_INSTANCES; tl = tl + 1) begin : g_trim_lane
+            assign trima_lanes[8*tl +: 8]     = {3'b000, adc_mac_trima[5*tl +: 5]};
+            assign trimb_lanes[8*tl +: 8]     = {3'b000, adc_mac_trimb[5*tl +: 5]};
+            assign trima_ovr_lanes[8*tl +: 8] = {3'b000, trima_ovr_reg[5*tl +: 5]};
+            assign trimb_ovr_lanes[8*tl +: 8] = {3'b000, trimb_ovr_reg[5*tl +: 5]};
+        end
+    endgenerate
     reg [DATA_WIDTH-1:0] rtc_prescale_reg;  // RTC tick prescaler
     reg [DATA_WIDTH-1:0] alarm_offset_reg;  // polling period (RTC seconds)
     reg                  poll_enable_reg;   // autonomous-polling enable (bit0, reset 1)
@@ -284,6 +319,11 @@ module adc_apb_wrapper_rev2 #(
                     ADC_INST_EN_ADDR:  PRDATA[NUM_ADC_INSTANCES-1:0] = adc_inst_en_reg;
                     ADC_INST_NUM_ADDR: PRDATA = NUM_ADC_INSTANCES;
                     ADC_INST_RST_ADDR: PRDATA[NUM_ADC_INSTANCES-1:0] = adc_inst_rst_reg;
+                    ADC_TRIMA_ADDR:     PRDATA[8*NUM_ADC_INSTANCES-1:0] = trima_lanes;
+                    ADC_TRIMB_ADDR:     PRDATA[8*NUM_ADC_INSTANCES-1:0] = trimb_lanes;
+                    ADC_TRIMA_OVR_ADDR: PRDATA[8*NUM_ADC_INSTANCES-1:0] = trima_ovr_lanes;
+                    ADC_TRIMB_OVR_ADDR: PRDATA[8*NUM_ADC_INSTANCES-1:0] = trimb_ovr_lanes;
+                    ADC_TRIM_OVR_ADDR:  PRDATA[NUM_ADC_INSTANCES-1:0] = trim_ovr_reg;
                     ALARM_OFFSET_ADDR: PRDATA = alarm_offset_reg;
                     RTC_CTRL_ADDR:     PRDATA = {{(DATA_WIDTH-1){1'b0}}, poll_enable_reg};
                     RTC_PRESCALE_ADDR: PRDATA = rtc_prescale_reg;
@@ -375,6 +415,29 @@ module adc_apb_wrapper_rev2 #(
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_inst_rst_reg <= {NUM_ADC_INSTANCES{1'b0}};
         else if (write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR)) adc_inst_rst_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
+    end
+
+    // Trim override (sar_adc trim_ovr_en, trima_ovr, trimb_ovr): with bit i of
+    // adc_trim_ovr set, instance i's macro takes these codes instead of its
+    // calibration's, so a calibration that fails in silicon need not cost the
+    // converter. The codes update in the strobed byte lanes (instance i in
+    // lane i); adc_trim_ovr is a byte-0 register. Change them only while idle.
+    integer tw;
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) begin
+            trima_ovr_reg <= {(5*NUM_ADC_INSTANCES){1'b0}};
+            trimb_ovr_reg <= {(5*NUM_ADC_INSTANCES){1'b0}};
+        end else if (write_enable) begin
+            for (tw = 0; tw < NUM_ADC_INSTANCES; tw = tw + 1) begin
+                if (PSTRB[tw] && (PADDR == ADC_TRIMA_OVR_ADDR)) trima_ovr_reg[5*tw +: 5] <= PWDATA[8*tw +: 5];
+                if (PSTRB[tw] && (PADDR == ADC_TRIMB_OVR_ADDR)) trimb_ovr_reg[5*tw +: 5] <= PWDATA[8*tw +: 5];
+            end
+        end
+    end
+
+    always @(posedge PCLK or negedge PRESETn) begin
+        if (!PRESETn) trim_ovr_reg <= {NUM_ADC_INSTANCES{1'b0}};
+        else if (write_enable && strb0 && (PADDR == ADC_TRIM_OVR_ADDR)) trim_ovr_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
 
     // Interrupt enables, and the interrupt itself: registered, so it falls
@@ -570,6 +633,11 @@ module adc_apb_wrapper_rev2 #(
         .sample_div (adc_samplediv_reg),
         .inst_en   (adc_inst_en_reg),
         .inst_rst  (adc_inst_rst_reg),
+        .trim_ovr_en (trim_ovr_reg),
+        .trima_ovr (trima_ovr_reg),
+        .trimb_ovr (trimb_ovr_reg),
+        .mac_trima (adc_mac_trima),
+        .mac_trimb (adc_mac_trimb),
         .ANALOG_IN (analog_passthrough),
         .valid     (adc_raw_valid),
         .result    (adc_result)
@@ -587,6 +655,11 @@ module adc_apb_wrapper_rev2 #(
         .sample_div (adc_samplediv_reg),
         .inst_en    (adc_inst_en_reg),
         .inst_rst   (adc_inst_rst_reg),
+        .trim_ovr_en (trim_ovr_reg),
+        .trima_ovr  (trima_ovr_reg),
+        .trimb_ovr  (trimb_ovr_reg),
+        .mac_trima  (adc_mac_trima),
+        .mac_trimb  (adc_mac_trimb),
         .valid  (adc_raw_valid),
         .result (adc_result),
         .vinp   (ADC_VINP),

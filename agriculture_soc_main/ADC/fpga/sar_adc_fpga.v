@@ -45,6 +45,11 @@
 //     instance is not active (inst_en low or inst_rst high). With no instance
 //     active valid stays low, so a capture times out as on the chip.
 //     With one instance it behaves as before these ports existed.
+//   - Trim read-back and override (mac_trima, mac_trimb, trim_ovr_en,
+//     trima_ovr, trimb_ovr): there is no trim, so the read-back shows the
+//     codes the real converter has after reset (sarlogic's trima 16, so the
+//     macro's trima 15 and trimb 16), or the override where it is enabled, as
+//     on the chip.
 // -----------------------------------------------------------------------------
 module sar_adc #(
     parameter CLK_DIV   = 4,     // N when the clk_div port is 0 (>= 1)
@@ -60,6 +65,11 @@ module sar_adc #(
     input  wire [DIV_BITS-1:0] sample_div,  // the same while sampling; 0 = as clk_div
     input  wire [NUM_ADC_INSTANCES-1:0] inst_en,
     input  wire [NUM_ADC_INSTANCES-1:0] inst_rst,
+    input  wire [NUM_ADC_INSTANCES-1:0] trim_ovr_en,
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trima_ovr,
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trimb_ovr,
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trima,
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trimb,
     output wire       valid,
     output wire [8*NUM_ADC_INSTANCES-1:0] result,
     input  wire [1:0]  vinp,                 // unused: no analog input
@@ -78,6 +88,10 @@ module sar_adc #(
     assign valid = valid_r & any_act;
     genvar g;
     generate
+        for (g = 0; g < NADC; g = g + 1) begin : g_trim
+            assign mac_trima[5*g +: 5] = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : 5'd15;
+            assign mac_trimb[5*g +: 5] = trim_ovr_en[g] ? trimb_ovr[5*g +: 5] : 5'd16;
+        end
         for (g = 0; g < NADC; g = g + 1) begin : g_lane
             assign result[8*g +: 8] = (act[g] && !cal_done[g]) ? (code ^ (8'h3B * g)) : 8'h00;
         end

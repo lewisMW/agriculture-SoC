@@ -102,6 +102,18 @@
 // trimb>) and .trimb(<sarlogic trima>). Uncrossed, the calibration walks the
 // trim to its end stop and the codes read about 6 LSB high.
 //
+// Trim read-back and override (test access). mac_trima/mac_trimb are the
+// codes on each macro's trima/trimb pins, instance i in [5i+4:5i], in the
+// macro's sense (so mac_trimb is sarlogic's trima, the code its calibration
+// found: 16 after reset, 0 or 31 when a calibration ran to an end stop). With
+// trim_ovr_en[i] set, instance i's macro takes trima_ovr/trimb_ovr instead of
+// sarlogic's codes, so a calibration that fails in silicon need not cost the
+// converter: firmware can set the trims itself. The override is a static
+// control from the clk domain, off the decision path (the trim pins carry no
+// timing arc in the macro's library): change it only while the converter is
+// idle. sarlogic still runs its own calibration when asked; with the override
+// on, its result is read back here but not used.
+//
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
 //     FALLING edge of clk. N is set at run time:
@@ -200,6 +212,11 @@ module sar_adc #(
     input  wire [DIV_BITS-1:0] sample_div,  // the same while sampling; 0 = as clk_div
     input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // instance enables (static, clk domain)
     input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // hold instance in reset (level, clk domain)
+    input  wire [NUM_ADC_INSTANCES-1:0] trim_ovr_en, // per instance: the macro takes trima_ovr/trimb_ovr
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trima_ovr, // override of the macros' trima, instance i in [5i+4:5i]
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trimb_ovr, // override of the macros' trimb
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trima, // the codes on the macros' trima pins (read-back)
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trimb, // the codes on the macros' trimb pins
     output wire       valid,    // conversion complete: all enabled instances (sar_clk domain)
     output wire [8*NUM_ADC_INSTANCES-1:0] result, // last results, instance i in [8i+7:8i],
                                 // held until the next ones (sar_clk domain)
@@ -286,6 +303,14 @@ module sar_adc #(
     wire [NADC-1:0]   inst_clkc;               // comparator clocks
     wire [NADC-1:0]   inst_comp;               // the macros' latch_out
 
+    // The codes each macro gets: sarlogic's, crossed (header), or the override
+    generate
+        for (g = 0; g < NADC; g = g + 1) begin : g_trim
+            assign mac_trima[5*g +: 5] = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : inst_trimb[5*g +: 5];
+            assign mac_trimb[5*g +: 5] = trim_ovr_en[g] ? trimb_ovr[5*g +: 5] : inst_trima[5*g +: 5];
+        end
+    endgenerate
+
     // ------------------------------------------------------------------------
     // Instance 0: SAR state machine
     // ------------------------------------------------------------------------
@@ -338,8 +363,8 @@ module sar_adc #(
         .clk       (inst_clkc[0]),
         .ctlp      (inst_ctlp[7:0]),
         .ctln      (inst_ctln[7:0]),
-        .trima     (inst_trimb[4:0]),    // crossed: the core's trim sense (header)
-        .trimb     (inst_trima[4:0]),
+        .trima     (mac_trima[4:0]),     // sarlogic's trimb (crossed, header) or the override
+        .trimb     (mac_trimb[4:0]),
         .latch_out (inst_comp[0])
     );
 
@@ -405,8 +430,8 @@ module sar_adc #(
                 .clk       (inst_clkc[1]),
                 .ctlp      (inst_ctlp[15:8]),
                 .ctln      (inst_ctln[15:8]),
-                .trima     (inst_trimb[9:5]),    // crossed
-                .trimb     (inst_trima[9:5]),
+                .trima     (mac_trima[9:5]),     // crossed, or the override
+                .trimb     (mac_trimb[9:5]),
                 .latch_out (inst_comp[1])
             );
         end
@@ -427,8 +452,8 @@ module sar_adc #(
                 .clk       (inst_clkc[2]),
                 .ctlp      (inst_ctlp[23:16]),
                 .ctln      (inst_ctln[23:16]),
-                .trima     (inst_trimb[14:10]),  // crossed
-                .trimb     (inst_trima[14:10]),
+                .trima     (mac_trima[14:10]),     // crossed, or the override
+                .trimb     (mac_trimb[14:10]),
                 .latch_out (inst_comp[2])
             );
         end
@@ -449,8 +474,8 @@ module sar_adc #(
                 .clk       (inst_clkc[3]),
                 .ctlp      (inst_ctlp[31:24]),
                 .ctln      (inst_ctln[31:24]),
-                .trima     (inst_trimb[19:15]),  // crossed
-                .trimb     (inst_trima[19:15]),
+                .trima     (mac_trima[19:15]),     // crossed, or the override
+                .trimb     (mac_trimb[19:15]),
                 .latch_out (inst_comp[3])
             );
         end
