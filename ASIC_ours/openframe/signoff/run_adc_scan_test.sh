@@ -15,6 +15,7 @@
 #   SCAN_REPORT= the synthesis scan-chain report (default ../Cadence/outputs/...44pin.rep)
 #   SCAN_DEF= the synthesis scan DEF (default ../Cadence/outputs/openframe_project_wrapper.def)
 #   PLUSARGS= extra plusargs for the bench (+NCAL=<n>, +CAPMAX=<n>, ...)
+#   BENCH=    the bench to use instead of ../sim/tb_adc_scan.v (e.g. another tree's)
 # Output: <out_dir>/chain_order.txt, adc_scan_map.vh, xrun.log, adc_scan.txt.
 # Exit 0 only on ADC_SCAN: PASS.
 # =====================================================================
@@ -58,7 +59,7 @@ adc_models () {
 MODELS="$(adc_models "$NET")" || exit 2
 cd "$OUT"
 xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
-     -incdir "$OUT" -top tb_adc_scan "$SD/../sim/tb_adc_scan.v" "$NET" \
+     -incdir "$OUT" -top tb_adc_scan "${BENCH:-$SD/../sim/tb_adc_scan.v}" "$NET" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
      $MODELS ${PLUSARGS:-} -l "$OUT/xrun.log" > /dev/null 2>&1
 grep "^ADC_SCAN" "$OUT/xrun.log" | tee "$OUT/adc_scan.txt"
