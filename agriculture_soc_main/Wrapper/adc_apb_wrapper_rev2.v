@@ -11,7 +11,8 @@
 //                    polls.
 //   - sar_adc      : the 8-bit SAR ADC (agriculture_soc_main/ADC): sarlogic, the
 //                    comparator latch and the sar_afe analog macro, on a clock
-//                    divided from PCLK. Its analog inputs are ADC_VINP/ADC_VINN.
+//                    divided from PCLK. Its analog inputs are ADC_VINP[1:0]/ADC_VINN[1:0]:
+//                    pair k feeds ADC instances 2k and 2k+1.
 //   - dummy_amux / dummy_pll : behavioural stand-ins.
 //   - fifo_apb_adc : buffers samples until firmware drains them.
 //
@@ -103,8 +104,8 @@ module adc_apb_wrapper_rev2 #(
     output wire                  IRQ,
 
     // SAR ADC analog inputs: analog nets from the pads, straight to sar_afe
-    input  wire                  ADC_VINP,
-    input  wire                  ADC_VINN
+    input  wire [1:0]            ADC_VINP,
+    input  wire [1:0]            ADC_VINN
 );
 
     // --------------------------------------------------------------------------

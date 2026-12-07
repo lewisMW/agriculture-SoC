@@ -62,8 +62,8 @@ module sar_adc #(
     input  wire [NUM_ADC_INSTANCES-1:0] inst_rst,
     output wire       valid,
     output wire [8*NUM_ADC_INSTANCES-1:0] result,
-    input  wire       vinp,                 // unused: no analog input
-    input  wire       vinn                  // unused
+    input  wire [1:0]  vinp,                 // unused: no analog input
+    input  wire [1:0]  vinn                  // unused
 );
 
     localparam NADC = NUM_ADC_INSTANCES;
@@ -113,7 +113,7 @@ module sar_adc #(
     wire fb = lfsr[7] ^ lfsr[5] ^ lfsr[4] ^ lfsr[3];
 
     // vinp/vinn: no analog input on an FPGA
-    wire unused_vin = vinp ^ vinn;
+    wire unused_vin = ^{vinp, vinn};
 
     always @(posedge clk or negedge rstn) begin
         if (!rstn) begin

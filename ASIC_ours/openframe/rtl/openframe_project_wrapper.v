@@ -59,10 +59,13 @@
 //   43      bottom  P1[15]                the board's LED
 //   18, 19  top     TEST, SE              inputs with the pad's pull-down: low unless driven
 //   20, 21  top     SWDCK (pull-down), SWDIO     header pins
-//   15-17   top     ADC_VREF, ADC_VINP, ADC_VINN (analog_io): the three top pads
-//                   nearest the frame's vdda1/vssa1 pins (top right); their
-//                   neighbours 14 and 18-21 are pins that stay still in normal use
-//   12, 13, 22      unused: analog mode, input buffer off (ChipFoundry's setting
+//   15-17   top     ADC_VREF, ADC_VINP[0], ADC_VINN[0] (analog_io): the three top
+//                   pads nearest the frame's vdda1/vssa1 pins (top right); their
+//                   neighbours 14 and 18-21 are pins that stay still in normal use.
+//                   Input pair 0 feeds ADC instances 0 and 1.
+//   12, 13  right   ADC_VINP[1], ADC_VINN[1] (analog_io): input pair 1, feeding ADC
+//                   instances 2 and 3. Analog mode, input buffer off.
+//   22              unused: analog mode, input buffer off (ChipFoundry's setting
 //                   for an unused OpenFrame pad)
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
@@ -215,10 +218,11 @@ wire [15:0] soc_gpio_port1_z; // GPIO SOC tristate output hiz
 
 wire pad_se_i;
 
-// SAR ADC analog inputs: analog pad P_CORE -> nanosoc_chip ADC_VINP/ADC_VINN ->
-// sar_adc u_adc -> sar_afe u_afe vinp/vinn. Analog nets: P&R must not buffer them.
-wire pad_adc_vinp;
-wire pad_adc_vinn;
+// SAR ADC analog inputs, two pairs: analog pad -> nanosoc_chip ADC_VINP[k]/ADC_VINN[k]
+// -> sar_adc u_adc vinp[k]/vinn[k] -> the sar_afe macros of ADC instances 2k and 2k+1.
+// Pair 0 is pads 16/17, pair 1 pads 12/13. Analog nets: P&R must not buffer them.
+wire [1:0] pad_adc_vinp;
+wire [1:0] pad_adc_vinn;
 // VREF for the ADC - again should not buffer
 wire ADC_VREF;
 
@@ -347,7 +351,7 @@ defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.se
   .swdio_e(soc_swd_dio_e),
   .swdio_z(soc_swd_dio_z),
   .swdclk_i(pad_swdclk_i),
-  .ADC_VINP(pad_adc_vinp), // SAR ADC analog inputs, from uPAD_ADC_VINP/VINN
+  .ADC_VINP(pad_adc_vinp), // SAR ADC analog inputs: pair 0 pads 16/17, pair 1 pads 12/13
   .ADC_VINN(pad_adc_vinn)
 );
 
@@ -465,10 +469,12 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 // the host-link mode strap: an input with the pad's pull-up, so that it reads 1
 // (FT1248 + UART2, the mode the board's USB UART needs) with nothing connected
 `OF_GPIO(11, 3'd3, 1'b1, pad_gpio_port1_i[7], 1'b1)
-// unused pads: analog mode (DM 000, input buffer off, output off), the setting
-// ChipFoundry's knowledge base asks for on every unused OpenFrame pad
+// ADC input pair 1 (instances 2 and 3): analog pads, digital buffers off (DM 000,
+// input buffer off, output off); the pad reaches the core on analog_io
 `OF_GPIO(12, 3'd0, 1'b0, , 1'b1)
 `OF_GPIO(13, 3'd0, 1'b0, , 1'b1)
+assign pad_adc_vinp[1] = analog_io[12];
+assign pad_adc_vinn[1] = analog_io[13];
 // the programming strap: low unless driven
 `OF_GPIO(14, 3'd2, 1'b0, flash_prog, 1'b1)
 
@@ -476,8 +482,8 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 `OF_GPIO(15, 3'd0, 1'b0, , 1'b1)
 `OF_GPIO(16, 3'd0, 1'b0, , 1'b1)
 `OF_GPIO(17, 3'd0, 1'b0, , 1'b1)
-assign pad_adc_vinp = analog_io[16];
-assign pad_adc_vinn = analog_io[17];
+assign pad_adc_vinp[0] = analog_io[16];   // ADC input pair 0 (instances 0 and 1)
+assign pad_adc_vinn[0] = analog_io[17];
 // analog_noesd_io[15] or analog_io[15] (config.tcl's adc_vref_pin) carries ADC_VREF. That is a supply net in the power intent (the
 // macro's vref is a power pin), so the port is put on it in the power plan
 // (connect_global_net -type net), not in RTL.

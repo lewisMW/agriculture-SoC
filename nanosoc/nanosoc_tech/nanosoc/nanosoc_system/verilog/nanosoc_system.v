@@ -94,8 +94,8 @@ module nanosoc_system #(
 
 `ifdef ACCELERATOR_SUBSYSTEM
     // agriculture-SoC: SAR ADC analog inputs, pad -> accelerator (analog nets)
-    input  wire                     ADC_VINP,
-    input  wire                     ADC_VINN,
+    input  wire [1:0]               ADC_VINP,
+    input  wire [1:0]               ADC_VINN,
 `endif
     
     // GPIO

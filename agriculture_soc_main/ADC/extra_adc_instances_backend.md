@@ -69,7 +69,9 @@ IR drop, precheck, and the gate-level simulations.
 Instances 1..N-1 are `u_adc/g_adc[i].u_logic`, `g_adc[i].u_latch`, `g_adc[i].u_afe`
 (flattened, Genus writes them as `g_adc[i].u_latch` etc.; the trial netlist has
 `\g_adc[1].u_latch_cdn_loop_breaker`). All instances share `sar_clk` (one divider,
-`sar_clk_reg`), `en`, PCLK, the analog inputs `vinp`/`vinn` and `vref`.
+`sar_clk_reg`), `en`, PCLK and `vref`; the analog inputs are shared per pair of
+instances (7 Dec: `vinp[1:0]`/`vinn[1:0]`, pair k on instances 2k and 2k+1; pads
+16/17 and 12/13, see extra_adc_instances.md).
 
 1. **`sar_adc.sdc` must handle several instances.** Today it stops with "expected
    one sar_afe instance" when it finds more than one, and with `SAR_ADC_INST` set it
@@ -93,7 +95,8 @@ Instances 1..N-1 are `u_adc/g_adc[i].u_logic`, `g_adc[i].u_latch`, `g_adc[i].u_a
    README). `sar_afe_r` (mirrored) and `sar_afe_b` (rotated) are the same circuit
    for other positions; the second topology's macro is not known yet. `config.tcl`:
    LEF and libs of any variant used (today only `sar_afe.lef`). USER NOTE: ask me how to floorplan and route it.
-5. **Analog nets:** `vinp`/`vinn` and `vref` now go to every macro. They stay plain
+5. **Analog nets:** `vref` now goes to every macro, each input pair's `vinp`/`vinn`
+   to its two macros. They stay plain
    wires (`dont_touch`), longer and branched; each input samples 8.19 pF per
    instance (the analog team has the note on the sampling time). The analog-input
    routing (`adc_inputs.tcl`) and `ir_drop_analog.tcl` (vccd2, vssd2, the reference)

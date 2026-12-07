@@ -86,8 +86,8 @@ module accelerator_subsystem #(
 
   // SAR ADC analog inputs: analog nets from the chip's analog pads, passed
   // through untouched to sensor_wrapper -> sar_adc -> the sar_afe macro
-  input  wire                      ADC_VINP,
-  input  wire                      ADC_VINN,
+  input  wire [1:0]                ADC_VINP,
+  input  wire [1:0]                ADC_VINN,
 
   // Interrupts
   output wire   [IRQ_NUM-1:0]      EXP_IRQ

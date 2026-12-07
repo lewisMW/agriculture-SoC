@@ -63,8 +63,8 @@ module sar_adc_tb;
         .inst_rst   (1'b0),
         .valid  (valid),
         .result (result),
-        .vinp   (1'b0),        // the behavioural macro makes its own input
-        .vinn   (1'b0)
+        .vinp   (2'b00),        // the behavioural macro makes its own input
+        .vinn   (2'b00)
     );
 
     // -------------------------------------------------------------------------

@@ -39,8 +39,8 @@ module nanosoc_chip #(
   // agriculture-SoC: SAR ADC analog inputs. Analog nets: connect each to the
   // core side of an analog pad (e.g. sky130_ef_io__analog_pad P_CORE) in
   // nanosoc_chip_pads; they reach the sar_afe macro with no logic in between.
-  input  wire          ADC_VINP,
-  input  wire          ADC_VINN,
+  input  wire [1:0]    ADC_VINP,
+  input  wire [1:0]    ADC_VINN,
 `endif
   input  wire          clk_i,
 //  output wire          xtal_clk_o,

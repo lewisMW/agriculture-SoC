@@ -60,8 +60,9 @@ reach header pins only.
 | 43 | bottom | P1[15] | the LED |
 | 18, 19 | top | TEST, SE: inputs with the pad's pull-down, low unless driven. **TEST must be low at every release of reset or of FLASH_PROG in normal use**: held high through a release it puts the chip in scan mode (see "Scan chains"). SE is the scan enable in scan mode and is ignored in every other mode | header pins: leave open or tie low |
 | 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up. In scan mode SWD is off and GPIO 20 is the test clock of `chain_TOP_1` (the 107 flops clocked by SWDCK) | header pins, for a debug probe |
-| 15, 16, 17 | top | ADC_VREF, ADC_VINP, ADC_VINN (`analog_io`) | header pins |
-| 12, 13, 22 | right, top | unused: analog mode, input buffer off | header pins |
+| 15, 16, 17 | top | ADC_VREF, ADC_VINP[0], ADC_VINN[0] (`analog_io`): input pair 0, ADC instances 0 and 1 | header pins |
+| 12, 13 | right | ADC_VINP[1], ADC_VINN[1] (`analog_io`): input pair 1, ADC instances 2 and 3 | header pins |
+| 22 | top | unused: analog mode, input buffer off | header pin |
 
 Why this way:
 

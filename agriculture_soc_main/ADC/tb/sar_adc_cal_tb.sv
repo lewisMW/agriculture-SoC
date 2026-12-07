@@ -58,7 +58,7 @@ module sar_adc_cal_tb;
         .clk_div(8'd0), .sample_div(8'd0),
         .inst_en(1'b1), .inst_rst(1'b0),   // one instance
         .valid(valid), .result(result),
-        .vinp(1'b0), .vinn(1'b0)      // the behavioural macro makes its own input
+        .vinp(2'b00), .vinn(2'b00)      // the behavioural macro makes its own input
     );
 
     wire [2:0] st = dut.u_logic.state;

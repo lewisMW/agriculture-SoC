@@ -24,7 +24,7 @@ Internal to the ADC:
 * **Hold:** if an ADC finishes early, it MUST NOT de-assert its valid or discard its result until all (enabled) others are ready.
 * Current sarlogic keeps both rules via the same mechanism. A future change to either must keep both.
 * sarlogic must be modified to provide this: its state is not visible at its ports (it cannot be decoded from valid/sample/ctlp, e.g. mask stays 0x80 after a calibration), so it gains two outputs, `in_wait` (state == sWait) and `in_done` (state == sDone). An instance's en is then en & (in_wait & all enabled in_wait | in_done & all enabled in_done); with one instance this is en in both states, i.e. unchanged. The sarlogic that is built is the analog team's Cadence functional view analog/cadence/sar_adc/sarlogic/functional/verilog.v; its symbol gets the new pins, these two and the synchronous reset `srst` (Instance reset, below). (analog/cadence/notech/SoC/adc_digital_lib/sarlogic is an older copy without result_q or back-to-back starts; no simulation or synthesis file list outside analog/ reads it.)
-* The ADC shall otherwise share all other input pins - the system reset, en, sar_clk, and the analog inputs vinp/vinn and the reference vref. cal and an instance reset are per instance (sections below).
+* The ADC shall otherwise share all other input pins - the system reset, en, sar_clk and the reference vref. The analog inputs are shared per pair of instances (Analog inputs, below). cal and an instance reset are per instance (sections below).
 * Below, an instance is **active** when it is enabled and not held in its own reset. Only active instances take part in the barrier, valid and sample.
 * Its output adc_valid becomes "all active adcs have output valid".
 * The divider's `sample` input (which selects sample_div while sampling) becomes the OR of the active instances' `sample`. In lockstep all are equal; when one calibrates while the others convert, the calibrating one keeps sampling (sarlogic holds sample high in sCal) and the divider stays on sample_div for it. OR is the safe choice: it can only lengthen a phase, never cut a sampling phase short. The cost is that the others' bit decisions run at the sample_div rate while a calibration is in progress.
@@ -76,6 +76,18 @@ Wrapper/sens_multi_adc_tb.sv (make multi in Wrapper/; NUM_ADC_INSTANCES = 1..4),
 * SVA on every sar_clk edge: no active instance starts without all the others (sar_multi_sva); per instance, sarlogic's own properties (sar_sva binds to every sarlogic).
 * NUM_ADC_INSTANCES = 1 keeps the single-ADC behaviour: the existing benches (ADC, FSM, wrapper, closure) run unchanged against it.
 
+### Analog inputs: two input pairs
+
+(Added 7 Dec.) The instances no longer all share one pair of analog inputs. There are two pairs, and each pair feeds two instances, so that two signals can be converted at once (or one signal by two topologies each).
+
+* The analog inputs are buses through the whole hierarchy: `ADC_VINP[1:0]` / `ADC_VINN[1:0]` from nanosoc_chip down (nanosoc_system, nanosoc_ss_expansion, nanosoc_region_exp, accelerator_subsystem, adc_apb_wrapper_rev2), and `vinp[1:0]` / `vinn[1:0]` on sar_adc (and on its FPGA stand-in sar_adc_fpga, where they stay unused).
+* Pair k feeds instances 2k and 2k+1: instance i takes `vinp[i/2]` / `vinn[i/2]`. Pair 0 feeds instances 0 and 1, pair 1 feeds instances 2 and 3. The mapping is fixed, whatever NUM_ADC_INSTANCES is: with 1 or 2 instances pair 1 is unused, with 3 it feeds instance 2 alone.
+* The width stays 2 for every NUM_ADC_INSTANCES (an unused pair is left unconnected inside sar_adc), so the port list does not depend on the parameter.
+* Pads (OpenFrame chip, rtl/openframe_project_wrapper.v): pair 0 is `analog_io[16]` (VINP[0]) / `analog_io[17]` (VINN[0]) on the top edge, as before; pair 1 is `analog_io[12]` (VINP[1]) / `analog_io[13]` (VINN[1]) on the right edge, two pads that were unused. Both pads of pair 1 keep the setting they had: analog mode, digital buffers off.
+* Other tops with only one pair of analog pads (ASIC_ours/nanosoc_chip_pads) drive both pairs from it (`{2{pad}}`): there every instance shares one input, as before.
+* No logic, register or firmware change: the inputs carry no logic. The benches that tie the inputs off now tie `2'b00`.
+* In the layout each pair has its own fixed, matched routing (adc_inputs.tcl): its own met5 trunk, and per instance two stems of matched resistance (matching within one ADC). signoff/run_signal_reff.sh reports, per ADC, the effective resistance from the pins of that ADC's pair to its macro.
+
 ### Design notes:
 A parameter NUM_ADC_INSTANCES shall be used to define the number of instances. value must be between 1-4. NUM_ADC_INSTANCES = 1 must reproduce the current design's behaviour and register map (apart from the three new registers).
 
@@ -87,6 +99,6 @@ sar_adc shall use the instance index to instantiate different versions of u_afe,
 
 ### Other things that change
 
-* **Analog load (note for the analog team):** sharing vinp/vinn means each input samples 8.19 pF per instance (up to 32.8 pF for 4) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
-* **Backend (brief):** instance 0 keeps its names (u_logic, u_latch, u_afe), so NUM_ADC_INSTANCES = 1 changes no instance name. Instances 1..N-1 are g_adc[i].u_logic, g_adc[i].u_latch and g_adc[i].u_afe, so for them sar_adc.sdc, adc_inputs.tcl, the power intent (connect_supply_net on each u_afe), check_macro_supplies.py, the LEC/ATPG scripts and the floorplan must follow. Each sarlogic and latch belongs next to its own macro; sar_clk and en fan out to all of them.
+* **Analog load (note for the analog team):** sharing an input pair means each input samples 8.19 pF per instance of its pair (16.4 pF for the two instances of a pair, 4 instances on 2 pairs) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
+* **Backend (brief):** instance 0 keeps its names (u_logic, u_latch, u_afe), so NUM_ADC_INSTANCES = 1 changes no instance name. Instances 1..N-1 are g_adc[i].u_logic, g_adc[i].u_latch and g_adc[i].u_afe, so for them sar_adc.sdc, adc_inputs.tcl (one route per input pair: pads 16/17 for instances 0-1, pads 12/13 for 2-3), the power intent (connect_supply_net on each u_afe), check_macro_supplies.py, the LEC/ATPG scripts and the floorplan must follow. Each sarlogic and latch belongs next to its own macro; sar_clk and en fan out to all of them.
 * **Other places that assume one 8-bit sample:** the SENSING_CHECK and SENSING_DEBUG blocks in adc_apb_wrapper_rev2, sar_ams_shim (AMS flow), sensing_ip.h (lane layout, adc_cal per instance, the three new registers) and the sensing testbenches.

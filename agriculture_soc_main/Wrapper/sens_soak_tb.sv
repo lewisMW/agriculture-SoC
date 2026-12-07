@@ -51,7 +51,7 @@ module sens_soak_tb #(
         .PSEL(PSEL), .PADDR(PADDR), .PENABLE(PENABLE), .PWRITE(PWRITE),
         .PWDATA(PWDATA), .PRDATA(PRDATA), .PREADY(PREADY), .PSLVERR(PSLVERR),
         .APBACTIVE(1'b1), .PPROT(3'b001), .PSTRB(PSTRB), .IRQ(IRQ),
-        .ADC_VINP(1'b0), .ADC_VINN(1'b0));
+        .ADC_VINP(2'b00), .ADC_VINN(2'b00));
 
     always #5 PCLK = ~PCLK;
     int unsigned c1_cnt = 0;

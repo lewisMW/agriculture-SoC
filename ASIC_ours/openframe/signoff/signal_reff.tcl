@@ -32,7 +32,6 @@ foreach _i [get_db insts -if {.base_cell.class == block}] {
 if {[llength $AFES] == 0} { puts "SIGNAL_REFF_ERROR: no ADC macro (a block with vinp and vinn pins)"; exit 1 }
 proc afe_index {name} { if {[regexp {g_adc\[([0-9]+)\]\.u_afe$} $name -> k]} { return $k }; return 0 }
 set AFES [lsort -command {apply {{a b} { expr {[afe_index [get_db $a .name]] - [afe_index [get_db $b .name]]} }}} $AFES]
-set AFE [lindex $AFES 0]
 
 # the extraction, at the effort the flow signs off with
 set_db extract_rc_engine post_route
@@ -40,19 +39,27 @@ if {[of_qrc_tech] eq ""} { set_db extract_rc_effort_level low } else { set_db ex
 extract_rc
 
 set fh [open $OUT/nets.txt w]
+# one net per input pin per input pair (the pairs: the macros' distinct nets on that
+# pin, in instance order; 7 Dec: pads 16/17 for ADC 0-1, pads 12/13 for ADC 2-3)
 foreach pin {vinp vinn} {
-    set p [get_db $AFE .pins */$pin]
-    if {$p eq ""} { puts "SIGNAL_REFF_ERROR: the ADC macro has no $pin pin"; exit 1 }
-    set net [get_db $p .net]
-    set nname [get_db $net .name]
+  set pnets {}
+  foreach a $AFES {
+    set p [get_db $a .pins */$pin]
+    if {$p eq ""} { puts "SIGNAL_REFF_ERROR: [get_db $a .name] has no $pin pin"; exit 1 }
+    if {[lsearch -exact $pnets [get_db $p .net.name]] < 0} { lappend pnets [get_db $p .net.name] }
+  }
+  for {set pp 0} {$pp < [llength $pnets]} {incr pp} {
+    set nname [lindex $pnets $pp]
+    set net [get_db nets $nname]
+    set tag $pin.$pp
     set ports [get_db $net .drivers -if {.obj_type == port}]
     if {$ports eq ""} { set ports [get_db [get_db ports -if ".net.name == $nname"]] }
     if {[llength $ports] != 1} { puts "SIGNAL_REFF_ERROR: $pin: net $nname has [llength $ports] wrapper ports"; exit 1 }
     set loads [concat [get_db $net .drivers] [get_db $net .loads]]
     foreach a $AFES {
         set ap [get_db $a .pins */$pin]
-        if {[get_db $ap .net.name] ne $nname} { puts "SIGNAL_REFF_ERROR: [get_db $ap .name] is not on $nname"; exit 1 }
-        puts $fh "PIN $pin NET $nname PORT [get_db $ports .name] INSTPIN [get_db $ap .name] ADC [afe_index [get_db $a .name]] TERMS [llength $loads]"
+        if {[get_db $ap .net.name] ne $nname} continue
+        puts $fh "PIN $pin PAIR $pp NET $nname PORT [get_db $ports .name] INSTPIN [get_db $ap .name] ADC [afe_index [get_db $a .name]] TERMS [llength $loads]"
     }
     # wire length and width per layer: routed wires, and the fixed ones drawn in the
     # power plan (special wires: the inputs since 6 Dec, Cadence/scripts/adc_inputs.tcl),
@@ -67,18 +74,19 @@ foreach pin {vinp vinn} {
         set len($ly) [expr {$len($ly) + $_l}]
         if {[lsearch -exact $wid($ly) $_w] < 0} { lappend wid($ly) $_w }
     }
-    foreach ly [lsort [array names len]] { puts $fh "WIRE $pin $ly length_um [format %.2f $len($ly)] widths_um [lsort -real $wid($ly)]" }
+    foreach ly [lsort [array names len]] { puts $fh "WIRE $tag $ly length_um [format %.2f $len($ly)] widths_um [lsort -real $wid($ly)]" }
     array unset nv
     foreach v [concat [get_db $net .vias] [get_db $net .special_vias]] {
         set k [get_db $v .via_def.name]
         if {![info exists nv($k)]} { set nv($k) 0 }
         incr nv($k)
     }
-    foreach k [lsort [array names nv]] { puts $fh "VIA $pin $k $nv($k)" }
-    if {[catch { write_parasitics -spef_file $OUT/$pin.spef -net_name $nname } e]} {
+    foreach k [lsort [array names nv]] { puts $fh "VIA $tag $k $nv($k)" }
+    if {[catch { write_parasitics -spef_file $OUT/$tag.spef -net_name $nname } e]} {
         puts "SIGNAL_REFF_ERROR: write_parasitics for $nname: $e"; exit 1
     }
-    if {![file exists $OUT/$pin.spef]} { puts "SIGNAL_REFF_ERROR: no SPEF written for $nname"; exit 1 }
+    if {![file exists $OUT/$tag.spef]} { puts "SIGNAL_REFF_ERROR: no SPEF written for $nname"; exit 1 }
+  }
 }
 close $fh
 set fh [open $OUT/SIGNAL_REFF_DONE w]; puts $fh $DB; close $fh

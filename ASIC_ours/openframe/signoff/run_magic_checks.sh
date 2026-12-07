@@ -30,19 +30,24 @@
 #                ChipFoundry submission <project_dir>/dependencies/pdks/sky130A
 #   CHECKS       which to run (default: antenna extraction)
 #   TIMEOUT_MIN  per Magic run (default 240)
+#   ANT_TIMEOUT_MIN  for the chip's antenna check itself (default 60)
 # Writes <out_dir>/magic_summary.txt; exit 0 only if every check asked for passed.
 # =====================================================================
 set -uo pipefail
 [ $# -ge 2 ] || { sed -n '2,30p' "$0"; exit 2; }
 GDS="$1"; OUT="$2"; shift 2
-CHECKS="antenna extraction"; TIMEOUT_MIN=240; PDK_ROOT=""; NETLIST=""
+CHECKS="antenna extraction"; TIMEOUT_MIN=240; ANT_TIMEOUT_MIN=60; PDK_ROOT=""; NETLIST=""
 for kv in "$@"; do case "$kv" in
     PDK_ROOT=*) PDK_ROOT="${kv#*=}" ;; CHECKS=*) CHECKS="${kv#*=}" ;; TIMEOUT_MIN=*) TIMEOUT_MIN="${kv#*=}" ;;
-    NETLIST=*) NETLIST="${kv#*=}" ;;
+    NETLIST=*) NETLIST="${kv#*=}" ;; ANT_TIMEOUT_MIN=*) ANT_TIMEOUT_MIN="${kv#*=}" ;;
     *) echo "unknown argument $kv"; exit 2 ;; esac; done
 [ -f "$GDS" ] || { echo "no GDS $GDS"; exit 2; }
 RC="$PDK_ROOT/libs.tech/magic/sky130A.magicrc"
 [ -n "$PDK_ROOT" ] && [ -f "$RC" ] || { echo "PDK_ROOT=<sky130A dir> needed (no $RC)"; exit 2; }
+# The magicrc loads $env(PDK_ROOT)/sky130A/libs.tech/magic/sky130A.tech, i.e. it wants the
+# directory above sky130A; the flow exports the sky130A directory itself (stream-out wants
+# that), which left Magic without a technology on 7 Dec. Hand Magic the parent.
+export PDK_ROOT="$(cd "$PDK_ROOT/.." && pwd)"
 command -v magic > /dev/null || { echo "no magic on PATH"; exit 2; }
 GDS="$(cd "$(dirname "$GDS")" && pwd)/$(basename "$GDS")"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
@@ -64,6 +69,9 @@ case " $CHECKS " in *" antenna "*|*" extraction "*)
 crashbackups stop
 drc off
 snap internal
+# Magic 8.3.638 prints a violation ("Antenna violation detected ...") only in debug mode;
+# without it the check reports nothing at all. The feedback count is a second tally.
+antennacheck debug
 foreach {cell len} {ant_long 1000um ant_short 1.5um} {
     load $cell
     box 0um 0um 0um 0um
@@ -76,17 +84,20 @@ foreach {cell len} {ant_long 1000um ant_short 1.5um} {
     select top cell
     extract all
     puts "SELFTEST $cell"
+    feedback clear
     antennacheck
+    puts "SELFTEST_FEEDBACK $cell [feedback count]"
 }
 quit -noprompt
 EOF
     mrun "$D" t.tcl
     nl=$(awk '/^SELFTEST ant_long/{f=1;next} /^SELFTEST/{f=0} f && /Antenna violation detected/' "$D/magic.log" | wc -l)
     ns=$(awk '/^SELFTEST ant_short/{f=1;next} f && /Antenna violation detected/' "$D/magic.log" | wc -l)
-    if [ "$nl" -ge 1 ] && [ "$ns" -eq 0 ]; then
+    fl=$(awk '$1=="SELFTEST_FEEDBACK" && $2=="ant_long"{print $3}' "$D/magic.log"); fs=$(awk '$1=="SELFTEST_FEEDBACK" && $2=="ant_short"{print $3}' "$D/magic.log")
+    if [ "$nl" -ge 1 ] && [ "$ns" -eq 0 ] && [ "${fl:-0}" -ge 1 ] && [ "${fs:-1}" -eq 0 ]; then
         say "antenna self-test: PASS (1000 um on an inverter input reported: $(grep -m1 'Effective antenna ratio' "$D/magic.log"); 1.5 um not)"
     else
-        say "antenna self-test: FAIL (long wire: $nl violation(s), expected 1 or more; short wire: $ns, expected 0) -- see $D/magic.log"
+        say "antenna self-test: FAIL (long wire: $nl violation(s) / feedback ${fl:-none}, expected 1 or more; short wire: $ns / ${fs:-none}, expected 0) -- see $D/magic.log"
         fail=1
     fi
 
@@ -105,17 +116,44 @@ extract do local
 extract no all
 extract all
 puts "MAGIC: extraction done"
+quit -noprompt
+EOF
+    # (Extraction and the antenna check run as two Magic sessions: on the whole chip the
+    # check itself took over 9 hours unfinished on 6-7 Dec, so it has a time limit of its
+    # own, ANT_TIMEOUT_MIN, and the extraction's results stand without it.)
+    t0=$(date +%s); mrun "$D" a.tcl; mrc=$?; t1=$(date +%s)
+    say "extraction: $(grep -q 'MAGIC: extraction done' "$D/magic.log" && echo done || echo 'NOT done') ($(( (t1 - t0) / 60 )) min)"
+    cat > "$D/b.tcl" <<EOF
+crashbackups stop
+drc off
+snap internal
+gds readonly true
+gds read $GDS
+load $TOP -dereference
+select top cell
+antennacheck debug
+feedback clear
 antennacheck
+puts "MAGIC: antenna feedback [feedback count]"
 puts "MAGIC: antenna check done"
 quit -noprompt
 EOF
-    t0=$(date +%s); mrun "$D" a.tcl; mrc=$?; t1=$(date +%s)
-    if ! grep -q "MAGIC: antenna check done" "$D/magic.log"; then
-        say "antenna: FAIL -- Magic did not finish (exit $mrc, $(( (t1 - t0) / 60 )) min; see $D/magic.log)"; fail=1
+    t0=$(date +%s)
+    grep -q "MAGIC: extraction done" "$D/magic.log" && ( cd "$D" && timeout $((ANT_TIMEOUT_MIN * 60)) magic -dnull -noconsole -rcfile "$RC" b.tcl < /dev/null > antenna.log 2>&1 ); mrc=$?
+    t1=$(date +%s)
+    if ! grep -q "MAGIC: extraction done" "$D/magic.log"; then
+        say "antenna: FAIL -- not checked: the extraction did not finish, and without it Magic's check reads nothing and reports nothing"; fail=1
+    elif ! grep -q "MAGIC: antenna check done" "$D/antenna.log" || ! grep -q "^antennacheck finished" "$D/antenna.log"; then
+        say "antenna: FAIL -- the check did not finish (exit $mrc after $(( (t1 - t0) / 60 )) min, limit ANT_TIMEOUT_MIN=$ANT_TIMEOUT_MIN; $(grep -c 'Antenna violation detected' "$D/antenna.log") violation(s) reported so far; $D/antenna.log)"; fail=1
     else
-        n=$(grep -c "Antenna violation detected" "$D/magic.log")
+        n=$(grep -c "Antenna violation detected" "$D/antenna.log")
         # each violation: the cell (instance) line before it, the plane, the ratio
-        awk '/^Cell: /{c=$2} /Antenna violation detected/{p=$NF} /Effective antenna ratio/{print c, p, $4, $6}' "$D/magic.log" > "$D/violations.txt"
+        awk '/^Cell: /{c=$2} /Antenna violation detected/{p=$NF} /Effective antenna ratio/{print c, p, $4, $6}' "$D/antenna.log" > "$D/violations.txt"
+        nf=$(awk '/^MAGIC: antenna feedback/{print $4}' "$D/antenna.log")
+        # (Magic draws several feedback boxes per violation, so the two counts differ; only
+        # "none printed but feedback drawn" is a contradiction)
+        case "$nf" in ''|*[!0-9]*) say "antenna: FAIL -- no feedback count from Magic ($D/antenna.log)"; fail=1; nf=0 ;; esac
+        if [ "$n" -eq 0 ] && [ "$nf" -gt 0 ]; then say "antenna: FAIL -- no violation printed, but $nf feedback area(s) drawn ($D/antenna.log)"; fail=1; n=$nf; fi
         if [ "$n" -eq 0 ]; then say "antenna: PASS (0 violations; $(( (t1 - t0) / 60 )) min)"
         else say "antenna: FAIL ($n violations; $D/violations.txt: instance, plane, ratio, limit)"; head -10 "$D/violations.txt" | sed 's/^/    /' | tee -a "$SUM"; fail=1; fi
     fi
@@ -126,6 +164,10 @@ case " $CHECKS " in *" extraction "*)
     D="$OUT/antenna"
     if [ ! -f "$D/magic.log" ]; then
         say "extraction: FAIL -- no extraction log (the antenna step did not run)"; fail=1
+    elif ! grep -q "MAGIC: extraction done" "$D/magic.log"; then
+        say "extraction: FAIL -- the extraction did not finish ($D/magic.log)"; fail=1
+    elif grep -q "Could not find file .*\.tech" "$D/magic.log"; then
+        say "extraction: FAIL -- Magic found no technology file ($D/magic.log)"; fail=1
     elif [ ! -f "$NETLIST" ]; then
         say "extraction: FAIL -- no netlist $NETLIST to compare the port shorts with"; fail=1
     else

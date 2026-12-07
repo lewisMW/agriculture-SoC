@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # =====================================================================
 # run_signal_reff.sh -- effective resistance of the ADC's analog inputs, from the
-# wrapper's pins (analog_io[16], analog_io[17]) to the sar_afe macro's vinp and vinn
-# pins, in the routed wiring (signal_reff.tcl extracts it; the resistor network is
+# wrapper's pins (input pair 0: analog_io[16]/[17], ADC 0-1; pair 1: analog_io[12]/[13],
+# ADC 2-3) to the sar_afe macros' vinp and vinn pins, in the routed wiring (signal_reff.tcl extracts it; the resistor network is
 # solved here).
 #
 # Usage: ./run_signal_reff.sh <out_dir> [<routed_db_dir>]
@@ -64,14 +64,18 @@ def solve(n, g, a, b):
     return x[pos[a]]
 
 rows, bad = [], 0
-res_by = {}            # (adc, pin) -> ohm
+res_by = {}            # (adc, pin) -> ohm: from the wrapper's port of that ADC's own net to that ADC's macro pin
+pair_of = {}           # adc -> (pair, {pin: port})
 cap_by = {}
+groups = sorted({(int(pp), pin) for pin, pp in re.findall(r"^PIN (\S+) PAIR (\d+) ", info, re.M)})
 for pin in ("vinp", "vinn"):
-    ms = re.findall(r"^PIN %s NET (\S+) PORT (\S+) INSTPIN (\S+) ADC (\d+)" % pin, info, re.M)
-    if not ms:
-        rows.append("%-5s: no PIN line" % pin); bad = 1; continue
+    if not any(p == pin for _, p in groups):
+        rows.append("%-5s: no PIN line" % pin); bad = 1
+for pp, pin in groups:
+    tag = "%s.%d" % (pin, pp)
+    ms = re.findall(r"^PIN %s PAIR %d NET (\S+) PORT (\S+) INSTPIN (\S+) ADC (\d+)" % (pin, pp), info, re.M)
     net, port = ms[0][0], ms[0][1]
-    txt = open(os.path.join(out, pin + ".spef")).read()
+    txt = open(os.path.join(out, tag + ".spef")).read()
     ru = UNIT[re.search(r"^\*R_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*R_UNIT\s+([\d.]+)", txt, re.M).group(1))
     cu = UNIT[re.search(r"^\*C_UNIT\s+[\d.]+\s+(\S+)", txt, re.M).group(1).upper()] * float(re.search(r"^\*C_UNIT\s+([\d.]+)", txt, re.M).group(1))
     names = {}
@@ -86,7 +90,7 @@ for pin in ("vinp", "vinn"):
         return spef_name(names.get(mm.group(1), mm.group(1)) + mm.group(2)) if mm else spef_name(tok)
     dm = re.search(r"^\*D_NET\s+(\S+)\s+([\d.eE+-]+)(.*?)^\*END", txt, re.M | re.S)
     if not dm:
-        rows.append("%-5s %s: no D_NET in the SPEF" % (pin, net)); bad = 1; continue
+        rows.append("%-7s %s: no D_NET in the SPEF" % (tag, net)); bad = 1; continue
     ctot = float(dm.group(2)) * cu
     body = dm.group(3)
     nodes, g = {}, {}
@@ -108,10 +112,10 @@ for pin in ("vinp", "vinn"):
             nres += 1
     ports = [k for k in nodes if k == spef_name(port)]
     if len(ports) != 1:
-        rows.append("%-5s %s: the port %s is not in the SPEF" % (pin, net, port)); bad = 1; continue
-    wires = ["%s %s um (w %s)" % w for w in re.findall(r"^WIRE %s (\S+) length_um (\S+) widths_um (.*)$" % pin, info, re.M)]
-    vias = ["%s x%s" % v for v in re.findall(r"^VIA %s (\S+) (\d+)$" % pin, info, re.M)]
-    rows.append("%-5s %-14s C %7.1f fF (the whole net)  %d resistors, %d nodes" % (pin, net, ctot, nres, len(nodes)))
+        rows.append("%-7s %s: the port %s is not in the SPEF" % (tag, net, port)); bad = 1; continue
+    wires = ["%s %s um (w %s)" % w for w in re.findall(r"^WIRE %s (\S+) length_um (\S+) widths_um (.*)$" % re.escape(tag), info, re.M)]
+    vias = ["%s x%s" % v for v in re.findall(r"^VIA %s (\S+) (\d+)$" % re.escape(tag), info, re.M)]
+    rows.append("%-7s %-14s C %7.1f fF (the whole net)  %d resistors, %d nodes" % (tag, net, ctot, nres, len(nodes)))
     rows.append("      wires: %s" % "; ".join(wires))
     rows.append("      vias:  %s" % ("; ".join(vias) or "none"))
     for (_n, _p, instpin, adc) in ms:
@@ -121,13 +125,16 @@ for pin in ("vinp", "vinn"):
         if len(cand) != 1:
             rows.append("      ADC %s: the pin %s is not in the SPEF (%d matches)" % (adc, instpin, len(cand))); bad = 1; continue
         res_by[(int(adc), pin)] = solve(len(nodes), g, nodes[ports[0]], nodes[cand[0]])
+        pair_of.setdefault(int(adc), (pp, {}))[1][pin] = port
 adcs = sorted({a for (a, _) in res_by})
-rows.append("per ADC, from the wrapper's pin to the macro's pin:")
+rows.append("per ADC, from the wrapper's pin of its input pair to its own macro's pin (each solved on its own):")
 for a in adcs:
     rp, rn = res_by.get((a, "vinp")), res_by.get((a, "vinn"))
     if rp is None or rn is None:
         rows.append("  ADC %d: incomplete" % a); bad = 1; continue
-    rows.append("  ADC %d  vinp %8.3f ohm   vinn %8.3f ohm   difference %6.3f ohm (%.1f %%)" % (a, rp, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
+    pp, pt = pair_of[a]
+    rows.append("  ADC %d (pair %d: %s / %s)  vinp %8.3f ohm   vinn %8.3f ohm   difference %6.3f ohm (%.1f %%)"
+                % (a, pp, pt.get("vinp", "?"), pt.get("vinn", "?"), rp, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
 hdr = ["ADC analog inputs: effective resistance from the wrapper's pin to the macro's pin, routed wiring only",
        "(extraction as the flow's: the LEF's sheet and via resistances unless OF_QRC_TECH; the frame's pad and",
        " its 150 ohm between each analog_io pad and its pin are NOT included)"]

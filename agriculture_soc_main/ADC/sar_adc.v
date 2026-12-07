@@ -34,7 +34,10 @@
 // Several converters (NUM_ADC_INSTANCES, 1..4; design notes in
 // extra_adc_instances.md next to this file). Each instance is a sarlogic, a
 // latch and a macro; the clock divider is shared, so all run on one sar_clk
-// and share rstn, en, vinp/vinn and the supplies. Instance 0 keeps the
+// and share rstn, en and the supplies. The analog inputs are two pairs,
+// vinp[1:0]/vinn[1:0]: instance i takes pair i/2 (instances 0 and 1 pair 0,
+// instances 2 and 3 pair 1), whatever NUM_ADC_INSTANCES is; with fewer than
+// three instances pair 1 is unused. Instance 0 keeps the
 // names above (u_logic, u_latch, u_afe), so with NUM_ADC_INSTANCES = 1 the
 // design is the single-ADC one, instance names included. Instance i >= 1 is
 // g_adc[i].u_logic, g_adc[i].u_latch, g_adc[i].u_afe.
@@ -125,8 +128,9 @@
 //       vdda = 1, vssa = 0 and vref = 1.
 //
 // Analog inputs
-//   vinp/vinn go straight to the macro and carry no logic. In the chip they
-//   come from two analog pads through the hierarchy as ADC_VINP/ADC_VINN
+//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros and
+//   carry no logic. In the chip each pair comes from two analog pads
+//   through the hierarchy as ADC_VINP[1:0]/ADC_VINN[1:0]
 //   (nanosoc_chip -> nanosoc_system -> nanosoc_ss_expansion ->
 //   nanosoc_region_exp -> accelerator_subsystem -> adc_apb_wrapper_rev2).
 //   Plain RTL simulation uses the sim-only behavioural model of the macro
@@ -167,8 +171,8 @@ module sar_adc #(
     output wire       valid,    // conversion complete: all enabled instances (sar_clk domain)
     output wire [8*NUM_ADC_INSTANCES-1:0] result, // last results, instance i in [8i+7:8i],
                                 // held until the next ones (sar_clk domain)
-    input  wire       vinp,     // analog input, + side
-    input  wire       vinn      // analog input, - side
+    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1
+    input  wire [1:0] vinn      // analog inputs, - side
 );
 
     // ------------------------------------------------------------------------
@@ -293,8 +297,8 @@ module sar_adc #(
         .vssa   (vssa),
         .vref   (vref),
 `endif
-        .vinp   (vinp),
-        .vinn   (vinn),
+        .vinp   (vinp[0]),
+        .vinn   (vinn[0]),
         .sample (inst_sample[0]),
         .clk    (clkc),
         .ctlp   (ctlp),
@@ -357,8 +361,8 @@ module sar_adc #(
                 .vssa   (vssa),
                 .vref   (vref),
 `endif
-                .vinp   (vinp),
-                .vinn   (vinn),
+                .vinp   (vinp[g / 2]),   // pair g/2
+                .vinn   (vinn[g / 2]),
                 .sample (inst_sample[g]),
                 .clk    (clkc),
                 .ctlp   (ctlp),

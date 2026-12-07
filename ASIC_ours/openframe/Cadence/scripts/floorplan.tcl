@@ -248,7 +248,8 @@ for {set _k 0} {$_k < $adc_instances} {incr _k} {
 }
 
 # the analog nets from the frame's analog_io pads to the macros: never buffered
-# (one net per input, shared by every instance)
+# (one net per input of each input pair, shared by that pair's instances: pads
+# 16/17 for instances 0-1, pads 12/13 for 2-3)
 set _done {}
 foreach _inst $adc_insts {
     foreach sar_afe_pin {vinp vinn} {

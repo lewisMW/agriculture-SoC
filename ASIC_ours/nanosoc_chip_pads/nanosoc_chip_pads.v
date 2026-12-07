@@ -267,8 +267,9 @@ nanosoc_chip_cfg #(
   .swdio_e(soc_swd_dio_e),
   .swdio_z(soc_swd_dio_z),
   .swdclk_i(pad_swdclk_i),
-  .ADC_VINP(pad_adc_vinp), // SAR ADC analog inputs, from uPAD_ADC_VINP/VINN
-  .ADC_VINN(pad_adc_vinn)
+  .ADC_VINP({2{pad_adc_vinp}}), // SAR ADC analog inputs, from uPAD_ADC_VINP/VINN: this
+  // top has one pair of pads, so both input pairs (ADC instances 0-1 and 2-3) share it
+  .ADC_VINN({2{pad_adc_vinn}})
 );
 
 
