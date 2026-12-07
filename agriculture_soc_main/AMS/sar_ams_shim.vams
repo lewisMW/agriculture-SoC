@@ -4,10 +4,11 @@
 // AMS testbench glue around the chip's SAR ADC. Under SAR_AMS (Xcelium AMS
 // flow) adc_apb_wrapper_rev2 instantiates this shim in place of sar_adc, with
 // the same digital ports; the shim instantiates that same synthesisable
-// sar_adc (agriculture_soc_main/ADC/sar_adc.v: clock divider, sarlogic, NAND
-// comparator latch, sar_afe macro). The amsd file binds sar_afe to its SPICE
-// netlist (amsd_sky130_afe_sch/pex.scs); without one it stays on its
-// Verilog-AMS view (analog/cadence/sar_adc/sar_afe/verilogams).
+// sar_adc (agriculture_soc_main/ADC/sar_adc.v: clock divider, sarlogic, the
+// macros sar_macro and sar_macro_hv on the analog team's core, whose
+// comparator latch is inside them). The amsd file binds the macros to their
+// SPICE netlists (amsd_sky130_macro_sch.scs); the macros have no
+// Verilog-AMS view, so an AMS run always binds them.
 //
 // The shim owns what the digital chip RTL cannot express:
 //   - the macro's supplies, by the macro's own pin names: vdda (1.8 V: the
@@ -17,9 +18,12 @@
 //     with its own decoupling CDEC_REF. The macro has no vdd or vss pin: a
 //     netlist or view that still has them does not bind (run_afe_suite.sh
 //     checks the netlist's port list before it starts),
-//   - a differential analog input on vp/vn (stand-in sensor stimulus; the
-//     wrapper's ANALOG_IN/amux path is digital-only, so it is not connected,
-//     and neither are the chip's ADC_VINP/ADC_VINN wires).
+//   - a differential analog input on each of the two input pairs vp[k]/vn[k]
+//     (stand-in sensor stimulus: pair 0 VAMP_V at FIN_HZ, pair 1 VAMP1_V at
+//     FIN1_HZ; instance i converts pair i/2, so with four instances each pair
+//     feeds one sar_macro and one sar_macro_hv. The wrapper's ANALOG_IN/amux
+//     path is digital-only, so it is not connected, and neither are the
+//     chip's ADC_VINP/ADC_VINN wires).
 // The ADC clock divider is part of sar_adc itself (CLK_DIV).
 //
 // Requires the AMS flow (xrun -ams) with 1.8 V connect rules.
@@ -31,12 +35,14 @@
 module sar_ams_shim #(
     parameter RESULT_WIDTH = 8,        // must be 8 * NUM_ADC_INSTANCES (8-bit converters)
     parameter CLK_DIV      = 4,        // PCLK cycles per SAR clock half-period
-    parameter NUM_ADC_INSTANCES = 1,   // sar_adc's converters, all on the same inputs
+    parameter NUM_ADC_INSTANCES = 1,   // sar_adc's converters: instance i on pair i/2
     parameter real VDDA_V  = 1.8,      // macro supply (sampling switches and comparator)
     parameter real VREF_V  = 1.8,      // macro CDAC reference (bit-driver inverters)
     parameter real VCM_V   = 0.9,      // input common mode
-    parameter real VAMP_V  = 0.4,      // differential input amplitude
-    parameter real FIN_HZ  = 5.0e3,    // input frequency
+    parameter real VAMP_V  = 0.4,      // differential input amplitude, pair 0 (per side)
+    parameter real FIN_HZ  = 5.0e3,    // input frequency, pair 0
+    parameter real VAMP1_V = 0.3,      // the same for pair 1
+    parameter real FIN1_HZ = 7.0e3,
     // Supply network: RSUP models bond-wire + on-chip metal, CDEC on-chip
     // decoupling. Kept because a zero-impedance supply is unphysical, but note
     // these were NOT what fixed the device-level CDAC transient - adding them
@@ -78,12 +84,21 @@ module sar_ams_shim #(
 );
 
     // ── Analog supplies and stand-in differential sensor input ──────────────
-    electrical vp, vn, vdda, vref, vssa;
+    electrical [1:0] vp, vn;            // the two input pairs
+    electrical vdda, vref, vssa;
     electrical vdda_src, vref_src;      // ideal sources behind RSUP
-    electrical vp_src, vn_src;          // ideal sines behind RSRC
+    electrical [1:0] vp_src, vn_src;    // ideal sines behind RSRC
     ground vssa;
 
+    // A testbench may write in_zero = 1 hierarchically to hold both pairs at
+    // the common mode (vp - vn = 0), e.g. for a calibration: the chip has no
+    // switch that shorts the inputs, the calibration needs them equal.
+    reg  in_zero = 1'b0;
+    real amp0, amp1;
+
     analog begin
+        amp0 = in_zero ? 0.0 : VAMP_V;
+        amp1 = in_zero ? 0.0 : VAMP1_V;
         // Supplies: ideal source -> series resistance -> decoupled rail.
         V(vdda_src)       <+ VDDA_V;
         I(vdda_src, vdda) <+ V(vdda_src, vdda)/RSUP;
@@ -97,17 +112,23 @@ module sar_ams_shim #(
         if (RSRC > 0.0) begin
             // Driven through a finite source impedance (needed only with the
             // behavioural 10 mohm switch_adc - see the RSRC comment above).
-            V(vp_src)     <+ VCM_V + VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn_src)     <+ VCM_V - VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            I(vp_src, vp) <+ V(vp_src, vp)/RSRC;
-            I(vn_src, vn) <+ V(vn_src, vn)/RSRC;
+            V(vp_src[0])        <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vn_src[0])        <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vp_src[1])        <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
+            V(vn_src[1])        <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
+            I(vp_src[0], vp[0]) <+ V(vp_src[0], vp[0])/RSRC;
+            I(vn_src[0], vn[0]) <+ V(vn_src[0], vn[0])/RSRC;
+            I(vp_src[1], vp[1]) <+ V(vp_src[1], vp[1])/RSRC;
+            I(vn_src[1], vn[1]) <+ V(vn_src[1], vn[1])/RSRC;
         end else begin
             // Ideal sources: fine once a real sampling switch (bootstrap_sw)
             // provides the impedance.
-            V(vp_src) <+ 0.0;
-            V(vn_src) <+ 0.0;
-            V(vp) <+ VCM_V + VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn) <+ VCM_V - VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vp_src[0]) <+ 0.0; V(vn_src[0]) <+ 0.0;
+            V(vp_src[1]) <+ 0.0; V(vn_src[1]) <+ 0.0;
+            V(vp[0]) <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vn[0]) <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vp[1]) <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
+            V(vn[1]) <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
         end
     end
 

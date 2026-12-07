@@ -5,11 +5,14 @@
 # Wrapper-level mixed-signal simulation: the real APB sensing wrapper
 # (module adc_apb_wrapper_rev2) driven by its APB testbench, with sar_ams_shim in
 # place of sar_adc (via -define SAR_AMS). The shim instantiates the chip's
-# sar_adc, whose sar_afe macro stays on its behavioural Verilog-AMS view here.
+# sar_adc, whose macro (sar_macro; sar_macro_hv for odd instances) is bound to
+# its transistor-level netlist (amsd_sky130_macro_lv_sch.scs: the wrapper bench
+# builds one converter): the macros on the
+# analog team's core have no Verilog-AMS view.
 #
 # Digital: wrapper + sampling FSM + FIFO + RTC (Arm PL031)
-#          + sar_adc (divider, sarlogic, NAND latch)        -> Xcelium
-# Analog : sar_afe (CDAC / comparator / caps / switches)    -> Spectre
+#          + sar_adc (divider, sarlogic)                    -> Xcelium
+# Analog : the macro (switches, CDACs, comparator, latch)   -> Spectre
 #
 # Requires: Xcelium + Spectre (see analog/cadence/bashrc), ARM_IP_LIBRARY_PATH.
 # Usage:    ./run_wrapper_ams.sh [extra xrun args]
@@ -38,17 +41,11 @@ BUILD="${BUILD:-$HOME/wrapper_ams_build}"
 mkdir -p "$BUILD"
 cd "$BUILD"
 
-# xrun keys file type off the extension and does not recognise .va, so expose
-# the Verilog-A cells as .vams.
-ln -sf "$ANA/mim_cap_adc/veriloga/veriloga.va" mim_cap_adc.vams
-ln -sf "$ANA/inverter/veriloga/veriloga.va"    inverter.vams
-ln -sf "$ANA/carray_8b/veriloga/veriloga.va"   carray_8b.vams
-
-# Analog control file: transient analysis for the Spectre side.
-cat > acf.scs <<'EOF'
-simulator lang=spectre
-tran1 tran start=0 stop=300u method=trap
-EOF
+# Analog control file: the transistor-level settings (acf_sky130.scs), with the
+# transient's stop time of this bench.
+sed 's/stop=50m/stop=300u/' "$SOC/AMS/acf_sky130.scs" > acf.scs
+: "${SKY130:?set SKY130 (the sky130 model directory), as for the amsd file}"
+export ACCELERATOR_DIR="$SOC"
 
 xrun -64bit -ams -clean -timescale 1ns/1ps \
   -discipline logic \
@@ -56,19 +53,11 @@ xrun -64bit -ams -clean -timescale 1ns/1ps \
   -analogcontrol acf.scs \
   -define SAR_AMS \
   "$CL/ConnRules18.vams" \
-  `# ---- the chip's SAR ADC: sar_adc, latch, sarlogic; nand2 cell model ----` \
+  `# ---- the chip's SAR ADC: sar_adc, sarlogic ----` \
   "$SOC/ADC/sar_adc.v" \
-  "$SOC/ADC/sar_comp_latch.v" \
   "$ANA/sarlogic/functional/verilog.v" \
-  "$SOC/ADC/sim/sky130_fd_sc_hd__nand2_1.v" \
-  `# ---- analog: sar_afe's behavioural views (bottom-up) ----` \
-  mim_cap_adc.vams inverter.vams carray_8b.vams \
-  "$ANA/switch_adc/verilogams/verilog.vams" \
-  "$ANA/comparator/verilogams/verilog.vams" \
-  `# cdac_8b's view instantiates the bootstrapped sampling switch` \
-  "$ANA/bootstrap_sw/verilogams/verilog.vams" \
-  "$ANA/cdac_8b/verilogams/verilog.vams" \
-  "$ANA/sar_afe/verilogams/verilog.vams" \
+  `# ---- analog: the macros' netlists, bound by the amsd file ----` \
+  "$SOC/AMS/amsd_sky130_macro_lv_sch.scs" \
   "$SOC/AMS/sar_ams_shim.vams" \
   `# ---- digital: wrapper, FSM, FIFO, RTC, testbench ----` \
   "$WRAP_RTL" \

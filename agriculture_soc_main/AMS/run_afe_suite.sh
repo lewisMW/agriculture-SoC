@@ -1,4 +1,8 @@
 #!/bin/bash
+# SUPERSEDED (8 Dec 2026) by run_macro_suite.sh: the chip's sar_adc now builds
+# on the macros sar_macro and sar_macro_hv, not on sar_afe, so this suite no
+# longer binds anything the design instantiates. Kept for its history.
+#
 # run_afe_suite.sh -- the 6 self-checking firmware tests with the ADC analog
 # front end (sar_afe) bound to a device-level netlist.
 #
