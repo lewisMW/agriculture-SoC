@@ -3,16 +3,19 @@
 // sar_adc.v
 //
 // Synthesisable 8-bit SAR ADC of the sensing peripheral: the digital half of
-// the converter around the sar_afe hard macro (ASIC_ours/macros/sar_afe). It
-// has dummy_adc's digital interface (clk rstn en cal valid result) plus the
-// two analog inputs, and replaces dummy_adc in adc_apb_wrapper_rev2.
+// the converters around the ADC hard macros sar_macro and sar_macro_hv
+// (ASIC_ours/macros/sar_macro, sar_macro_hv: the analog team's core with its
+// bootstrapped switches, CDACs, comparator and the SR latch behind it). It has
+// dummy_adc's digital interface (clk rstn en cal valid result) plus the
+// analog inputs, and replaces dummy_adc in adc_apb_wrapper_rev2.
 //
 //   clk -> divider -> sar_clk -> u_logic (sarlogic)
-//                                  | sample, ctlp/ctln, trima/trimb, clkc
+//                                  | sample, ctlp/ctln, clkc,
+//                                  | trima/trimb (crossed at the macro)
 //                                  v
-//   vinp/vinn ----------------> u_afe (sar_afe macro) -- outp/outn --> u_latch
-//                                  ^                                     |
-//                                  +-------------- comp <----------------+
+//   vinp/vinn ----------------> u_afe (sar_macro / sar_macro_hv)
+//                                  |
+//                                  +-- latch_out --> comp of u_logic
 //
 // Instances (stable names, referenced by sar_adc.sdc and the physical flow).
 // In the nanosoc chip this module is
@@ -21,26 +24,49 @@
 //   u_logic      sarlogic, the SAR state machine
 //                (analog/cadence/sar_adc/sarlogic/functional/verilog.v);
 //                Genus may flatten it, and nothing refers inside it
-//   u_latch      sar_comp_latch: NAND SR latch of two sky130_fd_sc_hd__nand2_1,
-//                u_latch/u_nand_q and u_latch/u_nand_qn (dont_touch)
-//   u_afe        sar_afe hard macro: bootstrapped switches, CDACs, comparator
-//                (dont_touch). Place it at the bottom-left of the core, with the
-//                SAR logic and the latch to its right, next to its right-edge
-//                digital pins (see the macro README).
-// sar_adc.sdc finds the instance from u_afe, so it also works on a netlist in
-// which synthesis has flattened this level (names then become u_adc_<name>);
-// u_latch keeps its level because it is dont_touch.
+//   u_afe        the ADC hard macro (dont_touch): sampling switches, CDACs,
+//                comparator and its latch. latch_out is the decision, 1 when
+//                the vp side wins, from the rising edge of the macro's clk
+//                until the next one (it holds while clk is low), so it goes
+//                straight to sarlogic's comp: there is no latch outside the
+//                macro any more (sar_comp_latch, the two-NAND latch the
+//                earlier macro sar_afe needed, is not instantiated).
+// sar_adc.sdc finds the instances from u_afe, so it also works on a netlist in
+// which synthesis has flattened this level (names then become u_adc_<name>).
 //
 // Several converters (NUM_ADC_INSTANCES, 1..4; design notes in
-// extra_adc_instances.md next to this file). Each instance is a sarlogic, a
-// latch and a macro; the clock divider is shared, so all run on one sar_clk
-// and share rstn, en and the supplies. The analog inputs are two pairs,
+// extra_adc_instances.md next to this file). Each instance is a sarlogic and
+// a macro; the clock divider is shared, so all run on one sar_clk and share
+// rstn, en and the supplies. The analog inputs are two pairs,
 // vinp[1:0]/vinn[1:0]: instance i takes pair i/2 (instances 0 and 1 pair 0,
 // instances 2 and 3 pair 1), whatever NUM_ADC_INSTANCES is; with fewer than
-// three instances pair 1 is unused. Instance 0 keeps the
-// names above (u_logic, u_latch, u_afe), so with NUM_ADC_INSTANCES = 1 the
-// design is the single-ADC one, instance names included. Instance i >= 1 is
-// g_adc[i].u_logic, g_adc[i].u_latch, g_adc[i].u_afe.
+// three instances pair 1 is unused. Instance 0 keeps the names above
+// (u_logic, u_afe), so with NUM_ADC_INSTANCES = 1 the design is the
+// single-ADC one, instance names included. Instance i >= 1 is g_adc[i].u_logic
+// and g_adc[i].u_afe.
+//
+// Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V
+// sampling switch; odd instances (1, 3) sar_macro_hv, the 5 V thick-oxide
+// switch. So each input pair feeds one converter of each kind, and the two
+// switches can be compared on one signal. The two are the same circuit to the
+// logic: the same pins, the same trim sense, the same timing.
+//
+// Mirrored cells. Each macro also exists mirrored (sar_macro_r,
+// sar_macro_hv_r: analog pins on the right edge, digital on the left). The
+// netlist names one cell per instance and placement cannot swap them, so the
+// choice is made here, per instance, by a define the flow can set: with
+// SAR_ADC_MIRROR_<i> defined (i = 0..3), instance i is the mirrored cell of its
+// kind. Default (none defined): unmirrored everywhere.
+//
+// How the names are kept. A module chosen per instance inside the g_adc loop
+// would need a generate-if there, and that adds a scope: synthesis would name
+// the macro g_adc[i].genblk1.u_afe. So the loop g_adc holds each instance's
+// sarlogic and wires, and the macro of instance i >= 1 is in a block of its own
+// named \g_adc[i] (an escaped identifier). Synthesis names its macro
+// g_adc[i].u_afe, as before. In a simulation it is u_adc.\g_adc[i] .u_afe;
+// the instance's sarlogic and its wires (ctlp, trima, comp, ...) are still
+// u_adc.g_adc[i].<name>.
+//
 //   inst_en[i]  enables instance i.
 //   inst_rst[i] holds instance i's sarlogic in reset (level; its state,
 //               valid, result and calibration trim). Nothing else is reset.
@@ -69,6 +95,13 @@
 //               the combined valid would never rise. With one instance it
 //               passes en through in both states.
 //
+// Comparator trim: crossed at the macro. sarlogic's calibration raises its
+// trima to lower the vinp side's threshold (the sense of the earlier macro,
+// sar_afe). The core's trima loads its vn side instead, so raising it LOWERS
+// the threshold on vp - vn. Each macro therefore gets .trima(<sarlogic
+// trimb>) and .trimb(<sarlogic trima>). Uncrossed, the calibration walks the
+// trim to its end stop and the codes read about 6 LSB high.
+//
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
 //     FALLING edge of clk. N is set at run time:
@@ -82,7 +115,8 @@
 //                   so about 2 * sample_div cycles of clk.
 //     Both are static controls from the clk domain (wrapper registers); change
 //     them only while the converter is idle. The fastest setting, N = 1, is
-//     what sar_adc.sdc constrains.
+//     what sar_adc.sdc constrains. The macros need half a sar_clk period of at
+//     least 300 ns (at a 10 MHz clk, N >= 3; the reset value 4 gives 400 ns).
 //   - sar_clk is a divided clk, so the two domains are
 //     related. Running the divider on the falling edge puts every sar_clk edge
 //     half a clk period away from the clk-domain logic: en and cal (clk domain)
@@ -91,8 +125,10 @@
 //   - clkc = ~sar_clk & en_co_clk (inside sarlogic) clocks the comparator. The
 //     enable changes just after the rising edge of sar_clk, while ~sar_clk is
 //     low, so clkc cannot glitch. The comparator decides on the rising edge of
-//     clkc (falling edge of sar_clk) and sarlogic samples comp on the next
-//     rising edge of sar_clk, half a sar_clk period later.
+//     clkc (falling edge of sar_clk); latch_out follows a few ns later (the
+//     macro's clk-to-latch_out arc: 2 to 5 ns over the corners) and sarlogic
+//     samples it on the next rising edge of sar_clk, half a sar_clk period
+//     after the decision.
 //   - valid and result change on sar_clk. The wrapper synchronises valid into
 //     the clk domain (3 flops) and captures result on its synchronised rising
 //     edge; result then holds until the next conversion completes.
@@ -103,42 +139,42 @@
 // so valid is high for one sar_clk period (2*N clk cycles).
 //
 // Supplies
-//   The macro has three supply pins and no others: vdda (1.8 V analog supply:
-//   the bootstrapped switches AND the comparator), vssa (its only ground, and
-//   its substrate) and vref (the CDAC reference, the bit-driver inverters'
-//   supply; a pin of its own so it can be decoupled on its own). On the chip
-//   vdda is the frame's vccd2, vssa its vssd2 and vref the net of pad 15. The
-//   comparator latch's two standard cells are on the core rail like all other
-//   logic (vccd1/vssd1), so outp/outn cross from vccd2 to vccd1 and clk,
-//   sample, ctlp/ctln, trima/trimb the other way; both rails are 1.8 V.
+//   Each macro has three supply pins and no others: vdda (1.8 V analog
+//   supply: the sampling switches, the comparator and its latch), vssa (its
+//   only ground, and its substrate) and vref (the CDAC reference, the
+//   bit-driver inverters' supply; a pin of its own so it can be decoupled on
+//   its own). On the chip vdda is the frame's vccd2, vssa its vssd2 and vref
+//   the net of pad 15; the macros' vssa must be one net, joined in metal. The
+//   logic is on the core rail (vccd1/vssd1), so latch_out crosses from vccd2
+//   to vccd1 and clk, sample, ctlp/ctln, trima/trimb the other way; both
+//   rails are 1.8 V.
 //
-//   How the supplies reach the macro: NOT through this module's ports.
+//   How the supplies reach the macros: NOT through this module's ports.
 //   Synthesis and plain RTL simulation read this file without USE_POWER_PINS
 //   and without SAR_AMS, so the module has no supply ports and the u_afe
-//   instance no supply connections; the power intent (connect_supply_net on
+//   instances no supply connections; the power intent (connect_supply_net on
 //   <u_afe>/vdda, vssa, vref) and connect_global_net in the power plan connect
-//   the macro's pins, and the powered netlist Innovus writes then carries
+//   the macros' pins, and the powered netlist Innovus writes then carries
 //   them. The ports below exist only
 //     - with SAR_AMS (the mixed-signal flow): vdda/vssa/vref, driven by
-//       sar_ams_shim for the SPICE-bound macro;
-//     - with USE_POWER_PINS (a simulation of this RTL with powered cell
-//       models): those three, and vdd/vss for the latch's standard cells.
-//       Whatever instantiates sar_adc must then drive all five: the macro's
-//       behavioural model stops the simulation when it is clocked without
-//       vdda = 1, vssa = 0 and vref = 1.
+//       sar_ams_shim for the SPICE-bound macros;
+//     - with USE_POWER_PINS (a simulation of this RTL with powered models):
+//       the same three. Whatever instantiates sar_adc must then drive them:
+//       the macros' behavioural model stops the simulation when it is clocked
+//       without vdda = 1, vssa = 0 and vref = 1.
 //
 // Analog inputs
-//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros and
-//   carry no logic. In the chip each pair comes from two analog pads
+//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros' vp/vn
+//   and carry no logic. In the chip each pair comes from two analog pads
 //   through the hierarchy as ADC_VINP[1:0]/ADC_VINN[1:0]
 //   (nanosoc_chip -> nanosoc_system -> nanosoc_ss_expansion ->
 //   nanosoc_region_exp -> accelerator_subsystem -> adc_apb_wrapper_rev2).
-//   Plain RTL simulation uses the sim-only behavioural model of the macro
-//   (ADC/sim/sar_afe_model.v), which makes its own input from parameters and
-//   plusargs and ignores these wires.
+//   Plain RTL simulation uses the sim-only behavioural model of the macros
+//   (ADC/sim/sar_macro_model.v), which makes its own input from parameters
+//   and plusargs and ignores these wires.
 // -----------------------------------------------------------------------------
 
-// The macro's supply pins: powered simulation, or the AMS flow (see "Supplies" above).
+// The macros' supply pins: powered simulation, or the AMS flow (see "Supplies" above).
 `ifdef USE_POWER_PINS
   `define SAR_ADC_PG
 `elsif SAR_AMS
@@ -151,12 +187,8 @@ module sar_adc #(
     parameter DIV_BITS = 8, // width of clk_div, sample_div and the divider
     parameter NUM_ADC_INSTANCES = 1 // converters, 1..4 (see the header)
 )(
-`ifdef USE_POWER_PINS
-    inout  wire       vdd,      // core rail: the comparator latch's two cells
-    inout  wire       vss,
-`endif
 `ifdef SAR_ADC_PG
-    inout  wire       vdda,     // macro supply: sampling switches and comparator
+    inout  wire       vdda,     // macro supply: sampling switches, comparator, latch
     inout  wire       vssa,     // macro ground and substrate
     inout  wire       vref,     // macro CDAC reference: bit-driver inverters
 `endif
@@ -245,15 +277,22 @@ module sar_adc #(
         end
     endgenerate
 
+    // Each instance's connections between its sarlogic and its macro, all
+    // instances in one bus each (instance i at [8i+7:8i], [5i+4:5i], [i]):
+    // instances i >= 1 have their sarlogic in g_adc[i] and their macro in
+    // \g_adc[i] (header, "How the names are kept"), so the two meet here.
+    wire [8*NADC-1:0] inst_ctlp, inst_ctln;
+    wire [5*NADC-1:0] inst_trima, inst_trimb;  // sarlogic's trim codes (its sense)
+    wire [NADC-1:0]   inst_clkc;               // comparator clocks
+    wire [NADC-1:0]   inst_comp;               // the macros' latch_out
+
     // ------------------------------------------------------------------------
     // Instance 0: SAR state machine
     // ------------------------------------------------------------------------
-    wire       comp;            // latched comparator decision
-    wire       comp_n;
+    wire       comp;            // the comparator decision: the macro's latch_out
     wire [7:0] ctlp, ctln;
-    wire [4:0] trima, trimb;
+    wire [4:0] trima, trimb;    // sarlogic's trim codes (crossed at the macro)
     wire       clkc;            // comparator clock
-    wire       outp, outn;      // comparator outputs
 
     sarlogic u_logic (
         .clk    (sar_clk),
@@ -273,53 +312,47 @@ module sar_adc #(
         .in_wait(inst_wait[0]),
         .in_done(inst_done[0])
     );
+    assign inst_ctlp[7:0]  = ctlp;
+    assign inst_ctln[7:0]  = ctln;
+    assign inst_trima[4:0] = trima;
+    assign inst_trimb[4:0] = trimb;
+    assign inst_clkc[0]    = clkc;
+    assign comp            = inst_comp[0];
 
     // ------------------------------------------------------------------------
-    // Comparator latch (two sky130 nand2, dont_touch in sar_adc.sdc)
+    // Instance 0's macro: sar_macro (pair 0), or mirrored with SAR_ADC_MIRROR_0
     // ------------------------------------------------------------------------
-    sar_comp_latch u_latch (
-`ifdef USE_POWER_PINS
-        .vdd  (vdd),
-        .vss  (vss),
+`ifdef SAR_ADC_MIRROR_0
+    sar_macro_r u_afe (
+`else
+    sar_macro u_afe (
 `endif
-        .outp (outp),
-        .outn (outn),
-        .q    (comp),
-        .qn   (comp_n)
-    );
-
-    // ------------------------------------------------------------------------
-    // Analog front end: the sar_afe hard macro
-    // ------------------------------------------------------------------------
-    sar_afe u_afe (
 `ifdef SAR_ADC_PG
-        .vdda   (vdda),
-        .vssa   (vssa),
-        .vref   (vref),
+        .vdda      (vdda),
+        .vssa      (vssa),
+        .vref      (vref),
 `endif
-        .vinp   (vinp[0]),
-        .vinn   (vinn[0]),
-        .sample (inst_sample[0]),
-        .clk    (clkc),
-        .ctlp   (ctlp),
-        .ctln   (ctln),
-        .trima  (trima),
-        .trimb  (trimb),
-        .outp   (outp),
-        .outn   (outn)
+        .vp        (vinp[0]),            // pair 0
+        .vn        (vinn[0]),
+        .sample    (inst_sample[0]),
+        .clk       (inst_clkc[0]),
+        .ctlp      (inst_ctlp[7:0]),
+        .ctln      (inst_ctln[7:0]),
+        .trima     (inst_trimb[4:0]),    // crossed: the core's trim sense (header)
+        .trimb     (inst_trima[4:0]),
+        .latch_out (inst_comp[0])
     );
 
     // ------------------------------------------------------------------------
-    // Instances 1 .. N-1: the same three blocks, on the same sar_clk, rstn,
-    // cal, inputs and supplies
+    // Instances 1 .. N-1: their SAR state machines, on the same sar_clk, rstn
+    // and en; their macros follow below
     // ------------------------------------------------------------------------
     generate
         for (g = 1; g < NADC; g = g + 1) begin : g_adc
-            wire       comp, comp_n;
+            wire       comp;
             wire [7:0] ctlp, ctln;
             wire [4:0] trima, trimb;
             wire       clkc;
-            wire       outp, outn;
 
             sarlogic u_logic (
                 .clk    (sar_clk),
@@ -339,38 +372,86 @@ module sar_adc #(
                 .in_wait(inst_wait[g]),
                 .in_done(inst_done[g])
             );
+            assign inst_ctlp[8*g +: 8]  = ctlp;
+            assign inst_ctln[8*g +: 8]  = ctln;
+            assign inst_trima[5*g +: 5] = trima;
+            assign inst_trimb[5*g +: 5] = trimb;
+            assign inst_clkc[g]         = clkc;
+            assign comp                 = inst_comp[g];
+        end
+    endgenerate
 
-            sar_comp_latch u_latch (
-`ifdef USE_POWER_PINS
-                .vdd  (vdd),
-                .vss  (vss),
+    // ------------------------------------------------------------------------
+    // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
+    // synthesis names the macro g_adc[i].u_afe (header). Odd instances are
+    // sar_macro_hv, even ones sar_macro; SAR_ADC_MIRROR_<i> picks the mirrored
+    // cell. Instance i takes input pair i/2. Trims crossed as for instance 0.
+    // ------------------------------------------------------------------------
+    generate
+        if (NADC > 1) begin : \g_adc[1]
+`ifdef SAR_ADC_MIRROR_1
+            sar_macro_hv_r u_afe (
+`else
+            sar_macro_hv u_afe (
 `endif
-                .outp (outp),
-                .outn (outn),
-                .q    (comp),
-                .qn   (comp_n)
-            );
-
-            // STUB: the analog front end of instance g. Every instance uses
-            // sar_afe until the other topologies' macros exist; select them
-            // here by index (if (g == 1) <macro> u_afe (...); else ...), with
-            // the same pins.
-            sar_afe u_afe (
 `ifdef SAR_ADC_PG
-                .vdda   (vdda),
-                .vssa   (vssa),
-                .vref   (vref),
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
 `endif
-                .vinp   (vinp[g / 2]),   // pair g/2
-                .vinn   (vinn[g / 2]),
-                .sample (inst_sample[g]),
-                .clk    (clkc),
-                .ctlp   (ctlp),
-                .ctln   (ctln),
-                .trima  (trima),
-                .trimb  (trimb),
-                .outp   (outp),
-                .outn   (outn)
+                .vp        (vinp[0]),            // pair 0
+                .vn        (vinn[0]),
+                .sample    (inst_sample[1]),
+                .clk       (inst_clkc[1]),
+                .ctlp      (inst_ctlp[15:8]),
+                .ctln      (inst_ctln[15:8]),
+                .trima     (inst_trimb[9:5]),    // crossed
+                .trimb     (inst_trima[9:5]),
+                .latch_out (inst_comp[1])
+            );
+        end
+        if (NADC > 2) begin : \g_adc[2]
+`ifdef SAR_ADC_MIRROR_2
+            sar_macro_r u_afe (
+`else
+            sar_macro u_afe (
+`endif
+`ifdef SAR_ADC_PG
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
+`endif
+                .vp        (vinp[1]),            // pair 1
+                .vn        (vinn[1]),
+                .sample    (inst_sample[2]),
+                .clk       (inst_clkc[2]),
+                .ctlp      (inst_ctlp[23:16]),
+                .ctln      (inst_ctln[23:16]),
+                .trima     (inst_trimb[14:10]),  // crossed
+                .trimb     (inst_trima[14:10]),
+                .latch_out (inst_comp[2])
+            );
+        end
+        if (NADC > 3) begin : \g_adc[3]
+`ifdef SAR_ADC_MIRROR_3
+            sar_macro_hv_r u_afe (
+`else
+            sar_macro_hv u_afe (
+`endif
+`ifdef SAR_ADC_PG
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
+`endif
+                .vp        (vinp[1]),            // pair 1
+                .vn        (vinn[1]),
+                .sample    (inst_sample[3]),
+                .clk       (inst_clkc[3]),
+                .ctlp      (inst_ctlp[31:24]),
+                .ctln      (inst_ctln[31:24]),
+                .trima     (inst_trimb[19:15]),  // crossed
+                .trimb     (inst_trima[19:15]),
+                .latch_out (inst_comp[3])
             );
         end
     endgenerate
