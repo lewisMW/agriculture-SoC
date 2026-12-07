@@ -8,11 +8,13 @@
 #   full  the whole chip: patterns for every fault, flat netlist, parallel scan
 #         format (flops loaded and unloaded directly; the shifting itself is
 #         run_scan_check.sh's)
-#   adc   the ADC alone (sarlogic, its clock divider, the comparator latch's glue):
-#         patterns for the faults in that block only, with the comparator's
-#         decision mocked (cut points on the latch outputs, one pseudo-input,
-#         q true and qn complemented, so that ATPG picks the decision of each
-#         pattern and never q = qn), serial scan format (every bit shifted in at
+#   adc   the ADC alone (sarlogic, its clock divider, the glue round the macros):
+#         patterns for the faults in that block only, with each comparator's
+#         decision mocked (a cut point, one pseudo-input per instance, so that
+#         ATPG picks the decision of each pattern: on the net of the macro's
+#         latch_out pin for sar_macro*, whose latch is inside; for the earlier
+#         sar_afe on its outside latch's outputs, q true and qn complemented so
+#         that never q = qn), serial scan format (every bit shifted in at
 #         gpio_in[24] and out at gpio_out[0]), hierarchical netlist. A check of the
 #         ADC's logic at gate level only: no tester can drive the pseudo-input, so
 #         these patterns are not for production and are not committed. A second
@@ -50,9 +52,10 @@
 #     over Modus' instance names, each of which must match): a known capture race
 #   - the routed netlist (flat for full, hierarchical for adc) with its supply
 #     pins removed; the SDF names the same instances
-# The DFFRAM blocks and the ADC macro (sar_afe) are black boxes to Modus; in the
-# simulations they are dffram_pg_models.v (unpowered: X, as Modus has them) and
-# sar_afe_model.v.
+# The DFFRAM blocks and the ADC macros (sar_macro*, or the earlier sar_afe) are black
+# boxes to Modus; in the simulations they are dffram_pg_models.v (unpowered: X, as
+# Modus has them) and the macros' behavioural model (sar_macro_model.v, or
+# sar_afe_model.v), whichever the netlist instantiates.
 # Test timing (write_vectors): 100 ns cycle as scan STA (constraints_scan.sdc), the
 # capture clock high 45 ns; Modus' default 8 ns pulse is too short at the slow
 # corner for the accelerator's falling-edge flops.
@@ -116,12 +119,20 @@ if [ -z "${NET_DIR:-}" ]; then
 fi
 [ -f "$NET_DIR/SIM_NETLIST_OK" ] || { echo "ATPG: no netlist in $NET_DIR (see $OUT/netlist.log)"; exit 2; }
 SDF="$NET_DIR/$TOP.sim.sdf"
+# the behavioural model of the ADC macros a netlist instantiates (sar_macro_model.v
+# for sar_macro*, sar_afe_model.v for the earlier sar_afe)
+adc_models () {
+    local m=""
+    grep -q -E '^\s*sar_macro[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_macro_model.v"
+    grep -q -E '^\s*sar_afe[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_afe_model.v"
+    echo "$m"
+}
 strip_pg () {  # <in> <out>: cell and macro supply connections removed
 python3 - "$1" "$2" <<'EOF'
 import re, sys
 t = open(sys.argv[1]).read()
 t = re.sub(r",?\s*\.(VPWR|VGND|VPB|VNB)\(\s*[^()]*?\s*\)", "", t)
-t = re.sub(r"(?ms)^\s*sar_afe\s+\S+\s*\(.*?\);",
+t = re.sub(r"(?ms)^\s*(?:sar_afe|sar_macro)\w*\s+\S+\s*\(.*?\);",
            lambda m: re.sub(r",?\s*\.(vdd|vssa|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0)), t)
 t = re.sub(r"\(\s*,", "(", t)
 open(sys.argv[2], "w").write(t)
@@ -235,7 +246,7 @@ endmodule
 EOF
     ( cd "$W" && xrun -64bit +access+r +xmstatus +HEARTBEAT +FAILSET -timescale 1ns/1ps -nonotifier $TF \
         -l "$LOG" "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-        "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" "$NET" "$M" "$W/sdf_ann_$(basename "$LOG" .log).v" \
+        $(adc_models "$NET") "$NET" "$M" "$W/sdf_ann_$(basename "$LOG" .log).v" \
         -top $TB -top sdf_ann < /dev/null > /dev/null 2>&1 )
     say "pattern simulation (SDF $m):"
     grep -E "Total Number of (Tests|Cycles|Compares)|Total (Passed|Failed) Tests|Total Miscompares|Annotated = " "$LOG" | tee -a "$SUM"
@@ -317,17 +328,39 @@ for P in $PARTS; do
             [ -s "$OUT/$TOP.routed.v" ] || { say "adc: no hierarchical netlist (see $OUT/hier_netlist.log)"; rc=1; continue; }
             strip_pg "$OUT/$TOP.routed.v" "$OUT/$TOP.hier.v"
         fi
-        grep -q -E "sar_comp_latch[_A-Za-z0-9]* u_latch" "$OUT/$TOP.hier.v" || { say "adc: no comparator latch (sar_comp_latch u_latch) in the netlist"; rc=1; continue; }
-        # the comparators' decisions, mocked: one pseudo-input per ADC instance on its
-        # latch's outputs (instance 0 comp/comp_n; instance i g_adc[i].comp/comp_n, an
-        # escaped name in the netlist, which Modus writes with its backslash and without
-        # the trailing space), so that ATPG picks each instance's decisions
-        CUT="# the comparators' decisions, mocked: one pseudo-input per instance on its latch outputs
-CUTPOINTS \"$ADC.comp\" = +comp_mock, \"$ADC.comp_n\" = -comp_mock;"
-        for i in $(grep -o -E 'g_adc\[[0-9]+\]\.comp ' "$OUT/$TOP.hier.v" | tr -dc '0-9\n' | sort -un); do
-            CUT="$CUT
-CUTPOINTS \"$ADC.\\g_adc[$i].comp\" = +comp_mock_$i, \"$ADC.\\g_adc[$i].comp_n\" = -comp_mock_$i;"
-        done
+        # the comparators' decisions, mocked: one pseudo-input per ADC instance, so that
+        # ATPG picks each instance's decisions. sar_macro* (latch inside): a cut point on
+        # the net of the macro's latch_out pin. sar_afe: on its outside latch's outputs
+        # (instance 0 comp/comp_n; instance i g_adc[i].comp/comp_n). Escaped names are
+        # written with their backslash and without the trailing space, as Modus has them.
+        CUT="$(python3 - "$OUT/$TOP.hier.v" "$ADC" 2>&1 <<'PY'
+import re, sys
+net, adc = sys.argv[1], sys.argv[2]
+t = open(net, errors="replace").read()
+inst = list(re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", t, re.M | re.S))
+if not inst:
+    sys.exit("no ADC macro (sar_macro*, sar_afe*) in the netlist")
+def idx(name):
+    m = re.search(r"g_adc\[(\d+)\]", name)
+    return int(m.group(1)) if m else 0
+out = ["# the comparators' decisions, mocked: one pseudo-input per instance"]
+for m in sorted(inst, key=lambda m: idx(m.group(2))):
+    cell, name, body = m.groups()
+    i = idx(name)
+    suf = "" if i == 0 else "_%d" % i
+    if cell.startswith("sar_macro"):
+        lo = re.search(r"\.latch_out\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", body)
+        if not lo:
+            sys.exit("%s %s: latch_out not connected" % (cell, name))
+        out.append('CUTPOINTS "%s.%s" = +comp_mock%s;' % (adc, lo.group(1), suf))
+    else:
+        if not re.search(r"sar_comp_latch\w* (?:\\g_adc\[%d\]\.)?u_latch" % i if i else r"sar_comp_latch\w* u_latch", t):
+            sys.exit("no comparator latch (sar_comp_latch u_latch) for instance %d" % i)
+        base = "comp" if i == 0 else "\\g_adc[%d].comp" % i
+        out.append('CUTPOINTS "%s.%s" = +comp_mock%s, "%s.%s_n" = -comp_mock%s;' % (adc, base, suf, adc, base, suf))
+print("\n".join(out))
+PY
+)" || { say "adc: $CUT"; rc=1; continue; }
         say "adc: $(printf '%s\n' "$CUT" | grep -c '^CUTPOINTS') comparator(s) mocked"
         run_part adc "$OUT/$TOP.hier.v" "$SDF" "$CUT" \
             "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1
