@@ -69,15 +69,26 @@ ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 SUPPLY_PINS = {"vdda", "vssa", "vref", "vdd", "vss"}
 # Known items: nets over their limit that are judged acceptable (by us, 8 Dec; see
 # ../TODO.md). Each matches one kind of net exactly: the circuit the whole net lives
-# in, the layers, its gate and diffusion area, and a ratio no higher than the one
-# recorded. Anything else over its limit fails; so does a known net whose ratio grows.
+# in, the layers, its gate and diffusion area, and a ratio within the recorded band.
+# Anything else over its limit fails; so does a known net whose ratio leaves its band,
+# and so does a known item found a different number of times than `count` per macro
+# kind (internal nets are counted once per cell definition, so a chip with two
+# instances of each of the two kinds has 2 x 4 = 8; a macro fixed, or a matcher that
+# no longer finds the net, both show here).
 KNOWN = [
     dict(what="the termination-capacitor driver XI9 of each cdac_8b array (its gate tied to "
               "a ground-plane fragment of met2 before met4 joins it to vssa)",
          reason="the plane has substrate taps; a damaged oxide cannot disturb a conversion (the "
                 "dummy plate is static), at worst it loads the reference",
-         circuit=re.compile(r"^sar_macro\w*__sar$"),
-         max_ratio={"met2": 35973.4, "met3": 34368.9},
+         # the net lives in <macro>__sar (macros up to 76dde1d) or, since the macros of
+         # 994ffbc tie a grounded met1 square under each unit capacitor to the plane with
+         # via1 cuts drawn in the macro's top cell, in the macro's top cell itself. Same
+         # gate (0.1455 um2), same met2 plane (9,452 / 9,439 um2), same ratios: the met1
+         # squares reach the gate only through met2, so they add nothing to any stage.
+         kind=re.compile(r"^sar_macro(_hv)?(_r)?$"),
+         circuit=re.compile(r"^sar_macro(_hv)?(_r)?(__sar)?$"),
+         ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
+         count={"met2": 2, "met3": 2},          # per macro kind: the two arrays
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
          gate=(0.140, 0.152), diff=((3.70, 4.05), (5.50, 6.05))),
 ]
@@ -86,7 +97,8 @@ KNOWN = [
 def known_item(circuit, stage, ratio, gate, diff):
     """the KNOWN entry this over-limit net is, or None"""
     for k in KNOWN:
-        if (k["circuit"].match(circuit) and stage in k["max_ratio"] and ratio <= k["max_ratio"][stage]
+        if (k["circuit"].match(circuit) and stage in k["ratio"]
+                and k["ratio"][stage][0] <= ratio <= k["ratio"][stage][1]
                 and k["gate"][0] <= gate <= k["gate"][1] and any(lo <= diff <= hi for lo, hi in k["diff"])):
             return k
     return None
@@ -404,7 +416,7 @@ def main():
         for q, stage, name, r, lim, ga, da in rows:
             k = known_item(name.split("/")[0], stage, r, ga, da) if q > 1 else None
             if k is not None:
-                known_seen.setdefault(KNOWN.index(k), []).append("%s %s %.1f" % (name, stage, r))
+                known_seen.setdefault(KNOWN.index(k), []).append((owner, stage, name, r))
             tags.append("" if q <= 1 else "  KNOWN" if k is not None else "  OVER")
         over = sum(1 for tg in tags if tg == "  OVER")
         nk = sum(1 for tg in tags if tg == "  KNOWN")
@@ -413,10 +425,26 @@ def main():
         for (q, stage, name, r, lim, ga, da), tg in list(zip(rows, tags))[:8]:
             say("    %-4s ratio %9.1f limit %7.0f gate %8.3f diff %7.3f  %s%s" % (stage, r, lim, ga, da, name, tg))
     for i, k in enumerate(KNOWN):
-        if i in known_seen:
+        seen = known_seen.get(i, [])
+        if seen:
             say("")
-            say("KNOWN (not counted): %s -- %d net-layer pair(s), at most %s; reason: %s" % (
-                k["what"], len(known_seen[i]), ", ".join("%s %.1f" % kv for kv in sorted(k["max_ratio"].items())), k["reason"]))
+            say("KNOWN (not counted): %s -- %d net-layer pair(s), ratio bands %s; reason: %s" % (
+                k["what"], len(seen), ", ".join("%s %.1f-%.1f" % (s, lo, hi) for s, (lo, hi) in sorted(k["ratio"].items())), k["reason"]))
+        # how often: count[stage] per macro kind that should carry it
+        kinds = sorted(set(cn for cn, _, _ in macros if k["kind"].match(cn)))
+        want = sum(k["count"].values()) * len(kinds)
+        bad = []
+        for cn in kinds:
+            for s, n in sorted(k["count"].items()):
+                got = sum(1 for o, st, _, _ in seen if o == cn and st == s)
+                if got != n:
+                    bad.append("%s %s found %d, expected %d" % (cn, s, got, n))
+        if kinds or seen:
+            say("KNOWN COUNT: %s (%d found, %d expected: %s per macro kind, kinds %s)%s" % (
+                "FAIL" if bad else "PASS", len(seen), want,
+                ", ".join("%s %d" % kv for kv in sorted(k["count"].items())), ", ".join(kinds) or "none",
+                "; " + "; ".join(bad) if bad else ""))
+        fails += len(bad) + (len(seen) != want and not bad)
     say("")
     say("ANTENNA_ADC: %s (%d over the limit; %d macro(s); self-test %s; %.0f s)" % (
         "PASS" if fails == 0 and ok_self else "FAIL", fails, len(macros), "PASS" if ok_self else "FAIL", time.time() - T0))

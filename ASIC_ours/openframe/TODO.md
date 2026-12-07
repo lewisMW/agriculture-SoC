@@ -61,9 +61,16 @@ directory. Nothing of this has been run: no such layout exists yet.
       thick-oxide switch) of diffusion. We accept it: the plane has substrate
       taps; a damaged oxide cannot disturb a conversion (the dummy plate is
       static), at worst it loads the reference. `antenna_adc.py` prints it as
-      KNOWN and fails on any other net, and on this one if its ratio grows past
-      the recorded value. A rule-by-the-letter antenna check at the shuttle or
-      the foundry may still flag it. The array's owner has been told in #163.
+      KNOWN and fails on any other net, on this one if its ratio leaves the
+      recorded band, and if it is not found exactly twice per layer per macro
+      kind (eight times on a chip with both kinds). Since the macros of 994ffbc
+      the same net is named in the macro's top cell rather than in
+      `<macro>__sar`: grounded met1 squares under the unit capacitors join the
+      plane through via1 cuts drawn there. Same gate, same plane, same ratios
+      (measured on the builds of 76dde1d and bbf4ba1); the squares reach the gate
+      only through met2 and add nothing. A rule-by-the-letter antenna check at
+      the shuttle or the foundry may still flag it. The array's owner has been
+      told in #163.
 - [ ] **Scan** (`signoff/run_scan_check.sh`) and **the ADC through scan**
       (`signoff/run_adc_scan_test.sh`; the bench mocks each converter at its
       macro's `latch_out` net).

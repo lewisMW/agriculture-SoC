@@ -121,8 +121,12 @@ four cells, the arrays' termination-capacitor driver (`XI9` in each `cdac_8b`,
 a 0.15 um2 gate tied to a ground-plane fragment of met2, before met4 joins it to
 `vssa`) at 35,973 against 3,748: a damaged oxide there costs at worst a static
 load on the reference, not the conversion. We accept it (8 Dec): the check lists it
-as KNOWN and fails on anything else, and on it if its ratio grows (`TODO.md`; a
-check by the letter of the rule at the shuttle or the foundry may still flag it).
+as KNOWN and fails on anything else, on it if its ratio leaves the recorded band,
+and if it is not found twice per layer in each macro kind, eight times in all
+with both kinds (`TODO.md`; a check by the letter of the rule at the shuttle or
+the foundry may still flag it). Since the macros of 994ffbc the net is named in
+the macro's top cell (grounded met1 squares joined to the plane by via1 cuts drawn
+there); its gate, plane and ratios are unchanged.
 Each `ctl` pin's own met3 is 947 against 400 in a macro alone, which the chip's
 driver diffusion covers once routed.
 
