@@ -341,8 +341,36 @@ What the top cell adds:
   edge, steps up to met3 on the nearest track (y = 283.9 µm in the macro).
 - **Pins** over the core's pins, with their names. The six met4 supply straps
   (`vssa`, `vdda`, `vref` from each edge inward) carry on over the decap rows
-  to the macro's top and bottom edges; the only metal under them there is the
-  `vref` decaps' own met4, under the inner right strap, which is `vref` too.
+  to the macro's top and bottom edges; in the rows the core has no metal under
+  them, and the decoupling below runs its met1 to met3 there.
+- **`vdda` decoupling (8 Dec 2026).** The core has well under 1 pF from `vdda`
+  to `vssa`, and the chip's converters decide together: with the bond wire and
+  the board in series, Spectre puts `vdda` at a core 43 mV low in the 5 ns after
+  a decision (four transistor-level cores, 300 ns half period). The top cell
+  adds about 245 pF of thin-oxide MOS capacitance in the core's two `vref` decap
+  rows (macro y 0 to 70 and 499 to 569 µm), which hold only the core's met3,
+  capm, via3 and met4: eight `nfet_01v8` pcells (l 4 µm, 62 fingers of 15.5 µm,
+  30,752 µm² of gate), gate on `vdda`, source, drain and body on `vssa`. Per row
+  two mirrored pairs share their gate bars and their body taps; met1 `vssa`
+  plates cover the taps and the strips' ends and run out to the `vssa` straps,
+  met2 `vdda` strips cover the gate bars and run out to the `vdda` straps, and a
+  full-height via stack at each strap (clear of the core's met3) goes up into
+  the strap. The outline, the pins and the core are unchanged; the generator
+  stops if the rows hold anything of the core below met3, or met3 where the
+  stacks go. Capacitance at 1.8 V (Spectre, the devices as netlisted): 244 pF
+  tt 27 °C, 235 pF ss 100 °C, 251 pF ff 100 °C. From the extracted macro's
+  pins: 247 pF at 10 MHz, and 2.0 Ω in series from 30 MHz to 300 MHz, with the
+  extraction joining each supply at one place, so that one row sits behind the
+  straps' full length (about 7 Ω of met4 there and back); fed at both edges, as
+  the chip's grid does, the rows' own plates and strips leave about 0.3 to
+  0.6 Ω (by hand: met1 plates 1.6 to 1.9 µm wide over 277 µm). Leakage: the PDK's
+  models have no gate-tunnelling current (`igcmod = igbmod = 0`) and source,
+  drain and body sit at `vssa`, so the simulated leakage is zero; for 4.1 nm of
+  oxide at 1.8 V tunnelling is of the order of nA per macro. In closed loop
+  (one extracted macro beside three schematic cores, all converting together
+  through the bond and board model), the comparator's own supply node inside
+  the extracted macro moves by at most 1.0 mV in the 5 ns after a decision,
+  against 34 mV with the macro extracted before the decoupling.
 - **Fill blocks** over the two arrays with the gap between them, the inputs'
   corridor, and the comparator with the latch: diffusion, poly, li1 and met1
   to met5 `fill_block` (GDS 65/98, 66/98, 67/98, 68/98 to 72/98), and the same boxes on the
@@ -358,7 +386,8 @@ What the top cell adds:
   comparator.
 - **The PR boundary** (the LEF's SIZE).
 
-The schematic is the core's symbol with a pin per core pin.
+The schematic is the core's symbol with a pin per core pin, and the eight
+decoupling devices (`DCAP0` to `DCAP7`, as placed).
 
 **The boundary differs from `sar_afe`'s:** `vp`/`vn` for `vinp`/`vinn`, and one
 output, `latch_out`, for `outp`/`outn`: the comparator decision (1 when the
@@ -389,12 +418,13 @@ core's level and inside its cells, and stops with the offending object.
 | Pegasus DRC after the bridge, real violations | 0 | 0 |
 | Antenna, each comparator input gate, partial side-area ratio: met4 / met5 | 23,604 → 13.3 / 47 | 23,604 → 13.3 / 47 |
 
-| Check (7 Dec 2026) | `sar_macro`, `sar_macro_r` | `sar_macro_hv`, `sar_macro_hv_r` |
+| Check (8 Dec 2026, with the decoupling) | `sar_macro`, `sar_macro_r` | `sar_macro_hv`, `sar_macro_hv_r` |
 |---|---|---|
-| Pegasus LVS (`--blackbox sarcta__C0`; hv with `--sch-views schematic_hv`) | MATCH, 34 ports | MATCH, 34 ports |
-| Pegasus DRC, real violations | 0 (18 fill rules: the 12 density rules and the 6 `oldfill.2` warnings) | 0 (the same) |
+| Pegasus LVS (`--blackbox sarcta__C0`; hv with `--sch-views schematic_hv`) | MATCH, 34 ports; 496 decoupling fingers against 8 devices, reduced to 1 : 1 | MATCH, 34 ports (the same) |
+| Pegasus DRC, real violations | 0 (17 fill rules: 11 density rules and the 6 `oldfill.2` warnings; poly's local minimum is met now) | 0 (the same) |
 | ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
-| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 134 FETs, 716 MIM caps, 18.6k C, 19.4k R | 136 FETs, 718 MIM caps, 18.6k C, 19.4k R |
+| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 630 FETs, 716 MIM caps, 42.1k C, 33.8k R | 632 FETs, 718 MIM caps, 42.1k C, 33.8k R |
+| Antenna (partial side-area model), the decoupling's gate net, li1 / met1 / met2 / met3 / met4 | 0.007 / 0.025 / 0.030 / 0.016 / 0.064 (limits 75 / 400 / 400 / 400 / 6,832); no other net changes, and `vssa` at met4 (19,378 against 12,688 before) now passes on the devices' diffusion | the same |
 | `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
 
 **Two macros on one chip.** Both options use the cell names `sar`, `cdac_8b`,

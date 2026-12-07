@@ -1,8 +1,12 @@
 ; schgen.il -- build a schematic from a connection list (SKILL, batch).
 ;
 ;   m1SchBuild(lib cell insts pins)
-;     insts: list of (name lib cell x y conns)  conns: (("term" "net") ...)
-;            every symbol terminal must appear in conns
+;     insts: list of (name lib cell x y conns [props])
+;            conns: (("term" "net" [stub direction]) ...), every symbol
+;            terminal must appear; the direction ("left" "right" "up" "down")
+;            overrides the guess from the pin's place on the symbol
+;            props: (("param" "type" value) ...), set on the instance as is
+;            (no CDF callbacks run: give every derived parameter too)
 ;     pins:  list of (name direction x y)       direction: "input" "output"
 ;                                               or "inputOutput"
 ; Each instance terminal gets a short wire stub carrying a net label, and
@@ -42,13 +46,17 @@ procedure(m1SchBuild(lib cell insts pins)
         master = dbOpenCellViewByType(ilib icell "symbol" nil "r")
         unless(master error("no symbol %s/%s" ilib icell))
         inst = dbCreateInst(cv master name x:y "R0")
+        ; optional 7th element: instance parameters, (name type value) each
+        foreach(pr nth(6 spec)
+          unless(dbCreateProp(inst nth(0 pr) nth(1 pr) nth(2 pr))
+            error("%s: cannot set %s" name nth(0 pr))))
         foreach(term master~>terminals
           let((net fig xy)
             net = cadr(assoc(term~>name conns))
             unless(net error("%s: terminal %s of %s/%s has no net" name term~>name ilib icell))
             fig = car(term~>pins)~>fig
             xy = dbTransformPoint(centerBox(fig~>bBox) inst~>transform)
-            m1Stub(cv xy m1PinDir(inst xy) net)))
+            m1Stub(cv xy caddr(assoc(term~>name conns)) || m1PinDir(inst xy) net)))
         ; conns naming a terminal the symbol lacks is a spec error too
         foreach(c conns
           unless(member(car(c) master~>terminals~>name)

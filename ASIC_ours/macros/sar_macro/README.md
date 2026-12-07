@@ -4,7 +4,8 @@ Two hard macros, one per sampling switch, for a chip that carries an ADC with
 each. Both are the core `sar_adc/sar` (two 8-bit capacitor DACs with their
 bootstrapped sampling switches, the comparator, the buffers and SR latch behind it, and the `vref`
 decoupling capacitors) under a thin top cell that adds the pins, the supply
-straps' run to the edges, the fill blocks and the outline. The core is used as
+straps' run to the edges, about 245 pF of `vdda` decoupling in the core's
+`vref` decap rows, the fill blocks and the outline. The core is used as
 its owner made it, except for the met5 bridge on its two top-plate routes
 (antenna; `analog/cadence/pv/README.md`, last section).
 
@@ -39,7 +40,7 @@ it): the substrate is shared, and LVS needs the two grounds to be one net.
 | `ctlp[7:0]`, `ctln[7:0]` | in | met3 | the CDAC bit drivers |
 | `trima[4:0]`, `trimb[4:0]` | in | met3 | comparator trim. `trima` loads the `vn` side: raising it LOWERS the threshold (the opposite of `sar_afe`) |
 | `latch_out` | out | met3, on a track | the decision, through buffers into the core's SR latch and out through its driver: 1 when the `vp` side wins. It replaces `sar_afe`'s `outp`/`outn` and the latch built from standard cells |
-| `vdda` | power | met4 straps, full height | 1.8 V: switches, comparator, latch |
+| `vdda` | power | met4 straps, full height | 1.8 V: switches, comparator, latch; about 245 pF of decoupling to `vssa` inside (thin-oxide MOS, in the top cell) |
 | `vref` | power | met4 straps, full height | the CDAC reference (bit drivers); about 49 pF of decoupling inside |
 | `vssa` | ground | met4 straps, full height | the only ground, and the substrate |
 
