@@ -36,8 +36,9 @@ directory. Nothing of this has been run: no such layout exists yet.
       boxes, `check_macro_supplies.py` PASS for both kinds (four placements: two
       `sar_macro`, two `sar_macro_hv`, or the mirrored variants config.tcl names);
       once also `--bb-default --full adc` (every macro at transistor level from its
-      own CDL; their grounds must be one net in metal or Pegasus reports a
-      stamping conflict). Port ties (`lvs_port_ties.py`).
+      own CDL, on an LVS-only copy with the substrate-isolation marker over each
+      macro; the macros' grounds must be one net in metal). Port ties
+      (`lvs_port_ties.py`). (8 Dec, build of 76dde1d, a trial: both MATCH.)
 - [ ] **ChipFoundry's precheck** in their container on exactly the GDS to be
       submitted (`signoff/make_cf_project.sh`: the project's `lvs_config.json`
       names the macros the netlist has).
