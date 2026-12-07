@@ -98,8 +98,9 @@ if {[sizeof_collection $clk1hz_q] != 1} {
     error "constraints.sdc: no Q pin on [get_object_name $clk1hz_c]"
 }
 create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
+# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; sar_adc.sdc)
 set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
-    -group [get_clocks [list $EXTCLK sar_clk sar_clkc]]
+    -group [add_to_collection [get_clocks [list $EXTCLK sar_clk]] [get_clocks sar_clkc*]]
 
 # the uncertainty, on every clock: clk, swdclk and the generated sar_clk, sar_clkc
 # and clk1hz (which had none)
@@ -118,7 +119,8 @@ foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $
 set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
-# switches) and trima[4:0], trimb[4:0] (the comparator trim). The macro's
+# switches) and trima[4:0], trimb[4:0] (the comparator trim; at the macros on the
+# core the RTL crosses the two buses, which changes nothing here). The macro's
 # library gives them no timing check, so nothing bounded their delay or how far
 # apart they arrive. sarlogic's flops change them just after a rising edge of
 # sar_clk and the comparator decides on the falling edge, half a sar_clk period
