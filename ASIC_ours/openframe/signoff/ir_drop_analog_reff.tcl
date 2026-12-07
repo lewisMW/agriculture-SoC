@@ -32,7 +32,20 @@ foreach _p {vref vdda vss} {
         if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $_a .pg_pins -if {.base_name == vssa}] }
         lappend _list [list [get_db $_a .name] [get_db $_pg .base_name]]
     }
-    if {[catch { report_resistance -net_name $NET($_p) -instance_list $_list } _e]} {
+    # a file, one "<instance> <pin>" a line: as a Tcl list, the names with "[i]" in them
+    # (g_adc[1].u_afe) get braces that the tool reads as part of the name. The rail
+    # engine also skips such a name as written (7 Dec, build 1: only u_afe reported), so
+    # each is given a second time with its brackets escaped, as in a DEF; the rows are
+    # matched back to the instances below, once each.
+    set _lf [file normalize reff_list_$_p.txt]
+    set _fh [open $_lf w]
+    foreach _e $_list {
+        set _i [lindex $_e 0]
+        puts $_fh "$_i [lindex $_e 1]"
+        if {[string first {[} $_i] >= 0} { puts $_fh "[string map {[ \\[ ] \\]} $_i] [lindex $_e 1]" }
+    }
+    close $_fh
+    if {[catch { report_resistance -net_name $NET($_p) -instance_list_file $_lf } _e]} {
         puts "IR_REFF_ERROR: $_p ($NET($_p)): $_e"; continue
     }
     # the newest report of this net
@@ -43,8 +56,12 @@ foreach _p {vref vdda vss} {
     if {$_rs eq ""} { puts "IR_REFF_ERROR: $_p ($NET($_p)): no .effr report"; continue }
     set _fh [open [lindex $_rs end] r]; set _txt [read $_fh]; close $_fh
     set _n 0
+    array unset _seen
     foreach _l [split $_txt \n] {
         if {[regexp {^\s*\S+\s+([0-9.eE+-]+|D/C)\s+(\S+)\s+(\S+)\s*$} $_l -> _r _i _pin]} {
+            set _i [string map {\\[ [ \\] ]} $_i]
+            if {[info exists _seen($_i)]} continue
+            set _seen($_i) 1
             puts "IR_REFF: $NET($_p) $_p $_i $_r"; incr _n
         }
     }

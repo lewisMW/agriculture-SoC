@@ -87,9 +87,12 @@ def main():
     def find(suffix, required=True):
         names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
         for s in names:
-            k = where.get(WRAP + s)
-            if k is not None:
-                return k
+            # synthesis keeps the sar_adc level (.../u_adc/u_logic_...) or flattens it
+            # (.../u_adc_u_logic_...): one build of 8 Dec did each
+            for s2 in (s, s.replace("u_adc/", "u_adc_")):
+                k = where.get(WRAP + s2)
+                if k is not None:
+                    return k
         if required:
             sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
         return None
