@@ -137,6 +137,8 @@ run_part () {
     mkdir -p "$W"
     { cat "$PA_GENUS" "$SD/atpg/pinassign_extra"; printf '%s\n' "$PADD"; } > "$W/$TOP.FULLSCAN.pinassign"
     # the measures to ignore: atpg/ignore_measures' globs over the scan flops' names as
+# (Modus refuses an empty -ignoremeasures file, TPU-861: the option is given only when
+# the list has a line)
     # report_test_structures lists them (inst:<name>), into $W/ignoremeasures; one line
     # IGNORE_MEASURES: <count> <glob> per glob
     cat > "$W/ignore.tcl" <<'EOF'
@@ -172,7 +174,7 @@ set IM_LIST {$SD/atpg/ignore_measures}; set IM_REPORT {$W/testresults/logs/log_r
 source $W/ignore.tcl
 verify_test_structures -testmode FULLSCAN -messagecount TSV-016=10,TSV-024=10,TSV-315=10,TSV-027=10
 build_faultmodel -includedynamic no
-create_logic_tests -experiment $EXP -testmode FULLSCAN -ignoremeasures $W/ignoremeasures $CLT
+create_logic_tests -experiment $EXP -testmode FULLSCAN {*}[expr {[file size $W/ignoremeasures] ? [list -ignoremeasures $W/ignoremeasures] : {}}] $CLT
 write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog $WV \\
     -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
     -scantimeunits ns -scanperiod 100 -limittimeplates no
@@ -280,9 +282,9 @@ EOF
     cat > "$W/seq_body.tcl" <<EOF
 set_db workdir $W
 set_option stdout summary
-create_logic_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -ignoremeasures $W/ignoremeasures -sequentialdepth ${SEQDEPTH:-4} -maxfaultcputime 30 -resolveuntestables all
+create_logic_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list {*}[expr {[file size $W/ignoremeasures] ? [list -ignoremeasures $W/ignoremeasures] : {}}] -sequentialdepth ${SEQDEPTH:-4} -maxfaultcputime 30 -resolveuntestables all
 # (with nothing left to target it may stop with an error: the fault report below decides)
-if {[catch {create_sequential_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -ignoremeasures $W/ignoremeasures -sequentialdepth ${SEQATPG_DEPTH:-16}} e]} { puts "SEQATPG_NOTE: \$e" }
+if {[catch {create_sequential_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list {*}[expr {[file size $W/ignoremeasures] ? [list -ignoremeasures $W/ignoremeasures] : {}}] -sequentialdepth ${SEQATPG_DEPTH:-16}} e]} { puts "SEQATPG_NOTE: \$e" }
 report_faults -testmode FULLSCAN -experiment $EXP -faults $(echo $ids | tr ' ' ',') -reportdetails yes
 write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog -scanformat serial -useppis yes \\
     -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
