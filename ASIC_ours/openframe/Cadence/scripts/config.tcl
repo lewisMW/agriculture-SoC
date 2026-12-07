@@ -180,6 +180,40 @@ set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
 set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
+# The process-antenna rules the router works to and the sign-off stage checks
+# (8 Dec). The PDK's two LEFs judge antennas more loosely than the open PDK's own rule
+# (Magic's, sky130A.tech), and the first build on the new ADC macros passed Innovus'
+# antenna repair and check with chip routes into the macros over that rule (a control
+# pin's route at 3030 against 2552 on met4, another at 407 against 400 on met2):
+#   - the cell LEF gives sky130_fd_sc_hd__diode_2's pin a GATE area (0.4347 um2)
+#     besides its diffusion, so every diode the router inserts counts as gate and
+#     divides the net's ratio (the met4 route above: 0.1455 um2 of real gate counted
+#     as 0.5802, ratio 719 in Innovus' eyes);
+#   - the technology LEF's limit with diffusion A is about 2600 + 400 A where Magic's
+#     is 2200 + 400 A, and its thicknesses are lower than Magic's.
+# Innovus' antenna factor cannot cover that (it takes 0.96 to 1.0 only). With
+# OF_ANTENNA_RULES magic (the default) the flow therefore reads two files of its own,
+# ../inputs/antenna/ (each with a header saying what differs from the PDK's file):
+#   sky130_fd_sc_hd__nom_antenna.tlef   in place of the PDK's technology LEF: the five
+#                                       routing layers' side-area limits set to Magic's
+#                                       times (LEF thickness / Magic thickness);
+#   sky130_fd_sc_hd__diode_2_antenna.lef  read after the PDK's cell LEF: the diode's
+#                                       antenna data without the gate area (Innovus
+#                                       keeps the rest of the cell from the PDK's LEF).
+# They reach Innovus through lef_file_list (below) in 2_pnr_setup.tcl's read_physical,
+# from placement on; synthesis and the MMMC do not read LEF. A saved database links
+# the LEFs it was built with (its libs/lef/), so it links these files of ours.
+# OF_ANTENNA_RULES pdk reads the PDK's files as they are.
+set of_antenna_rules magic
+if {[info exists ::env(OF_ANTENNA_RULES)]} { set of_antenna_rules $::env(OF_ANTENNA_RULES) }
+switch -- $of_antenna_rules {
+    magic {
+        set _ant_dir [file normalize ../inputs/antenna]
+        set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef]
+    }
+    pdk {}
+    default { error "config.tcl: OF_ANTENNA_RULES is '$of_antenna_rules'; magic or pdk" }
+}
 set DFFRAM_LEF {}
 foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
 # the frame's two power-connection blocks (met3 obstructions in LEF; their GDS
