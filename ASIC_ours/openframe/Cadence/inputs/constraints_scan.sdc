@@ -35,18 +35,24 @@ set_case_analysis 1 [get_ports {gpio_in[18]}]          ;# TEST
 set_case_analysis 1 [get_ports {resetb_l porb_l}]
 set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
 
-# the ADC's NAND latches: cut each one's loop at the same arc as sar_adc.sdc does
-# in the functional mode (that file is not read here: its clocks do not exist in
-# scan mode). One latch beside each ADC macro (config.tcl's adc_macros; u_latch
-# beside u_afe, g_adc[i].u_latch beside g_adc[i].u_afe).
-if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells sar_afe }
+# The ADC macros (config.tcl's adc_macros): one per instance, found and counted. The
+# macros on the core hold the comparator's latch inside (their latch_out is timed
+# from their clk pin, a register-like arc), so there is no latch loop of standard
+# cells to cut any more, as there was beside the old macro sar_afe (u_latch, whose
+# u_nand_qn B -> Y arc was disabled here). That is still done if the netlist has
+# such a latch.
+if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_r sar_macro_hv_r sar_afe} }
 set scan_adc_n 0
 foreach scan_adc_c $scan_adc_cells {
     foreach_in_collection scan_adc_m [get_cells -quiet -hierarchical -filter "ref_name == $scan_adc_c"] {
         set scan_adc_p [string map {[ \\[ ] \\]} [string range [get_object_name $scan_adc_m] 0 end-5]]
         set scan_adc_nqn [get_cells -quiet ${scan_adc_p}u_latch/u_nand_qn]
-        if {[sizeof_collection $scan_adc_nqn] != 1} { error "constraints_scan.sdc: no u_latch/u_nand_qn beside [get_object_name $scan_adc_m]" }
-        set_disable_timing -from B -to Y $scan_adc_nqn
+        if {$scan_adc_c eq "sar_afe"} {
+            if {[sizeof_collection $scan_adc_nqn] != 1} { error "constraints_scan.sdc: no u_latch/u_nand_qn beside [get_object_name $scan_adc_m]" }
+            set_disable_timing -from B -to Y $scan_adc_nqn
+        } elseif {[sizeof_collection $scan_adc_nqn] != 0} {
+            error "constraints_scan.sdc: a comparator latch of standard cells beside [get_object_name $scan_adc_m] ($scan_adc_c has its own)"
+        }
         incr scan_adc_n
     }
 }

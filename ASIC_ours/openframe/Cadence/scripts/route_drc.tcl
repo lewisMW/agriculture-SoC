@@ -116,8 +116,10 @@ proc slack_line {pairs} {
     set t {}; foreach {v x} $pairs { lappend t "$v [format %.3f $x]" }; return [join $t {, }]
 }
 set signoff_effort [of_extract]
-# the optimiser's aims, as in route_setup.tcl: land a little above zero
-set_db opt_hold_target_slack 0.05
+# the optimiser's aims, as in route_setup.tcl (hold 0.10 ns since 8 Dec). This stage
+# optimises again only where a slack is below zero (below); it does not chase the
+# hold target into a filled layout.
+set_db opt_hold_target_slack 0.10
 set_db opt_setup_target_slack 0.1
 set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
 set trans [of_max_transition $REPORT_DIR/max_transition_06_route_in.rpt]
