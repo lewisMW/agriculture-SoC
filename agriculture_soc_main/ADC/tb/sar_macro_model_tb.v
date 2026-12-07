@@ -17,6 +17,8 @@
 //   K7  with the switches open the comparator sees the held top plates: the
 //       sampled input plus the CDAC code steps (vtop = vin + VREF*(cs - c)/256)
 //   K8  the four cells always agree
+//   K9  the core's trim law (trim_law 1): ceil(code/2) units of 2.5 mV a side,
+//       so trima 17 and 18 give the same threshold and 19 one unit more
 // With +define+USE_POWER_PINS (a second build):
 //   P1  supplies good: decisions as K1
 //   P2  vref low at a rising edge: latch_out X (+sar_macro_supply_nofatal)
@@ -53,6 +55,12 @@ module sar_macro_model_tb;
             u1.u_core.mode = 2; u1.u_core.vdc = vd;
             u2.u_core.mode = 2; u2.u_core.vdc = vd;
             u3.u_core.mode = 2; u3.u_core.vdc = vd;
+        end
+    endtask
+
+    task set_law(input integer l);
+        begin
+            u0.trim_law = l; u1.u_core.trim_law = l; u2.u_core.trim_law = l; u3.u_core.trim_law = l;
         end
     endtask
 
@@ -139,6 +147,23 @@ module sar_macro_model_tb;
         clk = 1'b1; #3; clk = 1'b0; #10;
         check(lo === 4'b0000, "K7 one code step each side (-14.1 mV): vn side wins");
         sample = 1'b1; #1;
+        // K9: the core's trim law, vp - vn = -4 mV with trimb 16 (8 units)
+        set_law(1);
+        set_in(-0.004);
+        trima = 5'd16; trimb = 5'd16; #1;
+        clk = 1'b1; #3; clk = 1'b0; #10;
+        check(lo === 4'b0000, "K9 core law, trima 16 (8 units): -4 mV loses");
+        trima = 5'd17; #1;
+        clk = 1'b1; #3; clk = 1'b0; #10;
+        check(lo === 4'b0000, "K9 core law, trima 17 (9 units, +2.5 mV): -4 mV still loses");
+        trima = 5'd18; #1;
+        clk = 1'b1; #3; clk = 1'b0; #10;
+        check(lo === 4'b0000, "K9 core law, trima 18 (9 units): the same threshold as 17");
+        trima = 5'd19; #1;
+        clk = 1'b1; #3; clk = 1'b0; #10;
+        check(lo === 4'b1111, "K9 core law, trima 19 (10 units, +5 mV): -4 mV wins");
+        set_law(0);
+        trima = 5'd16; #1;
 `endif
         check(n_disagree == 0, "K8 the four cells always agree");
         $display("=== SAR_MACRO_MODEL: %0d PASSED, %0d FAILED ===", np, nf);

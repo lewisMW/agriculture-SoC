@@ -13,7 +13,10 @@
 #   make quad       sar_adc_quad_tb  four instances on the macros: input pairs,
 #                                    trims crossed at every macro, calibration
 #                                    against offsets, the two kinds of a pair
-#                                    compared over a sweep, inst_rst (Q1-Q5)
+#                                    compared over a sweep, inst_rst, trim
+#                                    read-back and override (Q1-Q7); run twice,
+#                                    on the model's linear trim law and on the
+#                                    core's (+sar_macro_trim_law=1)
 #   make macro-model sar_macro_model_tb the model of the macros on the core
 #                                    (sar_macro, sar_macro_hv and the mirrored
 #                                    cells side by side, Icarus): decision and
@@ -52,6 +55,7 @@ div:
 
 quad:
 	$(call tb_run,sar_adc_quad,sar_adc_quad_tb,$(QUAD_FILES),$(QUAD_DEFS),)
+	$(OBJ)/obj_sar_adc_quad/Vsar_adc_quad +sar_macro_trim_law=1
 
 model:
 	@mkdir -p $(OBJ)

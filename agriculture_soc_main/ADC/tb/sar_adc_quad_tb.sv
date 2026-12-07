@@ -23,6 +23,9 @@
 //   Q6  trim read-back: mac_trima/mac_trimb (instance i in [5i+4:5i]) are the
 //       codes on each macro's trim pins, after reset, after a calibration and
 //       with the override on; mac_trimb is the calibration's code
+//   (Q3, Q4 and Q7 follow the model's trim law: with +sar_macro_trim_law=1,
+//   the core's, the offsets are +/-31.2 and +/-21.3 mV, inside its range, and the
+//   summary line is SAR_ADC_QUAD[core-trim].)
 //   Q7  trim override (trim_ovr_en, trima_ovr, trimb_ovr, in the macro's
 //       sense): only the instances enabled take the codes given; their
 //       conversions follow those codes (the model's code for vd + vos +
@@ -122,6 +125,16 @@ module sar_adc_quad_tb;
     function automatic real lsb_trim(input int i);
         case (i) 0: return `AFE0.vtrim_lsb; 1: return `AFE1.vtrim_lsb; 2: return `AFE2.vtrim_lsb; default: return `AFE3.vtrim_lsb; endcase
     endfunction
+    function automatic real unit_trim(input int i);
+        case (i) 0: return `AFE0.vtrim_unit; 1: return `AFE1.vtrim_unit; 2: return `AFE2.vtrim_unit; default: return `AFE3.vtrim_unit; endcase
+    endfunction
+    function automatic int law(input int i);
+        case (i) 0: return `AFE0.trim_law; 1: return `AFE1.trim_law; 2: return `AFE2.trim_law; default: return `AFE3.trim_law; endcase
+    endfunction
+    // the threshold shift code c gives its side of macro i (the model's law)
+    function automatic real vt(input int i, input int c);
+        return (law(i) == 1) ? ((c + 1) / 2) * unit_trim(i) : c * lsb_trim(i);
+    endfunction
     function automatic logic [7:0] code_of(input int i);
         return result[8*i +: 8];
     endfunction
@@ -160,33 +173,30 @@ module sar_adc_quad_tb;
         endcase
     endfunction
 
-    // Trim a correct calibration ends on (in sarlogic's terms, as the old macro
-    // and the crossed new one both behave): the largest t for which the vp side
-    // still wins at 0 V, vos - (2t - 31)*lsb > 0.
-    function automatic int ideal_trim(input real vos, input real lsb);
+    // Trim a correct calibration ends on, in sarlogic's terms (crossed: macro i
+    // sees trima = 31 - t, trimb = t): the largest t for which the vp side
+    // still wins at 0 V, vos + vt(31 - t) - vt(t) > 0 (linear law:
+    // vos - (2t - 31)*lsb > 0). The shift falls with t, so sarlogic's binary
+    // search ends there.
+    function automatic int ideal_trim(input int i, input real vos);
         int t;
         t = 0;
-        for (int k = 0; k <= 31; k++) if (vos - (2 * k - 31) * lsb > 0.0) t = k;
+        for (int k = 0; k <= 31; k++) if (vos + vt(i, 31 - k) - vt(i, k) > 0.0) t = k;
         return t;
     endfunction
-    // The code the model gives for vd with offset vos and sarlogic trim t
-    // (crossed: the macro sees trima = ~t, trimb = t): the largest code D with
-    // vd + vos - (2t - 31)*lsb > VREF*(D - 127.5 ... ) i.e. floor(x) clamped.
-    function automatic int model_code(input real vd, input real vos, input int t, input real lsb);
+    // The code macro i gives for vd with offset vos and the codes a and b on
+    // its own trima/trimb pins: vp wins while vd + vos + vt(a) - vt(b) is above
+    // the DAC level, so the code is floor(x), clamped.
+    function automatic int model_code_mac(input int i, input real vd, input real vos, input int a, input int b);
         real x;
-        x = 128.0 + 128.0 * (vd + vos - (2 * t - 31) * lsb) / VREF;
+        x = 128.0 + 128.0 * (vd + vos + vt(i, a) - vt(i, b)) / VREF;
         if (x < 0.0) return 0;
         if (x > 255.0) return 255;
         return $floor(x);
     endfunction
-    // The same with the codes a and b on the macro's own trima/trimb pins (the
-    // override): vp wins when vd + vos + (a - b)*lsb is above the DAC level.
-    function automatic int model_code_mac(input real vd, input real vos, input int a, input int b, input real lsb);
-        real x;
-        x = 128.0 + 128.0 * (vd + vos + (a - b) * lsb) / VREF;
-        if (x < 0.0) return 0;
-        if (x > 255.0) return 255;
-        return $floor(x);
+    // ... and with sarlogic's trim t, crossed
+    function automatic int model_code(input int i, input real vd, input real vos, input int t);
+        return model_code_mac(i, vd, vos, 31 - t, t);
     endfunction
 
     // ---- driving ------------------------------------------------------------
@@ -214,8 +224,10 @@ module sar_adc_quad_tb;
     initial begin
         bit ok;
         real vos [N];
-        vos = '{0.040, -0.040, 0.025, -0.025};
-        do_reset();
+        do_reset();     // (first: the models read their plusargs at time 0)
+        // inside the core's trim range, and off its 2.5 mV grid (no ties)
+        if (law(0) == 1) vos = '{0.0312, -0.0312, 0.0213, -0.0213};
+        else             vos = '{0.040, -0.040, 0.025, -0.025};
 
         // Q1: wiring of the input pairs
         for (int p = 0; p < 16; p++) begin
@@ -243,7 +255,7 @@ module sar_adc_quad_tb;
         for (int i = 0; i < N; i++) begin
             int t, ti;          // (no initialisers here: in an initial block they would run once, at time 0)
             t  = trim_of(i);
-            ti = ideal_trim(vos[i], lsb_trim(i));
+            ti = ideal_trim(i, vos[i]);
             check(crossed(i), $sformatf("Q2 instance %0d: trims crossed after calibration", i));
             check(t == ti, $sformatf("Q3 instance %0d (offset %.0f mV): calibration ends on trim %0d, a correct one on %0d", i, vos[i] * 1e3, t, ti));
             check(t > 0 && t < 31, $sformatf("Q3 instance %0d: the trim (%0d) is not on a rail", i, t));
@@ -268,7 +280,7 @@ module sar_adc_quad_tb;
             check(ok, $sformatf("Q4 step %0d: conversion completes", s));
             for (int i = 0; i < N; i++) begin
                 int e;
-                e = model_code(i < 2 ? vd0 : vd1, vos[i], trim_of(i), lsb_trim(i));
+                e = model_code(i, i < 2 ? vd0 : vd1, vos[i], trim_of(i));
                 check(code_of(i) == e, $sformatf("Q4 step %0d instance %0d (%s): code 0x%02h, model 0x%02h",
                                                  s, i, (i % 2) ? "sar_macro_hv" : "sar_macro", code_of(i), e));
             end
@@ -288,19 +300,21 @@ module sar_adc_quad_tb;
         check(ok, "Q5 conversion with instance 2 in reset completes");
         check(code_of(2) == 8'h00, $sformatf("Q5 instance 2 in reset reads 0 (0x%02h)", code_of(2)));
         for (int i = 0; i < N; i++) if (i != 2)
-            check(code_of(i) == model_code(0.5, vos[i], trim_of(i), lsb_trim(i)),
+            check(code_of(i) == model_code(i, 0.5, vos[i], trim_of(i)),
                   $sformatf("Q5 instance %0d converts while instance 2 is in reset (0x%02h)", i, code_of(i)));
         inst_rst = '0;
         convert(ok);
         $display("INFO Q5: after its reset, instance 2's calibration code is %0d (the reset code 16; it had %0d): inst_rst discards a calibration",
-                 mac_trimb[14:10], ideal_trim(vos[2], lsb_trim(2)));
+                 mac_trimb[14:10], ideal_trim(2, vos[2]));
 
         // Q7: override instances 1 and 3 with codes that cancel their offsets
-        // (-40 and -25 mV: trima - trimb = +8 and +5 at 5 mV a code), leave 0
-        // and 2 on sarlogic's codes
+        // (linear law: -40 and -25 mV, trima - trimb = +8 and +5 codes at 5 mV;
+        // the core's: -31.2 and -21.3 mV, +12 and +8 units at 2.5 mV), leave 0 and
+        // 2 on sarlogic's codes
         begin
             int a [N], b [N];
-            a = '{0, 24, 0, 21}; b = '{0, 16, 0, 16};
+            if (law(0) == 1) begin a = '{0, 31, 0, 24}; b = '{0, 8, 0, 8}; end   // +12 and +8 units
+            else             begin a = '{0, 24, 0, 21}; b = '{0, 16, 0, 16}; end // +8 and +5 codes
             trima_ovr = {5'(a[3]), 5'(a[2]), 5'(a[1]), 5'(a[0])};
             trimb_ovr = {5'(b[3]), 5'(b[2]), 5'(b[1]), 5'(b[0])};
             #1;
@@ -322,8 +336,8 @@ module sar_adc_quad_tb;
                 check(ok, $sformatf("Q7 step %0d: conversion completes", s));
                 for (int i = 0; i < N; i++) begin
                     int e;
-                    e = trim_ovr_en[i] ? model_code_mac(vd, vos[i], a[i], b[i], lsb_trim(i))
-                                       : model_code(vd, vos[i], trim_of(i), lsb_trim(i));
+                    e = trim_ovr_en[i] ? model_code_mac(i, vd, vos[i], a[i], b[i])
+                                       : model_code(i, vd, vos[i], trim_of(i));
                     check(code_of(i) == e, $sformatf("Q7 step %0d instance %0d (%s): code 0x%02h, model 0x%02h",
                                                      s, i, trim_ovr_en[i] ? "override" : "sarlogic", code_of(i), e));
                 end
@@ -332,9 +346,9 @@ module sar_adc_quad_tb;
             trima_ovr[9:5] = 5'd0; trimb_ovr[9:5] = 5'd31; #1;
             set_pair(0, 0.0); set_pair(1, 0.0);
             convert(ok);
-            check(code_of(1) == model_code_mac(0.0, vos[1], 0, 31, lsb_trim(1)) && code_of(1) < 8'd116,
+            check(code_of(1) == model_code_mac(1, 0.0, vos[1], 0, 31) && code_of(1) < 8'd125,
                   $sformatf("Q7 instance 1 at trima 0, trimb 31: 0 V reads 0x%02h (model 0x%02h)",
-                            code_of(1), model_code_mac(0.0, vos[1], 0, 31, lsb_trim(1))));
+                            code_of(1), model_code_mac(1, 0.0, vos[1], 0, 31)));
             check_readback("override at the extremes");
             // a calibration with the override on: the overridden macros' pins stay put
             cal = '1;
@@ -344,9 +358,9 @@ module sar_adc_quad_tb;
             check(pin_trima(1) == 5'd0 && pin_trimb(1) == 5'd31 && pin_trima(3) == a[3] && pin_trimb(3) == b[3],
                   "Q7 the overridden macros' pins did not move during a calibration");
             for (int i = 0; i < N; i += 2)
-                check(crossed(i) && trim_of(i) == ideal_trim(vos[i], lsb_trim(i)),
+                check(crossed(i) && trim_of(i) == ideal_trim(i, vos[i]),
                       $sformatf("Q7 instance %0d (not overridden) calibrates as before (%0d, a correct calibration %0d)",
-                                i, trim_of(i), ideal_trim(vos[i], lsb_trim(i))));
+                                i, trim_of(i), ideal_trim(i, vos[i])));
             check_readback("calibration with the override on");
             // override off: every macro back on sarlogic's codes, crossed
             trim_ovr_en = '0;
@@ -356,14 +370,16 @@ module sar_adc_quad_tb;
             trima_ovr = '0; trimb_ovr = '0;
         end
 
-        $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED ===", np, nf);
+        if (law(0) == 1) $display("=== SAR_ADC_QUAD[core-trim]: %0d PASSED, %0d FAILED ===", np, nf);
+        else             $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end
 
     initial begin
         #(20_000_000);
         $display("FAIL TIMEOUT");
-        $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED (TIMEOUT) ===", np, nf + 1);
+        if (law(0) == 1) $display("=== SAR_ADC_QUAD[core-trim]: %0d PASSED, %0d FAILED (TIMEOUT) ===", np, nf + 1);
+        else             $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED (TIMEOUT) ===", np, nf + 1);
         $finish;
     end
 endmodule
