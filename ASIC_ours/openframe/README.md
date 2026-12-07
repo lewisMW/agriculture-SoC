@@ -14,11 +14,14 @@ Apache-2.0; `chipfoundry/cf-precheck` for the submission checks.
 
 ## The chip on the new ADC macros (8 Dec 2026): what is true on this tree
 
-**No layout of this tree has been built yet.** Every result in the sections below
-this one is of an earlier layout (each section says which: its date and commit),
-built on the earlier ADC macro `sar_afe`. Nothing below has been measured on the
-macros described here. `TODO.md` ("Owed for the layout on the new ADC macros") has
-what a build of this tree must show.
+**No signed-off layout of this tree exists yet.** Two trial builds on the new
+macros were made on 8 Dec (commits 55006e9 and 76dde1d); both failed hold at the
+comparators' clock gates, which a later commit fixes, so they are pipe-cleaners for
+the flow and the sign-off scripts, not the layout to submit (their results, below).
+Every result in the sections after this one is of an earlier layout (each section
+says which: its date and commit), built on the earlier ADC macro `sar_afe`.
+`TODO.md` ("Owed for the layout on the new ADC macros") has what a build of this
+tree must show.
 
 What this tree builds:
 
@@ -65,9 +68,9 @@ What this tree builds:
 
 Sign-off scripts on this tree, and what each has been run on (8 Dec): every script
 in `signoff/` and `../Cadence/signoff/` that named `sar_afe`, its pins or its
-latch now takes the macros config.tcl names. None has run on a layout with the new
-macros (none exists). They have been run on the last signed-off layout (7 Dec, one
-`sar_afe`), on a four-`sar_afe` layout of 7 Dec, and on the new macros' own views:
+latch now takes the macros config.tcl names. Before the trial builds they were run
+on the last signed-off layout (7 Dec, one `sar_afe`), on a four-`sar_afe` layout of
+7 Dec, and on the new macros' own views:
 
 | Script | Run on | Result |
 | --- | --- | --- |
@@ -81,6 +84,30 @@ macros (none exists). They have been run on the last signed-off layout (7 Dec, o
 | `antenna_adc.py` (new) | the last layout; each new macro alone | see below |
 | `adc_macro_gds_check.py` (new) | the last layout; a test row of the four new cells | `sar_afe` lacks the poly fill block (66/98); the four new cells (macro branch 248c561) have all eight, their cells are all prefixed, and abutting macros are caught |
 | `run_ir_drop_analog.sh` (reference per macro) | the last layout | 3.985 ohm from pad 15's pin to the macro |
+
+On the trial builds (8 Dec; hold failing, so the timing is not judged here):
+
+| Check | Build of 55006e9 | Build of 76dde1d |
+| --- | --- | --- |
+| Stream-out, `check_gds` | PASS; each of the four macros 34 of 34 pins reached | PASS |
+| `adc_macro_gds_check.py` | the poly fill block missing (macros older than its fix); no abutting macros | PASS |
+| Pegasus LVS, macros as black boxes; macro supplies; port ties | not run | MATCH; PASS; PASS |
+| Pegasus LVS, `--full adc` (every macro at transistor level) | not run | MATCH, 233 cells, with the substrate-isolation marker of `run_lvs.sh` (below); without it every macro cell showed its bulk as an extra pin |
+| Equivalence (`run_lec.sh both`) | not run | PASS, 5,750 points, 9 black boxes |
+| Scan check; ADC through scan | PASS; PASS (four converters, both macro kinds) | PASS; PASS |
+| `antenna_adc.py` | one chip route over (instance 0's `ctlp<4>` at met4, 3,030 against 2,552) | PASS (the known item only) |
+| Reference, pad pin to each macro | 4.5 to 7.4 ohm (the no-ESD pin, before the decision) | 4.3 to 5.8 ohm (the ESD-protected pin): within 10 |
+| Chip DRC before fill | only the known standard-cell and DFFRAM-internal results | the same; nothing in our routing or on a macro |
+
+**Full LVS with two grounds.** The chip has two grounds on one p-substrate, `vssd1`
+under the standard cells and `vssd2` (the macros' `vssa`) under the macros. The PDK
+deck stamps the whole substrate from every tap, so both grounds stamp one net and,
+compared at transistor level, every macro cell shows its devices' bulk as a pin of
+its own. `run_lvs.sh --full adc` therefore compares a copy of the GDS with the PDK's
+substrate-isolation marker (areaid.st, GDS 81/53) over each macro
+(`signoff/lvs_isolate_macros.py`): the substrate under each macro is then a region of
+its own, as the design means it. The marker is an identification layer, not a mask,
+and only that LVS copy has it.
 
 **Antenna check of our own** (`signoff/antenna_adc.py`, KLayout): no check of the
 shuttle's sees inside a macro, so this one extracts the layout round the ADC
