@@ -236,6 +236,8 @@ module apb_sva #(
                      (PADDR == 'h100) || (PADDR == 'h104) || (PADDR == 'h10C) ||
                      (PADDR == 'h110) || (PADDR == 'h114) || (PADDR == 'h118) ||
                      (PADDR == 'h11C) || (PADDR == 'h120) || (PADDR == 'h124) ||   // ADC instances
+                     (PADDR == 'h130) || (PADDR == 'h134) || (PADDR == 'h138) ||   // trim read-back
+                     (PADDR == 'h13C) || (PADDR == 'h140) ||                       // and override
                      (PADDR == 'h224) || (PADDR == 'h228) || (PADDR == 'h22C);
     a_reserved_reads_zero: assert property (@(posedge PCLK) disable iff (!PRESETn)
         (PSEL && PENABLE && !PWRITE && !rtc_region && !mapped_rd) |-> (PRDATA == 32'h0))

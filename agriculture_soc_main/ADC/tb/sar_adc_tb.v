@@ -62,6 +62,11 @@ module sar_adc_tb;
         .sample_div (sample_div_r),
         .inst_en    (1'b1),      // one instance
         .inst_rst   (1'b0),
+        .trim_ovr_en(1'b0),      // no trim override: sarlogic's codes reach the macro
+        .trima_ovr  (5'd0),
+        .trimb_ovr  (5'd0),
+        .mac_trima  (),
+        .mac_trimb  (),
         .valid  (valid),
         .result (result),
         .vinp   (2'b00),        // the behavioural macro makes its own input
