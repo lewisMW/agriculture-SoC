@@ -193,7 +193,17 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     }
     set adc_ringbox($_k) $_rb
     puts "power_plan.tcl: ADC macro $_k's block ring ($_nring segments) reaches $_rb"
-    lappend _adc_blockages [list [expr {[lindex $_rb 0]-4}] [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
+    # On the left the box reaches to 1 um from the free met4 band where adc_inputs.tcl
+    # runs the macro's input stems (the last band that ends 2 um or more before the
+    # outer ring): the stripe pair between that band and the ring would otherwise be
+    # drawn where it does not overlap the 4 um, with a via stack down to every rail,
+    # and the inputs' met3 legs from the stems to the pins cross under it. (At the old
+    # macro's place, x 2737.12, that pair overlapped the 4 um by 0.13 um and was cut;
+    # 8 Dec, macros on the core at x 2701.12: it did not, and the legs ran into it.)
+    set _stem_end [expr {[lindex $_pdn_area 0] + $_g_off(met4) + 2 * $_g_width + $_g_space + 2.0 + 20.0}]
+    set _stem_end [expr {$_stem_end + $_g_pitch * floor(([lindex $_rb 0] - 2.0 - $_stem_end) / $_g_pitch)}]
+    set _bl_x1 [expr {min([lindex $_rb 0] - 4, $_stem_end + 1.0)}]
+    lappend _adc_blockages [list $_bl_x1 [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
 }
 set power_stripes_blockage {}
 foreach _m [of_mem_insts] {
@@ -309,8 +319,16 @@ lassign {45.13 54.13}        _ex1 _ex2   ;# vccd2 pins onto met4: between the co
 lassign [grid_band met4 0]   _sx1 _sx2   ;# vssd2 up the left margin, x 73.25-93.25
 lassign [grid_band met5 107] _cy1 _cy2   ;# vccd2 across, y 4358.43-4378.43
 lassign [grid_band met5 108] _sy1 _sy2   ;# vssd2 across, y 4398.43-4418.43
-lassign [grid_band met4 65]  _cd1 _cd2   ;# vccd2 down, x 2673.25-2693.25
-lassign [grid_band met4 66]  _sd1 _sd2   ;# vssd2 down, x 2713.25-2733.25
+# instance 0's drops: vccd2 in the free band that overlaps the vccd2 ring's left side
+# (x - 71.6 to x - 51.6, x the macro's left edge) by 10 um or more, vssd2 in the next
+# band to its right (old macro at x 2737.12: bands 65 and 66; the macros on the core
+# at x 2701.12: 64 and 65). The checks below hold the result to that.
+lassign [grid_band met4 0] _gb0 _gb0e
+set _cd_k0 [expr {int(round(($_ax1 - 61.6 - $_gb0) / $_g_pitch))}]
+set _sd_k0 [expr {$_cd_k0 + 1}]
+lassign [grid_band met4 $_cd_k0] _cd1 _cd2   ;# vccd2 down
+lassign [grid_band met4 $_sd_k0] _sd1 _sd2   ;# vssd2 down
+puts "power_plan.tcl: instance 0's drops: vccd2 in met4 band $_cd_k0 (x $_cd1-$_cd2), vssd2 in band $_sd_k0 (x $_sd1-$_sd2)"
 # Each drop has to come down left of the macro (2 um at least: nothing of
 # route_special's is there), not left of its own ring's left side (the rings further
 # out are 4.8 um beyond that) and onto its ring's top side; the rings further in end
@@ -402,14 +420,18 @@ puts "power_plan.tcl: vssd2: [llength $_risers] risers ([join $_risers {, }]), j
 # 25 mV across the two margin risers and the runs above, against the 18 mV limit).
 # More met5 bridges at the pad's height carry the return over the memory blocks (they
 # have nothing on met5; the grid's met5 stripes cross them the same way) to risers in
-# the grid's free met4 bands between the leftmost two ADC macros' rings, which run up
+# the grid's free met4 bands between two of the ADC macros' rings, which run up
 # to every across band. A riser must keep clear of the memory blocks' halos and of
 # every ADC macro's rings (checked); the bridges must stay below the memory blocks'
 # top (they cross them on met5 only) and between the two vssd2 pins' pad and the
 # vccd2 clamp pin's riser where they meet the margin risers (met5 over met3: no
 # contact).
 set _vssd2_bridge_extra {46 47 49 50}  ;# met5, besides band 48: y 1918.43-1978.43 and 2038.43-2098.43
-set _vssd2_mid_risers   {34 35}     ;# met4, x 1433.25-1453.25, 1473.25-1493.25 (33 is in imem's halo)
+# met4, x 1673.25-1693.25, 1713.25-1733.25: in the memory-free channel between the
+# instruction memory's column (halo to x 1398.74) and the other blocks' (from x
+# 1779.34), in the gap floorplan.tcl leaves there between ADC macros 2 and 1 (the
+# macros on the core, 8 Dec; for the old macro's row this was bands 34 and 35)
+set _vssd2_mid_risers   {40 41}
 set _bridges [concat 48 $_vssd2_bridge_extra]
 set _ylo 1e9
 foreach _k $_bridges { set _ylo [expr {min($_ylo, [lindex [grid_band met5 $_k] 0])}] }
@@ -466,7 +488,7 @@ puts "power_plan.tcl: vccd2: across on met5 bands [concat 107 $_vccd2_across_ban
 # (via array). The across runs reach every one of them: they run from the left
 # margin to instance 0's drops.
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _a0x1
-set _cd_k0 65; set _sd_k0 66      ;# instance 0's drop bands (above)
+# instance 0's drop bands: _cd_k0, _sd_k0 (above)
 for {set _k 1} {$_k < [llength $adc_insts]} {incr _k} {
     lassign [lindex [get_db [lindex $adc_insts $_k] .bbox] 0] _kx1 _ky1 _kx2 _ky2
     set _dk [expr {($_a0x1 - $_kx1) / 40.0}]

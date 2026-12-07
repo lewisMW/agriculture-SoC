@@ -66,6 +66,12 @@ set ADC_IN_CROSS_MIN  1.0     ;# the narrowest a crossing of a via column may be
 set ADC_IN_SPACE      0.4     ;# met3/met4 kept from other nets' shapes (rules: 0.3, 0.4 beside 3 um)
 
 set _ain_pins {vinp vinn}
+# The two inputs by these names here (the pairs' keys); a macro's own pin of each:
+# vp/vn on the macros on the core (sar_macro*), vinp/vinn on the old sar_afe.
+proc ain_mpin {inst pin} {
+    if {[llength [get_db $inst .pins */vp]] == 1} { return [dict get {vinp vp vinn vn} $pin] }
+    return $pin
+}
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _a0x1
 set _rowtop [lindex $OF_CORE 3]
 
@@ -161,8 +167,8 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     set _inst [lindex $adc_insts $_k]
     set _nets {}
     foreach _pin $_ain_pins {
-        set _p [get_db $_inst .pins */$_pin]
-        if {$_p eq ""} { error "adc_inputs.tcl: ADC macro $_k has no $_pin pin" }
+        set _p [get_db $_inst .pins */[ain_mpin $_inst $_pin]]
+        if {$_p eq ""} { error "adc_inputs.tcl: ADC macro $_k has no [ain_mpin $_inst $_pin] pin" }
         lappend _nets [get_db $_p .net.name]
     }
     set _pp [lsearch -exact $_ai_keys $_nets]
@@ -206,10 +212,12 @@ for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
 }
 
 # ---- the macros' bands and pins ---------------------------------------------------------
-# every met4 band already used by the ADC's wires (instance 0's: reference 72, vccd2
-# 65, vssd2 66, stems 64, and the same 14 bands per 560 um for the others), so that
-# the top pads' drops take free ones
+# every met4 band already used by the ADC's wires (instance 0's: reference 72, the
+# vccd2 and vssd2 drops (power_plan.tcl's _cd_k0 and _sd_k0: 64 and 65 for the macros
+# on the core, 65 and 66 for the old macro's place), its stems, and the bands in the
+# same places relative to the others), so that the top pads' drops take free ones
 lassign [grid_band met4 0] _b0 _b0e
+if {[info exists _cd_k0]} { set _ain_cd0 $_cd_k0; set _ain_sd0 $_sd_k0 } else { set _ain_cd0 65; set _ain_sd0 66 }
 set _stem_band {}
 set _used {}
 for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
@@ -220,11 +228,11 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     # the stems' band: the last one that ends 2 um or more before the outer ring
     set _bk [expr {int(floor(($_ox1 - 2.0 - $_b0e) / 40.0))}]
     lappend _stem_band $_bk
-    foreach _u [list $_bk [expr {65 - $_dk}] [expr {66 - $_dk}] [expr {72 - $_dk}]] { lappend _used $_u }
+    foreach _u [list $_bk [expr {$_ain_cd0 - $_dk}] [expr {$_ain_sd0 - $_dk}] [expr {72 - $_dk}]] { lappend _used $_u }
     # the macro's pins: met3, on its left edge
     foreach _pin $_ain_pins {
         set _rq {}
-        foreach _ls [get_db [get_db $_inst .pins */$_pin] .base_pin.physical_pins.layer_shapes] {
+        foreach _ls [get_db [get_db $_inst .pins */[ain_mpin $_inst $_pin]] .base_pin.physical_pins.layer_shapes] {
             if {[get_db $_ls .layer.name] eq "met3"} { set _rq [lindex [get_db $_ls .shapes.rect] 0] }
         }
         if {$_rq eq ""} { error "adc_inputs.tcl: ADC macro $_k's $_pin has no met3 shape" }

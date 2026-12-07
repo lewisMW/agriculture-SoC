@@ -175,37 +175,62 @@ array unset _adc_by
 set adc_names [get_db $adc_insts .name]
 set sar_afe_inst [lindex $adc_insts 0]
 set sar_afe_name [lindex $adc_names 0]
-# Instance 0: 260 x 429.32 um at (2737.12, 3700): well above the memory blocks, and
-# pad 15's reference pins (analog_io[15] x 2982.12, analog_noesd_io[15] x 2972.92)
-# are above the macro's right-hand side; power_plan.tcl brings the reference down
-# in the met4 band beside them onto the reference ring.
+# Instance 0 at the top right: well above the memory blocks, and pad 15's reference
+# pins (analog_io[15] x 2982.12, analog_noesd_io[15] x 2972.92) are above the
+# macro's right-hand side; power_plan.tcl brings the reference down in the met4 band
+# beside them (band 72, x 2953.25-2973.25) onto the reference ring.
 # power_plan.tcl draws three 20 um rings round each macro, the outermost reaching
-# 71.6 um from it (for instance 0: x 2665.52-3068.72, y 3628.40-4200.92): 53.9 um
-# short of the core ring on the right, 524 um short of the core's top.
+# 71.6 um from it.
 # The other instances stand in a row to its left (the user's floorplan, 6 Dec):
-#   - top edges aligned, at instance 0's (a taller macro of another topology grows
-#     down, and every ring's top side stays where the feeders above expect it);
+#   - top edges aligned at y ADC_TOP (4129.32, the old macro's top): a taller macro
+#     grows down, and every ring's top side stays where the feeders, the reference
+#     trunk and the input trunks above expect it;
 #   - each one's rings ADC_GAP or more from the rings of the one to its right: room
 #     for the routing between them (the digital pins are on a macro's right edge,
-#     its analog inputs on its left);
+#     its analog inputs on its left), and no two macros abut (their facing edge pins
+#     would touch: the two-macro LVS, analog/cadence/pv/README.md);
 #   - each one's x a whole number of grid pitches (40 um) from instance 0's, so the
 #     power grid's free bands fall at the same place relative to every macro and
-#     power_plan.tcl's bands for instance 0 carry over, 14 bands per 560 um.
+#     power_plan.tcl's bands for instance 0 carry over.
+# Instance 0's x (the macros on the core, 293.795 x 569.32 um, 8 Dec): 2701.12. The
+# limits, for this macro's outline and supply straps (vssa, vdda, vref from each edge
+# inward: right-hand straps at x + 269.27 to x + 285.27):
+#   - its outer ring 30 um or more inside the core's right edge (3126.62): x <= 2731.2;
+#   - the vccd2 drop (power_plan.tcl, met4 band 64 x 2633.25-2653.25) starts on the
+#     vccd2 ring's left side (x - 71.6 to x - 51.6) and overlaps it by 10 um or more:
+#     2694.85 to 2704.85;
+#   - the vssd2 drop (band 65, x 2673.25-2693.25) 2 um or more left of the macro:
+#     x >= 2695.25;
+#   - the reference's feeder (band 72, to x 2973.25) 0.9 um or more short of the
+#     macro's right-hand vdda strap's block wire (x + 275.27), a wire of another net
+#     it runs beside: x >= 2698.88.
+# So 2698.88 to 2704.85; 2701.12 is 36 um left of the old macro's place (power_plan.tcl
+# derives the drop bands from it).
+# The others (ADC_X_SKIP): each at the nearest whole number of grid pitches that
+# leaves ADC_GAP between its rings and its right-hand neighbour's (600 um for this
+# macro), except that the gap left of instance 1 is widened by ADC_X_SKIP pitches
+# where that leaves the memory-free channel between the instruction memory's column
+# (to x 1398.74 with its halo) and the other blocks' column (from x 1779.34) open:
+# power_plan.tcl's second vssd2 riser pair runs up that channel from the pad's height
+# (met4 bands 40 and 41, x 1673.25-1733.25), and with 600 um everywhere the rings of
+# instance 2 would cover it. The row: x 2701.12, 2101.12, 1301.12, 701.12; rings
+# y 3488.40-4200.92, gaps between the rings 163, 363 and 163 um.
+set ADC_X_SKIP {0 0 5 0}       ;# extra 40 um pitches left of instance k's right-hand neighbour
 # The vccd2/vssd2 wires come down onto each ring's top left corner in the grid's
-# free met4 bands (instance 0: x 2673.25-2693.25 and 2713.25-2733.25);
-# power_plan.tcl stops if a macro is moved and they no longer fit.
+# free met4 bands (instance 0: bands 64 and 65); power_plan.tcl stops if a macro is
+# moved and they no longer fit.
 # The halo is 9.6 um, less than the ring: cells may be placed under the ring, where
 # the grid's met4 stripes are blocked and the rails have no via stack (for up to
 # 464 um in the rows directly above and below each macro).
-set sar_afe_x 2737.12
-set sar_afe_y 3700.0
+set sar_afe_x 2701.12
+set ADC_TOP   4129.32
 set ADC_RING_EXT 71.6          ;# power_plan.tcl's three 20 um rings, 4.8 apart, 2 um off
 set ADC_GAP      150.0         ;# least space between two instances' outer rings
 proc adc_cell_size {inst} {
     lassign [lindex [get_db $inst .base_cell.bbox] 0] x1 y1 x2 y2
     return [list [expr {$x2 - $x1}] [expr {$y2 - $y1}]]
 }
-set _top [expr {$sar_afe_y + [lindex [adc_cell_size [lindex $adc_insts 0]] 1]}]
+set _top $ADC_TOP
 set _x $sar_afe_x
 for {set _k 0} {$_k < $adc_instances} {incr _k} {
     set _inst [lindex $adc_insts $_k]
@@ -215,6 +240,8 @@ for {set _k 0} {$_k < $adc_instances} {incr _k} {
         # right of the previous one's left ring, ADC_GAP, this one's ring, this one
         set _want [expr {$_x - $ADC_RING_EXT - $ADC_GAP - $ADC_RING_EXT - $_w}]
         set _x [expr {$sar_afe_x - 40.0 * ceil(($sar_afe_x - $_want) / 40.0 - 1e-6)}]
+        set _skip [expr {$_k < [llength $ADC_X_SKIP] ? [lindex $ADC_X_SKIP $_k] : 0}]
+        set _x [expr {$_x - 40.0 * $_skip}]
     }
     set _y [expr {$_top - $_h}]
     place_inst $_name [list $_x $_y] r0 -fixed
@@ -247,12 +274,17 @@ for {set _k 0} {$_k < $adc_instances} {incr _k} {
     }
 }
 
-# the analog nets from the frame's analog_io pads to the macros: never buffered
+# the analog nets from the frame's analog_io pads to the macros: never buffered.
+# The macros on the core call their inputs vp/vn, the old sar_afe vinp/vinn.
+proc adc_vin_pins {inst} {
+    if {[llength [get_db $inst .pins */vp]] == 1} { return {vp vn} }
+    return {vinp vinn}
+}
 # (one net per input of each input pair, shared by that pair's instances: pads
 # 16/17 for instances 0-1, pads 12/13 for 2-3)
 set _done {}
 foreach _inst $adc_insts {
-    foreach sar_afe_pin {vinp vinn} {
+    foreach sar_afe_pin [adc_vin_pins $_inst] {
         set sar_afe_net [get_db [get_db $_inst .pins */$sar_afe_pin] .net]
         if {[lsearch -exact $_done [get_db $sar_afe_net .name]] >= 0} continue
         lappend _done [get_db $sar_afe_net .name]
