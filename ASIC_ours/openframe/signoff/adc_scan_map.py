@@ -104,7 +104,7 @@ def main():
     for m in re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", nl, re.M | re.S):
         i = inst_of(m.group(2))
         afe[i], cell[i] = m.group(2), m.group(1)
-        lo = re.search(r"\.latch_out\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", m.group(3))
+        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", m.group(3))
         if lo:
             comp[i] = lo.group(1)
     gens = {"sar_afe" if c.startswith("sar_afe") else "sar_macro" for c in cell.values()}

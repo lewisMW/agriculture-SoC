@@ -349,7 +349,7 @@ for m in sorted(inst, key=lambda m: idx(m.group(2))):
     i = idx(name)
     suf = "" if i == 0 else "_%d" % i
     if cell.startswith("sar_macro"):
-        lo = re.search(r"\.latch_out\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", body)
+        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", body)
         if not lo:
             sys.exit("%s %s: latch_out not connected" % (cell, name))
         out.append('CUTPOINTS "%s.%s" = +comp_mock%s;' % (adc, lo.group(1), suf))
