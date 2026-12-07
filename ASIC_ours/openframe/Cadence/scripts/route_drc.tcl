@@ -116,8 +116,10 @@ proc slack_line {pairs} {
     set t {}; foreach {v x} $pairs { lappend t "$v [format %.3f $x]" }; return [join $t {, }]
 }
 set signoff_effort [of_extract]
-# the optimiser's aims, as in route_setup.tcl: land a little above zero
-set_db opt_hold_target_slack 0.05
+# the optimiser's aims, as in route_setup.tcl (hold 0.10 ns since 8 Dec). This stage
+# optimises again only where a slack is below zero (below); it does not chase the
+# hold target into a filled layout.
+set_db opt_hold_target_slack 0.10
 set_db opt_setup_target_slack 0.1
 set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
 set trans [of_max_transition $REPORT_DIR/max_transition_06_route_in.rpt]
@@ -261,7 +263,7 @@ if {[catch {check_process_antenna -out_file $REPORT_DIR/antenna_06_signoff.rpt} 
         lappend signoff_fail "process antenna violations (reports/antenna_06_signoff.rpt)"
     }
 }
-puts "route_drc.tcl: process antenna violations: [expr {$n_ant < 0 ? "not checked" : $n_ant == 0 ? "none" : "about $n_ant"}]"
+puts "route_drc.tcl: process antenna violations: [expr {$n_ant < 0 ? "not checked" : $n_ant == 0 ? "none" : "about $n_ant"}] (antenna rules: [expr {[info exists of_antenna_rules] ? $of_antenna_rules : "?"}], config.tcl OF_ANTENNA_RULES)"
 
 # ---- timing, as it is left -----------------------------------------------------
 # The flow's own end-of-step reports (timing_06_signoff_late/early.rep, power, qor;
@@ -347,7 +349,7 @@ foreach _st {1_synth 2_place 3_cts 4_route} {
 }
 set _lines [list "db=${block_name}_signoff" "commit=$_commit" "dirty=$_dirty" "allow_dirty=$_allow" {*}$_stages \
     "time=[clock seconds]" "date=[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S %z}]" \
-    "drc=$n" "antenna=$n_ant" "max_transition=$n_trans" "setup_wns=$ws" "hold_wns=$wh" \
+    "drc=$n" "antenna=$n_ant" "antenna_rules=[expr {[info exists of_antenna_rules] ? $of_antenna_rules : "?"}]" "max_transition=$n_trans" "setup_wns=$ws" "hold_wns=$wh" \
     "setup_views=[slack_line $setup_slacks]" "hold_views=[slack_line $hold_slacks]" \
     "extraction_effort=$signoff_effort" "extraction_tech=[expr {[of_qrc_tech] eq "" ? "LEF capacitance table" : [of_qrc_tech]}]" \
     "derate=$OF_DERATE" "generated_clock_latency_warnings=$n_ta1018" "clocks_made_propagated_here=$n_ideal" \

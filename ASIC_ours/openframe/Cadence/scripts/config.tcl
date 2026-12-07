@@ -79,17 +79,27 @@ foreach _m $dffram_macros {
 }
 # ADC instances (agriculture_soc_main/ADC/extra_adc_instances.md): the sensing
 # peripheral's NUM_ADC_INSTANCES, 1 to 4, all sampling as one unit. Instance 0 is
-# u_adc/u_afe (u_logic, u_latch), instance i > 0 u_adc/g_adc[i].u_afe and so on.
-# adc_macros names the analog front-end macro of each instance, instance 0 first:
-# today every one is sar_afe (the RTL's per-instance choice is a stub in sar_adc.v
-# that instantiates sar_afe for all). A macro is found by name under
-# ../../../macros/*/ (adc_macro_file): <macro>.lef, .gds, .cdl and
-# <macro>__<corner>.lib; its pins are assumed to be sar_afe's (vinp/vinn on its
-# left edge, supplies vdda/vssa/vref). The floorplan puts the instances in a row,
-# instance 0 at the top right and the others to its left (floorplan.tcl).
+# u_adc/u_afe (and u_logic), instance i > 0 u_adc/g_adc[i].u_afe and so on.
+# adc_macros names the hard macro of each instance, instance 0 first. They are the
+# ADC on the analog team's core (ASIC_ours/macros/sar_macro/README.md): comparator,
+# its SR latch and output driver are inside the macro, so there is no comparator
+# latch of standard cells beside it any more. Instance i takes input pair i/2 (pads
+# 16/17 for instances 0-1, pads 12/13 for 2-3); even instances are sar_macro (the
+# 1.8 V sampling switch), odd ones sar_macro_hv (the thick-oxide switch), so each
+# pair feeds one of each and the two switches can be compared on one signal. This
+# list has to name, per instance, the cell the netlist has there (the RTL's choice
+# in agriculture_soc_main/ADC/sar_adc.v); floorplan.tcl stops if they differ. A
+# macro is found by name under ../../../macros/*/ (adc_macro_file): <macro>.lef,
+# .gds, .cdl and <macro>__<corner>.lib. Its pins are assumed to be the core's
+# (vp/vn on its left edge, its digital pins on its right edge, latch_out out,
+# supplies vdda/vssa/vref); the mirrored variants (sar_macro_r, sar_macro_hv_r: the
+# inputs on the right edge) are not used here. The scripts also still take the old
+# macro sar_afe (vinp/vinn), which the open variant's flow uses.
+# The floorplan puts the instances in a row, instance 0 at the top right and the
+# others to its left (floorplan.tcl).
 # Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
 set adc_instances 4
-set adc_macros {sar_afe sar_afe sar_afe sar_afe}
+set adc_macros {sar_macro sar_macro_hv sar_macro sar_macro_hv}
 if {$adc_instances < 1 || $adc_instances > 4} { error "config.tcl: adc_instances is $adc_instances; 1 to 4" }
 if {[llength $adc_macros] != $adc_instances} { error "config.tcl: adc_macros names [llength $adc_macros] macros for $adc_instances instances" }
 proc adc_macro_file {macro suffix} {
@@ -98,9 +108,10 @@ proc adc_macro_file {macro suffix} {
     return [lindex $f 0]
 }
 set adc_macro_set [lsort -unique $adc_macros]
-# With more than one instance the comparator latch's module (sar_comp_latch, kept
-# by dont_touch) is instantiated several times, and Innovus' reorder_scan refuses a
-# netlist that is not unique (IMPSP-9027; the 6 Dec build stopped in placement).
+# With more than one instance a module may be instantiated several times (on the
+# old macro: the comparator latch sar_comp_latch, kept by dont_touch), and Innovus'
+# reorder_scan refuses a netlist that is not unique (IMPSP-9027; the 6 Dec build
+# stopped in placement). Kept for whatever Genus leaves shared.
 # Innovus makes its own copy of each such module when the design is read: set here,
 # before 2_pnr_setup.tcl's init_design (Innovus only, and only while no design is
 # loaded; Genus reads this file too).
@@ -146,12 +157,20 @@ set DFT 1
 # power_plan.tcl (the UPF's ADC_VREF net stays empty in the layout; a port cannot be
 # moved onto another supply net in a way that survives write_db/read_db, but a power
 # pin can be moved onto the port's net).
-#   noesd  analog_noesd_io[15], straight to the pad: no series resistance
+#   noesd  analog_noesd_io[15], straight to the pad: no series resistance, and no
+#          ESD protection on a pin that is wired by hand on the board
 #   esd    analog_io[15], through the 150 ohm the frame puts between the pad and this
-#          pin (ESD protection): a reference current of 0.8 mA would lose 120 mV there
+#          pin (ESD protection). The macros' reference currents are microamps on
+#          average; at each decision the charge comes from the macros' own decoupling
+#          (about 52 pF of vref per macro) and the board's capacitor at the pin.
+#          Spectre with four macros converting together on one pad, 300 ns half
+#          period: reference error at every decision <= 0.015 LSB with this pin,
+#          provided the on-chip route from the pad to each macro is 10 ohm or less
+#          (power_plan.tcl draws it so).
+# Chosen 8 Dec: esd (until then noesd).
 # The choice is a tracked input of the build (signoff/check_macro_supplies.py reads it
 # from here too); the bench models drive both pins.
-set adc_vref_pin noesd
+set adc_vref_pin esd
 switch -- $adc_vref_pin {
     noesd   { set vref_net {analog_noesd_io[15]} }
     esd     { set vref_net {analog_io[15]} }
@@ -161,6 +180,40 @@ set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
 set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
+# The process-antenna rules the router works to and the sign-off stage checks
+# (8 Dec). The PDK's two LEFs judge antennas more loosely than the open PDK's own rule
+# (Magic's, sky130A.tech), and the first build on the new ADC macros passed Innovus'
+# antenna repair and check with chip routes into the macros over that rule (a control
+# pin's route at 3030 against 2552 on met4, another at 407 against 400 on met2):
+#   - the cell LEF gives sky130_fd_sc_hd__diode_2's pin a GATE area (0.4347 um2)
+#     besides its diffusion, so every diode the router inserts counts as gate and
+#     divides the net's ratio (the met4 route above: 0.1455 um2 of real gate counted
+#     as 0.5802, ratio 719 in Innovus' eyes);
+#   - the technology LEF's limit with diffusion A is about 2600 + 400 A where Magic's
+#     is 2200 + 400 A, and its thicknesses are lower than Magic's.
+# Innovus' antenna factor cannot cover that (it takes 0.96 to 1.0 only). With
+# OF_ANTENNA_RULES magic (the default) the flow therefore reads two files of its own,
+# ../inputs/antenna/ (each with a header saying what differs from the PDK's file):
+#   sky130_fd_sc_hd__nom_antenna.tlef   in place of the PDK's technology LEF: the five
+#                                       routing layers' side-area limits set to Magic's
+#                                       times (LEF thickness / Magic thickness);
+#   sky130_fd_sc_hd__diode_2_antenna.lef  read after the PDK's cell LEF: the diode's
+#                                       antenna data without the gate area (Innovus
+#                                       keeps the rest of the cell from the PDK's LEF).
+# They reach Innovus through lef_file_list (below) in 2_pnr_setup.tcl's read_physical,
+# from placement on; synthesis and the MMMC do not read LEF. A saved database links
+# the LEFs it was built with (its libs/lef/), so it links these files of ours.
+# OF_ANTENNA_RULES pdk reads the PDK's files as they are.
+set of_antenna_rules magic
+if {[info exists ::env(OF_ANTENNA_RULES)]} { set of_antenna_rules $::env(OF_ANTENNA_RULES) }
+switch -- $of_antenna_rules {
+    magic {
+        set _ant_dir [file normalize ../inputs/antenna]
+        set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef]
+    }
+    pdk {}
+    default { error "config.tcl: OF_ANTENNA_RULES is '$of_antenna_rules'; magic or pdk" }
+}
 set DFFRAM_LEF {}
 foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
 # the frame's two power-connection blocks (met3 obstructions in LEF; their GDS

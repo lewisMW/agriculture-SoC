@@ -52,10 +52,6 @@ SOCSIM_TESTS=(adc_trigger_test fifo_drain_test sensing_driver_test rtc_time_test
               clock_ctrl_test sensing_irq_test sensing_poll_period_test
               sensing_wfi_poll_test rtc_realtime_test sensing_poll_pause_test
               sensing_cal_poll_test)
-# Known failure, open (test side): sensing_cal_test fails on a build with
-# several converters (the OpenFrame chip has four): adc_inst_en resets with all
-# of them on and the test expects one lane in the measurement word. socsim
-# builds one converter, where it passes.
 # SOCSIM_ONLY="a_test b_test" runs just those firmware tests (e.g. a rerun).
 if [ -n "${SOCSIM_ONLY:-}" ]; then read -ra SOCSIM_TESTS <<< "$SOCSIM_ONLY"; fi
 

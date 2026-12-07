@@ -12,6 +12,124 @@ Sources: `chipfoundry/openframe_user_project` (wrapper RTL, DEF template, LEFs,
 OpenLane config) and `chipfoundry/CF_gpio_config` (pad-configuration block), both
 Apache-2.0; `chipfoundry/cf-precheck` for the submission checks.
 
+## The chip on the new ADC macros (8 Dec 2026): what is true on this tree
+
+**No signed-off layout of this tree exists yet.** Two trial builds on the new
+macros were made on 8 Dec (commits 55006e9 and 76dde1d); both failed hold at the
+comparators' clock gates, which a later commit fixes, so they are pipe-cleaners for
+the flow and the sign-off scripts, not the layout to submit (their results, below).
+Every result in the sections after this one is of an earlier layout (each section
+says which: its date and commit), built on the earlier ADC macro `sar_afe`.
+`TODO.md` ("Owed for the layout on the new ADC macros") has what a build of this
+tree must show.
+
+What this tree builds:
+
+- **Four converters** (`NUM_ADC_INSTANCES` 4, config.tcl's `adc_instances`) on two
+  input pairs: pads 16/17 for instances 0 and 1, pads 12/13 for 2 and 3 (pad map).
+  Instance 0 is `u_adc/u_afe` and `u_adc/u_logic`, instance i > 0
+  `u_adc/g_adc[i].u_afe` and `.u_logic`.
+- **Two macro kinds, one of each per pair**: even instances `sar_macro` (1.8 V
+  sampling switch), odd instances `sar_macro_hv` (thick-oxide switch), so the two
+  switches see the same signal. Both are the analog team's core under a top cell
+  of ours (`../macros/sar_macro/README.md`): 293.795 x 569.32 um, pins `clk sample
+  ctlp[7:0] ctln[7:0] trima[4:0] trimb[4:0] vp vn latch_out vdda vref vssa`.
+  Mirrored variants `sar_macro_r`, `sar_macro_hv_r` exist; the RTL takes one per
+  instance if the floorplan asks for it. config.tcl's `adc_macros` names the
+  macro of each instance and every sign-off script takes it from there
+  (`signoff/adc_macros.py`).
+- **The comparator's latch is inside the macro.** Its output `latch_out` (1 when
+  vp > vn, after the rising edge of `clk`, held while `clk` is low) is the SAR
+  logic's `comp`; the NAND latch of standard cells (`sar_comp_latch`, `u_latch`)
+  is gone from the chip.
+- **The trims are crossed at each macro**: the core's `trima` lowers its threshold
+  where `sar_afe`'s raised it, so the macro's `trima` takes the logic's `trimb` and
+  the other way round.
+- **The reference** comes in on pad 15's ESD-protected pin (`analog_io[15]`,
+  config.tcl's `adc_vref_pin esd`, decided 8 Dec): the pad's protection and its
+  about 150 ohm in series, then the chip's route to each of the four macros, which
+  must stay at or below 10 ohm to every macro (`signoff/run_ir_drop_analog.sh`
+  reports it per macro). The macros carry about 49 pF of `vref` decoupling each.
+
+**Conditions on the board and in the firmware that come with these macros:**
+
+1. **100 nF from the reference pin (pad 15, `ADC_VREF`) to ground on the board**,
+   next to the pin. The reference's charge per decision comes from the macros'
+   own decoupling and this capacitor, through the pad's series resistance.
+2. **Half a period of the ADC clock at or above 300 ns.** It is `adc_clkdiv`
+   system clocks, so at the board's 10 MHz `adc_clkdiv` must be 3 or more; the
+   reset value, 4, gives 400 ns. The macros' comparator and latch need it (their
+   clock-to-output delay is 5.1 ns at the slow corner, the rest is the DAC's
+   settling and the reference's recovery).
+3. The inputs' common mode at 0.8 V or above: below it the comparator's decision
+   takes tens of ns (`../macros/sar_macro/README.md`, "Timing").
+4. The reference at or below the macros' supply (1.8 V on `vccd2`), and nothing
+   above 1.8 V on the analog pads (see the pad map's notes).
+
+Sign-off scripts on this tree, and what each has been run on (8 Dec): every script
+in `signoff/` and `../Cadence/signoff/` that named `sar_afe`, its pins or its
+latch now takes the macros config.tcl names. Before the trial builds they were run
+on the last signed-off layout (7 Dec, one `sar_afe`), on a four-`sar_afe` layout of
+7 Dec, and on the new macros' own views:
+
+| Script | Run on | Result |
+| --- | --- | --- |
+| `check_macro_supplies.py` | extraction of the four-`sar_afe` layout; views of `sar_macro`, `sar_macro_hv` | 12 supply pins on their rails; views agree |
+| `run_lvs.sh`, `../Cadence/signoff/chip_lvs_src.py` | source side only: the last layout's netlist, and the same with its macro replaced by the four new cells | as before for `sar_afe`; each new cell stubbed from its CDL, with `--full adc` each kind's own CDL included |
+| `make_cf_project.sh`, `cf_relabel_gds.py`, `cf/` | the last layout's stream-out | project written; `lvs_config.json` names the macros the netlist has |
+| `adc_scan_map.py`, `run_scan_check.sh`, `run_adc_scan_test.sh` | the four-`sar_afe` layout | `SCAN_CHECK: PASS`, `ADC_SCAN: PASS`; with the new macros the map names each `latch_out` net (tried on that netlist edited to the new cells) |
+| `run_atpg.sh` (comparator mock) | the four-`sar_afe` netlist; the same edited to the new cells | the cut points that build used; one per `latch_out` net. Modus itself not run |
+| `run_lec.sh` | not run | strips every macro kind's supply pins |
+| `run_signal_reff.sh` | the last layout | the inputs' resistance as before; the `vp`/`vn` path not run |
+| `antenna_adc.py` (new) | the last layout; each new macro alone | see below |
+| `adc_macro_gds_check.py` (new) | the last layout; a test row of the four new cells | `sar_afe` lacks the poly fill block (66/98); the four new cells (macro branch 248c561) have all eight, their cells are all prefixed, and abutting macros are caught |
+| `run_ir_drop_analog.sh` (reference per macro) | the last layout | 3.985 ohm from pad 15's pin to the macro |
+
+On the trial builds (8 Dec; hold failing, so the timing is not judged here):
+
+| Check | Build of 55006e9 | Build of 76dde1d |
+| --- | --- | --- |
+| Stream-out, `check_gds` | PASS; each of the four macros 34 of 34 pins reached | PASS |
+| `adc_macro_gds_check.py` | the poly fill block missing (macros older than its fix); no abutting macros | PASS |
+| Pegasus LVS, macros as black boxes; macro supplies; port ties | not run | MATCH; PASS; PASS |
+| Pegasus LVS, `--full adc` (every macro at transistor level) | not run | MATCH, 233 cells, with the substrate-isolation marker of `run_lvs.sh` (below); without it every macro cell showed its bulk as an extra pin |
+| Equivalence (`run_lec.sh both`) | not run | PASS, 5,750 points, 9 black boxes |
+| Scan check; ADC through scan | PASS; PASS (four converters, both macro kinds) | PASS; PASS |
+| `antenna_adc.py` | one chip route over (instance 0's `ctlp<4>` at met4, 3,030 against 2,552) | PASS (the known item only) |
+| Reference, pad pin to each macro | 4.5 to 7.4 ohm (the no-ESD pin, before the decision) | 4.3 to 5.8 ohm (the ESD-protected pin): within 10 |
+| Chip DRC before fill | only the known standard-cell and DFFRAM-internal results | the same; nothing in our routing or on a macro |
+| Fill, chip DRC after fill | not run | the known results, and one density rule the one-macro layouts passed: met1 local density (`CDR.m1.local.min`) 76.3 % against 80 % in the 30 windows that hold two macros 306 um apart (`TODO.md`) |
+
+**Full LVS with two grounds.** The chip has two grounds on one p-substrate, `vssd1`
+under the standard cells and `vssd2` (the macros' `vssa`) under the macros. The PDK
+deck stamps the whole substrate from every tap, so both grounds stamp one net and,
+compared at transistor level, every macro cell shows its devices' bulk as a pin of
+its own. `run_lvs.sh --full adc` therefore compares a copy of the GDS with the PDK's
+substrate-isolation marker (areaid.st, GDS 81/53) over each macro
+(`signoff/lvs_isolate_macros.py`): the substrate under each macro is then a region of
+its own, as the design means it. The marker is an identification layer, not a mask,
+and only that LVS copy has it.
+
+**Antenna check of our own** (`signoff/antenna_adc.py`, KLayout): no check of the
+shuttle's sees inside a macro, so this one extracts the layout round the ADC
+macros once per routing layer, as Magic's sky130 "partial" model does, and reports
+the side-area ratio of every net that reaches a macro pin (the chip's routes into
+the macros) and the worst nets inside each macro, against the tech file's limits.
+It reproduces Magic's 23,604 on `sar_afe`'s comparator inputs and the macro
+README's 13.3 / 47 on the new core's. On the new macros alone it reports, in all
+four cells, the arrays' termination-capacitor driver (`XI9` in each `cdac_8b`,
+a 0.15 um2 gate tied to a ground-plane fragment of met2, before met4 joins it to
+`vssa`) at 35,973 against 3,748: a damaged oxide there costs at worst a static
+load on the reference, not the conversion. We accept it (8 Dec): the check lists it
+as KNOWN and fails on anything else, on it if its ratio leaves the recorded band,
+and if it is not found twice per layer in each macro kind, eight times in all
+with both kinds (`TODO.md`; a check by the letter of the rule at the shuttle or
+the foundry may still flag it). Since the macros of 994ffbc the net is named in
+the macro's top cell (grounded met1 squares joined to the plane by via1 cuts drawn
+there); its gate, plane and ratios are unchanged.
+Each `ctl` pin's own met3 is 947 against 400 in a macro alone, which the chip's
+driver diffusion covers once routed.
+
 ## What is here
 
 | Path | Content |
@@ -246,6 +364,11 @@ signoff/run_lec.sh $R/lec both                         # equivalence: RTL to syn
 NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, patterns simulated with SDF, ~1 h
 NET_DIR=$R/scan/net signoff/run_adc_scan_test.sh $R/adcconv   # ADC: 16 conversions, 6 calibrations through scan, ~5 min
 signoff/run_ir_drop_analog.sh $R/irdrop_analog IVDDA_MA=<mA> IVREF_MA=<mA>   # the ADC's supplies
+signoff/run_signal_reff.sh $R/signal_reff               # the ADC inputs' route resistance, pad pin to macro pin
+klayout -b -r signoff/antenna_adc.py -rd gds=$R/stream/openframe_project_wrapper.gds \
+        -rd out=$R/antenna_adc.txt                     # antenna ratios in and round the ADC macros, ~2 min
+klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$R/stream/openframe_project_wrapper.gds \
+        -rd out=$R/adc_macro_gds.txt                   # the macros in the GDS: fill blocks, cell names, gaps
 signoff/run_lvs.sh $R/stream $R/lvs/run1               # Pegasus LVS, ~1.5 min
 signoff/lvs_port_ties.py $R/stream/openframe_project_wrapper.pg.v \
         $R/lvs/run1/openframe_project_wrapper.lvsrpt.shorts
@@ -359,19 +482,24 @@ unaffected.
   so a later run may get a newer precheck: note the version each log prints.
 - **`make_cf_project.sh`** lays a stream-out out as ChipFoundry's template does,
   with the inputs in `cf/` that their Magic/netgen LVS needs:
-  - `lvs_config.json`: the three DFFRAM blocks and the ADC macro as abstracts (black boxes), the
+  - `lvs_config.json`: the three DFFRAM blocks and the ADC macros as abstracts (black
+    boxes; `make_cf_project.sh` writes the project's list from the macro cells the
+    netlist instantiates: `sar_macro`, `sar_macro_hv`, their `_r` variants, or the
+    earlier `sar_afe`), the
     connection blocks flattened, and `"EXTRACT_TYPE": "analog"` as in their
     template, which joins same-named top-level supply pins. Without that line the
     core supplies come out as `vccd1_uq0` and nothing downstream finds them.
-  - `macros_blackbox.v`: port-only modules for those four macros. They must be Verilog
-    with bus ranges; a SPICE stub gets the buses reversed.
+  - `macros_blackbox.v`: port-only modules for those macros (the three DFFRAM blocks,
+    the four new ADC cells and `sar_afe`). They must be Verilog with bus ranges; a
+    SPICE stub gets the buses reversed.
   - the flat netlist (`.pg.flat.v`): their hierarchy check compares the netlist's
     module hierarchy with the layout's, and the layout is flat.
-  - `cf_relabel_gds.py`: the ADC macro's bus texts are `ctln<7>` in its GDS and
-    their tools need `ctln[7]`; the submitted GDS is a copy with those 52 texts
-    changed and nothing else.
-  - `cvc.power.openframe_project_wrapper`: cf-precheck's default plus four lines
-    that declare the macros' outputs as driven. With it their electrical-rule
+  - `cf_relabel_gds.py`: the ADC macros' bus texts are `ctln<7>` in their GDS and
+    their tools need `ctln[7]`; the submitted GDS is a copy with those texts (52 per
+    macro) changed in every ADC macro's top cell and nothing else.
+  - `cvc.power.openframe_project_wrapper`: cf-precheck's default plus lines that
+    declare the macros' outputs as driven (the DFFRAM blocks' `Do0`, the ADC macros'
+    `latch_out`, and `sar_afe`'s `outp`/`outn` for the layouts built on it). With it their electrical-rule
     check (CVC) reports 0 errors; without it, 516 floating inputs, which are
     exactly the gates fed by the black boxes' outputs. cf-precheck (1.3.7, and
     1.4.0 still) does not read a project power file, so in the precheck the
@@ -1681,7 +1809,7 @@ To know when repeating these:
 | `sim/run_uart2_rx.sh`, `sim/of_uart2_rx_mon.sv`, `sim/of_uart2_idle_mon.sv` | UART2's receiver from its pad (strap high) and unchanged from the SoC Labs chip (strap low) |
 | `sim/run_pad_pullups.sh`, `sim/of_strap_high.sv` | GPIO 8 with no host; `hello` over the host link in both strap settings |
 | `sim/run_gl_sim.sh` | new `FLASH=` scenarios: `blank`, `glitch`, `none`, `upload`, `rescue`, `swapped`, `memfault` (with `MEMFAULT="<word> [<bit>]"`), `busy`, `staleskip`; `BOARD=1`, `PINRESET=`, `DBGRESET=`. With no `FLASH` the run now carries the skip word and prints "flash: skipped, host". The hardened ROM's scenarios need their own time limits: do not force one on all of them |
-| `signoff/check_macro_supplies.py` | the ADC macro's supply pins in the extracted layout against what its views say |
+| `signoff/check_macro_supplies.py` | every ADC macro's supply pins in the extracted layout against what its views say, for each kind config.tcl's `adc_macros` names |
 | `signoff/run_hold_whatif.sh`, `signoff/hold_whatif.tcl` | re-times an existing database under the new views and margins, read-only |
 
 `sensing_regmap_test` is 884 bytes too big for the 4 kbyte instruction memory

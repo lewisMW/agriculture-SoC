@@ -12,9 +12,10 @@
 # set it before sourcing:
 #   SAR_ADC_INST     hierarchical path of the sar_adc instance; "" when sar_adc
 #                    is the top (default: found from its macros, below)
-#   SAR_ADC_MACROS   the analog front-end macros' cell names (default: the chip
-#                    flow's adc_macros, ASIC_ours/openframe/Cadence/scripts/
-#                    config.tcl, if that is defined, else sar_afe)
+#   SAR_ADC_MACROS   the ADC hard macros' cell names (default: the chip flow's
+#                    adc_macros, ASIC_ours/openframe/Cadence/scripts/config.tcl, if
+#                    that is defined, else every macro on the core: sar_macro,
+#                    sar_macro_hv and their mirrored variants _r)
 #   SAR_ADC_MASTER   name of the clock at sar_adc/clk   (default $EXTCLK, else clk)
 #   SAR_ADC_SOURCE   port that clock is defined on      (default CLK, the chip pin)
 #   SAR_ADC_PERIOD   its period in ns                   (default $EXTCLK_PERIOD, else 30)
@@ -33,15 +34,18 @@
 #   netlist:  .../sensor_wrapper_u_adc_    (both levels flattened), or
 #             .../sensor_wrapper_u_adc/    (u_adc kept, ungroup_ok false)
 # sar_adc has NUM_ADC_INSTANCES converters (ADC/extra_adc_instances.md): instance
-# 0 is u_afe, u_latch, u_logic, instance i > 0 g_adc[i].u_afe, g_adc[i].u_latch,
-# g_adc[i].u_logic (the generate block's name is part of the instance name, so
-# their prefix is .../u_adc/g_adc[i].). Everything below that concerns the macro
-# and its latch is done for every instance; sar_clk and its divider (sar_clk_reg)
-# are shared. The latch keeps its own level because it is dont_touch. The file
-# stops with an error if an object is missing, rather than leaving the ADC
-# unconstrained.
+# 0 is u_afe and u_logic, instance i > 0 g_adc[i].u_afe and g_adc[i].u_logic (the
+# generate block's name is part of the instance name, so their prefix is
+# .../u_adc/g_adc[i].). The macro is the ADC on the analog team's core
+# (ASIC_ours/macros/sar_macro/README.md): sampling switches, DACs, comparator and
+# the comparator's SR latch with its output driver, so the decision leaves the
+# macro on one pin, latch_out, and there is no latch of standard cells beside it
+# (the old macro sar_afe had one, u_latch). Everything below that concerns the
+# macro is done for every instance; sar_clk and its divider (sar_clk_reg) are
+# shared. The file stops with an error if an object is missing, rather than
+# leaving the ADC unconstrained.
 #
-# Nothing here constrains the analog pins vinp/vinn: they have no timing arcs.
+# Nothing here constrains the analog pins vp/vn: they have no timing arcs.
 #-----------------------------------------------------------------------------
 
 if {![info exists SAR_ADC_MASTER]} {
@@ -54,7 +58,7 @@ if {![info exists SAR_ADC_PERIOD]} {
 if {![info exists SAR_ADC_CLK_DIV]} { set SAR_ADC_CLK_DIV 1 }
 
 if {![info exists SAR_ADC_MACROS]} {
-    if {[info exists adc_macros]} { set SAR_ADC_MACROS [lsort -unique $adc_macros] } else { set SAR_ADC_MACROS sar_afe }
+    if {[info exists adc_macros]} { set SAR_ADC_MACROS [lsort -unique $adc_macros] } else { set SAR_ADC_MACROS {sar_macro sar_macro_hv sar_macro_r sar_macro_hv_r} }
 }
 # a name as a get_cells/get_pins pattern: the generate block's [i] taken literally.
 # (Pass one pattern per get_* call: Genus re-reads the elements of a list given to
@@ -110,15 +114,12 @@ if {[sizeof_collection $sar_adc_q] == 0} {
 if {[sizeof_collection $sar_adc_q] == 0} {
     error "sar_adc.sdc: ${sar_adc_p}sar_clk_reg/Q not found (sar_adc prefix '${sar_adc_p}')"
 }
-# per instance: the macro, the latch and its two NANDs
+# per instance: the macro, and its comparator clock pin and decision pin
 for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     set sar_adc_ipp [sar_adc_pat $sar_adc_ip($sar_adc_i)]
     set sar_adc_afe($sar_adc_i) [get_cells -quiet ${sar_adc_ipp}u_afe]
-    set sar_adc_lat($sar_adc_i) [get_cells -quiet ${sar_adc_ipp}u_latch]
-    set sar_adc_nq($sar_adc_i)  [get_cells -quiet ${sar_adc_ipp}u_latch/u_nand_q]
-    set sar_adc_nqn($sar_adc_i) [get_cells -quiet ${sar_adc_ipp}u_latch/u_nand_qn]
-    foreach {sar_adc_what sar_adc_obj} [list u_afe $sar_adc_afe($sar_adc_i) u_latch $sar_adc_lat($sar_adc_i) \
-            u_latch/u_nand_q $sar_adc_nq($sar_adc_i) u_latch/u_nand_qn $sar_adc_nqn($sar_adc_i)] {
+    foreach {sar_adc_what sar_adc_obj} [list u_afe $sar_adc_afe($sar_adc_i) \
+            u_afe/clk [get_pins -quiet ${sar_adc_ipp}u_afe/clk] u_afe/latch_out [get_pins -quiet ${sar_adc_ipp}u_afe/latch_out]] {
         if {[sizeof_collection $sar_adc_obj] != 1} {
             error "sar_adc.sdc: instance $sar_adc_i: $sar_adc_ip($sar_adc_i)$sar_adc_what found [sizeof_collection $sar_adc_obj] times"
         }
@@ -146,31 +147,32 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     # en_co_clk (that instance's sarlogic), an inverted, gated sar_clk. Defined on
     # the macro's clk pin because the gate that drives it has a synthesis-generated
     # name. The enable changes just after sar_clk rises, while ~sar_clk is low, so
-    # clkc cannot glitch.
-    create_generated_clock -name $sar_adc_ck -source $sar_adc_q -divide_by 1 -invert \
+    # clkc cannot glitch, provided sar_clk reaches the gate no later than the
+    # enable's flop (the gate's clock-gating hold check; cts_setup.tcl advances the
+    # macro's clk pin in the clock tree for it).
+    # -combinational: the clock is sar_clk through the gate's clock input only. Without
+    # it the tools also take the path through the enable flop (sar_clk -> CLK -> Q ->
+    # the gate) as part of the clock: Innovus' clock-tree synthesis then treats
+    # en_co_clk_reg as a clock generator, puts a clock buffer on the enable and calls
+    # the enable net a clock net, which the hold repair may not touch ("Could not be
+    # fixed because it is clock net"), and the 8 Dec build failed the gates'
+    # clock-gating hold by up to 0.725 ns with no repair attempted.
+    create_generated_clock -name $sar_adc_ck -source $sar_adc_q -divide_by 1 -invert -combinational \
         [get_pins ${sar_adc_ipp}u_afe/clk]
 
-    # ---- comparator -> latch -> sarlogic ------------------------------------
-    # The .lib's combinational clk -> outp/outn arcs model the comparator: on the
-    # rising edge of clkc (the falling edge of sar_clk) one output falls (the
-    # decision, 1.0 ns typical), on the falling edge both rise (reset). The
-    # decision goes through the NAND latch into sarlogic's flops (dig_result,
-    # cal_count), which capture it on the next rising edge of sar_clk: a
-    # half-period path launched by the comparator clock. Stopping the clock at
-    # outp/outn makes that a data path, so no clock reaches the flops' data pins.
-    set_sense -type clock -stop_propagation -clocks [get_clocks $sar_adc_ck] [get_pins ${sar_adc_ipp}u_afe/outp]
-    set_sense -type clock -stop_propagation -clocks [get_clocks $sar_adc_ck] [get_pins ${sar_adc_ipp}u_afe/outn]
+    # ---- comparator -> sarlogic ------------------------------------------------
+    # The macro's library times the decision as a register: latch_out changes only
+    # after a RISING edge of clk (the comparator decides there and the latch inside
+    # takes the decision), a rising_edge arc of 3.1 / 2.9 ns typical, 5.1 / 4.7 ns
+    # slow, 2.0 / 1.8 ns fast, and holds while clk is low (the comparator's reset).
+    # clk is clkc, so the decision is launched by the rising edge of this clock (the
+    # falling edge of sar_clk) and goes straight into sarlogic's comp input
+    # (dig_result, cal_count), which captures it on the next rising edge of sar_clk:
+    # an ordinary half-period path from this clock to sar_clk, nothing to set here.
+    # The library has no check on the macro's inputs (constraints.sdc bounds them).
 
-    # Break the latch's loop at u_nand_qn B -> Y (q -> qn). Both decisions stay
-    # timed to q: outn -> u_nand_q A -> Y, and outp -> u_nand_qn A -> Y ->
-    # u_nand_q B -> Y.
-    set_disable_timing -from B -to Y $sar_adc_nqn($sar_adc_i)
-
-    # The latch must stay exactly two NANDs, and the macro is a hard block.
+    # The macro is a hard block.
     set_dont_touch $sar_adc_afe($sar_adc_i)
-    set_dont_touch $sar_adc_lat($sar_adc_i)
-    set_dont_touch $sar_adc_nq($sar_adc_i)
-    set_dont_touch $sar_adc_nqn($sar_adc_i)
 }
 
 # ---- clock-domain crossings --------------------------------------------------

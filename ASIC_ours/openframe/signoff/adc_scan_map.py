@@ -13,11 +13,18 @@ the test clock pins. Writes:
     used to keep a chain's other flops as they are when the bench loads a new state, and
     to check every load and unload; nothing is set through them;
   - the positions in chain_ACCEL of the sensing wrapper's flops the bench sets or reads
-    (P_* localparams; arrays for buses), and the comparator latch's outputs and the ADC
-    macro's instance, as macros for the comparator mock.
+    (P_* localparams; arrays for buses), and each ADC instance's macro and the net
+    carrying its comparator decision, as macros for the comparator mock.
+The ADC macros, either generation (adc_macros.py):
+  - sar_macro* (sar_macro, sar_macro_hv and their _r variants; the latch is inside):
+    ADC_COMP_<i> is the net on macro i's latch_out pin (sarlogic's comp, 1 when vp
+    > vn), ADC_AFE_<i> the macro instance, ADC_MACRO_<i> its cell name as a string.
+    There is no ADC_COMPN_<i>: no second latch output exists.
+  - sar_afe (outputs outp/outn, latched outside by sar_comp_latch's two NAND cells):
+    ADC_COMP_<i> and ADC_COMPN_<i> are the NAND cells' outputs, as before.
 With several ADC instances (NUM_ADC_INSTANCES, ADC/extra_adc_instances.md): NADC is
-their number (comparator latches found); ADC_COMP_<i>, ADC_COMPN_<i>, ADC_AFE_<i> name
-instance i's (0 to 3; an instance that does not exist gets instance 0's, unused);
+their number (ADC macros found); the macros above name instance i's (0 to 3; an
+instance that does not exist gets instance 0's, unused);
 P_CAL is the per-instance cal bus; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
 (5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
 bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
@@ -31,14 +38,17 @@ WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sen
 # each: the names the flop has had (the first one present counts): the trigger flop is
 # manual_trig in the 2026 wrapper and adc_trig in the first wrapper carried forward
 SINGLE = {"P_MANUAL_TRIG": ("manual_trig_reg", "adc_trig_reg"), "P_POLL_EN": ("poll_enable_reg_reg",)}
-BUSES = {   # name -> (flop pattern with {b} for the bit, width, required)
+BUSES = {   # name -> (flop pattern with {b} for the bit, width, required); the pattern
+            # may be a tuple of (pattern, width) alternatives, the first present counting
     "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
     "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
     "P_SARSTATE":  ("u_adc/u_logic_state_reg[{b}]", 3, True),
     # the first state machine carried forward (FSM/wrapper_control.v) keeps its state in
     # current_state[4:0] (codes 0..8; synthesis removes bit 4 as constant); its "state" is a
     # translate_off mirror for the benches, not a flop. IDLE is 0 in both machines.
-    "P_CTRLSTATE": ("u_ctrl/current_state_reg[{b}]", 4, True),
+    # (the 2026 machine, FSM/wrapper_control_2.v, kept its 3-bit state in state_reg: still
+    # found, for the layouts built on it)
+    "P_CTRLSTATE": ((("u_ctrl/current_state_reg[{b}]", 4), ("u_ctrl/state_reg[{b}]", 3)), None, True),
     "P_FIFOCOUNT": ("u_fifo_count_reg[{b}]", 5, True),
     "P_WRPTR":     ("u_fifo_wr_ptr_reg[{b}]", 4, True),
     "P_RDPTR":     ("u_fifo_rd_ptr_reg[{b}]", 4, True),
@@ -77,30 +87,45 @@ def main():
     def find(suffix, required=True):
         names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
         for s in names:
-            k = where.get(WRAP + s)
-            if k is not None:
-                return k
+            # synthesis keeps the sar_adc level (.../u_adc/u_logic_...) or flattens it
+            # (.../u_adc_u_logic_...): one build of 8 Dec did each
+            for s2 in (s, s.replace("u_adc/", "u_adc_")):
+                k = where.get(WRAP + s2)
+                if k is not None:
+                    return k
         if required:
             sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
         return None
 
     nl = open(net, errors="replace").read()
-    # every instance's comparator latch outputs and macro: instance 0 .../u_adc/comp,
-    # instance i .../u_adc/g_adc[i].comp
+    # every instance's ADC macro (instance 0 .../u_adc/u_afe, instance i
+    # .../u_adc/g_adc[i].u_afe) and the net(s) of its comparator decision
     def inst_of(name):
         m = re.search(r"g_adc\[(\d+)\]\.[^/]*$", name)
         return int(m.group(1)) if m else 0
-    comp, compn, afe = {}, {}, {}
-    for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp)\s*\)", nl):
-        comp[inst_of(m.group(1))] = m.group(1)
-    for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp_n)\s*\)", nl):
-        compn[inst_of(m.group(1))] = m.group(1)
-    for m in re.finditer(r"^\s*sar_afe\S*\s+(\\\S+)\s", nl, re.M):
-        afe[inst_of(m.group(1))] = m.group(1)
-    nadc = len(comp)
-    if nadc == 0 or sorted(comp) != list(range(nadc)) or sorted(compn) != sorted(comp) or sorted(afe) != sorted(comp):
-        sys.exit("adc_scan_map: the comparator latch outputs or the ADC macros not found consistently in %s (comp %s, comp_n %s, macros %s)"
-                 % (net, sorted(comp), sorted(compn), sorted(afe)))
+    comp, compn, afe, cell = {}, {}, {}, {}
+    for m in re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", nl, re.M | re.S):
+        i = inst_of(m.group(2))
+        afe[i], cell[i] = m.group(2), m.group(1)
+        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", m.group(3))
+        if lo:
+            comp[i] = lo.group(1)
+    gens = {"sar_afe" if c.startswith("sar_afe") else "sar_macro" for c in cell.values()}
+    if len(gens) > 1:
+        sys.exit("adc_scan_map: ADC macros of both generations in %s: %s" % (net, sorted(cell.items())))
+    old_gen = gens == {"sar_afe"}
+    if old_gen:
+        # sar_afe: the decision is latched outside the macro, by sar_comp_latch's NAND
+        # cells: instance 0 .../u_adc/comp, instance i .../u_adc/g_adc[i].comp
+        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp)\s*\)", nl):
+            comp[inst_of(m.group(1))] = m.group(1)
+        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp_n)\s*\)", nl):
+            compn[inst_of(m.group(1))] = m.group(1)
+    nadc = len(afe)
+    if (nadc == 0 or sorted(afe) != list(range(nadc)) or sorted(comp) != sorted(afe)
+            or (old_gen and sorted(compn) != sorted(afe))):
+        sys.exit("adc_scan_map: the ADC macros and their decision nets not found consistently in %s "
+                 "(macros %s, decision %s, comp_n %s)" % (net, sorted(cell.items()), sorted(comp), sorted(compn)))
 
     o = ["// written by signoff/adc_scan_map.py from %s and %s" % (order, rep)]
     o.append("localparam integer NCH = %d;" % len(rep_chains))
@@ -120,6 +145,8 @@ def main():
     for p, suf in SINGLE.items():
         o.append("localparam integer %s = %d;" % (p, find(suf)))
     for p, (pat, w, req) in BUSES.items():
+        if isinstance(pat, tuple):
+            pat, w = next(((pt, wd) for pt, wd in pat if find(pt.format(b=0), False) is not None), pat[0])
         ks = [find(pat.format(b=b), req) for b in range(w)]
         if None in ks:
             o.append("localparam integer %s_W = 0;   // not found" % p)
@@ -160,10 +187,13 @@ def main():
     for i in range(4):
         k = i if i < nadc else 0
         o.append("`define ADC_COMP_%d  dut.%s " % (i, comp[k]))
-        o.append("`define ADC_COMPN_%d dut.%s " % (i, compn[k]))
+        if old_gen:
+            o.append("`define ADC_COMPN_%d dut.%s " % (i, compn[k]))
         o.append("`define ADC_AFE_%d   dut.%s " % (i, afe[k]))
+        o.append("`define ADC_MACRO_%d \"%s\"" % (i, cell[k]))
     open(out, "w").write("\n".join(o) + "\n")
-    print("adc_scan_map: %d chains, %s %d flops, %d ADC instance(s); written %s" % (len(rep_chains), ACC, len(acc), nadc, out))
+    print("adc_scan_map: %d chains, %s %d flops, %d ADC instance(s) (%s); written %s"
+          % (len(rep_chains), ACC, len(acc), nadc, " ".join(cell[i] for i in range(nadc)), out))
 
 
 if __name__ == "__main__":

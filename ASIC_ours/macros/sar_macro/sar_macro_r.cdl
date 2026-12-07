@@ -5,7 +5,7 @@
 * Library Name:  sar_adc
 * Top Cell Name: sar_macro_r
 * View Name:     schematic
-* Netlisted on:  Dec  8 01:44:57 2026
+* Netlisted on:  Dec  8 03:43:32 2026
 ************************************************************************
 
 *.BIPOLAR
@@ -596,5 +596,13 @@ XI13 net3 net10 vdda vssa / sar_macro_r__inverter
 *.PININFO trimb<2>:I trimb<1>:I trimb<0>:I vn:I vp:I latch_out:O vdda:B vref:B 
 *.PININFO vssa:B
 XXCORE clk ctln<7> ctln<6> ctln<5> ctln<4> ctln<3> ctln<2> ctln<1> ctln<0>   ctlp<7> ctlp<6> ctlp<5> ctlp<4> ctlp<3> ctlp<2> ctlp<1> ctlp<0> latch_out   sample trima<4> trima<3> trima<2> trima<1> trima<0> trimb<4> trimb<3>   trimb<2> trimb<1> trimb<0> vdda vn vp vref vssa / sar_macro_r__sar
+MDCAP7 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP6 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP5 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP4 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP3 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP2 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP1 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
+MDCAP0 vssa vdda vssa vssa nfet_01v8 W=961u L=4u M=1
 .ENDS
 

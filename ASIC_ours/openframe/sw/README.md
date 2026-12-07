@@ -27,3 +27,9 @@ A firmware test uses it like this:
    instance i's lane (the other lanes are kept) and sets its bit in the enable register (0x140). Read 0x130 and 0x134:
    they now show the override. `sensing_adc_trim_release(base, i)` gives the instance its calibration's codes back.
    The override registers reset to 0 and are not cleared by a calibration.
+
+The project's shared sensing header (`nanosoc/system/testcodes/sensing_ip.h`) names the same five registers in its own
+style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and `adc_trim_ovr` of
+`SENSING_IP_REGS`, and the macros `SENSING_TRIM_MASK`, `SENSING_TRIM_RESET`, `SENSING_TRIM_END_LO`/`_HI`,
+`SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
+`SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.

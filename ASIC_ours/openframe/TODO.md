@@ -10,10 +10,92 @@ one line what settled it.
 
 ## Which layout
 
-The layout of 19 and 20 Nov is superseded. The signed-off layout is the build of
-28 Nov (commit 64c2be6, no scan chains; README, "Result" under "Red-team review,
-fixes and rebuild"). The tree now has scan chains (merged 5 Dec); its layout can
-replace the 28 Nov one only when every item of the next section is done.
+The tree now builds the chip on the new ADC macros: four converters, `sar_macro`
+and `sar_macro_hv`, the latch inside the macro (README, "The chip on the new ADC
+macros"). **No layout of it has been built yet.** Every earlier layout (the 28 Nov
+one, 64c2be6, no scan; the scan layouts of 5 to 7 Dec on `sar_afe`) is superseded
+for submission by a build of this tree, once the next section is done. The
+sections after it are kept for their history: items in them that the new macros
+settle or change are marked so.
+
+## Owed for the layout on the new ADC macros (8 Dec)
+
+Each on the routed database of one build of this tree, each into a new output
+directory. Nothing of this has been run: no such layout exists yet.
+
+- [ ] **The build** (`Cadence/scripts/run_flow.sh`) to the end of its sign-off
+      stage: no failing endpoint in any view at the hold target the flow now
+      works to, Innovus DRC and process antennas 0, no pin over max_transition.
+- [ ] **Stream-out** (`signoff/run_stream_out.sh`): every master found, the
+      four macros' GDS merged (each names its subcells `<macro>__<cell>`), every
+      macro pin reached (`check_gds.txt`).
+- [ ] **Pegasus DRC** before and after fill (`../Cadence/signoff/run_chip_drc.sh`,
+      `run_fill.sh`): nothing in our routing or on a macro; the macros' `vssa`
+      joined in metal, and no two macros abutting (contract; LVS shows the first).
+- [ ] **Pegasus LVS** (`signoff/run_lvs.sh`): MATCH with the macros as black
+      boxes, `check_macro_supplies.py` PASS for both kinds (four placements: two
+      `sar_macro`, two `sar_macro_hv`, or the mirrored variants config.tcl names);
+      once also `--bb-default --full adc` (every macro at transistor level from its
+      own CDL, on an LVS-only copy with the substrate-isolation marker over each
+      macro; the macros' grounds must be one net in metal). Port ties
+      (`lvs_port_ties.py`). (8 Dec, build of 76dde1d, a trial: both MATCH.)
+- [ ] **ChipFoundry's precheck** in their container on exactly the GDS to be
+      submitted (`signoff/make_cf_project.sh`: the project's `lvs_config.json`
+      names the macros the netlist has).
+- [ ] **The reference's route** from pad 15's pin to each macro at or below
+      10 ohm (`signoff/run_ir_drop_analog.sh`, per macro); the supplies' drop
+      with the macros' measured currents (7 mV static, 3.5 mV at a decision).
+- [ ] **The inputs' routes** (`signoff/run_signal_reff.sh`): `vp`/`vn` per
+      converter, the two of each pair matched.
+- [ ] **Antenna** (`signoff/antenna_adc.py`): `ANTENNA_ADC: PASS`, i.e. the
+      chip's routes into every macro pin within the sky130 limits and nothing
+      inside a macro over its limit apart from the one known item below. (The
+      `ctl` pins' own met3 is 947 against 400 in a macro alone; on the chip the
+      driver's diffusion joins it at met3 and the limit becomes 2200 + 400 A.)
+- [x] **Antenna, one known item: our judgment (8 Dec), not a waiver from anyone
+      else.** In every new macro (both arrays, both switch kinds, mirrored or
+      not), the gate of the termination-capacitor driver `XI9` in each
+      `cdac_8b` is tied to a 9,452 um2 ground-plane fragment of met2 before met4
+      joins it to `vssa`: partial side-area ratio met2 35,973, met3 34,369,
+      against the sky130 rule's 3,748 for its 3.9 um2 (5.8 um2 with the
+      thick-oxide switch) of diffusion. We accept it: the plane has substrate
+      taps; a damaged oxide cannot disturb a conversion (the dummy plate is
+      static), at worst it loads the reference. `antenna_adc.py` prints it as
+      KNOWN and fails on any other net, on this one if its ratio leaves the
+      recorded band, and if it is not found exactly twice per layer per macro
+      kind (eight times on a chip with both kinds). Since the macros of 994ffbc
+      the same net is named in the macro's top cell rather than in
+      `<macro>__sar`: grounded met1 squares under the unit capacitors join the
+      plane through via1 cuts drawn there. Same gate, same plane, same ratios
+      (measured on the builds of 76dde1d and bbf4ba1); the squares reach the gate
+      only through met2 and add nothing. A rule-by-the-letter antenna check at
+      the shuttle or the foundry may still flag it. The array's owner has been
+      told in #163.
+- [ ] **Scan** (`signoff/run_scan_check.sh`) and **the ADC through scan**
+      (`signoff/run_adc_scan_test.sh`; the bench mocks each converter at its
+      macro's `latch_out` net).
+- [ ] **Equivalence** (`signoff/run_lec.sh <dir> both`), and the unmapped and
+      not-compared counts read, not only the pass.
+- [ ] **Timing** in every view (`signoff/run_sta.sh`), with the macros'
+      clock-to-`latch_out` arc (5.1 ns slow) in the half-period path to the SAR
+      logic.
+- [ ] **ATPG** (`signoff/run_atpg.sh`): one cut point per converter on its
+      `latch_out` net; Modus has not yet seen these macros.
+- [ ] **Gate level** with the macros' model (`ADC/sim/sar_macro_model.v`, with a
+      module for each cell the netlist names, mirrored ones included): the
+      boot, the ADC trigger and calibration tests, the board run; with SDF.
+- [x] **`sensing_cal_test` failed 2 of its 4 checks with four converters**
+      (found by the RTL package, 8 Dec): `adc_inst_en` resets with all four
+      converters on, and the test expected one lane. Fixed in the test (8 Dec):
+      it reads the number of converters (`adc_inst_num`), switches them all on,
+      calibrates every one at the same trigger and checks that the calibration
+      sample is 0 in every lane and that nothing is set above the converters'
+      lanes. It passes with four converters (chip RTL, `run_gl_sim.sh RTL=1
+      SMALL_SW=1`) and with one (the project's Xcelium entry point).
+- [ ] **Board and firmware conditions** stated in the README and kept in the
+      firmware: 100 nF at the reference pin; half an ADC clock period at or
+      above 300 ns (`adc_clkdiv` >= 3 at 10 MHz); inputs' common mode at 0.8 V
+      or above.
 
 ## Owed for the layout with scan chains
 
@@ -135,7 +217,22 @@ directory (a check run into an old one can report the old result).
       the 28 Nov build. To confirm by re-timing the database with one source
       latency for both edges; it costs nothing at the board's 100 ns, where that
       path has about 25 ns to spare.
-- [ ] **Fill and density round the ADC macro.** Their knowledge base says
+- [ ] **Fill and density round the ADC macro.** (8 Dec: the new macros carry
+      both fill-block sets, 65/98 to 72/98 and the older 22/24 ... 117/4; the
+      poly block 66/98 was added on 8 Dec, macro branch 248c561. Their outline is larger, four of them: the
+      density windows round them are to be measured again on the new layout.)
+      **8 Dec, trial build of 76dde1d (Cadence fill and DRC decks):** one rule the
+      one-macro layouts passed now fails after fill: `CDR.m1.local.min` (met1
+      grown by 0.6 um must cover 80 % of every 700 um window), 30 windows, worst
+      76.3 %, all of them holding parts of TWO macros: the pairs placed 306 um
+      apart (x 701 and 1301 um, x 2101 and 2701 um); the windows round the middle
+      pair, 506 um apart, pass. A macro covers 13.7 % by that measure (met1 4.9 %)
+      and the chip's fill cannot enter it (met1 fill block). Ways out: place the
+      macros so that no 700 um window holds two of them (gaps of 506 um passed),
+      or met1 fill inside the macros where the analog team allows it. The other
+      results after fill are as on the earlier layouts (whole-wrapper met1 31.8 %
+      and met3 30.3 % against 33 %).
+      Their knowledge base says
       their fill honours the fill-block layers the macro carries (65/98 to
       72/98), density is checked on the filled chip, the blocked area counts,
       and there are no density waivers (README, "Known gaps"). But the PDK their
@@ -263,9 +360,11 @@ These change the layout, so they come before the final sign-off run.
       trim's capacitor").
 - [ ] Trim bits 0 and 1 are one unit each, so the 32 trim codes give 17 levels.
       Intended?
-- [ ] The reference reaches the macro through an `analog_io` pad, which has a
+- [x] The reference reaches the macro through an `analog_io` pad, which has a
       150 ohm series resistor; `analog_noesd_io` is the direct path. Decide
       which the reference should use.
+      **8 Dec:** the ESD-protected pin (`adc_vref_pin esd`), with 100 nF at the
+      pin on the board and the chip's route to each macro at or below 10 ohm.
 - [ ] **+1.4 % gain in the extracted macro** (+1.5 % before the supply change,
       +2.2 % before the new array), at the reset setting. The extraction has 0.14 pF between each capacitor
       array's top plate and `vss` and `vref` (0.20 pF before), which accounts

@@ -98,8 +98,9 @@ if {[sizeof_collection $clk1hz_q] != 1} {
     error "constraints.sdc: no Q pin on [get_object_name $clk1hz_c]"
 }
 create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
+# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; sar_adc.sdc)
 set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
-    -group [get_clocks [list $EXTCLK sar_clk sar_clkc]]
+    -group [add_to_collection [get_clocks [list $EXTCLK sar_clk]] [get_clocks sar_clkc*]]
 
 # the uncertainty, on every clock: clk, swdclk and the generated sar_clk, sar_clkc
 # and clk1hz (which had none)
@@ -118,14 +119,17 @@ foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $
 set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
-# switches) and trima[4:0], trimb[4:0] (the comparator trim). The macro's
+# switches) and trima[4:0], trimb[4:0] (the comparator trim; at the macros on the
+# core the RTL crosses the two buses, which changes nothing here). The macro's
 # library gives them no timing check, so nothing bounded their delay or how far
 # apart they arrive. sarlogic's flops change them just after a rising edge of
 # sar_clk and the comparator decides on the falling edge, half a sar_clk period
-# later: one period of the system clock at the fastest divider setting, 100 ns
-# on the board's clock. That half period is all the DAC has to settle in, and
-# whatever the digital path takes comes out of it. 15 ns bounds the digital part
-# to 15 % of it, and the 27 arrivals to within 15 ns of each other. (The check is
+# later. That half period is all the DAC has to settle in, and whatever the
+# digital path takes comes out of it. The macros on the core need it to be 300 ns
+# or more (adc_clkdiv >= 3 on the board's 10 MHz; ASIC_ours/macros/sar_macro); the
+# divider can be set as fast as one system clock (100 ns on the board), which is
+# what this bound was sized for. 15 ns bounds the digital part to 5 % of 300 ns
+# (15 % of 100), and the 27 arrivals to within 15 ns of each other. (The check is
 # from the launching clock edge, so where the tool counts the clock's insertion
 # delay in it, about 4 ns of the 15 are that; on the 19 Nov database the pins
 # had 11.3 to 12.5 ns of slack against it.) Not scaled with EXTCLK_PERIOD: the

@@ -70,3 +70,18 @@ set scandef_options {-partition accel -chains chain_ACCEL}
 define_scan_chain -name chain_TOP_1 -sdi $P0_1 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[1] -sdo $P1_1 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[1] -shared_output -shared_input
 define_scan_chain -name chain_TOP_2 -sdi $P0_2 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[2] -sdo $P1_2 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[2] -shared_output -shared_input
 define_scan_chain -name chain_TOP_3 -sdi $P0_3 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[3] -sdo $P1_3 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[3] -shared_output -shared_input
+
+# The ADC's own level (sar_adc: the converters, their sarlogic and the clock divider)
+# stays a module of its own in the netlist (8 Dec). The sign-off scripts find the ADC
+# by it: ATPG's ADC part, the scan map (adc_scan_map.py) and the constraints take the
+# instances under it by their names (u_afe, u_logic, g_adc[i].u_afe, sar_clk_reg),
+# which stay the same only while that level is kept. Genus' automatic ungrouping
+# flattened it in one build of the merged tree (8 Dec, build 2: no "module sar_adc"
+# in its netlist) and kept it in the one before. (Sourced here because this is the
+# flow's step between elaboration and syn_generic; it is not a DFT setting.)
+set _sar_adc_h [get_db hinsts -if {.module.name == sar_adc*}]
+if {[llength $_sar_adc_h] == 0} { error "dft_setup.tcl: no instance of module sar_adc* to keep" }
+foreach _h $_sar_adc_h {
+    set_db $_h .ungroup_ok false
+    puts "dft_setup.tcl: [get_db $_h .name] (module [get_db $_h .module.name]) kept as a level: ungroup_ok [get_db $_h .ungroup_ok]"
+}
