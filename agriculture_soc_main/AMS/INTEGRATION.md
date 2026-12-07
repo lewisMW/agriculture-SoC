@@ -1,5 +1,48 @@
 # Executive Summary
 
+**8 Dec 2026: the converters are built on the macros of the analog team's core,
+`sar_macro` (1.8 V sampling switch) and `sar_macro_hv` (thick-oxide switch),
+with the comparator's latch inside them; `sar_afe`, the NAND latch and its
+nand2 cells are no longer in the chip. Everything below this entry is about
+`sar_afe`.**
+
+- **Binding:** the new macros have no Verilog-AMS view. Each is bound whole to
+  its schematic netlist, `spice/sar_macro.sch.scs` and `spice/sar_macro_hv.sch.scs`
+  (`analog/cadence/pv/netlist_spectre.sh`; for `sar_macro_hv` the view list
+  starts with `schematic_hv`). The two macros contain cells of the same name with
+  different contents (`bootstrap_sw`, `cdac_8b`, ...), so `prefix_subckts.py`
+  renames every cell below a macro `<macro>__<cell>`, as the exported GDS and
+  CDL do, and adds the mirrored cells (`sar_macro_r`, `sar_macro_hv_r`) as
+  aliases. `amsd_sky130_macro_lv_sch.scs` binds `sar_macro` alone (one
+  converter: the nanosoc simulation and the wrapper bench);
+  `amsd_sky130_macro_sch.scs` binds both (two or more converters). xmelab
+  refuses a binding for a cell the design does not instantiate, hence two
+  files; a build with a mirrored cell adds its two lines.
+- **Shim:** `sar_ams_shim.vams` drives two input pairs (instance i converts pair
+  i/2) with different sines (`VAMP_V`/`FIN_HZ`, `VAMP1_V`/`FIN1_HZ`), passes the
+  trim override and read-back ports through, and lets a bench hold both pairs at
+  the common mode (`in_zero`) for a calibration.
+- **Four converters at transistor level** (`run_macro_pair_ams.sh`,
+  `tb_macro_pair_ams.v`; sar_macro and sar_macro_hv on each pair, `sar_adc.v`
+  as synthesised): every code within 3 LSB of the ideal code of its pair's input
+  at its sampling instant, the two converters of a pair within 2 LSB of each
+  other, pair 1 following its own input. Without calibration 44/0; with a
+  calibration of all four on equal inputs first (`+cal`) 50/0, every trim at
+  15, every code equal to the ideal or 1 LSB off. With the trims connected
+  straight at the macros (a copy of `sar_adc.v`) the calibration runs to 31 and
+  the codes read 6 to 7 LSB high: 28 checks fail.
+- **Wrapper bench** (`run_wrapper_ams.sh`, one converter on `sar_macro`'s
+  netlist): WRAPPER 11/0.
+- **Firmware suite:** `run_macro_suite.sh sch` replaces `run_afe_suite.sh`
+  (marked superseded): the self-checking firmware tests with the macro bound to
+  its netlist, a pin check of both netlists before anything runs, and `NEG=1`
+  for a negative control that inverts `latch_out` inside each macro. Not run
+  yet. There is no extracted netlist of the new macros in `spice/` and no
+  behavioural configuration.
+- **Plain-digital model:** `ADC/sim/sar_macro_model.v` (all four cells) in
+  place of `ADC/sim/sar_afe_model.v`. `cmp_codes.py` pairs its codes with an
+  AMS run's as before.
+
 **28 Nov 2026: the macro's supply pins become `vdda`, `vssa` and `vref`; it
 has no `vdd` and no `vss`. The files here are changed for that, and so are the
 committed schematic netlist and the Verilog-AMS view. Every result below this

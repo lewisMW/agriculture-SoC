@@ -40,6 +40,7 @@ module tb_macro_pair_ams;
     reg  [3:0] cal = 4'b0000;
     wire       valid;
     wire [31:0] result;
+    wire [19:0] mac_trima, mac_trimb;   // the codes on the macros' trim pins
     always #(TCLK/2.0) clk = ~clk;
 
     sar_ams_shim #(.RESULT_WIDTH(32), .CLK_DIV(CLK_DIV), .NUM_ADC_INSTANCES(4),
@@ -47,6 +48,8 @@ module tb_macro_pair_ams;
         .clk(clk), .rstn(rstn), .en(en), .cal(cal),
         .clk_div(8'd0), .sample_div(8'd0),
         .inst_en(4'b1111), .inst_rst(4'b0000),
+        .trim_ovr_en(4'b0000), .trima_ovr(20'd0), .trimb_ovr(20'd0),
+        .mac_trima(mac_trima), .mac_trimb(mac_trimb),
         .ANALOG_IN(1'b0), .valid(valid), .result(result));
 
     // the instant each instance's sampling switch opened
