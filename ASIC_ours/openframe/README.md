@@ -78,7 +78,7 @@ on the last signed-off layout (7 Dec, one `sar_afe`), on a four-`sar_afe` layout
 | `run_lvs.sh`, `../Cadence/signoff/chip_lvs_src.py` | source side only: the last layout's netlist, and the same with its macro replaced by the four new cells | as before for `sar_afe`; each new cell stubbed from its CDL, with `--full adc` each kind's own CDL included |
 | `make_cf_project.sh`, `cf_relabel_gds.py`, `cf/` | the last layout's stream-out | project written; `lvs_config.json` names the macros the netlist has |
 | `adc_scan_map.py`, `run_scan_check.sh`, `run_adc_scan_test.sh` | the four-`sar_afe` layout | `SCAN_CHECK: PASS`, `ADC_SCAN: PASS`; with the new macros the map names each `latch_out` net (tried on that netlist edited to the new cells) |
-| `run_atpg.sh` (comparator mock) | the four-`sar_afe` netlist; the same edited to the new cells | the cut points that build used; one per `latch_out` net. Modus itself not run |
+| `run_atpg.sh` (comparator mock) | the four-`sar_afe` netlist; the same edited to the new cells | the cut points that build used; one per `latch_out` net. Modus itself not run then (since: `TODO.md`, "ATPG") |
 | `run_lec.sh` | not run | strips every macro kind's supply pins |
 | `run_signal_reff.sh` | the last layout | the inputs' resistance as before; the `vp`/`vn` path not run |
 | `antenna_adc.py` (new) | the last layout; each new macro alone | see below |

@@ -80,7 +80,14 @@ directory. Nothing of this has been run: no such layout exists yet.
       clock-to-`latch_out` arc (5.1 ns slow) in the half-period path to the SAR
       logic.
 - [ ] **ATPG** (`signoff/run_atpg.sh`): one cut point per converter on its
-      `latch_out` net; Modus has not yet seen these macros.
+      `latch_out` net. Modus writes a pseudo-input into the vectors by forcing
+      the output pin of the cell that drives the cut net, and a net driven only
+      by a black-box macro has none (TVE-999 "No force point defined", build of
+      bbf4ba1, 8 Dec), so the ADC part's netlist copy drives each `latch_out`
+      net through an added buffer. On that build: the full part PASS (both SDF
+      corners); the ADC part's two Modus passes complete (8,875 of 8,882 faults
+      tested, 6 redundant, the one aborted fault tested in the second pass).
+      Owed: the ADC part's pattern simulation at both corners (about 45 min).
 - [ ] **Gate level** with the macros' model (`ADC/sim/sar_macro_model.v`, with a
       module for each cell the netlist names, mirrored ones included): the
       boot, the ADC trigger and calibration tests, the board run; with SDF.
