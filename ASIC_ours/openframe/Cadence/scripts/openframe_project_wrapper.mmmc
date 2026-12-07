@@ -52,9 +52,11 @@ set io_min_libs [list \
 #                    its timing/lib files: the pt-etm ones for it predate its
 #                    final layout. Every stage log lists the file each block is
 #                    timed with in each view (below).
-#   sar_afe (ADC)    ss_100C_1v60, tt (25 and 100 C), ff_100C_1v95. No -40 C file:
-#                    MISSING. Its only arcs are clk -> outp/outn, estimates scaled
-#                    per corner, and it has no setup or hold check of its own.
+#   ADC macros       (config.tcl's adc_macros: sar_macro, sar_macro_hv) ss_100C_1v60,
+#                    tt (25 and 100 C), ff_100C_1v95. No -40 C file: MISSING. Their
+#                    only arc is clk -> latch_out, a rising_edge (register-like)
+#                    arc from Spectre delays of the core's schematic times 1.6, and
+#                    they have no setup or hold check of their own.
 #   pads             not in this block: the frame's. (The PDK has the gpiov2 pad at
 #                    ff_ff_n40C_1v95_5v50 and at ss corners, for a pin budget.)
 # So the two -40 C views take the files of the nearest corner where there is no
@@ -135,8 +137,8 @@ foreach _l [concat $DFFRAM_LIBS_SLOW $DFFRAM_LIBS $DFFRAM_LIBS_FAST $DFFRAM_LIBS
     if {![file exists $_l]} { error "openframe_project_wrapper.mmmc: no timing library $_l" }
 }
 
-# sar_afe (the ADC's analog front-end macro) has one .lib per corner of this
-# file, matched to the standard cells' corner (ASIC_ours/macros/sar_afe/README.md).
+# Each ADC macro has one .lib per corner of this file, matched to the standard
+# cells' corner (ASIC_ours/macros/sar_macro/README.md).
 create_library_set -name default_libset_max\
    -timing\
     [list $SC_LIB_SLOW \

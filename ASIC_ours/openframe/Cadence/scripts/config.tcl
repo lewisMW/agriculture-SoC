@@ -79,17 +79,27 @@ foreach _m $dffram_macros {
 }
 # ADC instances (agriculture_soc_main/ADC/extra_adc_instances.md): the sensing
 # peripheral's NUM_ADC_INSTANCES, 1 to 4, all sampling as one unit. Instance 0 is
-# u_adc/u_afe (u_logic, u_latch), instance i > 0 u_adc/g_adc[i].u_afe and so on.
-# adc_macros names the analog front-end macro of each instance, instance 0 first:
-# today every one is sar_afe (the RTL's per-instance choice is a stub in sar_adc.v
-# that instantiates sar_afe for all). A macro is found by name under
-# ../../../macros/*/ (adc_macro_file): <macro>.lef, .gds, .cdl and
-# <macro>__<corner>.lib; its pins are assumed to be sar_afe's (vinp/vinn on its
-# left edge, supplies vdda/vssa/vref). The floorplan puts the instances in a row,
-# instance 0 at the top right and the others to its left (floorplan.tcl).
+# u_adc/u_afe (and u_logic), instance i > 0 u_adc/g_adc[i].u_afe and so on.
+# adc_macros names the hard macro of each instance, instance 0 first. They are the
+# ADC on the analog team's core (ASIC_ours/macros/sar_macro/README.md): comparator,
+# its SR latch and output driver are inside the macro, so there is no comparator
+# latch of standard cells beside it any more. Instance i takes input pair i/2 (pads
+# 16/17 for instances 0-1, pads 12/13 for 2-3); even instances are sar_macro (the
+# 1.8 V sampling switch), odd ones sar_macro_hv (the thick-oxide switch), so each
+# pair feeds one of each and the two switches can be compared on one signal. This
+# list has to name, per instance, the cell the netlist has there (the RTL's choice
+# in agriculture_soc_main/ADC/sar_adc.v); floorplan.tcl stops if they differ. A
+# macro is found by name under ../../../macros/*/ (adc_macro_file): <macro>.lef,
+# .gds, .cdl and <macro>__<corner>.lib. Its pins are assumed to be the core's
+# (vp/vn on its left edge, its digital pins on its right edge, latch_out out,
+# supplies vdda/vssa/vref); the mirrored variants (sar_macro_r, sar_macro_hv_r: the
+# inputs on the right edge) are not used here. The scripts also still take the old
+# macro sar_afe (vinp/vinn), which the open variant's flow uses.
+# The floorplan puts the instances in a row, instance 0 at the top right and the
+# others to its left (floorplan.tcl).
 # Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
 set adc_instances 4
-set adc_macros {sar_afe sar_afe sar_afe sar_afe}
+set adc_macros {sar_macro sar_macro_hv sar_macro sar_macro_hv}
 if {$adc_instances < 1 || $adc_instances > 4} { error "config.tcl: adc_instances is $adc_instances; 1 to 4" }
 if {[llength $adc_macros] != $adc_instances} { error "config.tcl: adc_macros names [llength $adc_macros] macros for $adc_instances instances" }
 proc adc_macro_file {macro suffix} {
@@ -98,9 +108,10 @@ proc adc_macro_file {macro suffix} {
     return [lindex $f 0]
 }
 set adc_macro_set [lsort -unique $adc_macros]
-# With more than one instance the comparator latch's module (sar_comp_latch, kept
-# by dont_touch) is instantiated several times, and Innovus' reorder_scan refuses a
-# netlist that is not unique (IMPSP-9027; the 6 Dec build stopped in placement).
+# With more than one instance a module may be instantiated several times (on the
+# old macro: the comparator latch sar_comp_latch, kept by dont_touch), and Innovus'
+# reorder_scan refuses a netlist that is not unique (IMPSP-9027; the 6 Dec build
+# stopped in placement). Kept for whatever Genus leaves shared.
 # Innovus makes its own copy of each such module when the design is read: set here,
 # before 2_pnr_setup.tcl's init_design (Innovus only, and only while no design is
 # loaded; Genus reads this file too).
