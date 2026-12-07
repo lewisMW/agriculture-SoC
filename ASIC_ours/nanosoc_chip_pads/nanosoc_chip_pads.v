@@ -63,8 +63,8 @@ module nanosoc_chip_pads (
   inout  wire          VSSA_PAD0,
   inout  wire          VSSA_PAD1,
 
-  // SAR ADC analog inputs (sky130_ef_io__analog_pad), straight to the sar_afe
-  // macro's vinp/vinn with no cell in between
+  // SAR ADC analog inputs (sky130_ef_io__analog_pad), straight to the ADC
+  // macros' vp/vn with no cell in between
   inout  wire          ADC_VINP,
   inout  wire          ADC_VINN,
 
@@ -158,7 +158,7 @@ wire [15:0] soc_gpio_port1_z; // GPIO SOC tristate output hiz
 wire pad_se_i;
 
 // SAR ADC analog inputs: analog pad P_CORE -> nanosoc_chip ADC_VINP/ADC_VINN ->
-// sar_adc u_adc -> sar_afe u_afe vinp/vinn. Analog nets: P&R must not buffer them.
+// sar_adc u_adc -> the macros' (u_afe, g_adc[i].u_afe) vp/vn. Analog nets: P&R must not buffer them.
 wire pad_adc_vinp;
 wire pad_adc_vinn;
 // VREF for the ADC - again should not buffer

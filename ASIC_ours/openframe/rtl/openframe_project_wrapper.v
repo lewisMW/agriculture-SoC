@@ -219,7 +219,7 @@ wire [15:0] soc_gpio_port1_z; // GPIO SOC tristate output hiz
 wire pad_se_i;
 
 // SAR ADC analog inputs, two pairs: analog pad -> nanosoc_chip ADC_VINP[k]/ADC_VINN[k]
-// -> sar_adc u_adc vinp[k]/vinn[k] -> the sar_afe macros of ADC instances 2k and 2k+1.
+// -> sar_adc u_adc vinp[k]/vinn[k] -> the ADC macros of instances 2k (sar_macro) and 2k+1 (sar_macro_hv).
 // Pair 0 is pads 16/17, pair 1 pads 12/13. Analog nets: P&R must not buffer them.
 wire [1:0] pad_adc_vinp;
 wire [1:0] pad_adc_vinn;
