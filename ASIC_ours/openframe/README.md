@@ -91,9 +91,12 @@ It reproduces Magic's 23,604 on `sar_afe`'s comparator inputs and the macro
 README's 13.3 / 47 on the new core's. On the new macros alone it reports, in all
 four cells, the arrays' termination-capacitor driver (`XI9` in each `cdac_8b`,
 a 0.15 um2 gate tied to a ground-plane fragment of met2, before met4 joins it to
-`vssa`) at 35,973 against 3,748: a damaged oxide there costs a static load on the
-reference, not the conversion (with the macro agent, 8 Dec); and each `ctl` pin's
-own met3 at 947 against 400, which the chip's driver diffusion covers once routed.
+`vssa`) at 35,973 against 3,748: a damaged oxide there costs at worst a static
+load on the reference, not the conversion. We accept it (8 Dec): the check lists it
+as KNOWN and fails on anything else, and on it if its ratio grows (`TODO.md`; a
+check by the letter of the rule at the shuttle or the foundry may still flag it).
+Each `ctl` pin's own met3 is 947 against 400 in a macro alone, which the chip's
+driver diffusion covers once routed.
 
 ## What is here
 
