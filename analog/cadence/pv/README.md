@@ -554,13 +554,18 @@ What the top cell adds:
   to the macro's top and bottom edges; the only metal under them there is the
   `vref` decaps' own met4, under the inner right strap, which is `vref` too.
 - **Fill blocks** over the two arrays with the gap between them, the inputs'
-  corridor, and the comparator with the latch: diffusion, li1 and met1 to met5
-  `fill_block` (GDS 65/98, 67/98, 68/98 to 72/98), and the same boxes on the
+  corridor, and the comparator with the latch: diffusion, poly, li1 and met1
+  to met5 `fill_block` (GDS 65/98, 66/98, 67/98, 68/98 to 72/98), and the same boxes on the
   older obstruction layers `cfom` and `cmm1` to `cmm5` `waffleDrop` (GDS 22/24,
   62/24, 105/52, 107/24, 112/4, 117/4), which are the only ones some releases
   of the open PDK's Magic read (`MACRO_OLD_FILLBLOCK=0` leaves them out).
   Pegasus reports the older layers as `diff.oldfill.2` and `m1.oldfill.2` to
   `m5.oldfill.2`, "not supported", which `run_drc.sh` files with the fill rules.
+  Poly needs its own block: the PDK's fill deck (`Sky130_FILLGEN/fillgen.v08.pvl`)
+  keeps poly fill out of `poly_fill_block` (66/98) and of drawn diffusion and
+  poly, not out of the diffusion block. Until 8 Dec 2026 the macros had no poly
+  block, so a chip fill run would have put poly fill over the arrays and the
+  comparator.
 - **The PR boundary** (the LEF's SIZE).
 
 The schematic is the core's symbol with a pin per core pin.

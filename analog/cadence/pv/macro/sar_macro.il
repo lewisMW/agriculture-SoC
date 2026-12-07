@@ -25,7 +25,7 @@
 ;     edges, the supplies on the core's six met4 straps (vssa, vdda, vref from
 ;     each edge inward), carried on over the decap rows to the top and bottom
 ;     edges;
-;   - fill blocks (diffusion, li1, met1 .. met5 fill_block; and cfom,
+;   - fill blocks (diffusion, poly, li1, met1 .. met5 fill_block; and cfom,
 ;     cmm1 .. cmm5 waffleDrop, the older layers the open PDK's Magic reads)
 ;     over the two arrays with the gap between them, the inputs' corridor, and
 ;     the comparator with the latch;
@@ -129,7 +129,9 @@ let((xf inst)
 ; ------------------------------------------------------------ fill blocks --
 ; boxes in the core's frame (arrays + gap, inputs' corridor, comparator + latch)
 let((boxes layers)
-  layers = list(list("diff" "fill_block") list("li1" "fill_block") list("met1" "fill_block")
+  ; poly has a block of its own: the PDK's fill deck keeps poly fill out of
+  ; poly fill_block (66/98) only, not out of the diffusion block
+  layers = list(list("diff" "fill_block") list("poly" "fill_block") list("li1" "fill_block") list("met1" "fill_block")
                 list("met2" "fill_block") list("met3" "fill_block") list("met4" "fill_block")
                 list("met5" "fill_block"))
   when(oldBlocks
