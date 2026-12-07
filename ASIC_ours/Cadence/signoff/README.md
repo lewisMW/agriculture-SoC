@@ -572,7 +572,15 @@ listed in `src/verilog_scan.txt`:
   `<cell>__sarcta__C0` black-boxed as in the macro's own LVS. Two macros
   compared at transistor level need their `vssa` joined in metal: the substrate
   is one region, and with the grounds apart Pegasus reports a stamping conflict
-  (`analog/cadence/pv/README.md`, last section).
+  (`analog/cadence/pv/README.md`, last section). The same holds between the
+  macros' ground and the chip's `vssd1`, whose standard-cell taps sit in the same
+  substrate: with both stamping it, every macro cell shows its devices' bulk as an
+  extra pin (the OpenFrame chip with one `sar_afe`, 10 Nov, and the trial build
+  on the new macros, 8 Dec). The OpenFrame `run_lvs.sh` therefore runs `--full adc`
+  on an LVS-only copy of the GDS with the substrate-isolation marker (areaid.st,
+  81/53) over each macro (`../../openframe/signoff/lvs_isolate_macros.py`): MATCH
+  on the 8 Dec trial build. A direct `run_chip_lvs.sh --full adc` call on a chip
+  GDS with two grounds needs the same copy.
 
 ### Chip options added to the deck
 
@@ -638,7 +646,7 @@ cell edge) and thousands of "Malformed device" errors from the IO cells' HV
 and ESD devices, which the deck does not recognise.
 
 Transistor level (`--full`), tried with a test layout of the macros
-(`$RUNS/lvs-unit/macro`):
+(`$RUNS/lvs-unit/macro`, one ground for the whole test layout):
 - `--full sar_afe` works (run `full-afe3`, MATCH). Inside the chip comparison
   `sar_afe` and its subcells match at transistor level: `cdac_8b`, `inverter`,
   `bootstrap_sw`, `mim_cap_adc`, `trim` and `comparator`. The trim's MOM unit

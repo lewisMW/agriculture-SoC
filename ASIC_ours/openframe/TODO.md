@@ -212,6 +212,17 @@ directory (a check run into an old one can report the old result).
       both fill-block sets, 65/98 to 72/98 and the older 22/24 ... 117/4; the
       poly block 66/98 was added on 8 Dec, macro branch 248c561. Their outline is larger, four of them: the
       density windows round them are to be measured again on the new layout.)
+      **8 Dec, trial build of 76dde1d (Cadence fill and DRC decks):** one rule the
+      one-macro layouts passed now fails after fill: `CDR.m1.local.min` (met1
+      grown by 0.6 um must cover 80 % of every 700 um window), 30 windows, worst
+      76.3 %, all of them holding parts of TWO macros: the pairs placed 306 um
+      apart (x 701 and 1301 um, x 2101 and 2701 um); the windows round the middle
+      pair, 506 um apart, pass. A macro covers 13.7 % by that measure (met1 4.9 %)
+      and the chip's fill cannot enter it (met1 fill block). Ways out: place the
+      macros so that no 700 um window holds two of them (gaps of 506 um passed),
+      or met1 fill inside the macros where the analog team allows it. The other
+      results after fill are as on the earlier layouts (whole-wrapper met1 31.8 %
+      and met3 30.3 % against 33 %).
       Their knowledge base says
       their fill honours the fill-block layers the macro carries (65/98 to
       72/98), density is checked on the filled chip, the blocked area counts,

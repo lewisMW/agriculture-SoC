@@ -98,6 +98,7 @@ On the trial builds (8 Dec; hold failing, so the timing is not judged here):
 | `antenna_adc.py` | one chip route over (instance 0's `ctlp<4>` at met4, 3,030 against 2,552) | PASS (the known item only) |
 | Reference, pad pin to each macro | 4.5 to 7.4 ohm (the no-ESD pin, before the decision) | 4.3 to 5.8 ohm (the ESD-protected pin): within 10 |
 | Chip DRC before fill | only the known standard-cell and DFFRAM-internal results | the same; nothing in our routing or on a macro |
+| Fill, chip DRC after fill | not run | the known results, and one density rule the one-macro layouts passed: met1 local density (`CDR.m1.local.min`) 76.3 % against 80 % in the 30 windows that hold two macros 306 um apart (`TODO.md`) |
 
 **Full LVS with two grounds.** The chip has two grounds on one p-substrate, `vssd1`
 under the standard cells and `vssd2` (the macros' `vssa`) under the macros. The PDK
