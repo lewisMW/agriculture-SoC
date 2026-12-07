@@ -66,7 +66,7 @@ fail=0
 
 case " $CHECKS " in *" antenna "*|*" extraction "*)
     # ---- self-test ----------------------------------------------------------------
-    D="$OUT/antenna_selftest"; rm -rf "$D"; mkdir -p "$D"
+    D="$OUT/antenna_selftest"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D"   # an earlier run moved aside, not removed
     cat > "$D/t.tcl" <<'EOF'
 crashbackups stop
 drc off
@@ -104,7 +104,7 @@ EOF
     fi
 
     # ---- the chip: extraction and antenna check -------------------------------------
-    D="$OUT/antenna"; rm -rf "$D"; mkdir -p "$D"
+    D="$OUT/antenna"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D"   # an earlier run moved aside, not removed
     cat > "$D/a.tcl" <<EOF
 crashbackups stop
 drc off
@@ -203,7 +203,7 @@ EOF
 esac
 
 case " $CHECKS " in *" drc "*)
-    D="$OUT/drc"; rm -rf "$D"; mkdir -p "$D"
+    D="$OUT/drc"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D"   # an earlier run moved aside, not removed
     cat > "$D/d.tcl" <<EOF
 crashbackups stop
 snap internal

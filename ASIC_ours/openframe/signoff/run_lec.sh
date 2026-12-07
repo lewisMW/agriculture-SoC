@@ -51,7 +51,7 @@ result () {  # <name> <log>: PASS only if the dofile ran to its end, every flat 
 
 # ---- lec1: RTL -> synthesis netlist, from Genus' dofile ------------------------
 if [ "$WHAT" = lec1 ] || [ "$WHAT" = both ]; then
-    D="$OUT/lec1"; rm -rf "$D"; mkdir -p "$D"
+    D="$OUT/lec1"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D"   # an earlier run moved aside, not removed
     python3 - "$DOF" "$D/rtl2gate.do" "$S" "$O" "$D" "$CFG" <<'EOF'
 import os, re, sys
 src, dst, s, o, d, cfg = sys.argv[1:]
@@ -85,7 +85,7 @@ fi
 
 # ---- lec2: synthesis netlist -> signoff netlist ---------------------------------
 if [ "$WHAT" = lec2 ] || [ "$WHAT" = both ]; then
-    D="$OUT/lec2"; rm -rf "$D"; mkdir -p "$D/work"
+    D="$OUT/lec2"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D/work"   # an earlier run moved aside, not removed
     [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
     # the routed netlist, logic only (no supply pins, no physical-only cells)
     ( cd "$D/work" && innovus -stylus -no_gui -batch -execute \

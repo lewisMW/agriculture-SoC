@@ -28,6 +28,13 @@
 #   Cadence/scripts/ir_drop_analog.tcl
 #   sim/, cf/                         simulation, the ChipFoundry project files
 #   ASIC_ours/Cadence/signoff/        the stream-out, DRC and LVS scripts
+#   agriculture_soc_main/ADC/sim/,    the peripheral's simulation models and
+#   agriculture_soc_main/ADC/tb/,     benches, its verification and its AMS set-up:
+#   agriculture_soc_main/verif/,      no ASIC file list names them (ADC/sim is in
+#   agriculture_soc_main/AMS/         accelerator_sim.flist, which only the
+#                                     simulation list top_qs.flist includes), no
+#                                     flow script reads them, and synthesis read
+#                                     none of them (8 Dec, 01_synth.log's read_hdl)
 # Anything else counts, on purpose: a file wrongly taken for an input costs a
 # rebuild, one wrongly left out would let a changed design pass for the built one.
 # Untracked files never count: every build leaves some, and a new source file
@@ -47,7 +54,9 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/Cadence/scripts/ir_drop_analog.tcl'
          ':(exclude)ASIC_ours/openframe/signoff/signal_reff.tcl' ':(exclude)ASIC_ours/openframe/signoff/ir_drop_analog_reff.tcl'
          ':(exclude)ASIC_ours/openframe/sim' ':(exclude)ASIC_ours/openframe/cf'
-         ':(exclude)ASIC_ours/Cadence/signoff' )
+         ':(exclude)ASIC_ours/Cadence/signoff'
+         ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
+         ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS' )
 
 new_enough () {   # is "$1" a git of version 2.5 or later?
     local v maj min

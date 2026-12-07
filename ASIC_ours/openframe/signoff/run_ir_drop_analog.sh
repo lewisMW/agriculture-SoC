@@ -32,7 +32,10 @@ OUT="$1"; shift
 DB="$SD/../Cadence/scripts/openframe_project_wrapper_signoff"
 if [ $# -ge 1 ] && [[ "$1" != *=* ]]; then DB="$1"; shift; fi
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
-DB="$(cd "$DB" && pwd)"; rm -rf "$OUT"; mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
+DB="$(cd "$DB" && pwd)"
+# an earlier output directory is moved aside (<out>.prev-<time>), never removed
+OUT="${OUT%/}"; [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
 # OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
 source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 SETS="set DB {$DB}; set OUT {$OUT}"

@@ -15,7 +15,13 @@
 #         latch_out pin for sar_macro*, whose latch is inside; for the earlier
 #         sar_afe on its outside latch's outputs, q true and qn complemented so
 #         that never q = qn), serial scan format (every bit shifted in at
-#         gpio_in[24] and out at gpio_out[0]), hierarchical netlist. A check of the
+#         gpio_in[24] and out at gpio_out[0]), hierarchical netlist. Modus applies
+#         a pseudo-input in the vectors by forcing the output pin of the cell that
+#         drives the cut net; a net driven only by a black box (the macro's
+#         latch_out) has none (write_vectors: TVE-999 "No force point defined"), so
+#         in this part's copy of the netlist (<top>.hier_adc.v) each sar_macro*'s
+#         latch_out drives the cut net through an added sky130 buffer,
+#         atpg_comp_mock_<i>, whose output is the force point. A check of the
 #         ADC's logic at gate level only: no tester can drive the pseudo-input, so
 #         these patterns are not for production and are not committed. A second
 #         pass takes the faults this one aborted (the clock divider's falling-edge
@@ -29,12 +35,18 @@
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
 #   NET_DIR=   a write_sim_netlist.tcl output to use (e.g. run_scan_check.sh's
 #              <out>/net, whose SDF is also used) instead of writing it again
+#   HIER_NET=  the hierarchical netlist for the adc part, supply pins removed (an
+#              earlier run's <out>/<top>.hier.v of the same database), instead of
+#              writing it again from <routed_db_dir> in Innovus
 #   PARTS=     "full adc" (default), or one of them
 #   SDF_MTM=   the SDF triplet entries to simulate, in turn (default "MAXIMUM MINIMUM":
 #              ss 1.60 V 100 C, then ff 1.95 V -40 C, as write_sim_netlist.tcl writes it)
 #   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
 #   SEQATPG_DEPTH= time frames for its sequential ATPG (default 16)
-#   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus)
+#   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus). Modus
+#              23.1 refuses a newer Linux kernel than it knows ("platform not
+#              supported"); on such a machine the launcher must put a uname shim
+#              that reports a supported version first in PATH
 #   ATPG_LIB=  the Modus cell library to use instead of ../Cadence/outputs/atpg's
 #   PINASSIGN= a Genus pin assignment (<top>.FULLSCAN.pinassign) to use instead of
 #              writing it from the synthesis session (to recheck an earlier build
@@ -51,7 +63,8 @@
 #   - atpg/ignore_measures, scan flops whose capture ATPG does not measure (globs
 #     over Modus' instance names, each of which must match): a known capture race
 #   - the routed netlist (flat for full, hierarchical for adc) with its supply
-#     pins removed; the SDF names the same instances
+#     pins removed; the SDF names the same instances (for adc, plus the buffers
+#     above, which have no SDF entry)
 # The DFFRAM blocks and the ADC macros (sar_macro*, or the earlier sar_afe) are black
 # boxes to Modus; in the simulations they are dffram_pg_models.v (unpowered: X, as
 # Modus has them) and the macros' behavioural model (sar_macro_model.v, or
@@ -60,7 +73,8 @@
 # capture clock high 45 ns; Modus' default 8 ns pulse is too short at the slow
 # corner for the accelerator's falling-edge flops.
 #
-# Output: <out_dir>/atpg_summary.txt; <out_dir>/<part>/ (Modus work directory:
+# Output (an existing <out_dir> is first moved aside to <out_dir>.prev-<time>):
+# <out_dir>/atpg_summary.txt; <out_dir>/<part>/ (Modus work directory:
 # testresults/logs, testresults/verilog; modus.out, patsim_<corner>.log). Exit 0 only if
 # every part traces all four chains and its simulation has no miscompare.
 # =====================================================================
@@ -75,7 +89,9 @@ S="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" && pwd)"; O="$(cd "${OF_FLOW_DI
 LIB="${ATPG_LIB:-$O/atpg/sky130_fd_sc_hd_atpg.v}"
 MTM="${SDF_MTM:-MAXIMUM MINIMUM}"; PARTS="${PARTS:-full adc}"
 MODUS="${MODUS:-$([ -x "$HOME/bin/modus" ] && echo "$HOME/bin/modus" || echo modus)}"
-rm -rf "$OUT"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+# an earlier output directory is moved aside (<out>.prev-<time>), never removed
+OUT="${OUT%/}"; [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
 source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 [ -s "$LIB" ] || { echo "no $LIB (run_flow.sh's inputs stage writes it)"; exit 2; }
@@ -322,6 +338,7 @@ for P in $PARTS; do
         python3 "$SD/../sim/sdf_flat_names.py" "$SDF" "$OUT/$TOP.flat.sdf" > "$OUT/sdf_names.log" 2>&1
         run_part full "$OUT/$TOP.flat.v" "$OUT/$TOP.flat.sdf" "" "" "-scanformat parallel" yes || rc=1 ;;
     adc)
+        [ -n "${HIER_NET:-}" ] && { [ -s "$HIER_NET" ] || { say "adc: no $HIER_NET"; rc=1; continue; }; cp "$HIER_NET" "$OUT/$TOP.hier.v"; }
         if [ ! -s "$OUT/$TOP.hier.v" ]; then
             ( cd "$OUT" && innovus -stylus -no_gui -batch -execute \
                 "read_db {$DB}; write_netlist {$OUT/$TOP.routed.v}; exit" -log "$OUT/hier_netlist" < /dev/null > /dev/null 2>&1 )
@@ -339,9 +356,9 @@ for P in $PARTS; do
         # the net of the macro's latch_out pin. sar_afe: on its outside latch's outputs
         # (instance 0 comp/comp_n; instance i g_adc[i].comp/comp_n). Escaped names are
         # written with their backslash and without the trailing space, as Modus has them.
-        CUT="$(python3 - "$OUT/$TOP.hier.v" "$ADC" 2>&1 <<'PY'
+        CUT="$(python3 - "$OUT/$TOP.hier.v" "$ADC" "$OUT/$TOP.hier_adc.v" 2>&1 <<'PY'
 import re, sys
-net, adc = sys.argv[1], sys.argv[2]
+net, adc, edited = sys.argv[1], sys.argv[2], sys.argv[3]
 t = open(net, errors="replace").read()
 inst = list(re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", t, re.M | re.S))
 if not inst:
@@ -350,6 +367,8 @@ def idx(name):
     m = re.search(r"g_adc\[(\d+)\]", name)
     return int(m.group(1)) if m else 0
 out = ["# the comparators' decisions, mocked: one pseudo-input per instance"]
+edits = []      # (start, end, new text) in t; new cells per module end
+added = {}      # offset of the module's endmodule -> lines to add there
 for m in sorted(inst, key=lambda m: idx(m.group(2))):
     cell, name, body = m.groups()
     i = idx(name)
@@ -358,19 +377,37 @@ for m in sorted(inst, key=lambda m: idx(m.group(2))):
         lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", body)
         if not lo:
             sys.exit("%s %s: latch_out not connected" % (cell, name))
-        out.append('CUTPOINTS "%s.%s" = +comp_mock%s;' % (adc, lo.group(1), suf))
+        cn = lo.group(1)
+        # the macro now drives a new net; an added buffer drives the cut net from it
+        # (the buffer's output is the force point Modus needs)
+        s = m.start(3) + lo.start(1)
+        edits.append((s, s + len(cn), "atpg_latch_out_%d" % i))
+        # (the new net declared before its first use, the instance)
+        edits.append((m.start(), m.start(), "   wire atpg_latch_out_%d;\n" % i))
+        em = t.find("endmodule", m.end())
+        if em < 0:
+            sys.exit("%s %s: no endmodule after it" % (cell, name))
+        added.setdefault(em, []).append(
+            "   sky130_fd_sc_hd__buf_1 atpg_comp_mock_%d (.A(atpg_latch_out_%d), .X(%s%s));\n"
+            % (i, i, cn, " " if cn.startswith("\\") else ""))
+        out.append('CUTPOINTS "%s.%s" = +comp_mock%s;' % (adc, cn, suf))
     else:
         if not re.search(r"sar_comp_latch\w* (?:\\g_adc\[%d\]\.)?u_latch" % i if i else r"sar_comp_latch\w* u_latch", t):
             sys.exit("no comparator latch (sar_comp_latch u_latch) for instance %d" % i)
         base = "comp" if i == 0 else "\\g_adc[%d].comp" % i
         out.append('CUTPOINTS "%s.%s" = +comp_mock%s, "%s.%s_n" = -comp_mock%s;' % (adc, base, suf, adc, base, suf))
+for pos in sorted(added):
+    edits.append((pos, pos, "".join(added[pos])))
+for s, e, new in sorted(edits, reverse=True):
+    t = t[:s] + new + t[e:]
+open(edited, "w").write(t)
 print("\n".join(out))
 PY
 )" || { say "adc: $CUT"; rc=1; continue; }
-        say "adc: $(printf '%s\n' "$CUT" | grep -c '^CUTPOINTS') comparator(s) mocked"
-        run_part adc "$OUT/$TOP.hier.v" "$SDF" "$CUT" \
+        say "adc: $(printf '%s\n' "$CUT" | grep -c '^CUTPOINTS') comparator(s) mocked; $(grep -c '^ *sky130_fd_sc_hd__buf_1 atpg_comp_mock_' "$OUT/$TOP.hier_adc.v") buffer(s) added as force points ($TOP.hier_adc.v)"
+        run_part adc "$OUT/$TOP.hier_adc.v" "$SDF" "$CUT" \
             "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1
-        run_adcseq "$OUT/$TOP.hier.v" "$SDF" || rc=1 ;;
+        run_adcseq "$OUT/$TOP.hier_adc.v" "$SDF" || rc=1 ;;
     *) say "unknown part $P"; rc=1 ;;
     esac
 done
