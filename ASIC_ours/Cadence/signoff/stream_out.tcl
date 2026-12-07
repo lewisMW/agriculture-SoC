@@ -97,6 +97,8 @@ foreach m [lsort [array names cnt]] {
         # sar_afe, sar_afe_r, sar_afe_b: subcells prefixed <cell>__, no clashes
         set src $MACRO_ROOT/sar_afe/$m.gds
     } elseif {[llength [glob -nocomplain $MACRO_ROOT/*/$m.gds]]} {
+        # the other repo macros by name, the ADC macros sar_macro, sar_macro_hv and
+        # their _r variants among them (each prefixes its subcells <cell>__)
         set src [lindex [glob $MACRO_ROOT/*/$m.gds] 0]
     } else {
         foreach g $EXTRA_GDS { if {[string match *$m* [file tail $g]]} { set src $g } }

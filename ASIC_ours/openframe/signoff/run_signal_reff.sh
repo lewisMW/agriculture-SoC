@@ -2,7 +2,7 @@
 # =====================================================================
 # run_signal_reff.sh -- effective resistance of the ADC's analog inputs, from the
 # wrapper's pins (input pair 0: analog_io[16]/[17], ADC 0-1; pair 1: analog_io[12]/[13],
-# ADC 2-3) to the sar_afe macros' vinp and vinn pins, in the routed wiring (signal_reff.tcl extracts it; the resistor network is
+# ADC 2-3) to the ADC macros' analog input pins (vp/vn; vinp/vinn on the earlier sar_afe), in the routed wiring (signal_reff.tcl extracts it; the resistor network is
 # solved here).
 #
 # Usage: ./run_signal_reff.sh <out_dir> [<routed_db_dir>]
@@ -69,7 +69,9 @@ res_by = {}            # (adc, pin) -> ohm: from the wrapper's port of that ADC'
 pair_of = {}           # adc -> (pair, {pin: port})
 cap_by = {}
 groups = sorted({(int(pp), pin) for pin, pp in re.findall(r"^PIN (\S+) PAIR (\d+) ", info, re.M)})
-for pin in ("vinp", "vinn"):
+m_in = re.search(r"^INPUTS (\S+) (\S+)$", info, re.M)
+PLUS, MINUS = (m_in.group(1), m_in.group(2)) if m_in else ("vinp", "vinn")
+for pin in (PLUS, MINUS):
     if not any(p == pin for _, p in groups):
         rows.append("%-5s: no PIN line" % pin); bad = 1
 for pp, pin in groups:
@@ -130,12 +132,12 @@ for pp, pin in groups:
 adcs = sorted({a for (a, _) in res_by})
 rows.append("per ADC, from the wrapper's pin of its input pair to its own macro's pin (each solved on its own):")
 for a in adcs:
-    rp, rn = res_by.get((a, "vinp")), res_by.get((a, "vinn"))
+    rp, rn = res_by.get((a, PLUS)), res_by.get((a, MINUS))
     if rp is None or rn is None:
         rows.append("  ADC %d: incomplete" % a); bad = 1; continue
     pp, pt = pair_of[a]
-    rows.append("  ADC %d (pair %d: %s / %s)  vinp %8.3f ohm   vinn %8.3f ohm   difference %6.3f ohm (%.1f %%)"
-                % (a, pp, pt.get("vinp", "?"), pt.get("vinn", "?"), rp, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
+    rows.append("  ADC %d (pair %d: %s / %s)  %s %8.3f ohm   %s %8.3f ohm   difference %6.3f ohm (%.1f %%)"
+                % (a, pp, pt.get(PLUS, "?"), pt.get(MINUS, "?"), PLUS, rp, MINUS, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
 hdr = ["ADC analog inputs: effective resistance from the wrapper's pin to the macro's pin, routed wiring only",
        "(extraction as the flow's: the LEF's sheet and via resistances unless OF_QRC_TECH; the frame's pad and",
        " its 150 ohm between each analog_io pad and its pin are NOT included)"]

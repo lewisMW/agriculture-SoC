@@ -19,9 +19,13 @@
 #   OF_DFFRAM_ETM           auto (default), 0 or 1: the two small blocks' extracted
 #                           models (timing/pt-etm, ../fetch_dffram.sh gets them), as
 #                           in the .mmmc
-#   SAR_AFE_DIR             the ADC macro's libraries, if not ../../macros/sar_afe;
-#                           for an old database give the directory it was built
-#                           with (the macro's pins have changed since)
+#   ADC_MACROS              the ADC macros of the database, space-separated, one per
+#                           instance, if not config.tcl's adc_macros (adc_macros.py);
+#                           each macro's libraries are its <macro>__<corner>.lib
+#                           under ../../macros/*/. For an old database give the
+#                           macros it was built with (e.g. ADC_MACROS=sar_afe)
+#   SAR_AFE_DIR             with ADC_MACROS=sar_afe: that macro's library directory,
+#                           if not ../../macros/sar_afe (its pins have changed since)
 #   SC_LIB_DIR              the standard-cell libraries, if not those of the PDK
 #                           that ../Cadence/scripts/config.tcl names
 #   OF_QRC_TECH             an extraction technology file to try, as a last step
@@ -70,7 +74,15 @@ fi
 PDK="$(sed -n 's/^set sky130_open_dir  *//p' "$SD/../Cadence/scripts/config.tcl" | head -1)"
 SC="${SC_LIB_DIR:-$PDK/libs.ref/sky130_fd_sc_hd/lib}"
 MEM="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
-AFE="${SAR_AFE_DIR:-$SD/../../macros/sar_afe}"
+# the ADC macros' library files at a corner: afe <corner>, every distinct macro once
+afe () {
+    local m f
+    for m in $(ADC_MACROS="${ADC_MACROS:-}" python3 "$SD/adc_macros.py" kinds | awk '{print $1}'); do
+        if [ "$m" = sar_afe ] && [ -n "${SAR_AFE_DIR:-}" ]; then f="$SAR_AFE_DIR/sar_afe__$1.lib"
+        else f="$(dirname "$(ADC_MACROS="$m" python3 "$SD/adc_macros.py" files .lef)")/${m}__$1.lib"; fi
+        echo -n " $f"
+    done
+}
 ETM="${OF_DFFRAM_ETM:-auto}"; USE_ETM=0
 if [ "$ETM" != 0 ] && [ -f "$MEM/timing/pt-etm/DFFRAM256x32/ss/DFFRAM256x32.max.lib" ] && [ -f "$MEM/timing/pt-etm/DFFRAM128x32/ss/DFFRAM128x32.max.lib" ]; then USE_ETM=1; fi
 if [ "$ETM" = 1 ] && [ "$USE_ETM" = 0 ]; then echo "OF_DFFRAM_ETM=1 and no extracted models under $MEM/timing/pt-etm (run ../fetch_dffram.sh again)"; exit 2; fi
@@ -79,11 +91,11 @@ small () {   # small <block> <ss|tt|ff> <min|nom|max>: the block's file for a co
     else case "$2" in ss) echo "$MEM/timing/lib/$3/$1.Slowest.lib" ;; tt) echo "$MEM/timing/lib/$3/$1.Typical.lib" ;; ff) echo "$MEM/timing/lib/$3/$1.Fastest.lib" ;; esac; fi
 }
 big () { echo "$MEM/timing/lib/$1/DFFRAM512x32__$1.lib"; }
-SLOW="$SC/sky130_fd_sc_hd__ss_100C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $AFE/sar_afe__ss_100C_1v60.lib"
-SLOWCOLD="$SC/sky130_fd_sc_hd__ss_n40C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $AFE/sar_afe__ss_100C_1v60.lib"
-TYPICAL="$SC/sky130_fd_sc_hd__tt_100C_1v80.lib $(big nom_tt_025C_1v80) $(small DFFRAM256x32 tt nom) $(small DFFRAM128x32 tt nom) $AFE/sar_afe__tt_100C_1v80.lib"
-FAST="$SC/sky130_fd_sc_hd__ff_100C_1v95.lib $(big min_ff_n40C_1v95) $(small DFFRAM256x32 ff min) $(small DFFRAM128x32 ff min) $AFE/sar_afe__ff_100C_1v95.lib"
-COLD="$SC/sky130_fd_sc_hd__ff_n40C_1v95.lib $(big max_ff_n40C_1v95) $(small DFFRAM256x32 ff max) $(small DFFRAM128x32 ff max) $AFE/sar_afe__ff_100C_1v95.lib"
+SLOW="$SC/sky130_fd_sc_hd__ss_100C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
+SLOWCOLD="$SC/sky130_fd_sc_hd__ss_n40C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
+TYPICAL="$SC/sky130_fd_sc_hd__tt_100C_1v80.lib $(big nom_tt_025C_1v80) $(small DFFRAM256x32 tt nom) $(small DFFRAM128x32 tt nom) $(afe tt_100C_1v80)"
+FAST="$SC/sky130_fd_sc_hd__ff_100C_1v95.lib $(big min_ff_n40C_1v95) $(small DFFRAM256x32 ff min) $(small DFFRAM128x32 ff min) $(afe ff_100C_1v95)"
+COLD="$SC/sky130_fd_sc_hd__ff_n40C_1v95.lib $(big max_ff_n40C_1v95) $(small DFFRAM256x32 ff max) $(small DFFRAM128x32 ff max) $(afe ff_100C_1v95)"
 
 EXEC=""; GIVEN_LIBS=0
 for a in "$@"; do

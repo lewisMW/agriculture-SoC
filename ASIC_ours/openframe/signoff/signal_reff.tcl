@@ -1,7 +1,8 @@
 # =====================================================================
 # signal_reff.tcl -- the routed wires of the ADC's analog inputs: from the
-# wrapper's pins (the frame's analog_io pads) to the sar_afe macro's vinp and vinn
-# pins. These are signal nets (dont_touch, never buffered), so the rail analysis
+# wrapper's pins (the frame's analog_io pads) to the ADC macros' analog input pins:
+# vp and vn on sar_macro* (sar_macro, sar_macro_hv, their _r variants), vinp and vinn
+# on the earlier sar_afe. These are signal nets (dont_touch, never buffered), so the rail analysis
 # of ir_drop_analog.tcl does not see them; their resistance comes from the
 # router's extraction instead.
 #
@@ -23,13 +24,20 @@ set OUT [file normalize $OUT]
 read_db $DB
 source [file dirname [info script]]/timing_margins.tcl
 
-# the ADC macros: every block with vinp and vinn pins (one per ADC instance, sar_afe
-# today), in the order of their instance number (u_afe, then g_adc[1].u_afe, ...)
-set AFES {}
+# the ADC macros: every block with a pair of analog input pins (vp/vn, or vinp/vinn on
+# the earlier macro; one block per ADC instance), in the order of their instance number
+# (u_afe, then g_adc[1].u_afe, ...). One generation per chip: the pin names are those
+# of the macros found.
+set AFES {}; set PINS {}
 foreach _i [get_db insts -if {.base_cell.class == block}] {
-    if {[get_db $_i .pins */vinp] ne "" && [get_db $_i .pins */vinn] ne ""} { lappend AFES $_i }
+    foreach _pair {{vp vn} {vinp vinn}} {
+        if {[get_db $_i .pins */[lindex $_pair 0]] ne "" && [get_db $_i .pins */[lindex $_pair 1]] ne ""} {
+            if {$PINS ne "" && $PINS ne $_pair} { puts "SIGNAL_REFF_ERROR: ADC macros with inputs $PINS and with $_pair"; exit 1 }
+            set PINS $_pair; lappend AFES $_i; break
+        }
+    }
 }
-if {[llength $AFES] == 0} { puts "SIGNAL_REFF_ERROR: no ADC macro (a block with vinp and vinn pins)"; exit 1 }
+if {[llength $AFES] == 0} { puts "SIGNAL_REFF_ERROR: no ADC macro (a block with vp and vn, or vinp and vinn pins)"; exit 1 }
 proc afe_index {name} { if {[regexp {g_adc\[([0-9]+)\]\.u_afe$} $name -> k]} { return $k }; return 0 }
 set AFES [lsort -command {apply {{a b} { expr {[afe_index [get_db $a .name]] - [afe_index [get_db $b .name]]} }}} $AFES]
 
@@ -39,9 +47,10 @@ if {[of_qrc_tech] eq ""} { set_db extract_rc_effort_level low } else { set_db ex
 extract_rc
 
 set fh [open $OUT/nets.txt w]
+puts $fh "INPUTS $PINS"
 # one net per input pin per input pair (the pairs: the macros' distinct nets on that
 # pin, in instance order; 7 Dec: pads 16/17 for ADC 0-1, pads 12/13 for ADC 2-3)
-foreach pin {vinp vinn} {
+foreach pin $PINS {
   set pnets {}
   foreach a $AFES {
     set p [get_db $a .pins */$pin]

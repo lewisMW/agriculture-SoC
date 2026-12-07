@@ -247,11 +247,11 @@ wi_try "constraints" {
     set_load -max 0.075 $out_ports
     wi_step constraints
 }
-# the ADC macro's control pins: on their own, so that a tool that will not take a
+# the ADC macros' control pins (sar_macro* or the earlier sar_afe): on their own, so that a tool that will not take a
 # limit to a pin with no timing check does not cost the rest of the step
 proc adc_ctl_pins {} {
     set pins {}
-    foreach i [get_db insts -if {.base_cell.name == sar_afe*}] {
+    foreach i [concat [get_db insts -if {.base_cell.name == sar_afe*}] [get_db insts -if {.base_cell.name == sar_macro*}]] {
         foreach pat {sample ctlp* ctln* trima* trimb*} {
             foreach p [get_db $i .pins -if ".base_name == $pat"] { lappend pins $p }
         }
@@ -308,7 +308,7 @@ wi_try "histograms" { histogram early -1.0 0.05 0.5; histogram late -5.0 0.5 5.0
 # the 200 worst hold endpoints, by kind
 wi_try "worst 200 hold endpoints" {
     foreach pat {DFFRAM* RAM*} { foreach i [get_db [get_db insts -if ".base_cell.name == $pat"] .name] { set kind_of($i) memory } }
-    foreach i [get_db [get_db insts -if {.base_cell.name == sar_afe*}] .name] { set kind_of($i) adc_macro }
+    foreach i [get_db [concat [get_db insts -if {.base_cell.name == sar_afe*}] [get_db insts -if {.base_cell.name == sar_macro*}]] .name] { set kind_of($i) adc_macro }
     array set worst_of {}
     foreach v [get_db [get_db analysis_views -if {.is_hold}] .name] {
         set paths [report_timing -collection -early -view $v -max_paths 2000 -nworst 1 -max_slack 1.0]
