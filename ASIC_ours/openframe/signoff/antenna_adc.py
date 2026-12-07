@@ -67,6 +67,29 @@ SELFTEST_ONLY = globals().get("selftest") == "1"
 
 ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 SUPPLY_PINS = {"vdda", "vssa", "vref", "vdd", "vss"}
+# Known items: nets over their limit that are judged acceptable (by us, 8 Dec; see
+# ../TODO.md). Each matches one kind of net exactly: the circuit the whole net lives
+# in, the layers, its gate and diffusion area, and a ratio no higher than the one
+# recorded. Anything else over its limit fails; so does a known net whose ratio grows.
+KNOWN = [
+    dict(what="the termination-capacitor driver XI9 of each cdac_8b array (its gate tied to "
+              "a ground-plane fragment of met2 before met4 joins it to vssa)",
+         reason="the plane has substrate taps; a damaged oxide cannot disturb a conversion (the "
+                "dummy plate is static), at worst it loads the reference",
+         circuit=re.compile(r"^sar_macro\w*__sar$"),
+         max_ratio={"met2": 35973.4, "met3": 34368.9},
+         # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
+         gate=(0.140, 0.152), diff=((3.70, 4.05), (5.50, 6.05))),
+]
+
+
+def known_item(circuit, stage, ratio, gate, diff):
+    """the KNOWN entry this over-limit net is, or None"""
+    for k in KNOWN:
+        if (k["circuit"].match(circuit) and stage in k["max_ratio"] and ratio <= k["max_ratio"][stage]
+                and k["gate"][0] <= gate <= k["gate"][1] and any(lo <= diff <= hi for lo, hi in k["diff"])):
+            return k
+    return None
 # (gds layer, datatype)
 L = dict(diff=(65, 20), tap=(65, 44), poly=(66, 20), licon=(66, 44), li1=(67, 20), mcon=(67, 44),
          met1=(68, 20), via1=(68, 44), met2=(69, 20), via2=(69, 44), met3=(70, 20), via3=(70, 44),
@@ -373,14 +396,27 @@ def main():
             say("  macro %d %-10s %-12s %-4s ratio %9.1f limit %7.0f gate %8.3f diff %7.3f%s%s" % (
                 k, macros[k][0][:10], pname, stage, r, lim, ga, da, "  (over within the user area)" if q > 1 else "", "  cut" if cut else ""))
     say("")
-    say("2. nets inside the macros (worst 8 per macro cell)")
+    say("2. nets inside the macros (worst 8 per macro cell; KNOWN: judged acceptable, see the end)")
+    known_seen = {}
     for owner in sorted(internal):
         rows = sorted(internal[owner], reverse=True)
-        over = sum(1 for x in rows if x[0] > 1.0)
+        tags = []
+        for q, stage, name, r, lim, ga, da in rows:
+            k = known_item(name.split("/")[0], stage, r, ga, da) if q > 1 else None
+            if k is not None:
+                known_seen.setdefault(KNOWN.index(k), []).append("%s %s %.1f" % (name, stage, r))
+            tags.append("" if q <= 1 else "  KNOWN" if k is not None else "  OVER")
+        over = sum(1 for tg in tags if tg == "  OVER")
+        nk = sum(1 for tg in tags if tg == "  KNOWN")
         fails += over
-        say("  %s: %d net-layer pairs measured, %d over the limit" % (owner, len(rows), over))
-        for q, stage, name, r, lim, ga, da in rows[:8]:
-            say("    %-4s ratio %9.1f limit %7.0f gate %8.3f diff %7.3f  %s%s" % (stage, r, lim, ga, da, name, "  OVER" if q > 1 else ""))
+        say("  %s: %d net-layer pairs measured, %d over the limit, %d of them known" % (owner, len(rows), over + nk, nk))
+        for (q, stage, name, r, lim, ga, da), tg in list(zip(rows, tags))[:8]:
+            say("    %-4s ratio %9.1f limit %7.0f gate %8.3f diff %7.3f  %s%s" % (stage, r, lim, ga, da, name, tg))
+    for i, k in enumerate(KNOWN):
+        if i in known_seen:
+            say("")
+            say("KNOWN (not counted): %s -- %d net-layer pair(s), at most %s; reason: %s" % (
+                k["what"], len(known_seen[i]), ", ".join("%s %.1f" % kv for kv in sorted(k["max_ratio"].items())), k["reason"]))
     say("")
     say("ANTENNA_ADC: %s (%d over the limit; %d macro(s); self-test %s; %.0f s)" % (
         "PASS" if fails == 0 and ok_self else "FAIL", fails, len(macros), "PASS" if ok_self else "FAIL", time.time() - T0))

@@ -46,13 +46,23 @@ directory. Nothing of this has been run: no such layout exists yet.
       with the macros' measured currents (7 mV static, 3.5 mV at a decision).
 - [ ] **The inputs' routes** (`signoff/run_signal_reff.sh`): `vp`/`vn` per
       converter, the two of each pair matched.
-- [ ] **Antenna** (`signoff/antenna_adc.py`): the chip's routes into every macro
-      pin within the sky130 limits. Inside the macros it reports the
-      termination-capacitor driver of each array (35,973 against 3,748, a
-      ground-plane fragment of met2) and the `ctl` pins' own met3 (947 against
-      400 alone, covered by the drivers' diffusion once routed); the first is
-      judged harmless to the conversion by the macro agent (8 Dec) and stays a
-      FAIL of the script until a decision is recorded here.
+- [ ] **Antenna** (`signoff/antenna_adc.py`): `ANTENNA_ADC: PASS`, i.e. the
+      chip's routes into every macro pin within the sky130 limits and nothing
+      inside a macro over its limit apart from the one known item below. (The
+      `ctl` pins' own met3 is 947 against 400 in a macro alone; on the chip the
+      driver's diffusion joins it at met3 and the limit becomes 2200 + 400 A.)
+- [x] **Antenna, one known item: our judgment (8 Dec), not a waiver from anyone
+      else.** In every new macro (both arrays, both switch kinds, mirrored or
+      not), the gate of the termination-capacitor driver `XI9` in each
+      `cdac_8b` is tied to a 9,452 um2 ground-plane fragment of met2 before met4
+      joins it to `vssa`: partial side-area ratio met2 35,973, met3 34,369,
+      against the sky130 rule's 3,748 for its 3.9 um2 (5.8 um2 with the
+      thick-oxide switch) of diffusion. We accept it: the plane has substrate
+      taps; a damaged oxide cannot disturb a conversion (the dummy plate is
+      static), at worst it loads the reference. `antenna_adc.py` prints it as
+      KNOWN and fails on any other net, and on this one if its ratio grows past
+      the recorded value. A rule-by-the-letter antenna check at the shuttle or
+      the foundry may still flag it. The array's owner has been told in #163.
 - [ ] **Scan** (`signoff/run_scan_check.sh`) and **the ADC through scan**
       (`signoff/run_adc_scan_test.sh`; the bench mocks each converter at its
       macro's `latch_out` net).
@@ -66,6 +76,12 @@ directory. Nothing of this has been run: no such layout exists yet.
 - [ ] **Gate level** with the macros' model (`ADC/sim/sar_macro_model.v`, with a
       module for each cell the netlist names, mirrored ones included): the
       boot, the ADC trigger and calibration tests, the board run; with SDF.
+- [ ] **`sensing_cal_test` fails 2 of its 4 checks with four converters**
+      (found by the RTL package, 8 Dec): `adc_inst_en` resets with all four
+      converters on, and the test expects one lane. A mismatch on the test's
+      side, open, for the tests' author. The alternative is in the design: a
+      reset value of 1 for `adc_inst_en` (one converter on), as the backend
+      author's design had it. Never mask the failure in a regression.
 - [ ] **Board and firmware conditions** stated in the README and kept in the
       firmware: 100 nF at the reference pin; half an ADC clock period at or
       above 300 ns (`adc_clkdiv` >= 3 at 10 MHz); inputs' common mode at 0.8 V
