@@ -408,7 +408,7 @@ module sar_adc #(
 
     // ------------------------------------------------------------------------
     // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
-    // synthesis names the macro g_adc[i].u_afe (header). Odd instances are
+    // the netlist names the macro g_adc[i].u_afe (header). Odd instances are
     // sar_macro_hv, even ones sar_macro; SAR_ADC_MIRROR_<i> picks the mirrored
     // cell. Instance i takes input pair i/2. Trims crossed as for instance 0.
     // ------------------------------------------------------------------------
