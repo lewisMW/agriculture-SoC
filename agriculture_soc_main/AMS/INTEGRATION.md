@@ -36,9 +36,22 @@ nand2 cells are no longer in the chip. Everything below this entry is about
 - **Firmware suite:** `run_macro_suite.sh sch` replaces `run_afe_suite.sh`
   (marked superseded): the self-checking firmware tests with the macro bound to
   its netlist, a pin check of both netlists before anything runs, and `NEG=1`
-  for a negative control that inverts `latch_out` inside each macro. Not run
-  yet. There is no extracted netlist of the new macros in `spice/` and no
-  behavioural configuration.
+  for a negative control that inverts `latch_out` inside each macro. Measured
+  (one converter, sar_macro's schematic): the negative control's code goes to
+  the rail (SENSING_CHECK FAIL) while the firmware still says it passed; then
+  all six tests pass with Spectre at 0 errors; SENSING_CHECK is clean on four,
+  and flags 10 (fifo_drain) and 14 (sensing_driver) steps of more than 48 LSB
+  between consecutive samples. Those steps are the input's own: `cmp_codes.py`
+  on fifo_drain gives the model's codes jumping the same way, and AMS minus
+  model -12 to +1 LSB (fit: offset -2.2 LSB, gain +0.07 %, 3.4 LSB rms after
+  the fit). The check's 48-LSB limit was set on `sar_afe`'s smaller swing. The
+  two large errors are codes of 0x3F where the model gives 75 and 70, the
+  trough signature seen on the old macro; this bench converts in about 1 us
+  (sar_clk half period about 50 ns), six times faster than the chip's 300 ns.
+  At 300 ns (`tb_macro_pair_ams.v`, `-defparam tb_macro_pair_ams.CLK_DIV=10`,
+  with calibration) every code of the four converters is the ideal or 1 LSB
+  above it, 52/0. There is no extracted netlist of the new macros in `spice/`
+  and no behavioural configuration.
 - **Plain-digital model:** `ADC/sim/sar_macro_model.v` (all four cells) in
   place of `ADC/sim/sar_afe_model.v`. `cmp_codes.py` pairs its codes with an
   AMS run's as before.
