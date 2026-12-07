@@ -13,7 +13,8 @@
 # There is no behavioural (Verilog-AMS) view of the macros, and no extracted
 # netlist in AMS/spice yet: "sch" is the one configuration. A test is clean iff
 # spectre completes with 0 errors, the firmware passes, and the log has no
-# "SENSING_CHECK FAIL" line. Logs: macro_<cfg>_<test>.log in the repo root;
+# "SENSING_CHECK FAIL" line. Logs: macro_<cfg>_<test>.log in the repo root
+# (or in MACRO_SUITE_OUT, with the negative control's netlists);
 # per-test sim logs under nanosoc/simulate/sim/<test>/logs.
 # The nanosoc simulation builds one converter (accelerator_subsystem leaves
 # NUM_ADC_INSTANCES at 1): the binding is amsd_sky130_macro_lv_sch.scs. A build
@@ -25,6 +26,8 @@
 set -u
 CFG=${1:?usage: run_macro_suite.sh sch}
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+OUT=${MACRO_SUITE_OUT:-$REPO_ROOT}
+mkdir -p "$OUT"
 cd "$REPO_ROOT/nanosoc"
 export SOCLABS_PROJECT_DIR=$PWD ARM_IP_LIBRARY_PATH=/opt/arm
 export LC_ALL=en_US.utf8 LANG=en_US.utf8
@@ -61,7 +64,7 @@ run_one() {  # $1 test, $2 amsd file, $3 log tag
   local T=$1 X=$2 TAG=$3 L
   timeout 7200 make -C nanosoc_tech run_xr TESTNAME=$T ACCELERATOR=yes TOOL_CHAIN=gcc \
       SAR_AMS_INCLUDE=yes XRUN_EXTRA_SRC="$X" AMS_ACF="$A/AMS/acf_sky130.scs" \
-      EXTRA_DEFINES=+define+SENSING_CHECK > "$REPO_ROOT/macro_${TAG}_$T.log" 2>&1
+      EXTRA_DEFINES=+define+SENSING_CHECK > "$OUT/macro_${TAG}_$T.log" 2>&1
   L=$REPO_ROOT/nanosoc/simulate/sim/$T/logs/run_$T.log
   printf "  spectre      : %s\n" "$(grep -oE 'spectre completes with [0-9]+ errors?, [0-9]+ warnings?' $L | head -1)"
   printf "  inventory    : %s\n" "$(grep -m1 -A3 'Circuit inventory' $L | grep -oE '(bsim4|capacitor|resistor) +[0-9]+' | tr -s ' ' | paste -sd, -)"
@@ -85,12 +88,12 @@ if [ "${NEG:-0}" = 1 ]; then
       echo "subckt $cell $PORTS"
       echo "    Xneg ($INNER) ${cell}_core"
       echo "    Einv (latch_out vssa vdda latch_int) vcvs gain=1"
-      echo "ends $cell"; } > "$REPO_ROOT/neg_$cell.$CFG.scs"
+      echo "ends $cell"; } > "$OUT/neg_$cell.$CFG.scs"
   done
-  sed -e "s#\$ACCELERATOR_DIR/AMS/spice/sar_macro.$CFG.scs#$REPO_ROOT/neg_sar_macro.$CFG.scs#" \
-      -e "s#\$ACCELERATOR_DIR/AMS/spice/sar_macro_hv.$CFG.scs#$REPO_ROOT/neg_sar_macro_hv.$CFG.scs#" "$XSRC" > "$REPO_ROOT/neg_amsd.scs"
+  sed -e "s#\$ACCELERATOR_DIR/AMS/spice/sar_macro.$CFG.scs#$OUT/neg_sar_macro.$CFG.scs#" \
+      -e "s#\$ACCELERATOR_DIR/AMS/spice/sar_macro_hv.$CFG.scs#$OUT/neg_sar_macro_hv.$CFG.scs#" "$XSRC" > "$OUT/neg_amsd.scs"
   echo "##################### NEGATIVE CONTROL ($CFG, latch_out inverted; expect FAILs) #####################"
-  run_one adc_trigger_test "$REPO_ROOT/neg_amsd.scs" "neg_$CFG"
+  run_one adc_trigger_test "$OUT/neg_amsd.scs" "neg_$CFG"
 fi
 
 for T in $TESTS; do
