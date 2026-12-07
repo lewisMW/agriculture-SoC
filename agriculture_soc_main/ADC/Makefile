@@ -9,7 +9,14 @@
 #   make model      sar_afe_model_tb the macro's behavioural model alone (Icarus:
 #                                    X on its clock): decision and reset times,
 #                                    a pulse shorter than the decision time, X on
-#                                    the clock, a glitch (M1-M7)
+#                                    the clock, a glitch (M1-M7) (the old macro)
+#   make macro-model sar_macro_model_tb the model of the macros on the core
+#                                    (sar_macro, sar_macro_hv and the mirrored
+#                                    cells side by side, Icarus): decision and
+#                                    hold times, the core's trim sense, short
+#                                    pulses, X on the clock, held top plates and
+#                                    code steps (K1-K8); then with supply pins
+#                                    (P1-P2)
 #
 # Explicit file list (same set as tb/sar_adc_tb.f); never glob. sar_adc_tb also
 # runs the sampling FSM: FSM_RTL (../verif/sens_rtl.mk; default the present
@@ -26,7 +33,7 @@ DIVS ?= 1 2 8
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div model clean
+.PHONY: all cal div model macro-model clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -43,5 +50,12 @@ model:
 	$(IVERILOG) -g2012 -s sar_afe_model_tb -o $(OBJ)/sar_afe_model_tb.vvp ./tb/sar_afe_model_tb.v ./sim/sar_afe_model.v
 	$(VVP) -n $(OBJ)/sar_afe_model_tb.vvp | grep -v '^sar_afe_model: behavioural'
 
+macro-model:
+	@mkdir -p $(OBJ)
+	$(IVERILOG) -g2012 -s sar_macro_model_tb -o $(OBJ)/sar_macro_model_tb.vvp ./tb/sar_macro_model_tb.v ./sim/sar_macro_model.v
+	$(VVP) -n $(OBJ)/sar_macro_model_tb.vvp | grep -v '^sar_macro_model: behavioural'
+	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_model_tb -o $(OBJ)/sar_macro_model_pg_tb.vvp ./tb/sar_macro_model_tb.v ./sim/sar_macro_model.v
+	$(VVP) -n $(OBJ)/sar_macro_model_pg_tb.vvp +sar_macro_supply_nofatal | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_MODEL:/=== SAR_MACRO_MODEL[pg]:/'
+
 clean:
-	rm -rf $(OBJ)/obj_sar_adc* $(OBJ)/sar_afe_model_tb.vvp obj_dir build*.log *.vcd
+	rm -rf $(OBJ)/obj_sar_adc* $(OBJ)/sar_afe_model_tb.vvp $(OBJ)/sar_macro_model*_tb.vvp obj_dir build*.log *.vcd

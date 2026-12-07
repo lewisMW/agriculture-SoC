@@ -7,7 +7,8 @@
 // Behavioural model of the ADC hard macros built on the analog team's core
 // sar_adc/sar: sar_macro (1.8 V sampling switch) and sar_macro_hv (5 V
 // switch). To the digital design the two are the same circuit; sar_macro_hv
-// below is sar_macro under the other name. Port lists as the macros' stubs
+// below is sar_macro under the other name, and so are the mirrored cells
+// sar_macro_r and sar_macro_hv_r. Port lists as the macros' stubs
 // (ASIC_ours/macros/sar_macro*/<cell>.v). The model of the earlier macro,
 // sar_afe (sar_afe_model.v), stays as it is.
 //
@@ -38,8 +39,9 @@
 //
 // CDAC and comparator as in sar_afe_model: 256 Cu a side; while sample is high
 // bottom plate k sits at VREF*(1 - ctl[k]); when sample falls the top plates
-// hold vin + VREF*(ctl_sampled - ctl)/256. A clean rising edge of clk starts a
-// decision, taken TDEC later if clk is still high:
+// hold vin + VREF*(ctl_sampled - ctl)/256 (while sample is high the comparator
+// sees the inputs themselves). A clean rising edge of clk starts a decision,
+// taken TDEC later if clk has had no edge since:
 //     vp side wins  <=>  vtop_p + VOS + trima*VTRIM_LSB > vtop_n + trimb*VTRIM_LSB
 // and latch_out follows it TLATCH after that; a clk pulse shorter than TDEC
 // gives no decision and latch_out keeps its value. A clk edge to or from X/Z
@@ -99,7 +101,7 @@ module sar_macro #(
         vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
         csp = 8'h80; csn = 8'h7f; q = 1'b0; sup_bad = 1'b0;
-        sample_q = 1'b0; clk_q = 1'b0; armed = 1'b0; gen = 0;
+        sample_q = 1'bx; clk_q = 1'b0; armed = 1'b0; gen = 0;
         n_samples = 0; n_decisions = 0; n_sup_err = 0;
         verbose     = $test$plusargs("sar_macro_verbose");
         sup_nofatal = $test$plusargs("sar_macro_supply_nofatal");
@@ -140,7 +142,7 @@ module sar_macro #(
 
     // switches open: hold the inputs
     always @(sample) begin
-        if (sample === 1'b0 && sample_q === 1'b1) begin
+        if (sample === 1'b0 && sample_q !== 1'b0) begin   // fell (from 1, or from unknown at the start)
             vsp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
             vsn = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
             n_samples = n_samples + 1;
@@ -148,7 +150,12 @@ module sar_macro #(
         sample_q = sample;
     end
 
-    // comparator + latch
+    // comparator + latch. The clk process never waits: a decision is scheduled
+    // as an event TDEC after its rising edge and taken only if no clk edge came
+    // in between, so every edge is seen (a pulse shorter than TDEC gives no
+    // decision; an edge to X/Z in the meantime cancels it).
+    integer dec_tok = -1;              // the edge number of a decision now due
+    reg     q_new;
     always @(clk) begin
         gen = gen + 1;                 // any edge cancels a decision in flight
         if (clk === 1'b1 && clk_q === 1'b0) begin
@@ -159,30 +166,84 @@ module sar_macro #(
                     if (!sup_nofatal) $finish;
                 end
             end else
-                decide(gen);
+                dec_tok <= #(TDEC) gen;
         end else if (clk !== 1'b0 && clk !== 1'b1)
             q = 1'bx;
         clk_q = clk;
     end
 
-    task decide;
-        input integer g;
-        begin
-            #(TDEC);
-            if (g == gen && clk === 1'b1) begin
+    always @(dec_tok)
+        if (dec_tok == gen && clk === 1'b1) begin
+            if (sample === 1'b1) begin     // switches closed: the top plates are the inputs
+                vtp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
+                vtn = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
+            end else begin
                 vtp = vtop(vsp, csp, ctlp);
                 vtn = vtop(vsn, csn, ctln);
-                n_decisions = n_decisions + 1;
-                #(TLATCH) q = (vtp + vos + trima * vtrim_lsb > vtn + trimb * vtrim_lsb);
-                if (verbose)
-                    $display("sar_macro_model: %0t %m vtop_p=%.4f vtop_n=%.4f latch_out=%b", $time, vtp, vtn, q);
             end
+            n_decisions = n_decisions + 1;
+            q_new = (vtp + vos + trima * vtrim_lsb > vtn + trimb * vtrim_lsb);
+            q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
+            if (verbose)
+                $display("sar_macro_model: %0t %m vtop_p=%.4f vtop_n=%.4f latch_out=%b", $time, vtp, vtn, q_new);
         end
-    endtask
 endmodule
 
 // The macro with the 5 V sampling switch: the same circuit to the digital design.
 module sar_macro_hv (
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+endmodule
+
+// The mirrored cells (analog inputs on the right edge, digital pins on the
+// left): the same circuits under other names, for an instance the floorplan
+// wants mirrored. The netlist names one cell per instance, so each name needs
+// a module.
+module sar_macro_r (
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+endmodule
+
+// The mirrored 5 V-switch cell.
+module sar_macro_hv_r (
 `ifdef USE_POWER_PINS
     inout  wire       vdda,
     inout  wire       vref,
