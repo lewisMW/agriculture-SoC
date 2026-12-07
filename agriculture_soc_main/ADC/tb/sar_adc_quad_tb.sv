@@ -1,0 +1,254 @@
+`timescale 1ns/1ps
+// =============================================================================
+// sar_adc_quad_tb.sv -- the converter with four instances on the macros of the
+// analog team's core (sar_adc, NUM_ADC_INSTANCES = 4, behavioural model
+// ADC/sim/sar_macro_model.v). The chip's arrangement: instance i on input pair
+// i/2; even instances sar_macro (1.8 V switch), odd sar_macro_hv (thick-oxide
+// switch), so each pair feeds one converter of each kind.
+//
+//   Q1  wiring: each macro's vp/vn pins carry its pair's inputs (pair i/2)
+//   Q2  trim crossing: at every macro, the macro's trima is sarlogic's trimb
+//       and the macro's trimb is sarlogic's trima (the core's trim sense is
+//       the opposite of the old macro's)
+//   Q3  calibration of all four at once against comparator offsets of +40,
+//       -40, +25 and -25 mV: every trim ends where a correct calibration ends
+//       (not on a rail), and a 0 V input then reads within 1 LSB of mid-scale.
+//       With the trims connected straight the calibration runs the wrong way
+//       to a rail and the codes stay offset: this fails.
+//   Q4  the two converters of each pair on one signal: both kinds give the
+//       code the model predicts for their own trim and offset, and agree with
+//       each other within the residual offsets (2 LSB), over a sweep across the
+//       range on pair 0 and pair 1 at once (different signals per pair)
+//   Q5  an instance held in reset (inst_rst) reads 0 and leaves the others alone
+//
+// The macro's model ignores the voltages on vp/vn (digital wires); the bench
+// writes each model's input (mode 3, vext_p/vext_n), the same for the two
+// converters of a pair. Paths to the models and the logic: AFE0..AFE3 and
+// LOGIC0..LOGIC3 below (the contract's names; overridable with +define+).
+//
+// Run:  make -C agriculture_soc_main/ADC quad
+// Ends with "=== SAR_ADC_QUAD: N PASSED, M FAILED ===".
+// =============================================================================
+`ifndef AFE0
+`define AFE0 dut.u_afe
+`endif
+`ifndef AFE1
+`define AFE1 dut.g_adc[1].u_afe.u_core
+`endif
+`ifndef AFE2
+`define AFE2 dut.g_adc[2].u_afe
+`endif
+`ifndef AFE3
+`define AFE3 dut.g_adc[3].u_afe.u_core
+`endif
+`ifndef PIN1
+`define PIN1 dut.g_adc[1].u_afe
+`endif
+`ifndef PIN3
+`define PIN3 dut.g_adc[3].u_afe
+`endif
+`define LOGIC0 dut.u_logic
+`define LOGIC1 dut.g_adc[1].u_logic
+`define LOGIC2 dut.g_adc[2].u_logic
+`define LOGIC3 dut.g_adc[3].u_logic
+
+module sar_adc_quad_tb;
+    parameter real TCLK    = 30.0;   // ns: PCLK
+    parameter int  CLK_DIV = 4;
+    localparam int N = 4;
+    localparam real TSAR = 2.0 * CLK_DIV * TCLK;
+    localparam real VREF = 1.8;
+
+    logic         clk = 1'b0, rstn = 1'b0, en = 1'b0;
+    logic [N-1:0] cal = '0, inst_en = '1, inst_rst = '0;
+    logic [1:0]   vinp = 2'b00, vinn = 2'b00;
+    wire          valid;
+    wire [8*N-1:0] result;
+
+    always #(TCLK/2.0) clk = ~clk;
+
+    sar_adc #(.CLK_DIV(CLK_DIV), .NUM_ADC_INSTANCES(N)) dut (
+        .clk(clk), .rstn(rstn), .en(en), .cal(cal),
+        .clk_div(8'd0), .sample_div(8'd0),
+        .inst_en(inst_en), .inst_rst(inst_rst),
+        .valid(valid), .result(result),
+        .vinp(vinp), .vinn(vinn)
+    );
+
+    int np = 0, nf = 0;
+    task automatic check(input bit ok, input string what);
+        if (ok) np++;
+        else begin nf++; $display("FAIL [%0t] %s", $time, what); end
+    endtask
+
+    // ---- access to the four models and logics --------------------------------
+    task automatic set_offset(input int i, input real v);
+        case (i) 0: `AFE0.vos = v; 1: `AFE1.vos = v; 2: `AFE2.vos = v; default: `AFE3.vos = v; endcase
+    endtask
+    function automatic real get_offset(input int i);
+        case (i) 0: return `AFE0.vos; 1: return `AFE1.vos; 2: return `AFE2.vos; default: return `AFE3.vos; endcase
+    endfunction
+    // the input of pair k, on both of its converters: vp - vn = vd around 0.9 V
+    task automatic set_pair(input int k, input real vd);
+        if (k == 0) begin
+            `AFE0.mode = 3; `AFE0.vext_p = 0.9 + vd / 2.0; `AFE0.vext_n = 0.9 - vd / 2.0;
+            `AFE1.mode = 3; `AFE1.vext_p = 0.9 + vd / 2.0; `AFE1.vext_n = 0.9 - vd / 2.0;
+        end else begin
+            `AFE2.mode = 3; `AFE2.vext_p = 0.9 + vd / 2.0; `AFE2.vext_n = 0.9 - vd / 2.0;
+            `AFE3.mode = 3; `AFE3.vext_p = 0.9 + vd / 2.0; `AFE3.vext_n = 0.9 - vd / 2.0;
+        end
+    endtask
+    function automatic logic [4:0] trim_of(input int i);   // sarlogic's trim code
+        case (i) 0: return `LOGIC0.trim_val; 1: return `LOGIC1.trim_val; 2: return `LOGIC2.trim_val; default: return `LOGIC3.trim_val; endcase
+    endfunction
+    function automatic real lsb_trim(input int i);
+        case (i) 0: return `AFE0.vtrim_lsb; 1: return `AFE1.vtrim_lsb; 2: return `AFE2.vtrim_lsb; default: return `AFE3.vtrim_lsb; endcase
+    endfunction
+    function automatic logic [7:0] code_of(input int i);
+        return result[8*i +: 8];
+    endfunction
+    // the macro's own trim pins against sarlogic's outputs (Q2)
+    function automatic bit crossed(input int i);
+        case (i)
+            0: return (`AFE0.trima === `LOGIC0.trimb) && (`AFE0.trimb === `LOGIC0.trima);
+            1: return (`PIN1.trima === `LOGIC1.trimb) && (`PIN1.trimb === `LOGIC1.trima);
+            2: return (`AFE2.trima === `LOGIC2.trimb) && (`AFE2.trimb === `LOGIC2.trima);
+            default: return (`PIN3.trima === `LOGIC3.trimb) && (`PIN3.trimb === `LOGIC3.trima);
+        endcase
+    endfunction
+    function automatic bit wired(input int i);
+        case (i)
+            0: return (`AFE0.vp === vinp[0]) && (`AFE0.vn === vinn[0]);
+            1: return (`PIN1.vp === vinp[0]) && (`PIN1.vn === vinn[0]);
+            2: return (`AFE2.vp === vinp[1]) && (`AFE2.vn === vinn[1]);
+            default: return (`PIN3.vp === vinp[1]) && (`PIN3.vn === vinn[1]);
+        endcase
+    endfunction
+
+    // Trim a correct calibration ends on (in sarlogic's terms, as the old macro
+    // and the crossed new one both behave): the largest t for which the vp side
+    // still wins at 0 V, vos - (2t - 31)*lsb > 0.
+    function automatic int ideal_trim(input real vos, input real lsb);
+        int t;
+        t = 0;
+        for (int k = 0; k <= 31; k++) if (vos - (2 * k - 31) * lsb > 0.0) t = k;
+        return t;
+    endfunction
+    // The code the model gives for vd with offset vos and sarlogic trim t
+    // (crossed: the macro sees trima = ~t, trimb = t): the largest code D with
+    // vd + vos - (2t - 31)*lsb > VREF*(D - 127.5 ... ) i.e. floor(x) clamped.
+    function automatic int model_code(input real vd, input real vos, input int t, input real lsb);
+        real x;
+        x = 128.0 + 128.0 * (vd + vos - (2 * t - 31) * lsb) / VREF;
+        if (x < 0.0) return 0;
+        if (x > 255.0) return 255;
+        return $floor(x);
+    endfunction
+
+    // ---- driving ------------------------------------------------------------
+    task automatic do_reset();
+        rstn = 1'b0; en = 1'b0;
+        repeat (3) @(posedge clk);
+        #1 rstn = 1'b1;
+        repeat (4 * CLK_DIV) @(posedge clk);
+    endtask
+    // one conversion (or calibration, with cal set) of every enabled instance:
+    // en from idle, dropped once sampling starts, then wait for valid
+    task automatic convert(output bit ok);
+        int guard;
+        @(posedge clk); #1 en = 1'b1;
+        guard = 0;
+        while (`LOGIC0.state != 3'd2 && guard < 40 * CLK_DIV) begin @(posedge clk); #1; guard++; end
+        en = 1'b0;
+        guard = 0;
+        while (valid !== 1'b1 && guard < 120 * CLK_DIV) begin @(posedge clk); #1; guard++; end
+        ok = (valid === 1'b1);
+        repeat (4 * CLK_DIV) @(posedge clk);
+        #1;
+    endtask
+
+    initial begin
+        bit ok;
+        real vos [N];
+        vos = '{0.040, -0.040, 0.025, -0.025};
+        do_reset();
+
+        // Q1: wiring of the input pairs
+        for (int p = 0; p < 16; p++) begin
+            {vinp, vinn} = p[3:0]; #1;
+            for (int i = 0; i < N; i++)
+                check(wired(i), $sformatf("Q1 instance %0d's vp/vn carry pair %0d (vinp=%b vinn=%b)", i, i / 2, vinp, vinn));
+        end
+        vinp = 2'b00; vinn = 2'b00;
+
+        // Q2: trims crossed at every macro, after reset
+        for (int i = 0; i < N; i++)
+            check(crossed(i), $sformatf("Q2 instance %0d: macro trima = sarlogic trimb, macro trimb = sarlogic trima (after reset)", i));
+
+        // Q3: calibrate all four against their offsets, then convert 0 V
+        for (int i = 0; i < N; i++) set_offset(i, vos[i]);
+        set_pair(0, 0.0); set_pair(1, 0.0);
+        cal = '1;
+        convert(ok);
+        cal = '0;
+        check(ok, "Q3 the calibration of all four completes");
+        for (int i = 0; i < N; i++) begin
+            int t, ti;          // (no initialisers here: in an initial block they would run once, at time 0)
+            t  = trim_of(i);
+            ti = ideal_trim(vos[i], lsb_trim(i));
+            check(crossed(i), $sformatf("Q2 instance %0d: trims crossed after calibration", i));
+            check(t == ti, $sformatf("Q3 instance %0d (offset %.0f mV): calibration ends on trim %0d, a correct one on %0d", i, vos[i] * 1e3, t, ti));
+            check(t > 0 && t < 31, $sformatf("Q3 instance %0d: the trim (%0d) is not on a rail", i, t));
+        end
+        convert(ok);
+        check(ok, "Q3 the conversion after calibration completes");
+        for (int i = 0; i < N; i++)
+            check(code_of(i) >= 8'd127 && code_of(i) <= 8'd129,
+                  $sformatf("Q3 instance %0d (offset %.0f mV): 0 V reads within 1 LSB of mid-scale after calibration (0x%02h)",
+                            i, vos[i] * 1e3, code_of(i)));
+
+        // Q4: the two converters of each pair on one signal, pair 1 a different one
+        for (int s = 0; s <= 24; s++) begin
+            real vd0, vd1;
+            vd0 = -1.6 + 3.2 * s / 24.0;          // pair 0 sweeps up
+            vd1 = 1.6 - 3.2 * s / 24.0 + 0.013;   // pair 1 sweeps down
+            set_pair(0, vd0); set_pair(1, vd1);
+            convert(ok);
+            check(ok, $sformatf("Q4 step %0d: conversion completes", s));
+            for (int i = 0; i < N; i++) begin
+                int e;
+                e = model_code(i < 2 ? vd0 : vd1, vos[i], trim_of(i), lsb_trim(i));
+                check(code_of(i) == e, $sformatf("Q4 step %0d instance %0d (%s): code 0x%02h, model 0x%02h",
+                                                 s, i, (i % 2) ? "sar_macro_hv" : "sar_macro", code_of(i), e));
+            end
+            for (int k = 0; k < 2; k++) begin
+                int d;
+                d = int'(code_of(2 * k)) - int'(code_of(2 * k + 1));
+                check(d >= -2 && d <= 2, $sformatf("Q4 step %0d pair %0d: sar_macro 0x%02h and sar_macro_hv 0x%02h agree within 2 LSB",
+                                                   s, k, code_of(2 * k), code_of(2 * k + 1)));
+            end
+        end
+
+        // Q5: instance 2 held in reset reads 0, the others convert
+        set_pair(0, 0.5); set_pair(1, 0.5);
+        inst_rst = 4'b0100;
+        repeat (4 * CLK_DIV) @(posedge clk);
+        convert(ok);
+        check(ok, "Q5 conversion with instance 2 in reset completes");
+        check(code_of(2) == 8'h00, $sformatf("Q5 instance 2 in reset reads 0 (0x%02h)", code_of(2)));
+        for (int i = 0; i < N; i++) if (i != 2)
+            check(code_of(i) == model_code(0.5, vos[i], trim_of(i), lsb_trim(i)),
+                  $sformatf("Q5 instance %0d converts while instance 2 is in reset (0x%02h)", i, code_of(i)));
+        inst_rst = '0;
+
+        $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED ===", np, nf);
+        $finish;
+    end
+
+    initial begin
+        #(20_000_000);
+        $display("FAIL TIMEOUT");
+        $display("=== SAR_ADC_QUAD: %0d PASSED, %0d FAILED (TIMEOUT) ===", np, nf + 1);
+        $finish;
+    end
+endmodule
