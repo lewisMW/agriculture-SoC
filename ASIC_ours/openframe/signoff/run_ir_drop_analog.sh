@@ -3,7 +3,7 @@
 # run_ir_drop_analog.sh -- static IR drop and effective resistance of the ADC's
 # supplies (whichever frame nets its vdda and ground pins are on: vccd2 and vssd2
 # since 28 Nov; and the reference net, pad 15's analog_noesd_io[15] or analog_io[15]), from the
-# wrapper's pins to the sar_afe macro (../Cadence/scripts/ir_drop_analog.tcl).
+# wrapper's pins to the ADC macros, every instance (../Cadence/scripts/ir_drop_analog.tcl).
 #
 # Usage: ./run_ir_drop_analog.sh <out_dir> [<routed_db_dir>] [VAR=value ...]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff

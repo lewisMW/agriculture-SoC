@@ -5,11 +5,13 @@
 #   antenna     extraction of the whole chip, macros' own layout included, and
 #               Magic's antenna check against the sky130 tech file's rules (ratio
 #               400 on metal sidewall, more with a diode; via limits). The flow's
-#               only other antenna check, Innovus' check_process_antenna in the
-#               sign-off stage, judges a macro's pin by its LEF, and sar_afe's LEF
-#               gives vinp/vinn a diffusion area: whatever metal the ADC's inputs
-#               carry (the met5 trunks to four macros), that check cannot fail on
-#               them. Neither the Pegasus deck (run_chip_drc.sh) nor ChipFoundry's
+#               only other antenna checks: Innovus' check_process_antenna in the
+#               sign-off stage judges a macro's pin by its LEF, and the ADC macros'
+#               LEFs give their analog inputs (vp/vn; vinp/vinn on sar_afe) a
+#               diffusion area: whatever metal the ADC's inputs carry, that check
+#               cannot fail on them; antenna_adc.py (KLayout) reports the ratios of
+#               the nets in and round the ADC macros, the macros' own included.
+#               Neither the Pegasus deck (run_chip_drc.sh) nor ChipFoundry's
 #               precheck has antenna rules for sky130.
 #               A self-test runs first: an inverter whose input carries 1000 um of
 #               met1 must be reported (about 2900 against 400), the same with
