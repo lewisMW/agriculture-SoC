@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 // The wrapper as the nanosoc chip instantiates it: ADDR_WIDTH 16.
 module lec_top16 (
-    input  wire        PCLK, CLK1HZ, PRESETn, nPOR, PSEL, PENABLE, PWRITE, APBACTIVE, ADC_VINP, ADC_VINN,
+    input  wire        PCLK, CLK1HZ, PRESETn, nPOR, PSEL, PENABLE, PWRITE, APBACTIVE,
+    input  wire [1:0]  ADC_VINP, ADC_VINN,   // two input pairs
     input  wire [15:0] PADDR,
     input  wire [31:0] PWDATA,
     input  wire [2:0]  PPROT,
