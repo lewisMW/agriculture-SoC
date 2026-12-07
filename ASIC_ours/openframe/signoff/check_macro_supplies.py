@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""check_macro_supplies.py -- is every supply pin of the ADC macro on the rail it
-must be on, in the LAYOUT, and do the macro's own views agree on what its supply
+"""check_macro_supplies.py -- is every supply pin of every ADC macro on the rail it
+must be on, in the LAYOUT, and do each macro's own views agree on what its supply
 pins are?
 
 Why: chip-level LVS (our Pegasus run and ChipFoundry's Magic/netgen run) compares
@@ -22,20 +22,25 @@ LAYOUT_NETLIST  an extracted layout netlist of a finished build (SPICE/CDL, may
 --views-only    check the views only (before a build exists)
 
 Options (defaults in brackets; paths default relative to this script)
-  --macro NAME        the macro cell [sar_afe]
+  --macro NAME        a macro cell to check; repeatable [every macro that
+                      ../Cadence/scripts/config.tcl's adc_macros names, each with
+                      as many placements as it names it: adc_macros.py]
   --expect PIN=NET    a supply pin and the top-level net it must be on; repeat for
                       every supply pin. Giving any replaces the whole default:
                       [vdda=vccd2 vssa=vssd2 vref=<pad 15's pin, from config.tcl's adc_vref_pin>]
   --top NAME          top cell of the layout netlist [openframe_project_wrapper]
-  --instances N       placements of the macro expected in the layout [as many as
-                      ../Cadence/scripts/config.tcl's adc_macros names the macro]
-  --macro-dir DIR     where the macro's views are [../../macros/sar_afe]
-  --lef FILE          [<macro-dir>/<macro>.lef]
-  --lib FILE          repeatable [<macro-dir>/<macro>__*.lib]
-  --verilog FILE      repeatable; a Verilog file with a module <macro> whose port
-                      list must be the LEF's pin list [<macro-dir>/<macro>.v,
-                      ../cf/macros_blackbox.v, the behavioural model
-                      agriculture_soc_main/ADC/sim/sar_afe_model.v]; "none" for none
+  --instances N       placements expected in the layout, with one --macro only
+                      [as many as config.tcl's adc_macros names the macro]
+  --macro-dir DIR     where the views are, with one --macro only [the directory
+                      under ../../macros that holds <macro>.lef]
+  --lef FILE          with one --macro only [<macro-dir>/<macro>.lef]
+  --lib FILE          repeatable, with one --macro only [<macro-dir>/<macro>__*.lib]
+  --verilog FILE      repeatable, with one --macro only; a Verilog file with a
+                      module <macro> whose port list must be the LEF's pin list
+                      [<macro-dir>/<macro>.v, ../cf/macros_blackbox.v, and the
+                      behavioural model: agriculture_soc_main/ADC/sim/
+                      sar_macro_model.v for sar_macro*, sar_afe_model.v for
+                      sar_afe*]; "none" for none
   --cvc-power FILE    ChipFoundry CVC power file: a rail a supply pin is on must
                       be declared there at the voltage the macro's .lib gives the
                       pin [../cf/cvc.power.openframe_project_wrapper]; "none" skips
@@ -77,22 +82,19 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True   # no __pycache__ in the checkout
+sys.path.insert(0, HERE)
+import adc_macros  # noqa: E402  (config.tcl's ADC macros, one place)
+
+
 def vref_pin():
     """pad 15's pin the reference is on, as ../Cadence/scripts/config.tcl's adc_vref_pin says"""
-    cfg = os.path.join(HERE, "..", "Cadence", "scripts", "config.tcl")
-    m = re.search(r"^set adc_vref_pin\s+(\w+)", open(cfg).read(), re.M) if os.path.exists(cfg) else None
-    if not m:
-        sys.exit("check_macro_supplies.py: no 'set adc_vref_pin' in %s" % cfg)
-    return {"noesd": "analog_noesd_io[15]", "esd": "analog_io[15]"}[m.group(1)]
+    return adc_macros.vref_net()
 
 
 def config_instances(macro):
     """how many ADC instances use <macro>: ../Cadence/scripts/config.tcl's adc_macros"""
-    cfg = os.path.join(HERE, "..", "Cadence", "scripts", "config.tcl")
-    m = re.search(r"^set adc_macros\s+\{([^}]*)\}", open(cfg).read(), re.M) if os.path.exists(cfg) else None
-    if not m:
-        sys.exit("check_macro_supplies.py: no 'set adc_macros {...}' in %s" % cfg)
-    return m.group(1).split().count(macro)
+    return adc_macros.instances().count(macro)
 
 
 DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=" + vref_pin()]
@@ -618,37 +620,36 @@ def check_layout(a, path, expect, lef_all, lef_sup):
                 ok("%s, as expected (%d other pins on it, no tie cell)" % (line, sum(u.values())))
 
 
+def model_file(macro):
+    """the behavioural model that declares <macro> (simulation's view of the macro)"""
+    name = "sar_afe_model.v" if macro.startswith("sar_afe") else "sar_macro_model.v"
+    return os.path.join(HERE, "..", "..", "..", "agriculture_soc_main", "ADC", "sim", name)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], usage=__doc__.split("\n\n")[2])
     ap.add_argument("netlists", nargs="*")
     ap.add_argument("--views-only", action="store_true")
-    ap.add_argument("--macro", default="sar_afe")
+    ap.add_argument("--macro", action="append")
     ap.add_argument("--expect", action="append", metavar="PIN=NET")
     ap.add_argument("--top", default="openframe_project_wrapper")
     ap.add_argument("--instances", type=int, default=None)
-    ap.add_argument("--macro-dir", default=os.path.join(HERE, "..", "..", "macros", "sar_afe"))
+    ap.add_argument("--macro-dir")
     ap.add_argument("--lef")
     ap.add_argument("--lib", action="append")
     ap.add_argument("--verilog", action="append")
     ap.add_argument("--cvc-power", default=os.path.join(HERE, "..", "cf", "cvc.power.openframe_project_wrapper"))
     a = ap.parse_args()
-    if a.instances is None:
-        a.instances = config_instances(a.macro)
     if bool(a.netlists) == a.views_only:
         print(__doc__)
         return 2
-    a.lef = a.lef or os.path.join(a.macro_dir, a.macro + ".lef")
-    a.lib = a.lib or sorted(glob.glob(os.path.join(a.macro_dir, a.macro + "__*.lib")))
-    if a.verilog is None:
-        a.verilog = [os.path.join(a.macro_dir, a.macro + ".v"), os.path.join(HERE, "..", "cf", "macros_blackbox.v"),
-                     os.path.join(HERE, "..", "..", "..", "agriculture_soc_main", "ADC", "sim", "sar_afe_model.v")]
-    a.verilog = [v for v in a.verilog if v != "none"]
+    macros = a.macro or list(adc_macros.kinds())
+    single = (a.instances, a.macro_dir, a.lef, a.lib, a.verilog)
+    if len(macros) > 1 and any(x is not None for x in single):
+        print("--instances, --macro-dir, --lef, --lib and --verilog go with one --macro only")
+        return 2
     if a.cvc_power == "none":
         a.cvc_power = None
-    for f in [a.lef] + a.lib + a.verilog + ([a.cvc_power] if a.cvc_power else []):
-        if not os.path.isfile(f):
-            print("no such file: %s" % f)
-            return 2
     expect = collections.OrderedDict()
     for e in a.expect or DEFAULT_EXPECT:
         if "=" not in e:
@@ -657,16 +658,35 @@ def main():
         p, n = e.split("=", 1)
         expect[norm(p)] = norm(n)
     print("EXPECTED  %s" % "  ".join("%s -> %s" % kv for kv in expect.items()))
+    print("MACROS    %s" % "  ".join("%s x%d" % (m, a.instances if a.instances is not None else config_instances(m))
+                                     for m in macros))
 
-    lef_all, lef_sup = check_views(a, expect)
-    if lef_all is not None:
-        for nl in a.netlists:
-            check_layout(a, nl, expect, lef_all, lef_sup)
+    for macro in macros:
+        m = argparse.Namespace(**vars(a))
+        m.macro = macro
+        if m.instances is None:
+            m.instances = config_instances(macro)
+        m.macro_dir = m.macro_dir or adc_macros.view_dir(macro)
+        m.lef = m.lef or os.path.join(m.macro_dir, macro + ".lef")
+        m.lib = m.lib or sorted(glob.glob(os.path.join(m.macro_dir, macro + "__*.lib")))
+        if m.verilog is None:
+            m.verilog = [os.path.join(m.macro_dir, macro + ".v"), os.path.join(HERE, "..", "cf", "macros_blackbox.v"),
+                         model_file(macro)]
+        m.verilog = [v for v in m.verilog if v != "none"]
+        for f in [m.lef] + m.lib + m.verilog + ([m.cvc_power] if m.cvc_power else []):
+            if not os.path.isfile(f):
+                print("no such file: %s" % f)
+                return 2
+        print("=== %s: %d placement(s) expected; views in %s" % (macro, m.instances, rel(m.macro_dir)))
+        lef_all, lef_sup = check_views(m, expect)
+        if lef_all is not None:
+            for nl in a.netlists:
+                check_layout(m, nl, expect, lef_all, lef_sup)
     nv = sum(1 for w, _ in fails if w == "views")
     nl = len(fails) - nv
     scope = "views only: NO LAYOUT WAS CHECKED" if a.views_only else "%d layout netlist(s)" % len(a.netlists)
-    print("RESULT %s: %d view failure(s), %d layout failure(s), %d note(s)  (%s)" % (
-        "FAIL" if fails else "PASS", nv, nl, len(notes), scope))
+    print("RESULT %s: %d view failure(s), %d layout failure(s), %d note(s)  (%s; macros %s)" % (
+        "FAIL" if fails else "PASS", nv, nl, len(notes), scope, " ".join(macros)))
     return 1 if fails else 0
 
 

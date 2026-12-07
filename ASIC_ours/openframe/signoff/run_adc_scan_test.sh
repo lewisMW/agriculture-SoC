@@ -3,7 +3,8 @@
 # run_adc_scan_test.sh -- the ADC converting and calibrating through scan, on the
 # routed gate netlist (../sim/tb_adc_scan.v explains the bench): scan entry as on
 # silicon, a trigger loaded into the sensing wrapper per conversion, the control path
-# and the FIFO doing the rest in capture clocks, the comparator mocked at its latch.
+# and the FIFO doing the rest in capture clocks, the comparator mocked at the net of
+# its decision (sar_macro*: latch_out; sar_afe: the outputs of its latch cells).
 # Passes if the FIFO, read from chain_ACCEL's scan-out, holds the sixteen codes
 # 00 FF "Hello world!" 00 FF in order, and every calibration ends with trim_val at its
 # target (also read from the scan-out).
@@ -44,10 +45,21 @@ python3 "$SD/scan_membership.py" "$NET" "$REP" --order "$OUT/chain_order.txt" \
     || { cat "$OUT/membership.txt"; echo "scan_membership.py failed"; exit 2; }
 python3 "$SD/adc_scan_map.py" "$OUT/chain_order.txt" "$REP" "$NET" "$OUT/adc_scan_map.vh" || exit 2
 
+# the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
+# for sar_macro* (sar_macro, sar_macro_hv and their _r variants), sar_afe_model.v for
+# the earlier sar_afe
+adc_models () {
+    local m=""
+    grep -q -E '^\s*sar_macro[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_macro_model.v"
+    grep -q -E '^\s*sar_afe[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_afe_model.v"
+    [ -n "$m" ] || { echo "no ADC macro (sar_macro*, sar_afe*) in $1" >&2; return 1; }
+    echo "$m"
+}
+MODELS="$(adc_models "$NET")" || exit 2
 cd "$OUT"
 xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
      -incdir "$OUT" -top tb_adc_scan "$SD/../sim/tb_adc_scan.v" "$NET" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-     "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" ${PLUSARGS:-} -l "$OUT/xrun.log" > /dev/null 2>&1
+     $MODELS ${PLUSARGS:-} -l "$OUT/xrun.log" > /dev/null 2>&1
 grep "^ADC_SCAN" "$OUT/xrun.log" | tee "$OUT/adc_scan.txt"
 grep -q "^ADC_SCAN: PASS$" "$OUT/xrun.log"

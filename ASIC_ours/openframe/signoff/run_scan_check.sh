@@ -75,11 +75,22 @@ python3 "$SD/scan_membership.py" "$OUT/net/openframe_project_wrapper.sim.v" "$RE
     --only "${SCAN_ONLY:-chain_ACCEL=u_ss_accelerator}" | tee -a "$OUT/scan_check.txt"
 MEMBERSHIP=${PIPESTATUS[0]}
 
+# the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
+# for sar_macro* (sar_macro, sar_macro_hv and their _r variants), sar_afe_model.v for
+# the earlier sar_afe
+adc_models () {
+    local m=""
+    grep -q -E '^\s*sar_macro[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_macro_model.v"
+    grep -q -E '^\s*sar_afe[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_afe_model.v"
+    [ -n "$m" ] || { echo "no ADC macro (sar_macro*, sar_afe*) in $1" >&2; return 1; }
+    echo "$m"
+}
+MODELS="$(adc_models "$OUT/net/openframe_project_wrapper.sim.v")" || exit 2
 # 3. simulate: unit-delay power-aware cell models, as run_gl_sim.sh
 cd "$OUT"
 xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
      -top tb_scan_gl "$SD/../sim/tb_scan_gl.v" "$OUT/net/openframe_project_wrapper.sim.v" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-     "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1
+     $MODELS $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1
 grep "^SCAN_CHECK" "$OUT/xrun.log" | tee -a "$OUT/scan_check.txt"
 grep -q "^SCAN_CHECK: PASS$" "$OUT/xrun.log" && [ "$MEMBERSHIP" -eq 0 ]

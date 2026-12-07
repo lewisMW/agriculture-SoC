@@ -9,9 +9,16 @@
 #   <out_dir>     new directory; <out_dir>.in holds the two generated inputs
 #
 # What differs from the chip:
-#   - Supplies are the frame's (vccd1/vssd1 core; vccd2/vssd2 for the ADC macro's
-#     vdda/vssa; the macro's vref is on the net of pad 15's analog_noesd_io[15] or analog_io[15],
-#     as config.tcl's adc_vref_pin says).
+#   - Supplies are the frame's (vccd1/vssd1 core; vccd2/vssd2 for the ADC macros'
+#     vdda/vssa; the macros' vref is on the net of pad 15's analog_noesd_io[15] or
+#     analog_io[15], as config.tcl's adc_vref_pin says).
+#   - The ADC macros are whatever config.tcl's adc_macros names (sar_macro,
+#     sar_macro_hv and their mirrored _r variants; sar_afe on older layouts):
+#     black boxes by their pins, or with --bb-default --full adc each at transistor
+#     level from its own CDL (every macro's subcells are named <macro>__<cell>, so
+#     the kinds do not clash). The macros' vssa must be one net in METAL (the
+#     substrate is one region): a full comparison of two macros whose grounds are
+#     apart reports a stamping conflict.
 #   - Each frame supply has several pins on the wrapper's edge, joined outside
 #     it by the frame, so texts of one supply name are one net here
 #     (virtual_connect -name). The core grid itself carries no text: it gets
@@ -25,12 +32,12 @@
 #
 # After the comparison, check_macro_supplies.py reads from the EXTRACTED layout
 # netlist (<out_dir>/openframe_project_wrapper.spi) which net each supply pin of
-# the ADC macro is on. The macro is a black box here, and the netlist comes from
+# every ADC macro is on. A macro is a black box here, and the netlist comes from
 # the same database as the layout, so a supply pin left open, on a tie cell or
 # on the wrong rail is the same on both sides and compares as MATCH. Exit status
 # 0 only if the comparison says MATCH and that check passes. MACRO_SUPPLY_ARGS
-# adds options to it (e.g. --expect). With --full sar_afe the macro is not a
-# black box and the check is not run (it says so).
+# adds options to it (e.g. --expect). With --full adc (or its older name --full
+# sar_afe) the macros are not black boxes and the check is not run (it says so).
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,11 +80,11 @@ LVS_POWER_NAMES="$POWER" LVS_GROUND_NAMES="$GROUND" \
      --deck-extra "$IN/openframe_extra.pvl" "$@"
 LVS_RC=$?
 
-# the macro's supply pins, from the layout side alone (see the header)
+# the macros' supply pins, from the layout side alone (see the header)
 echo "=== ADC macro supplies in the extracted layout (check_macro_supplies.py); LVS exit status was $LVS_RC"
 case " $* " in
-  *" --full sar_afe "*)
-    echo "NOT CHECKED: --full sar_afe, the macro is not a black box in this run"; SUP_RC=0 ;;
+  *" --full sar_afe "*|*" --full adc "*)
+    echo "NOT CHECKED: --full adc, the macros are not black boxes in this run"; SUP_RC=0 ;;
   *)
     if [ -f "$OUT/$TOP.spi" ]; then
         python3 "$SD/check_macro_supplies.py" ${MACRO_SUPPLY_ARGS:-} "$OUT/$TOP.spi"; SUP_RC=$?
