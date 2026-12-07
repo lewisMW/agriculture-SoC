@@ -13,4 +13,10 @@
 # Modus (zero delay) captures the old value, the SDF simulation, and so the tester,
 # the new one: 247 of 247 full-chip and 37 of 37 ADC-part miscompares on 20261206f
 # were this flop (position 164 of chain 1).
-*sensor_wrapper_u_rtc_clk1hz_s1_reg
+#
+# 7 Dec, later: fixed in the layout instead. The scan-capture views of
+# openframe_project_wrapper.mmmc (scan_capture_mode, constraints_scan_capture.sdc)
+# are active while the design is optimised, so this path's hold is repaired, and
+# run_atpg.sh simulates every pattern set at the fast-cold corner too, where such a
+# race would show. The glob that ignored it is gone; it was:
+#   *sensor_wrapper_u_rtc_clk1hz_s1_reg

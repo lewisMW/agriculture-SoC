@@ -281,7 +281,7 @@ create_analysis_view -name slowcold_analysis_view_hold -constraint_mode default_
 #   scan_shift_hold_slowcold  ss -40 C        slowcold_delay_corner_max
 create_constraint_mode -name scan_shift_mode\
    -sdc_files\
-    [list ../inputs/constraints_scan.sdc]
+    [list ../inputs/constraints_scan.sdc ../inputs/constraints_scan_shift.sdc]
 create_analysis_view -name scan_shift_setup -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
 create_analysis_view -name scan_shift_setup_typical -constraint_mode scan_shift_mode -delay_corner typical_delay_corner
 create_analysis_view -name scan_shift_hold  -constraint_mode scan_shift_mode -delay_corner default_delay_corner_min
@@ -290,12 +290,29 @@ create_analysis_view -name scan_shift_hold_typical  -constraint_mode scan_shift_
 create_analysis_view -name scan_shift_hold_slow     -constraint_mode scan_shift_mode -delay_corner default_delay_corner_max
 create_analysis_view -name scan_shift_hold_slowcold -constraint_mode scan_shift_mode -delay_corner slowcold_delay_corner_max
 
+# scan capture (../inputs/constraints_scan_capture.sdc: SE low, the tester's timing,
+# the SWD and main domains not timed against each other): setup at slow, hold at the
+# two fast corners. Added 7 Dec, when ATPG's timing simulation found a capture hold
+# race (the RTC tick synchroniser): with these views active it is repaired in the
+# layout rather than left out of the patterns.
+#   scan_capture_setup        ss 100 C        default_delay_corner_max      (setup)
+#   scan_capture_hold         ff 100 C        default_delay_corner_min
+#   scan_capture_hold_cold    ff -40 C        cold_delay_corner_min
+create_constraint_mode -name scan_capture_mode\
+   -sdc_files\
+    [list ../inputs/constraints_scan.sdc ../inputs/constraints_scan_capture.sdc]
+create_analysis_view -name scan_capture_setup     -constraint_mode scan_capture_mode -delay_corner default_delay_corner_max
+create_analysis_view -name scan_capture_hold      -constraint_mode scan_capture_mode -delay_corner default_delay_corner_min
+create_analysis_view -name scan_capture_hold_cold -constraint_mode scan_capture_mode -delay_corner cold_delay_corner_min
+
 # The first setup view and the first hold view are the tool's default views.
 # All of these stay active in every database the flow saves: clock-tree synthesis
 # writes each ACTIVE view its clock latencies, and a view activated later has
 # none (its paths from the pins and between clocks then come out wrong by the
 # clock tree's insertion delay).
-set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup scan_shift_setup_typical] \
+set_analysis_view -setup [list default_analysis_view_setup typical_analysis_view scan_shift_setup scan_shift_setup_typical \
+                               scan_capture_setup] \
                   -hold  [list cold_analysis_view_hold default_analysis_view_hold typical_analysis_view \
                                slow_analysis_view_hold slowcold_analysis_view_hold scan_shift_hold \
-                               scan_shift_hold_cold scan_shift_hold_typical scan_shift_hold_slow scan_shift_hold_slowcold]
+                               scan_shift_hold_cold scan_shift_hold_typical scan_shift_hold_slow scan_shift_hold_slowcold \
+                               scan_capture_hold scan_capture_hold_cold]

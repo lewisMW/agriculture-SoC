@@ -286,11 +286,13 @@ puts "route_drc.tcl: final setup slack per view (ns): [slack_line $setup_slacks]
 puts "route_drc.tcl: final hold slack per view (ns):  [slack_line $hold_slacks]"
 foreach {_v _x} $setup_slacks { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "setup slack [format %.3f $_x] ns in $_v" } }
 foreach {_v _x} $hold_slacks  { if {$_v ne "ALL" && $_x < 0} { lappend signoff_fail "hold slack [format %.3f $_x] ns in $_v" } }
-# hold has to have been analysed in the fast, cold and slow views, functional and
-# scan shift: a database with fewer views would otherwise pass on what it never
-# looked at
+# hold has to have been analysed in the fast, cold and slow views, functional, scan
+# shift and scan capture: a database with fewer views would otherwise pass on what it
+# never looked at
 set n_hold_views [expr {[llength $hold_slacks]/2 - 1}]
-if {$n_hold_views < 10} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 10" }
+if {$n_hold_views < 12} { lappend signoff_fail "hold was analysed in $n_hold_views views, not 12" }
+foreach _v {scan_capture_hold scan_capture_hold_cold} { if {![dict exists $hold_slacks $_v]} { lappend signoff_fail "hold was not analysed in $_v" } }
+if {![dict exists $setup_slacks scan_capture_setup]} { lappend signoff_fail "setup was not analysed in scan_capture_setup" }
 # pins over their max_transition limit (reports/max_transition_06_signoff.rpt)
 set trans [of_max_transition $REPORT_DIR/max_transition_06_signoff.rpt]
 set n_trans [dict get $trans ALL]

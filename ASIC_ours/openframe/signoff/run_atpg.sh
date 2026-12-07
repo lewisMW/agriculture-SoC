@@ -2,7 +2,8 @@
 # =====================================================================
 # run_atpg.sh -- stuck-at ATPG (Cadence Modus, FULLSCAN) of the routed OpenFrame
 # wrapper, with every pattern set checked in Xcelium on the same netlist with the
-# signoff SDF (slow corner by default): no miscompare allowed.
+# signoff SDF, at the slow corner (setup) and the fast-cold corner (hold: capture
+# races show there): no miscompare allowed at either.
 #
 #   full  the whole chip: patterns for every fault, flat netlist, parallel scan
 #         format (flops loaded and unloaded directly; the shifting itself is
@@ -27,7 +28,8 @@
 #   NET_DIR=   a write_sim_netlist.tcl output to use (e.g. run_scan_check.sh's
 #              <out>/net, whose SDF is also used) instead of writing it again
 #   PARTS=     "full adc" (default), or one of them
-#   SDF_MTM=   MAXIMUM (default, slow), TYPICAL or MINIMUM
+#   SDF_MTM=   the SDF triplet entries to simulate, in turn (default "MAXIMUM MINIMUM":
+#              ss 1.60 V 100 C, then ff 1.95 V -40 C, as write_sim_netlist.tcl writes it)
 #   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
 #   SEQATPG_DEPTH= time frames for its sequential ATPG (default 16)
 #   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus)
@@ -56,7 +58,7 @@
 # corner for the accelerator's falling-edge flops.
 #
 # Output: <out_dir>/atpg_summary.txt; <out_dir>/<part>/ (Modus work directory:
-# testresults/logs, testresults/verilog; modus.out, patsim.log). Exit 0 only if
+# testresults/logs, testresults/verilog; modus.out, patsim_<corner>.log). Exit 0 only if
 # every part traces all four chains and its simulation has no miscompare.
 # =====================================================================
 set -uo pipefail
@@ -67,7 +69,7 @@ TOP=openframe_project_wrapper
 ADC=u_nanosoc_chip_u_system.u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_u_adc
 S="$(cd "$SD/../Cadence/scripts" && pwd)"; O="$(cd "$SD/../Cadence/outputs" && pwd)"
 LIB="${ATPG_LIB:-$O/atpg/sky130_fd_sc_hd_atpg.v}"
-MTM="${SDF_MTM:-MAXIMUM}"; PARTS="${PARTS:-full adc}"
+MTM="${SDF_MTM:-MAXIMUM MINIMUM}"; PARTS="${PARTS:-full adc}"
 MODUS="${MODUS:-$([ -x "$HOME/bin/modus" ] && echo "$HOME/bin/modus" || echo modus)}"
 rm -rf "$OUT"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
@@ -151,6 +153,7 @@ foreach _m [regexp -all -inline {inst:[^ \t\n]+} [read $_f]] { lappend _insts [s
 close $_f
 set _insts [lsort -unique $_insts]
 set _o [open $IM_OUT w]
+if {![llength $_pats]} { puts "IGNORE_MEASURES: none" }
 foreach _p $_pats {
     set _n 0
     foreach _i $_insts { if {[string match $_p $_i]} { puts $_o $_i; incr _n } }
@@ -190,7 +193,7 @@ EOF
     say "chain lengths: $(grep -h "Length:" "$L/log_report_test_structures_FULLSCAN" 2>/dev/null | awk '{print $2}' | sort -n | uniq | tr '\n' ' ')"
     # atpg/ignore_measures: every glob must have matched a scan flop
     local imbad=0
-    grep -h "^IGNORE_MEASURES:" "$W/modus.out" | sed -E 's/^IGNORE_MEASURES: ([0-9]+) /measures ignored: \1 scan flop(s) matching /' | tee -a "$SUM"
+    grep -h "^IGNORE_MEASURES:" "$W/modus.out" | sed -E 's/^IGNORE_MEASURES: none/measures ignored: none/; s/^IGNORE_MEASURES: ([0-9]+) /measures ignored: \1 scan flop(s) matching /' | tee -a "$SUM"
     grep -q "^IGNORE_MEASURES:" "$W/modus.out" || { say "$P: atpg/ignore_measures was not applied"; imbad=1; }
     grep -q "^IGNORE_MEASURES: 0 " "$W/modus.out" && { say "$P: a line of atpg/ignore_measures matches no scan flop"; imbad=1; }
     f="$L/log_create_logic_tests_FULLSCAN_$EXP"
@@ -214,25 +217,30 @@ EOF
 
 # simulate <work dir> <netlist> <sdf> <Modus testbench> <log> <test files, in order>:
 # the vectors in Xcelium with the SDF; 0 only if every test passes with no miscompare
+# (each entry of MTM in turn; <log> becomes <log>_<maximum|minimum|typical>.log)
 simulate () {
-    local W=$1 NET=$2 PSDF=$3 M=$4 LOG=$5 TB TF="" n=1 x; shift 5
+    local W=$1 NET=$2 PSDF=$3 M=$4 LOG0=$5 TB TF="" n=1 x m LOG src=0; shift 5
     # (Modus names the testbench after the work directory: <dir>_FULLSCAN_<experiment>)
     TB=$(sed -n 's/^ *module \([A-Za-z0-9_]*\) *;.*/\1/p' "$M" | head -1)
     for x in "$@"; do TF="$TF +TESTFILE$n=$x"; n=$((n+1)); done
+    for m in $MTM; do
+    LOG="${LOG0%.log}_$(echo $m | tr A-Z a-z).log"
     cat > "$W/sdf_ann_$(basename "$LOG" .log).v" <<EOF
 module sdf_ann;
-  initial \$sdf_annotate("$PSDF", $TB.${TOP}_inst, , "$W/sdf_annotate_$(basename "$LOG" .log).log", "$MTM");
+  initial \$sdf_annotate("$PSDF", $TB.${TOP}_inst, , "$W/sdf_annotate_$(basename "$LOG" .log).log", "$m");
 endmodule
 EOF
     ( cd "$W" && xrun -64bit +access+r +xmstatus +HEARTBEAT +FAILSET -timescale 1ns/1ps -nonotifier $TF \
         -l "$LOG" "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
         "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" "$NET" "$M" "$W/sdf_ann_$(basename "$LOG" .log).v" \
         -top $TB -top sdf_ann < /dev/null > /dev/null 2>&1 )
-    say "pattern simulation (SDF $MTM):"
+    say "pattern simulation (SDF $m):"
     grep -E "Total Number of (Tests|Cycles|Compares)|Total (Passed|Failed) Tests|Total Miscompares|Annotated = " "$LOG" | tee -a "$SUM"
     say "SDF instances not found: $(grep -c SDFINF "$LOG")"
     grep -q "Total Miscompares: *0 *$" "$LOG" && grep -q "Total Failed Tests: *0 *$" "$LOG" \
-      && [ "$(grep -c SDFINF "$LOG")" -eq 0 ]
+      && [ "$(grep -c SDFINF "$LOG")" -eq 0 ] || src=1
+    done
+    return $src
 }
 
 # modus <work dir> <name>: run <work dir>/<name>_body.tcl in Modus, stopping on an error

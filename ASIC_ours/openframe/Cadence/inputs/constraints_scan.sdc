@@ -1,13 +1,16 @@
-# Scan-shift timing for nanosoc in the OpenFrame wrapper (MMMC constraint mode
-# scan_shift_mode, views scan_shift_setup / scan_shift_hold).
+# Scan-mode timing for nanosoc in the OpenFrame wrapper, common to the two scan
+# constraint modes of openframe_project_wrapper.mmmc: scan_shift_mode (with
+# constraints_scan_shift.sdc: SE high) and scan_capture_mode (with
+# constraints_scan_capture.sdc: SE low, the tester's capture timing). Everything
+# below holds in both; SE itself is set in those two files.
 #
 # Scan mode as the tester sets it up (dft_setup.tcl): TEST held high through reset
 # latches cfg_scan in nanosoc_chip_cfg, NRST is then held high, and SE is high while
 # shifting. With cfg_scan = 1 the DFT clock muxes put the divided clocks (sar_clk,
 # clk1hz) onto the test clock, so the only clocks are the two tester clocks: CLK
-# (gpio 38) and SWDCK (gpio 20), whose flops form their own chain. With SE = 1 every
-# scan flop takes its scan input, so these views time the shift paths only; their
-# hold is what a clock tree with skew can break.
+# (gpio 38) and SWDCK (gpio 20), whose flops form their own chain. With SE = 1
+# (shift) every scan flop takes its scan input, with SE = 0 (capture) its functional
+# D; in both, hold is what a clock tree with skew can break.
 set_units -time ns;
 set_units -capacitance pF;
 set SCAN_PERIOD 100.0;  # 10 MHz shift
@@ -29,7 +32,6 @@ if {[sizeof_collection $cfg_scan_q] != 1} {
 }
 set_case_analysis 1 $cfg_scan_q
 set_case_analysis 1 [get_ports {gpio_in[18]}]          ;# TEST
-set_case_analysis 1 [get_ports {gpio_in[19]}]          ;# SE
 set_case_analysis 1 [get_ports {resetb_l porb_l}]
 set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
 
