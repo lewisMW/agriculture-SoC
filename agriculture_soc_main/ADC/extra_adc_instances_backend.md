@@ -1,5 +1,14 @@
 ## Extra ADC instances: handover to the backend
 
+> **Update (8 Dec 2026).** The chip now uses the ADC macros on the analog team's
+> core: `sar_macro` for even instances, `sar_macro_hv` for odd ones
+> (`ASIC_ours/macros/sar_macro*`). The core holds the comparator latch, so every
+> `u_latch` below (and its `u_nand_q`/`u_nand_qn` cells, dont_touch and loop
+> breaker) no longer exists; the decision net is each macro's `latch_out`. The
+> macro names are unchanged (`u_afe`, `g_adc[i].u_afe`); see `sar_adc.v`'s
+> header and `extra_adc_instances.md`. The text below is the handover as written
+> for `sar_afe`.
+
 Frontend change: up to 4 SAR ADC instances in the sensing peripheral, sampling as
 one unit (design: [extra_adc_instances.md](extra_adc_instances.md)). Branch
 `extra_adc_instances.md`, commits `ea76daa` (design), `ee0b4cf` (benches) and the
