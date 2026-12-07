@@ -66,6 +66,36 @@ foreach {_cell _delay} {DFFRAM512x32 3.0 DFFRAM256x32 2.9 DFFRAM128x32 2.6} {
 }
 
 ### Buffer Cells 
+### The ADC macros' comparator clock pins (8 Dec). Each macro's clk is driven by a
+### gate, clkc = ~sar_clk & en_co_clk (a nor2b; its B_N input is the enable from
+### sarlogic's en_co_clk_reg, a flop on the same sar_clk), and the gate is safe only
+### if sar_clk reaches its clock input no later than the enable flop's CLK: the
+### enable changes one clock-to-output after that edge, and must find the gate
+### already shut by the clock (its clock-gating hold check). The clock-tree tool
+### does not recognise the gate as a clock gate, so it balanced the macro pin like
+### any sink: in the first build on the new macros the gate's clock input arrived up
+### to 1.49 ns AFTER the flop's (sar_clk tree 2.3 to 3.8 ns deep across the
+### four instances, which stand 2.3 mm apart). A pin insertion delay on each macro's
+### clk pin brings the clock to it, and so to the gate just before it, that much
+### earlier than to the flops; the gate's own delay comes on top. The macro's
+### decision launched from that pin (latch_out) goes into a half-period path, which
+### the advance does not touch noticeably, and its hold check there is half a
+### period long. OF_ADC_CLK_PID (environment, ns; default 0.5, 0 leaves the pins
+### as ordinary sinks).
+set _adc_pid 0.5
+if {[info exists ::env(OF_ADC_CLK_PID)]} { set _adc_pid $::env(OF_ADC_CLK_PID) }
+if {[info exists adc_macros]} { set _adc_cells [lsort -unique $adc_macros] } else { set _adc_cells {sar_macro sar_macro_hv sar_macro_r sar_macro_hv_r sar_afe} }
+if {$_adc_pid > 0} {
+    foreach _cell $_adc_cells {
+        foreach _i [get_db insts -if ".base_cell.name == $_cell"] {
+            foreach _p [get_db $_i .pins -if {.base_name == clk}] {
+                set_db $_p .cts_pin_insertion_delay ${_adc_pid}ns
+                puts "cts_setup.tcl: pin insertion delay $_adc_pid ns on [get_db $_p .name] ($_cell)"
+            }
+        }
+    }
+}
+
 set_db cts_buffer_cells {*clkbuf*}
 ### Inverter Cells 
 set_db cts_inverter_cells {*clkinv*} 
