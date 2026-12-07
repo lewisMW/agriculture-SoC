@@ -7,6 +7,12 @@ source ../scripts/dont_use.tcl
 source ../../signoff/timing_margins.tcl
 of_timing_margins cts
 
+### Hold target for the repair after clock-tree synthesis (3_pnr_clock.tcl's
+### opt_design -post_cts -hold): 0.10 ns above the hold requirement in every hold
+### view, as route_setup.tcl sets for the routed design (the reasons are there).
+### Until 8 Dec this stage repaired to the tool's default target.
+set_db opt_hold_target_slack 0.10
+
 ### The memory blocks' clock pins: tell clock-tree synthesis how much clock path
 ### there is INSIDE each block, so that it brings the clock to the block's CLK
 ### pin that much earlier than to the flops (a pin insertion delay; the user

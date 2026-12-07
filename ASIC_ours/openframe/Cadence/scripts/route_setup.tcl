@@ -21,11 +21,18 @@ if {[catch {report_pin_insertion_delays -out_file $REPORT_DIR/pin_insertion_dela
 
 ### Hold margin. Hold was optimised to exactly zero, and the routing that follows
 ### the last optimisation pass moved the worst path a few ps either way: four runs
-### ended at -7, -5, -3 and +4 ps. 50 ps of target slack keeps the result positive.
-### (This is the optimiser's aim, so that the result lands above zero; the margin
-### for variation is the 0.1 ns of hold uncertainty in constraints.sdc and the
-### derates above, which every hold number already includes.)
-set_db opt_hold_target_slack 0.05
+### ended at -7, -5, -3 and +4 ps. 50 ps of target slack kept the result positive,
+### and the builds of 5-7 Dec signed off at +0.044 to +0.051 ns in the cold view
+### (ff -40 C), +0.058 in scan capture at the cold corner and +0.065 at ff 100 C,
+### all within 0.02 ns of the target. The margin for variation is the 0.1 ns
+### of hold uncertainty in constraints.sdc and the derates above, which every hold
+### number already includes; on top of that the optimiser now aims at 0.10 ns
+### (8 Dec, as cts_setup.tcl for the hold repair after clock-tree synthesis): the
+### extraction here is the technology LEF's capacitance table at low effort, not
+### the PDK's Quantus deck (../../signoff/timing_margins.tcl), and a race at the
+### fast-cold corner is the failure a board cannot work around. The cost is hold
+### buffers on the short paths that sit between 0.05 and 0.10 ns.
+set_db opt_hold_target_slack 0.10
 ### Setup margin, for the same reason: three builds ended at +18, +3 and -11 ps
 ### on the half-cycle path into a memory block's address pins (the blocks take the
 ### address on the falling edge too).
