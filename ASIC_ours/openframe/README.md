@@ -79,6 +79,8 @@ macros (none exists). They have been run on the last signed-off layout (7 Dec, o
 | `run_lec.sh` | not run | strips every macro kind's supply pins |
 | `run_signal_reff.sh` | the last layout | the inputs' resistance as before; the `vp`/`vn` path not run |
 | `antenna_adc.py` (new) | the last layout; each new macro alone | see below |
+| `adc_macro_gds_check.py` (new) | the last layout; a test row of the four new cells | `sar_afe` lacks the poly fill block (66/98); the four new cells (macro branch 248c561) have all eight, their cells are all prefixed, and abutting macros are caught |
+| `run_ir_drop_analog.sh` (reference per macro) | the last layout | 3.985 ohm from pad 15's pin to the macro |
 
 **Antenna check of our own** (`signoff/antenna_adc.py`, KLayout): no check of the
 shuttle's sees inside a macro, so this one extracts the layout round the ADC
@@ -330,6 +332,8 @@ signoff/run_ir_drop_analog.sh $R/irdrop_analog IVDDA_MA=<mA> IVREF_MA=<mA>   # t
 signoff/run_signal_reff.sh $R/signal_reff               # the ADC inputs' route resistance, pad pin to macro pin
 klayout -b -r signoff/antenna_adc.py -rd gds=$R/stream/openframe_project_wrapper.gds \
         -rd out=$R/antenna_adc.txt                     # antenna ratios in and round the ADC macros, ~2 min
+klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$R/stream/openframe_project_wrapper.gds \
+        -rd out=$R/adc_macro_gds.txt                   # the macros in the GDS: fill blocks, cell names, gaps
 signoff/run_lvs.sh $R/stream $R/lvs/run1               # Pegasus LVS, ~1.5 min
 signoff/lvs_port_ties.py $R/stream/openframe_project_wrapper.pg.v \
         $R/lvs/run1/openframe_project_wrapper.lvsrpt.shorts
