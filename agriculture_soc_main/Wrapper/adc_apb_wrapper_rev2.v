@@ -9,8 +9,9 @@
 //   - wrapper_control_2 (FSM) : on each trigger runs one ADC conversion and
 //                    pushes the sample into the FIFO. Lets the CPU sleep between
 //                    polls.
-//   - sar_adc      : the 8-bit SAR ADC (agriculture_soc_main/ADC): sarlogic, the
-//                    comparator latch and the sar_afe analog macro, on a clock
+//   - sar_adc      : the 8-bit SAR ADC (agriculture_soc_main/ADC): sarlogic and
+//                    the ADC hard macro (sar_macro / sar_macro_hv: the analog
+//                    team's core, comparator latch inside) per instance, on a clock
 //                    divided from PCLK. Its analog inputs are ADC_VINP[1:0]/ADC_VINN[1:0]:
 //                    pair k feeds ADC instances 2k and 2k+1.
 //   - dummy_amux / dummy_pll : behavioural stand-ins.
@@ -116,7 +117,7 @@ module adc_apb_wrapper_rev2 #(
     // (FIFO not empty, FIFO full). Reading the samples out clears it.
     output wire                  IRQ,
 
-    // SAR ADC analog inputs: analog nets from the pads, straight to sar_afe
+    // SAR ADC analog inputs: analog nets from the pads, straight to the macros' vp/vn
     input  wire [1:0]            ADC_VINP,
     input  wire [1:0]            ADC_VINN
 );
@@ -518,7 +519,7 @@ module adc_apb_wrapper_rev2 #(
     // with a completely dead converter (every code 0x00) still printed
     // "Test Passed!". These checks validate the ANALOG result instead: driven
     // by a differential sine (VCM 0.9 V, +/-0.4 V; sar_ams_shim's in the AMS
-    // flow, the behavioural sar_afe model's in plain RTL simulation) the codes
+    // flow, the behavioural macro model's in plain RTL simulation) the codes
     // must stay inside a plausible band, move smoothly between samples, and
     // never sit at a rail.
     //
@@ -611,13 +612,13 @@ module adc_apb_wrapper_rev2 #(
         .fifo_clear  (fifo_clear)
     );
 
-    // The SAR ADC: sarlogic, the comparator latch and the sar_afe macro, on a
-    // clock divided from PCLK inside sar_adc. Instance path for the physical
+    // The SAR ADC: sarlogic and the ADC macro (sar_macro / sar_macro_hv) per
+    // instance, on a clock divided from PCLK inside sar_adc. Instance path for the physical
     // flow and sar_adc.sdc: <this instance>/u_adc.
     //
     // With SAR_AMS defined (Xcelium AMS flow) sar_ams_shim takes its place. The
     // shim supplies the macro, drives a differential sine onto its inputs and
-    // instantiates this same sar_adc, whose sar_afe the amsd file binds to a
+    // instantiates this same sar_adc, whose macros the amsd file binds to a
     // SPICE netlist (or leaves on its Verilog-AMS view).
 `ifdef SAR_AMS
     sar_ams_shim #(

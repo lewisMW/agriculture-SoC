@@ -4,12 +4,11 @@
 //
 // FPGA stand-in for the SAR ADC: module sar_adc, with the ports of
 // ADC/sar_adc.v. FPGA builds only: it is listed in
-// nanosoc/flist/project/accelerator_FPGA.flist in place of sar_adc.v,
-// sar_comp_latch.v and sarlogic.
+// nanosoc/flist/project/accelerator_FPGA.flist in place of sar_adc.v and
+// sarlogic.
 //
-// The real sar_adc cannot go into an FPGA. It needs the sar_afe analog macro
-// (CDACs and comparator) and two sky130 nand2 cells for its comparator latch,
-// and a cross-coupled latch built from FPGA logic would be a combinational loop.
+// The real sar_adc cannot go into an FPGA. It needs the ADC hard macros
+// (sar_macro, sar_macro_hv: CDACs, comparator and its latch).
 //
 // Behaviour, compared with the real converter:
 //   - en / valid / result follow the same handshake. A conversion starts when
