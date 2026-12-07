@@ -99,7 +99,9 @@ t = open(sys.argv[1]).read()
 t = re.sub(r",?\s*\.(VPWR|VGND|VPB|VNB)\(\s*[^()]*?\s*\)", "", t)
 def afe(m):
     return re.sub(r",?\s*\.(vdd|vssa|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0))
-t = re.sub(r"(?ms)^\s*sar_afe\s+\S+\s*\(.*?\);", afe, t)
+# the ADC macros, either generation (sar_afe*, sar_macro*: sar_macro, sar_macro_hv
+# and their _r variants), however many instances
+t = re.sub(r"(?ms)^\s*(?:sar_afe|sar_macro)\w*\s+\S+\s*\(.*?\);", afe, t)
 t = re.sub(r"\(\s*,", "(", t)
 open(sys.argv[2], "w").write(t)
 EOF
