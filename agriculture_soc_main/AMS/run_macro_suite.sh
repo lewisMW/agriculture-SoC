@@ -23,6 +23,29 @@
 # Before anything runs, both netlists must have the macros' pins as sar_adc.v
 # and sar_ams_shim.vams connect them: vdda, vssa, vref and latch_out, and
 # neither vdd, vss, outp nor outn (the old macro's).
+#
+# ADC timing. The nanosoc bench runs HCLK (the peripheral's PCLK) at 100 MHz,
+# ten times the chip's 10 MHz, and the firmware tests here leave the ADC
+# dividers at their reset values. At the wrapper's defaults (ADC_CLK_DIV 4,
+# ADC_SAMPLE_DIV 8) the converter would run with a 40 ns sar_clk half period,
+# far below the 300 ns the macros are specified for (the chip: 400 ns). The
+# suite therefore sets the reset values from the command line (defparam, no
+# source edited) to MACRO_SUITE_CLK_DIV / MACRO_SUITE_SAMPLE_DIV, by default
+# 40 and 80: the ADC then sees exactly the chip's timing at its reset values
+# (400 ns half period, 800 ns while sampling).
+#
+# Input frequency. SENSING_CHECK (in the wrappers) fails a step of more than
+# 48 LSB between consecutive samples. The shim's sine is +/-0.4 V a side,
+# +/-56.9 codes, so samples dt apart can differ by up to 113.8*sin(pi*f*dt)
+# codes. Each test gets the highest round frequency at which that bound stays
+# under 40 LSB for its longest gap between samples (measured at the default
+# timing): fifo_drain 108.8 us -> 1 kHz (bound 37.9), sensing_driver 284.8 us
+# -> 350 Hz (35.0), adc_autonomous 1187 us (a pause in autonomous sampling) ->
+# 90 Hz (37.8); pslverr (17.6 us) and the tests with fewer than two samples
+# keep the shim's 5 kHz. MACRO_SUITE_FIN_HZ (a real, e.g. 5000.0) sets one
+# frequency for all.
+# MACRO_SUITE_DEBUG=1 adds SENSING_DEBUG (every FIFO push with its time, for
+# cmp_codes.py).
 set -u
 CFG=${1:?usage: run_macro_suite.sh sch}
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -60,11 +83,28 @@ if [ -n "$BAD" ]; then
   exit 2
 fi
 
+W=nanosoc_tb.u_nanosoc_chip_pads.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper
+CLKDIV=${MACRO_SUITE_CLK_DIV:-40}
+SMPDIV=${MACRO_SUITE_SAMPLE_DIV:-80}
+fin_of() {
+  case "$1" in
+    fifo_drain_test)     echo 1000.0 ;;
+    sensing_driver_test) echo 350.0 ;;
+    adc_autonomous_test) echo 90.0 ;;
+    *)                   echo 5000.0 ;;
+  esac
+}
+DEFS="+define+SENSING_CHECK"
+[ "${MACRO_SUITE_DEBUG:-0}" = 1 ] && DEFS="$DEFS +define+SENSING_DEBUG"
+
 run_one() {  # $1 test, $2 amsd file, $3 log tag
-  local T=$1 X=$2 TAG=$3 L
+  local T=$1 X=$2 TAG=$3 L F
+  F=${MACRO_SUITE_FIN_HZ:-$(fin_of "$T")}
+  printf "  settings     : input %s Hz, ADC_CLK_DIV %s, ADC_SAMPLE_DIV %s\n" "$F" "$CLKDIV" "$SMPDIV"
   timeout 7200 make -C nanosoc_tech run_xr TESTNAME=$T ACCELERATOR=yes TOOL_CHAIN=gcc \
-      SAR_AMS_INCLUDE=yes XRUN_EXTRA_SRC="$X" AMS_ACF="$A/AMS/acf_sky130.scs" \
-      EXTRA_DEFINES=+define+SENSING_CHECK > "$OUT/macro_${TAG}_$T.log" 2>&1
+      SAR_AMS_INCLUDE=yes AMS_ACF="$A/AMS/acf_sky130.scs" \
+      XRUN_EXTRA_SRC="$X -defparam $W.u_adc.FIN_HZ=$F -defparam $W.ADC_CLK_DIV=$CLKDIV -defparam $W.ADC_SAMPLE_DIV=$SMPDIV" \
+      EXTRA_DEFINES="$DEFS" < /dev/null > "$OUT/macro_${TAG}_$T.log" 2>&1
   L=$REPO_ROOT/nanosoc/simulate/sim/$T/logs/run_$T.log
   printf "  spectre      : %s\n" "$(grep -oE 'spectre completes with [0-9]+ errors?, [0-9]+ warnings?' $L | head -1)"
   printf "  inventory    : %s\n" "$(grep -m1 -A3 'Circuit inventory' $L | grep -oE '(bsim4|capacitor|resistor) +[0-9]+' | tr -s ' ' | paste -sd, -)"
