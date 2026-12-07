@@ -36,21 +36,52 @@ nand2 cells are no longer in the chip. Everything below this entry is about
 - **Firmware suite:** `run_macro_suite.sh sch` replaces `run_afe_suite.sh`
   (marked superseded): the self-checking firmware tests with the macro bound to
   its netlist, a pin check of both netlists before anything runs, and `NEG=1`
-  for a negative control that inverts `latch_out` inside each macro. Measured
-  (one converter, sar_macro's schematic): the negative control's code goes to
-  the rail (SENSING_CHECK FAIL) while the firmware still says it passed; then
-  all six tests pass with Spectre at 0 errors; SENSING_CHECK is clean on four,
-  and flags 10 (fifo_drain) and 14 (sensing_driver) steps of more than 48 LSB
-  between consecutive samples. Those steps are the input's own: `cmp_codes.py`
-  on fifo_drain gives the model's codes jumping the same way, and AMS minus
-  model -12 to +1 LSB (fit: offset -2.2 LSB, gain +0.07 %, 3.4 LSB rms after
-  the fit). The check's 48-LSB limit was set on `sar_afe`'s smaller swing. The
-  two large errors are codes of 0x3F where the model gives 75 and 70, the
-  trough signature seen on the old macro; this bench converts in about 1 us
-  (sar_clk half period about 50 ns), six times faster than the chip's 300 ns.
-  At 300 ns (`tb_macro_pair_ams.v`, `-defparam tb_macro_pair_ams.CLK_DIV=10`,
-  with calibration) every code of the four converters is the ideal or 1 LSB
-  above it, 52/0. There is no extracted netlist of the new macros in `spice/`
+  for a negative control that inverts `latch_out` inside each macro.
+- **ADC timing in the firmware suite.** The nanosoc bench clocks the
+  peripheral at 100 MHz (the trace's bus events are 10 ns apart, and a
+  conversion takes 990 ns at the dividers' reset values 4 and 8 and 9640 ns at
+  40 and 80, about 2 x sample divider + 20 x clock divider periods of 10 ns,
+  to within one period), ten times the
+  chip's 10 MHz, and none of the six tests writes the divider registers
+  (0x110, 0x114). At the reset values the macro therefore ran with a 40 ns
+  sar_clk half period, against the 300 ns it is specified for and the 400 ns
+  the chip has. `run_macro_suite.sh` now sets the wrapper's reset values from
+  the command line (`-defparam ...sensor_wrapper.ADC_CLK_DIV=40`,
+  `ADC_SAMPLE_DIV=80`, no source edited): the ADC sees exactly the chip's
+  timing at its reset values, 400 ns half period and 800 ns while sampling.
+  All six tests pass at that timing, plain digital and AMS.
+- **Input frequency in the firmware suite.** SENSING_CHECK fails a step of
+  more than 48 LSB between consecutive samples. The shim's sine (+/-0.4 V a
+  side, +/-56.9 codes) can move by up to 113.8 x sin(pi f dt) codes between
+  samples dt apart, and the tests' longest gaps between samples are 108.8 us
+  (fifo_drain), 284.8 us (sensing_driver, a pause after the first 20 samples)
+  and 1187 us (adc_autonomous, a pause in autonomous sampling); pslverr's is
+  17.6 us. At 5 kHz the model itself fails fifo_drain and sensing_driver (11
+  each). The suite now gives each test the highest round frequency at which
+  that bound stays under 40 LSB: fifo_drain 1 kHz (37.9), sensing_driver
+  350 Hz (35.0), adc_autonomous 90 Hz (37.8); the others keep 5 kHz. It sets
+  them through the shim's FIN_HZ parameter from the command line; the
+  shim's default stays 5 kHz.
+- **Measured (8 Dec, one converter, sar_macro's schematic, at the chip's ADC
+  timing):** the negative control's code goes to the rail (SENSING_CHECK
+  FAIL; the firmware still says it passed). All six tests pass with Spectre
+  at 0 errors and SENSING_CHECK clean. Against the model (`cmp_codes.py`, the
+  same timing and input) every code is the model's or 1 LSB above it: 16/16
+  in fifo_drain, 37/37 in sensing_driver, 21/21 in adc_autonomous (fit:
+  offset +0.04..+0.38 LSB, gain -0.20..+0.57 %, 0.3 LSB rms after the fit).
+- **The 0x3F codes.** At the bench's 40 ns half period fifo_drain read 0x3F
+  twice where the model gives 75 and 70 (-12 and -7 LSB; AMS minus model
+  -12..+1 LSB over its 16 samples), the trough signature seen on the old macro.
+  At the chip's timing, with the same 5 kHz input, which reaches the troughs
+  (codes down to 0x47): fifo_drain and sensing_driver are 53/53 within 0..+1
+  LSB of the model, no 0x3F. So the 0x3F codes come from clocking the
+  converter about ten times faster than the chip; they are not a property of
+  the macro at its specified timing. (SENSING_CHECK at 5 kHz: 11 and 11, the
+  model's own counts.)
+- At the specified minimum, a 300 ns half period, in the four-converter pair bench
+  (`tb_macro_pair_ams.v`, `-defparam tb_macro_pair_ams.CLK_DIV=10`, with
+  calibration) every code of the four converters is the ideal or 1 LSB above
+  it, 52/0. There is no extracted netlist of the new macros in `spice/`
   and no behavioural configuration.
 - **Plain-digital model:** `ADC/sim/sar_macro_model.v` (all four cells) in
   place of `ADC/sim/sar_afe_model.v`. `cmp_codes.py` pairs its codes with an
