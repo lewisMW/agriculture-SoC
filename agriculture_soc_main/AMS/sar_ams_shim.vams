@@ -78,6 +78,11 @@ module sar_ams_shim #(
     input  wire [7:0]              sample_div, // 0 = no longer sampling phase)
     input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // sar_adc's instance enables
     input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // sar_adc's instance resets
+    input  wire [NUM_ADC_INSTANCES-1:0] trim_ovr_en, // sar_adc's trim override (passed through)
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trima_ovr,
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trimb_ovr,
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trima, // the codes on the macros' trim pins
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trimb,
     input  wire                    ANALOG_IN, // digital placeholder, unused
     output wire                    valid,
     output wire [RESULT_WIDTH-1:0] result
@@ -148,6 +153,11 @@ module sar_ams_shim #(
         .sample_div (sample_div),
         .inst_en    (inst_en),
         .inst_rst   (inst_rst),
+        .trim_ovr_en(trim_ovr_en),
+        .trima_ovr  (trima_ovr),
+        .trimb_ovr  (trimb_ovr),
+        .mac_trima  (mac_trima),
+        .mac_trimb  (mac_trimb),
         .valid  (valid),
         .result (result),
         .vinp   (vp),
