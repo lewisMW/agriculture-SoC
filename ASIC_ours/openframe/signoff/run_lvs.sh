@@ -18,7 +18,12 @@
 #     level from its own CDL (every macro's subcells are named <macro>__<cell>, so
 #     the kinds do not clash). The macros' vssa must be one net in METAL (the
 #     substrate is one region): a full comparison of two macros whose grounds are
-#     apart reports a stamping conflict.
+#     apart reports a stamping conflict. With --full adc the comparison runs on a
+#     copy of the GDS with the PDK's substrate-isolation marker (areaid.st, 81/53)
+#     over each macro (lvs_isolate_macros.py): the chip's other ground, vssd1, has
+#     taps in the same substrate, and without the marker both grounds stamp it and
+#     every macro cell gets an extra pin (build 2 of 8 Dec). The copy is for LVS
+#     only; the submitted GDS has no such marker.
 #   - Each frame supply has several pins on the wrapper's edge, joined outside
 #     it by the frame, so texts of one supply name are one net here
 #     (virtual_connect -name). The core grid itself carries no text: it gets
@@ -73,10 +78,19 @@ case "${OF_MEM:-prebuilt}" in
 esac
 export LVS_EXTRA_LEF="$MEMLEF"
 
+# --full adc: the GDS copy with the macros' substrate isolated (see the header)
+LVS_GDS="$ST/$TOP.gds"
+case " $* " in
+  *" --full sar_afe "*|*" --full adc "*)
+    klayout -b -r "$SD/lvs_isolate_macros.py" -rd gds="$ST/$TOP.gds" -rd out="$IN/$TOP.lvs.gds" -rd top="$TOP" \
+        || { echo "lvs_isolate_macros.py failed"; exit 2; }
+    LVS_GDS="$IN/$TOP.lvs.gds" ;;
+esac
+
 # PGNETS=- : keep every supply text (no thinning to one per net)
 PGNETS=- LVS_SUPPLY0=vssd1 LVS_SUPPLY1=vccd1 \
 LVS_POWER_NAMES="$POWER" LVS_GROUND_NAMES="$GROUND" \
-"$SD/../../Cadence/signoff/run_chip_lvs.sh" "$ST/$TOP.gds" "$ST/$TOP.pg.v" "$TOP" "$OUT" \
+"$SD/../../Cadence/signoff/run_chip_lvs.sh" "$LVS_GDS" "$ST/$TOP.pg.v" "$TOP" "$OUT" \
      --deck-extra "$IN/openframe_extra.pvl" "$@"
 LVS_RC=$?
 
