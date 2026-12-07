@@ -17,8 +17,10 @@
 #         these patterns are not for production and are not committed. A second
 #         pass takes the faults this one aborted (the clock divider's falling-edge
 #         flops depend on rising-edge flops within one capture pulse) and allows up
-#         to SEQDEPTH (4) more capture clocks per test: each must end tested or
-#         proven redundant, and its multi-capture tests are simulated too
+#         to SEQDEPTH (4) more capture clocks per test, then sequential ATPG
+#         (create_sequential_tests, up to SEQATPG_DEPTH (16) time frames) for what
+#         is left: each must end tested or proven redundant, and the multi-capture
+#         tests are simulated too
 #
 # Usage: ./run_atpg.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
@@ -27,7 +29,12 @@
 #   PARTS=     "full adc" (default), or one of them
 #   SDF_MTM=   MAXIMUM (default, slow), TYPICAL or MINIMUM
 #   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
+#   SEQATPG_DEPTH= time frames for its sequential ATPG (default 16)
 #   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus)
+#   ATPG_LIB=  the Modus cell library to use instead of ../Cadence/outputs/atpg's
+#   PINASSIGN= a Genus pin assignment (<top>.FULLSCAN.pinassign) to use instead of
+#              writing it from the synthesis session (to recheck an earlier build
+#              once Cadence/ holds a newer one)
 #
 # Inputs:
 #   - ../Cadence/outputs/atpg/sky130_fd_sc_hd_atpg.v, the cell library for Modus
@@ -37,6 +44,8 @@
 #   - Genus' test data, written here from synthesis's saved session
 #     (write_dft_atpg: the pin assignment) plus atpg/pinassign_extra
 #   - atpg/scan_entry.seq, the scan-mode entry (mode initialisation)
+#   - atpg/ignore_measures, scan flops whose capture ATPG does not measure (globs
+#     over Modus' instance names, each of which must match): a known capture race
 #   - the routed netlist (flat for full, hierarchical for adc) with its supply
 #     pins removed; the SDF names the same instances
 # The DFFRAM blocks and the ADC macro (sar_afe) are black boxes to Modus; in the
@@ -52,34 +61,39 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 1 ] || { sed -n '2,52p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,60p' "$0"; exit 2; }
 OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 TOP=openframe_project_wrapper
 ADC=u_nanosoc_chip_u_system.u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_u_adc
 S="$(cd "$SD/../Cadence/scripts" && pwd)"; O="$(cd "$SD/../Cadence/outputs" && pwd)"
-LIB="$O/atpg/sky130_fd_sc_hd_atpg.v"
+LIB="${ATPG_LIB:-$O/atpg/sky130_fd_sc_hd_atpg.v}"
 MTM="${SDF_MTM:-MAXIMUM}"; PARTS="${PARTS:-full adc}"
 MODUS="${MODUS:-$([ -x "$HOME/bin/modus" ] && echo "$HOME/bin/modus" || echo modus)}"
 rm -rf "$OUT"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
 source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 [ -s "$LIB" ] || { echo "no $LIB (run_flow.sh's inputs stage writes it)"; exit 2; }
-[ -f "$S/${TOP}_syn_session" ] || { echo "no synthesis session $S/${TOP}_syn_session"; exit 2; }
+[ -n "${PINASSIGN:-}" ] || [ -f "$S/${TOP}_syn_session" ] || { echo "no synthesis session $S/${TOP}_syn_session"; exit 2; }
 SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 SUM="$OUT/atpg_summary.txt"; : > "$SUM"
 say () { echo "$*" | tee -a "$SUM"; }
 
 # ---- shared inputs ------------------------------------------------------------
-# Genus' pin assignment, from the synthesis session
-mkdir -p "$OUT/genus"
-cat > "$OUT/genus/handoff.tcl" <<EOF
+# Genus' pin assignment, from the synthesis session (or PINASSIGN=)
+if [ -n "${PINASSIGN:-}" ]; then
+    PA_GENUS="$PINASSIGN"
+    [ -s "$PA_GENUS" ] || { echo "ATPG: no pin assignment $PA_GENUS"; exit 2; }
+else
+    mkdir -p "$OUT/genus"
+    cat > "$OUT/genus/handoff.tcl" <<EOF
 read_db $S/${TOP}_syn_session
 write_dft_atpg -library {$LIB} -directory $OUT/genus/modus
 exit
 EOF
-( cd "$OUT/genus" && genus -batch -files handoff.tcl -log handoff < /dev/null > handoff.out 2>&1 )
-PA_GENUS="$OUT/genus/modus/$TOP.FULLSCAN.pinassign"
-[ -s "$PA_GENUS" ] || { echo "ATPG: Genus wrote no pin assignment (see $OUT/genus/handoff.log)"; exit 2; }
+    ( cd "$OUT/genus" && genus -batch -files handoff.tcl -log handoff < /dev/null > handoff.out 2>&1 )
+    PA_GENUS="$OUT/genus/modus/$TOP.FULLSCAN.pinassign"
+    [ -s "$PA_GENUS" ] || { echo "ATPG: Genus wrote no pin assignment (see $OUT/genus/handoff.log)"; exit 2; }
+fi
 
 # the scan-entry sequence (@PULSES<n>@ expanded, comments dropped)
 python3 - "$SD/atpg/scan_entry.seq" "$OUT/scan_entry.seq" <<'EOF'
@@ -120,6 +134,30 @@ run_part () {
     [ "$COMMIT" = yes ] && CMT="commit_tests -inexperiment $EXP -testmode FULLSCAN"
     mkdir -p "$W"
     { cat "$PA_GENUS" "$SD/atpg/pinassign_extra"; printf '%s\n' "$PADD"; } > "$W/$TOP.FULLSCAN.pinassign"
+    # the measures to ignore: atpg/ignore_measures' globs over the scan flops' names as
+    # report_test_structures lists them (inst:<name>), into $W/ignoremeasures; one line
+    # IGNORE_MEASURES: <count> <glob> per glob
+    cat > "$W/ignore.tcl" <<'EOF'
+set _pats {}
+set _f [open $IM_LIST]
+foreach _l [split [read $_f] "\n"] {
+    set _l [string trim $_l]
+    if {$_l ne "" && ![string match "#*" $_l]} { lappend _pats $_l }
+}
+close $_f
+set _f [open $IM_REPORT]
+set _insts {}
+foreach _m [regexp -all -inline {inst:[^ \t\n]+} [read $_f]] { lappend _insts [string range $_m 5 end] }
+close $_f
+set _insts [lsort -unique $_insts]
+set _o [open $IM_OUT w]
+foreach _p $_pats {
+    set _n 0
+    foreach _i $_insts { if {[string match $_p $_i]} { puts $_o $_i; incr _n } }
+    puts "IGNORE_MEASURES: $_n $_p"
+}
+close $_o
+EOF
     cat > "$W/body.tcl" <<EOF
 set_db workdir $W
 set_option stdout summary
@@ -127,9 +165,11 @@ set_db stop_on_severity error
 build_model -cell $TOP -techlib $LIB -designsource $NET -allowmissingmodules yes -messagecounteach 100
 build_testmode -testmode FULLSCAN -assignfile $W/$TOP.FULLSCAN.pinassign -modedef FULLSCAN -seqdef $OUT/scan_entry.seq
 report_test_structures -testmode FULLSCAN -reportscanchain all
+set IM_LIST {$SD/atpg/ignore_measures}; set IM_REPORT {$W/testresults/logs/log_report_test_structures_FULLSCAN}; set IM_OUT {$W/ignoremeasures}
+source $W/ignore.tcl
 verify_test_structures -testmode FULLSCAN -messagecount TSV-016=10,TSV-024=10,TSV-315=10,TSV-027=10
 build_faultmodel -includedynamic no
-create_logic_tests -experiment $EXP -testmode FULLSCAN $CLT
+create_logic_tests -experiment $EXP -testmode FULLSCAN -ignoremeasures $W/ignoremeasures $CLT
 write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog $WV \\
     -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
     -scantimeunits ns -scanperiod 100 -limittimeplates no
@@ -148,6 +188,11 @@ EOF
     grep -h -E "TSV-567|TSV-568" "$L/log_verify_test_structures_FULLSCAN" 2>/dev/null \
         | sed -E 's/^ *[0-9]+ +//; s/ *\[end.*//' | sort -u | tee -a "$SUM"
     say "chain lengths: $(grep -h "Length:" "$L/log_report_test_structures_FULLSCAN" 2>/dev/null | awk '{print $2}' | sort -n | uniq | tr '\n' ' ')"
+    # atpg/ignore_measures: every glob must have matched a scan flop
+    local imbad=0
+    grep -h "^IGNORE_MEASURES:" "$W/modus.out" | sed -E 's/^IGNORE_MEASURES: ([0-9]+) /measures ignored: \1 scan flop(s) matching /' | tee -a "$SUM"
+    grep -q "^IGNORE_MEASURES:" "$W/modus.out" || { say "$P: atpg/ignore_measures was not applied"; imbad=1; }
+    grep -q "^IGNORE_MEASURES: 0 " "$W/modus.out" && { say "$P: a line of atpg/ignore_measures matches no scan flop"; imbad=1; }
     f="$L/log_create_logic_tests_FULLSCAN_$EXP"
     if [ -f "$f" ]; then
         grep -h -A3 "Testmode Statistics: FULLSCAN" "$f" | tail -2 | tee -a "$SUM"
@@ -162,7 +207,7 @@ EOF
     local simok=$?
     grep -q "There are 4 controllable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
       && grep -q "There are 4 observable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
-      && [ $simok -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
+      && [ $simok -eq 0 ] && [ $imbad -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
       && { say "$P: PASS"; return 0; }
     say "$P: FAIL"; return 1
 }
@@ -207,10 +252,13 @@ modus () {
 # ---- the ADC part's second pass: faults the single-capture run gave up on (aborted:
 # the divider's falling-edge flops take their inputs from rising-edge flops in the same
 # capture pulse), again with up to SEQDEPTH capture clocks per test and more time per
-# fault; each must end tested or proven redundant, and the new tests are simulated
+# fault, then with sequential ATPG for any still open (on the 20261206f netlist two
+# divider faults, nand B pins stuck-at-1, needed it: create_logic_tests' multi-capture
+# tests, up to 8 clocks with high effort, left them aborted); each must end tested or
+# proven redundant, and the new tests are simulated
 run_adcseq () {
     local NET=$1 PSDF=$2 W="$OUT/adc" EXP=${TOP}_atpg L="$OUT/adc/testresults/logs" f ids
-    say "== adc, second pass: aborted faults with up to ${SEQDEPTH:-4} capture clocks"
+    say "== adc, second pass: aborted faults with up to ${SEQDEPTH:-4} capture clocks, then sequential ATPG"
     cat > "$W/aborted_body.tcl" <<EOF
 set_db workdir $W
 report_faults -testmode FULLSCAN -experiment $EXP -faultstatus untested -hierstart $ADC -reportdetails yes
@@ -224,7 +272,9 @@ EOF
     cat > "$W/seq_body.tcl" <<EOF
 set_db workdir $W
 set_option stdout summary
-create_logic_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -sequentialdepth ${SEQDEPTH:-4} -maxfaultcputime 30 -resolveuntestables all
+create_logic_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -ignoremeasures $W/ignoremeasures -sequentialdepth ${SEQDEPTH:-4} -maxfaultcputime 30 -resolveuntestables all
+# (with nothing left to target it may stop with an error: the fault report below decides)
+if {[catch {create_sequential_tests -experiment $EXP -append yes -testmode FULLSCAN -hierblock $ADC -tgfaultlist $W/aborted.list -ignoremeasures $W/ignoremeasures -sequentialdepth ${SEQATPG_DEPTH:-16}} e]} { puts "SEQATPG_NOTE: \$e" }
 report_faults -testmode FULLSCAN -experiment $EXP -faults $(echo $ids | tr ' ' ',') -reportdetails yes
 write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog -scanformat serial -useppis yes \\
     -testtimeunits ns -testperiod 100 -testpulsewidth 45 -teststrobeoffset 92 \\
