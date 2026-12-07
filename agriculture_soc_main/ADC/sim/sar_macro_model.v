@@ -41,6 +41,15 @@
 //                        hierarchically)
 //   +sar_macro_cpar=<x>  top-plate parasitic / CDAC capacitance (0; the
 //                        coupled extraction of the core gives about 0.015)
+//   +sar_macro_trim_law=<n>  0 (default, TRIM_LAW): linear, VTRIM_LSB a code
+//                        on each side; 1: the core's law, ceil(code/2) trim
+//                        units on each side, VTRIM_UNIT (2.5 mV) a unit:
+//                        codes 2k-1 and 2k give the same threshold, and the
+//                        complementary codes sarlogic drives span about
+//                        +/-40 mV (the extraction of the core measured
+//                        +/-43.5 mV with 1.25 fF units, about +/-32 mV
+//                        expected with the real 1.0 fF units)
+//   +sar_macro_vtrim_unit=<v>  VTRIM_UNIT
 //   +sar_macro_verbose   print every decision
 //
 // CDAC and comparator as in sar_afe_model: 256 Cu a side; while sample is high
@@ -48,7 +57,8 @@
 // hold vin + VREF*(ctl_sampled - ctl)/(256*(1 + CPAR)) (while sample is high the comparator
 // sees the inputs themselves). A clean rising edge of clk starts a decision,
 // taken TDEC later if clk has had no edge since:
-//     vp side wins  <=>  vtop_p + VOS + trima*VTRIM_LSB > vtop_n + trimb*VTRIM_LSB
+//     vp side wins  <=>  vtop_p + VOS + vt(trima) > vtop_n + vt(trimb)
+// with vt(c) = c*VTRIM_LSB (TRIM_LAW 0) or ceil(c/2)*VTRIM_UNIT (TRIM_LAW 1),
 // and latch_out follows it TLATCH after that; a clk pulse shorter than TDEC
 // gives no decision and latch_out keeps its value. A clk edge to or from X/Z
 // makes latch_out X until the next decision.
@@ -68,6 +78,8 @@ module sar_macro #(
     parameter real    VDC       = 0.0,
     parameter real    VOS       = 0.0,
     parameter real    VTRIM_LSB = 5.0e-3,
+    parameter integer TRIM_LAW  = 0,       // 0 linear (VTRIM_LSB), 1 the core's (VTRIM_UNIT)
+    parameter real    VTRIM_UNIT = 2.5e-3,
     parameter real    RAMP_LO   = -1.8,
     parameter real    RAMP_HI   = 1.8,
     parameter real    RAMP_T    = 1.0e-3,
@@ -99,8 +111,8 @@ module sar_macro #(
 `endif
     reg       q;                 // the latch
     reg       sup_bad, sup_nofatal, verbose, sample_q, clk_q, armed;
-    integer   mode, n_samples, n_decisions, n_sup_err, gen;
-    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb;
+    integer   mode, n_samples, n_decisions, n_sup_err, gen, trim_law;
+    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit;
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
@@ -109,7 +121,7 @@ module sar_macro #(
 
     initial begin
         mode = MODE; vref_v = VREF; vcm = VCM; vamp = VAMP; fin_hz = FIN_HZ;
-        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB;
+        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT;
         ramp_lo = RAMP_LO; ramp_hi = RAMP_HI; ramp_t = RAMP_T; ramp_t0 = 0.0; cpar = CPAR;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
         csp = 8'h80; csn = 8'h7f; q = 1'b0; sup_bad = 1'b0;
@@ -127,9 +139,17 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_ramp_hi=%f", ramp_hi)) ;
         if ($value$plusargs("sar_macro_ramp_t=%f",  ramp_t))  ;
         if ($value$plusargs("sar_macro_cpar=%f",    cpar))    ;
-        $display("sar_macro_model: behavioural %m: mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f",
-                 mode, vcm, vamp, fin_hz, vdc, vos);
+        if ($value$plusargs("sar_macro_trim_law=%d", trim_law))   ;
+        if ($value$plusargs("sar_macro_vtrim_unit=%f", vtrim_unit)) ;
+        $display("sar_macro_model: behavioural %m: mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f trim_law=%0d",
+                 mode, vcm, vamp, fin_hz, vdc, vos, trim_law);
     end
+
+    // the threshold shift a trim code gives its side
+    function real vt;
+        input [4:0] c;
+        vt = (trim_law == 1) ? ((c + 1) / 2) * vtrim_unit : c * vtrim_lsb;
+    endfunction
 
     function real vdiff_at;            // vp - vn at time t (s)
         input real t;
@@ -204,7 +224,7 @@ module sar_macro #(
                 vtn = vtop(vsn, csn, ctln);
             end
             n_decisions = n_decisions + 1;
-            q_new = (vtp + vos + trima * vtrim_lsb > vtn + trimb * vtrim_lsb);
+            q_new = (vtp + vos + vt(trima) > vtn + vt(trimb));
             q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
             if (verbose)
                 $display("sar_macro_model: %0t %m vtop_p=%.4f vtop_n=%.4f latch_out=%b", $time, vtp, vtn, q_new);
