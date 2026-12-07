@@ -371,6 +371,22 @@ What the top cell adds:
   through the bond and board model), the comparator's own supply node inside
   the extracted macro moves by at most 1.0 mV in the 5 ns after a decision,
   against 34 mV with the macro extracted before the decoupling.
+- **met1 under the arrays (8 Dec 2026).** The met1 fill block keeps the chip's
+  fill out of the arrays, where the core has almost no met1 (2.5 % of the
+  blocked 80,808 µm²; 6 % as the deck's measure, met1 grown by 0.6 µm). With
+  two macros 306 µm apart, 700 µm windows that hold parts of both fell to
+  76.3 % against the deck's 80 % (`CDR.m1.local.min`, after the chip's fill).
+  Every unit capacitor (`mim_cap_adc`, 648 with the dummies, on an 8.8 µm
+  pitch) now gets the same met1 square: 4.4 µm, centred under the unit's own
+  solid 4.8 µm `vssa` met2 shield, 0.2 µm inside it, tied to it by four via1
+  cuts. The pattern is grounded, regular and the same in both arrays, and the
+  shield (with the met3 bottom plate above it) lies between it and the top
+  plate everywhere; the gaps between units, where top-plate met4 runs with
+  nothing under it, get no met1. In the blocked area met1 rises to 18.1 %
+  (31.1 % as the deck's measure), which puts the worst window at about 83 %.
+  Extracted top-plate capacitance to fixed nets moves by 0.03 fF on each side
+  (139.90 / 139.74 fF before, `sar_macro`), the same on both, so gain and
+  matching do not change; `sample` gains 2.6 fF.
 - **Fill blocks** over the two arrays with the gap between them, the inputs'
   corridor, and the comparator with the latch: diffusion, poly, li1 and met1
   to met5 `fill_block` (GDS 65/98, 66/98, 67/98, 68/98 to 72/98), and the same boxes on the
@@ -418,13 +434,14 @@ core's level and inside its cells, and stops with the offending object.
 | Pegasus DRC after the bridge, real violations | 0 | 0 |
 | Antenna, each comparator input gate, partial side-area ratio: met4 / met5 | 23,604 → 13.3 / 47 | 23,604 → 13.3 / 47 |
 
-| Check (8 Dec 2026, with the decoupling) | `sar_macro`, `sar_macro_r` | `sar_macro_hv`, `sar_macro_hv_r` |
+| Check (8 Dec 2026, with the decoupling and the met1 under the arrays) | `sar_macro`, `sar_macro_r` | `sar_macro_hv`, `sar_macro_hv_r` |
 |---|---|---|
 | Pegasus LVS (`--blackbox sarcta__C0`; hv with `--sch-views schematic_hv`) | MATCH, 34 ports; 496 decoupling fingers against 8 devices, reduced to 1 : 1 | MATCH, 34 ports (the same) |
 | Pegasus DRC, real violations | 0 (17 fill rules: 11 density rules and the 6 `oldfill.2` warnings; poly's local minimum is met now) | 0 (the same) |
 | ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
-| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 630 FETs, 716 MIM caps, 42.1k C, 33.8k R | 632 FETs, 718 MIM caps, 42.1k C, 33.8k R |
-| Antenna (partial side-area model), the decoupling's gate net, li1 / met1 / met2 / met3 / met4 | 0.007 / 0.025 / 0.030 / 0.016 / 0.064 (limits 75 / 400 / 400 / 400 / 6,832); no other net changes, and `vssa` at met4 (19,378 against 12,688 before) now passes on the devices' diffusion | the same |
+| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 630 FETs, 716 MIM caps, 44.0k C, 33.8k R | 632 FETs, 718 MIM caps, 43.9k C, 33.8k R |
+| Top-plate capacitance to `vssa`, `vdda` and `vref` (extracted; P / N) | 139.93 / 139.77 fF (139.90 / 139.74 without the met1 under the arrays) | 140.77 / 140.61 fF (140.74 / 140.58) |
+| Antenna (partial side-area model), the decoupling's gate net, li1 / met1 / met2 / met3 / met4 | 0.007 / 0.025 / 0.030 / 0.016 / 0.064 (limits 75 / 400 / 400 / 400 / 6,832); no other net changes, and `vssa` at met4 (19,378 against 12,688 before) now passes on the devices' diffusion; the met1 under the arrays changes no ratio | the same |
 | `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
 
 **Two macros on one chip.** Both options use the cell names `sar`, `cdac_8b`,
