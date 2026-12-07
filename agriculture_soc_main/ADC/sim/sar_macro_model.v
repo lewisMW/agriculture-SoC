@@ -30,16 +30,22 @@
 // Input. Digital wires cannot carry a voltage: vp/vn are ignored and the
 // model makes its own input, as sar_afe_model does, with plusargs prefixed
 // sar_macro_ (defaults as sar_ams_shim: sine, VCM 0.9 V, 0.4 V per side, 5 kHz):
-//   +sar_macro_mode=<n>  0 sine (default), 2 dc, 3 external (the testbench
+//   +sar_macro_mode=<n>  0 sine (default), 1 ramp (sawtooth), 2 dc, 3 external (the testbench
 //                        writes vext_p/vext_n)
 //   +sar_macro_vcm=<V> +sar_macro_vamp=<V> +sar_macro_fin=<Hz>
 //   +sar_macro_vdc=<V>   dc mode: vp - vn
 //   +sar_macro_vos=<V>   comparator offset, on the vp side
+//   +sar_macro_ramp_lo=<V> +sar_macro_ramp_hi=<V> +sar_macro_ramp_t=<s>
+//                        ramp mode: vp - vn from lo to hi in t, repeating
+//                        (-1.8, 1.8, 1e-3; ramp_t0, the start in s, is written
+//                        hierarchically)
+//   +sar_macro_cpar=<x>  top-plate parasitic / CDAC capacitance (0; the
+//                        coupled extraction of the core gives about 0.015)
 //   +sar_macro_verbose   print every decision
 //
 // CDAC and comparator as in sar_afe_model: 256 Cu a side; while sample is high
 // bottom plate k sits at VREF*(1 - ctl[k]); when sample falls the top plates
-// hold vin + VREF*(ctl_sampled - ctl)/256 (while sample is high the comparator
+// hold vin + VREF*(ctl_sampled - ctl)/(256*(1 + CPAR)) (while sample is high the comparator
 // sees the inputs themselves). A clean rising edge of clk starts a decision,
 // taken TDEC later if clk has had no edge since:
 //     vp side wins  <=>  vtop_p + VOS + trima*VTRIM_LSB > vtop_n + trimb*VTRIM_LSB
@@ -62,6 +68,10 @@ module sar_macro #(
     parameter real    VDC       = 0.0,
     parameter real    VOS       = 0.0,
     parameter real    VTRIM_LSB = 5.0e-3,
+    parameter real    RAMP_LO   = -1.8,
+    parameter real    RAMP_HI   = 1.8,
+    parameter real    RAMP_T    = 1.0e-3,
+    parameter real    CPAR      = 0.0,
     parameter real    TDEC      = 2.3,     // ns, clk rise -> decision
     parameter real    TLATCH    = 0.5      // ns, decision -> latch_out through the
                                            // buffers, latch and driver: TDEC + TLATCH
@@ -91,6 +101,7 @@ module sar_macro #(
     reg       sup_bad, sup_nofatal, verbose, sample_q, clk_q, armed;
     integer   mode, n_samples, n_decisions, n_sup_err, gen;
     real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb;
+    real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
 
@@ -99,6 +110,7 @@ module sar_macro #(
     initial begin
         mode = MODE; vref_v = VREF; vcm = VCM; vamp = VAMP; fin_hz = FIN_HZ;
         vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB;
+        ramp_lo = RAMP_LO; ramp_hi = RAMP_HI; ramp_t = RAMP_T; ramp_t0 = 0.0; cpar = CPAR;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
         csp = 8'h80; csn = 8'h7f; q = 1'b0; sup_bad = 1'b0;
         sample_q = 1'bx; clk_q = 1'b0; armed = 1'b0; gen = 0;
@@ -111,14 +123,24 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_fin=%f",  fin_hz)) ;
         if ($value$plusargs("sar_macro_vdc=%f",  vdc))    ;
         if ($value$plusargs("sar_macro_vos=%f",  vos))    ;
+        if ($value$plusargs("sar_macro_ramp_lo=%f", ramp_lo)) ;
+        if ($value$plusargs("sar_macro_ramp_hi=%f", ramp_hi)) ;
+        if ($value$plusargs("sar_macro_ramp_t=%f",  ramp_t))  ;
+        if ($value$plusargs("sar_macro_cpar=%f",    cpar))    ;
         $display("sar_macro_model: behavioural %m: mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f",
                  mode, vcm, vamp, fin_hz, vdc, vos);
     end
 
     function real vdiff_at;            // vp - vn at time t (s)
         input real t;
+        real x;
         begin
             if (mode == 0)      vdiff_at = 2.0 * vamp * $sin(6.283185307179586 * fin_hz * t);
+            else if (mode == 1) begin
+                x = (t - ramp_t0) / ramp_t;
+                x = x - $floor(x);
+                vdiff_at = ramp_lo + (ramp_hi - ramp_lo) * x;
+            end
             else if (mode == 2) vdiff_at = vdc;
             else                vdiff_at = vext_p - vext_n;
         end
@@ -132,7 +154,7 @@ module sar_macro #(
         begin
             ics = {24'd0, cs};
             ic  = {24'd0, c};
-            vtop = vs + vref_v * (ics - ic) / 256.0;
+            vtop = vs + vref_v * (ics - ic) / (256.0 * (1.0 + cpar));
         end
     endfunction
 
