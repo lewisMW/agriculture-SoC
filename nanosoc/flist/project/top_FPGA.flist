@@ -21,7 +21,7 @@
 // - Defines RTL
 +incdir+$(SOCLABS_PROJECT_DIR)/system/src/defines
 
--f $(SOCLABS_PROJECT_DIR)/flist/project/system.flist
+-f $(SOCLABS_PROJECT_DIR)/flist/project/system_FPGA.flist
 
 // =============    Arm-IP Specific Filelists      =========================
 // - NanoSoC Chip IP

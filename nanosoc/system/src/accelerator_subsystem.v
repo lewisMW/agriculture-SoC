@@ -19,6 +19,7 @@ module accelerator_subsystem #(
 ) (
   input  wire                      HCLK,       // Clock
   input  wire                      HRESETn,    // Reset
+  input  wire                      PORESETn,   // Power-on reset: stays high through a system reset
 
   // AHB connection to Initiator
   input  wire                      HSEL,
@@ -83,22 +84,14 @@ module accelerator_subsystem #(
 `endif 
 `endif 
 
+  // SAR ADC analog inputs: analog nets from the chip's analog pads, passed
+  // through untouched to sensor_wrapper -> sar_adc -> the sar_afe macro
+  input  wire                      ADC_VINP,
+  input  wire                      ADC_VINN,
+
   // Interrupts
   output wire   [IRQ_NUM-1:0]      EXP_IRQ
 );
-
-
-wire [SYS_DATA_W-1:0] PWDATA;
-wire PWRITE;
-wire [SYS_DATA_W-1:0] PRDATA;
-wire [ACC_ADDR_W-1:0] PADDR;
-wire PREADY;
-wire PSEL;
-wire PENABLE;
-wire PSLVERR;
-wire [3:0] PSTRB;
-wire [2:0] PPROT;
-wire APBACTIVE;
   
   //-------------------------------------------
   // Instantiate your accelerator/wrapper here
@@ -152,33 +145,32 @@ wire APBACTIVE;
   /*input  wire*/.PREADY(PREADY),    // Ready for each APB slave
   /*input  wire*/.PSLVERR(PSLVERR));  // Error state for each APB slave
 
-
 // ---------------------------------------------------------------------------
-// RTC support signals for the sensing peripheral (mirrors agriculture_soc.v).
-// The nanosoc integration only exposes HCLK/HRESETn here, so the wrapper's
-// CLK1HZ and nPOR must be generated locally — otherwise they float and the RTC
-// never ticks or leaves power-on reset (autonomous polling + passthrough dead).
+// RTC support signals for the sensing peripheral (mirrors agriculture_soc.v):
+// CLK1HZ is generated here; nPOR comes from the system.
 // ---------------------------------------------------------------------------
 
-// Power-on reset for the RTC. Ideally this survives a warm HRESETn pulse (so RTC
-// time persists across a system reset), but nanosoc only exposes HRESETn at this
-// boundary, so we drive nPOR from HRESETn: the RTC comes out of power-on reset at
-// boot and runs. (A POR that truly survives a warm reset needs a dedicated signal
-// from the reset controller — a later refinement; not exercised by the tests.)
-wire nPOR = HRESETn;
+// Power-on reset for the RTC: the system's PORESETn, which the reset pin and
+// power-on assert and a system reset (the processor's or a debugger's
+// SYSRESETREQ, the watchdog, lockup) does not. The RTC, its tick divider and the
+// tick's prescale register are reset by it alone, so the time is kept, and keeps
+// running, through a system reset.
+wire nPOR = PORESETn;
 
-// ~1 Hz tick for the RTC, divided from HCLK. Reset from HRESETn so clk1hz_ctr /
-// clk1hz_reg initialise cleanly (no X-propagation) and CLK1HZ starts toggling
-// immediately after reset deasserts. CLK1HZ_DIV sets the half-period divide;
-// this value is sim-friendly. For real hardware set it to (HCLK_hz / 2).
-localparam [31:0] CLK1HZ_DIV = 32'd50;
+// ~1 Hz tick for the RTC, divided from HCLK.
+// Half period of the tick in clock cycles: the sensing peripheral's rtc_prescale
+// register (0x22C), whose reset value is for the real clock. A value of 0 or 1
+// toggles every cycle. Programs that count RTC seconds in simulation write a
+// small value first.
+wire [31:0] rtc_prescale;
+wire        sensing_irq;
 reg  [31:0] clk1hz_ctr;
 reg         clk1hz_reg;
-always @(posedge HCLK or negedge HRESETn) begin
-   if (~HRESETn) begin
+always @(posedge HCLK or negedge nPOR) begin
+   if (~nPOR) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= 1'b0;
-   end else if (clk1hz_ctr >= (CLK1HZ_DIV - 32'd1)) begin
+   end else if ({1'b0, clk1hz_ctr} + 33'd1 >= {1'b0, rtc_prescale}) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= ~clk1hz_reg;
    end else begin
@@ -187,13 +179,25 @@ always @(posedge HCLK or negedge HRESETn) begin
 end
 wire clk1hz = clk1hz_reg;
 
+// Reset value of rtc_prescale: half the HCLK frequency, so the tick is 1 Hz.
+// FPGA targets whose HCLK differs from the wrapper's 10 MHz default set a
+// define from fpga/makefile.targets (it lands in gen_defines.v for that build
+// only). Simulations never set it, so they keep the wrapper's default.
+`ifdef SENSING_HCLK_25MHZ
+localparam [31:0] SENSING_RTC_PRESCALE_RESET = 32'd12_500_000;  // 25 MHz HCLK
+`else
+localparam [31:0] SENSING_RTC_PRESCALE_RESET = 32'd5_000_000;   // 10 MHz HCLK
+`endif
+
 adc_apb_wrapper_rev2 #(
    .ADDR_WIDTH(ACC_ADDR_W),
-   .DATA_WIDTH(SYS_DATA_W)
+   .DATA_WIDTH(SYS_DATA_W),
+   .RTC_PRESCALE_RESET(SENSING_RTC_PRESCALE_RESET)
 ) sensor_wrapper (
    // Clock and Reset
    .PCLK(HCLK),
    .CLK1HZ(clk1hz),      // ~1 Hz RTC tick (divided from HCLK)
+   .RTC_PRESCALE(rtc_prescale),  // half period of that tick, in clock cycles
    .PRESETn(HRESETn),
    .nPOR(nPOR),          // power-on reset (survives warm HRESETn; keeps RTC time)
    // Address and Control
@@ -210,13 +214,20 @@ adc_apb_wrapper_rev2 #(
    // Handshake
    .PRDATA(PRDATA),
    .PREADY(PREADY),
-   .PSLVERR(PSLVERR)
+   .PSLVERR(PSLVERR),
+   // Interrupt: a sample is waiting in the FIFO (or the FIFO is full)
+   .IRQ(sensing_irq),
+   // SAR ADC analog inputs
+   .ADC_VINP(ADC_VINP),
+   .ADC_VINN(ADC_VINN)
 );
 
 
 
-// Default IRQ and DMA REQ
-assign EXP_IRQ = 2'b00;
+// The sensing peripheral's interrupt is EXP_IRQ[0]: interrupt 11 of the processor
+// (EXP0_Handler). The other lines are unused.
+assign EXP_IRQ = {{(IRQ_NUM-1){1'b0}}, sensing_irq};
+// Default DMA REQ
 assign EXP_DRQ = 2'b00;
 
 // Default DMA350 stream loopback

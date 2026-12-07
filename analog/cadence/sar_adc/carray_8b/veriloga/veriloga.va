@@ -1,10 +1,10 @@
-// VerilogAMS for SoC_probe, carray_8b, verilogams
+// Verilog-A for sar_adc, carray_8b, veriloga
 
 `include "constants.vams"
 `include "disciplines.vams"
 
 // ------------------------------------------------------------
-// Module: cap_array_8b
+// Module: carray_8b
 // Description:
 //   8-bit binary-weighted capacitive DAC for SAR ADC.
 //   Bottom plates are driven by digital control signals.
@@ -22,26 +22,26 @@
 // Date: 2026-02
 // ------------------------------------------------------------
 
-module carray_8b(vtop, vbottom, vbottom_dum);
-	inout vtop, vbottom_dum;
+module carray_8b(vtop, vbottom, vbottom_dum, vssa);
+	inout vtop, vbottom_dum, vssa;
 	inout [7:0] vbottom;
 	electrical [7:0] vbottom; // control bus coming from the SAR FSM 
-	electrical vtop, vbottom_dum;
+	electrical vtop, vbottom_dum, vssa;
 
 	parameter real cu=1f from (0:inf);
 
 	// ----------------------------------------------------------------
 	// capacitor connections top plate
 	// ----------------------------------------------------------------
-	mim_cap_adc #(.c(1*cu)) c1 (.top(vtop), .bottom(vbottom[0]));
-	mim_cap_adc #(.c(2*cu)) c2 (.top(vtop), .bottom(vbottom[1]));
-	mim_cap_adc #(.c(4*cu)) c3 (.top(vtop), .bottom(vbottom[2]));
-	mim_cap_adc #(.c(8*cu)) c4 (.top(vtop), .bottom(vbottom[3]));
-	mim_cap_adc #(.c(16*cu)) c5 (.top(vtop), .bottom(vbottom[4]));
-	mim_cap_adc #(.c(32*cu)) c6 (.top(vtop), .bottom(vbottom[5]));
-	mim_cap_adc #(.c(64*cu)) c7 (.top(vtop), .bottom(vbottom[6]));
-	mim_cap_adc #(.c(128*cu)) c8 (.top(vtop), .bottom(vbottom[7]));
-	mim_cap_adc #(.c(1*cu)) c_dum (.top(vtop), .bottom(vbottom_dum));
+	mim_cap_adc #(.c(1*cu)) c1 (.top(vtop), .bottom(vbottom[0]), .vssa(vssa));
+	mim_cap_adc #(.c(2*cu)) c2 (.top(vtop), .bottom(vbottom[1]), .vssa(vssa));
+	mim_cap_adc #(.c(4*cu)) c3 (.top(vtop), .bottom(vbottom[2]), .vssa(vssa));
+	mim_cap_adc #(.c(8*cu)) c4 (.top(vtop), .bottom(vbottom[3]), .vssa(vssa));
+	mim_cap_adc #(.c(16*cu)) c5 (.top(vtop), .bottom(vbottom[4]), .vssa(vssa));
+	mim_cap_adc #(.c(32*cu)) c6 (.top(vtop), .bottom(vbottom[5]), .vssa(vssa));
+	mim_cap_adc #(.c(64*cu)) c7 (.top(vtop), .bottom(vbottom[6]), .vssa(vssa));
+	mim_cap_adc #(.c(128*cu)) c8 (.top(vtop), .bottom(vbottom[7]), .vssa(vssa));
+	mim_cap_adc #(.c(1*cu)) c_dum (.top(vtop), .bottom(vbottom_dum), .vssa(vssa));
 
 /*
 genvar k;

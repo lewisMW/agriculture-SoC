@@ -29,22 +29,38 @@ read_physical -lef $lef_file_list
 ### Reading Netlist 
 read_netlist $OUT_DIR/${block_name}_gate_power.v
 
-### Read DEF scan chain
+### Initializing the Design 
+init_design
+
+### Read DEF scan chain (needs an initialized design: IMPDF-66)
 if {$DFT == 1} {
     read_def $OUT_DIR/$block_name.def
 }
 
-### Initializing the Design 
-init_design
+## -- Optional per-technology routable layer range, declared by the project's
+## -- config.tcl. Kept technology-agnostic here: if the project does not set these,
+## -- nothing changes. Must be applied at init_design -- once routing geometry
+## -- exists on an excluded layer, route_design rejects the constraint (NRDB-955).
+if {[info exists bottom_routing_layer]} {
+    set_db design_bottom_routing_layer $bottom_routing_layer
+}
+if {[info exists top_routing_layer]} {
+    set_db design_top_routing_layer $top_routing_layer
+}
 
-read_power_intent -cpf $OUT_DIR/${block_name}_gate1.cpf
+#read_power_intent -cpf $OUT_DIR/${block_name}_gate1.cpf
+read_power_intent -1801 $OUT_DIR/${block_name}_gate.upf
 
 commit_power_intent
 
 set_db design_process_node $process_node
 
+write_db ${block_name}_prefloorplan
+
 source ../scripts/floorplan.tcl
 source ../scripts/power_plan.tcl
+
+write_db ${block_name}_preplace
 
 source $env(SOCLABS_ASIC_FLOW_DIR)/Cadence/procs.tcl
 
@@ -63,7 +79,7 @@ report_end_step 01_place $REPORT_DIR
 
 source ../scripts/postplace.tcl
 
-write_db $block_name
+write_db ${block_name}_place
 
 exit
 

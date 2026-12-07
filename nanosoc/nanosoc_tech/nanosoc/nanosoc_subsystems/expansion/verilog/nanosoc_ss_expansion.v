@@ -28,6 +28,7 @@ module nanosoc_ss_expansion #(
     // System Clocks and Resets
     input  wire                   SYS_HCLK,
     input  wire                   SYS_HRESETn,
+    input  wire                   SYS_PORESETn,   // Power-on reset, for the expansion region
     
     // Expansion Region AHB Port
     input  wire                   EXP_HSEL,
@@ -117,6 +118,12 @@ module nanosoc_ss_expansion #(
     output wire                   EXPRAM_H_HRESP,
     output wire            [31:0] EXPRAM_H_HRDATA,
     
+`ifdef ACCELERATOR_SUBSYSTEM
+    // agriculture-SoC: SAR ADC analog inputs, pad -> accelerator (analog nets)
+    input  wire                   ADC_VINP,
+    input  wire                   ADC_VINN,
+`endif
+
     // Interrupt and DMAC Connections
     output wire             [3:0] EXP_IRQ,
     output wire             [1:0] EXP_DRQ,
@@ -133,6 +140,7 @@ module nanosoc_ss_expansion #(
         // Clock and Reset
         .HCLK(SYS_HCLK),
         .HRESETn(SYS_HRESETn),
+        .PORESETn(SYS_PORESETn),
 
         // AHB Subordinate Port
         .HSEL(EXP_HSEL),
@@ -192,6 +200,11 @@ module nanosoc_ss_expansion #(
         .EXP_STR_OUT_2_FLUSH(EXP_STR_OUT_2_FLUSH),
 `endif 
 `endif 
+
+`ifdef ACCELERATOR_SUBSYSTEM
+        .ADC_VINP(ADC_VINP),    // agriculture-SoC: SAR ADC analog inputs
+        .ADC_VINN(ADC_VINN),
+`endif
 
         // Interrupt and DMAC Connections
         .EXP_IRQ(EXP_IRQ),

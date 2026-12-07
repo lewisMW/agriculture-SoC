@@ -3,13 +3,13 @@
 `include "constants.vams"
 `include "disciplines.vams"
 
-module mim_cap_adc(top, bottom);
+module mim_cap_adc(top, bottom, vssa);
 parameter real c=1e-15 from [0:inf);
 parameter real gmin = 1e-12;
 parameter integer multiplier= 1 from [1:inf);
 
-inout top, bottom;
-electrical top, bottom;
+inout top, bottom, vssa;	// vssa: substrate pin of the symbol, unused by the model
+electrical top, bottom, vssa;
 
 analog begin
 	I(top,bottom) <+ multiplier*c*ddt(V(top,bottom));

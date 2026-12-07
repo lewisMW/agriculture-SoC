@@ -1,6 +1,53 @@
 
-*** Checking layout cellview 'sar_adc/mim_cap_adc/layout' against source cellview 'sar_adc/mim_cap_adc/schematic'. - Fri Sep 25 08:52:50 2026 ***
+*** Checking layout cellview 'sar_adc/bootstrap_sw/layout' against source cellview 'sar_adc/bootstrap_sw/schematic'. - Sat Oct 31 17:28:29 2026 ***
 
+INFO (LX-1090): Layout net 'vdd' has signal type 'signal', but is bound to schematic net 'vdd' of signal type 'power'.
+INFO (LX-1090): Layout net 'vss' has signal type 'signal', but is bound to schematic net 'vss' of signal type 'ground'.
+INFO (LX-1005): Parameter 'bottomTap' is set to 'FALSE' on schematic instance 'Ms'
+but is 'TRUE' on layout instance 'Ms'.
+INFO (LX-1005): Parameter 'bottomTap' is set to 'FALSE' on schematic instance 'inv_lvt0/PM0'
+but is 'TRUE' on layout instance 'inv_lvt0|PM0'.
+INFO (LX-1005): Parameter 'connectGates' is set to 'None' on schematic instance 'M3'
+but is 'Bottom' on layout instance 'M3'.
+INFO (LX-1005): Parameter 'connectGates' is set to 'None' on schematic instance 'M4'
+but is 'Bottom' on layout instance 'M4'.
+INFO (LX-1005): Parameter 'connectGates' is set to 'None' on schematic instance 'Ms1'
+but is 'Top' on layout instance 'Ms1'.
+INFO (LX-1005): Parameter 'connectGates' is set to 'None' on schematic instance 'inv_lvt0/NM0'
+but is 'Bottom' on layout instance 'inv_lvt0|NM0'.
+INFO (LX-1005): Parameter 'connectGates' is set to 'None' on schematic instance 'inv_lvt0/PM0'
+but is 'Top' on layout instance 'inv_lvt0|PM0'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'M1'
+but is 'TRUE' on layout instance 'M1'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'M2'
+but is 'TRUE' on layout instance 'M2'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'M3'
+but is 'TRUE' on layout instance 'M3'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'M4'
+but is 'TRUE' on layout instance 'M4'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'Ms'
+but is 'TRUE' on layout instance 'Ms'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'Ms1'
+but is 'TRUE' on layout instance 'Ms1'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'Ms2'
+but is 'TRUE' on layout instance 'Ms2'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'inv_lvt0/NM0'
+but is 'TRUE' on layout instance 'inv_lvt0|NM0'.
+INFO (LX-1005): Parameter 'sdMetSwitch' is set to 'FALSE' on schematic instance 'inv_lvt0/PM0'
+but is 'TRUE' on layout instance 'inv_lvt0|PM0'.
+INFO (LX-1005): Parameter 'topTap' is set to 'FALSE' on schematic instance 'M3'
+but is 'TRUE' on layout instance 'M3'.
+INFO (LX-1005): Parameter 'topTap' is set to 'FALSE' on schematic instance 'M4'
+but is 'TRUE' on layout instance 'M4'.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'M1' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'M2' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'M3' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'M4' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'Ms' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'Ms1' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'Ms2' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'inv_lvt0/NM0' because its value is empty.
+INFO (LX-1359): Ignoring the 'tapExtension' parameter in schematic instance 'inv_lvt0/PM0' because its value is empty.
 
 *** Check Against Source complete. ***
 

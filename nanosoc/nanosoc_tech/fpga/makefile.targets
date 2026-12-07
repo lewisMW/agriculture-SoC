@@ -26,6 +26,15 @@ else ifeq ($(FPGA),kv260)
 	XILINX_PART  := xck26-sfvc784-2LV-c
 	BOARD_NAME   := pynq_kv260
 	PLATFORM     := pynq
+else ifeq ($(FPGA),zybo_z7_10)
+	# Digilent Zybo Z7-10, PL only: the Zynq PS is not used, and the debug
+	# link is driven over JTAG (JTAG-to-AXI master) from Vivado's Hardware
+	# Manager. Clock: 125 MHz PL oscillator -> MMCM -> 25 MHz.
+	XILINX_PART  := xc7z010clg400-1
+	BOARD_NAME   := zybo_z7_10
+	PLATFORM     := jtag
+	# HCLK is 25 MHz: sets the RTC prescale reset value
+	FPGA_DEFINES := SENSING_HCLK_25MHZ
 else ifeq ($(FPGA),z2)
 	XILINX_PART  := xc7z020clg400-1
 	BOARD_NAME   := pynq_z2
