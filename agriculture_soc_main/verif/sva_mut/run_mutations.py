@@ -42,8 +42,7 @@ def P(*a):
     return os.path.join(AGRI, *a)
 
 SARLOGIC = os.path.join(REPO, "analog/cadence/sar_adc/sarlogic/functional/verilog.v")
-ADC = [P("ADC/sar_adc.v"), P("ADC/sar_comp_latch.v"), SARLOGIC,
-       P("ADC/sim/sky130_fd_sc_hd__nand2_1.v"), P("ADC/sim/sar_afe_model.v")]
+ADC = [P("ADC/sar_adc.v"), SARLOGIC, P("ADC/sim/sar_macro_model.v")]
 if STUB:
     RTC_IP, RTC_DEF = [P("verif/stubs/pl031_stub.v")], ["-DPL031_STUB"]
 else:

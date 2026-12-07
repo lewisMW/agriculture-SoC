@@ -8,8 +8,10 @@
 //   - the IRQ output and the RTC_PRESCALE output,
 //   - PCLK, CLK1HZ, PRESETn and nPOR (the 1 Hz tick is divided from PCLK by
 //     RTC_PRESCALE here, exactly as the chip does it),
-//   - the pins of the ADC's analog macro (sar_afe: sample, clk, trima, trimb),
-//     and the input voltage of the macro's behavioural model.
+//   - the pins of the ADC's analog macro (instance 0, sar_macro: sample, clk,
+//     trima, trimb), and the input voltage of the macro's behavioural model.
+//     The macro's trim sense is the core's: raising its trima lowers the
+//     threshold on vp - vn (sar_adc crosses the trims at the macro).
 // It never looks at a signal of the state machine, the RTC control, the FIFO
 // or the wrapper, so it stays valid when any of them is replaced. The one
 // hierarchical name it uses is the ADC instance (ACC_ADC, default dut.u_adc),
@@ -190,12 +192,14 @@ module acc_tb #(
 
     // Analog input of the macro's behavioural model: a DC difference that
     // converts to code c with the trims now on the macro's pins (mid-code).
+    // The macro's decision: vp side wins when vp - vn + vos + (trima - trimb)*lsb
+    // > 0 at its pins (the core's trim sense).
     real vref_now;
     task automatic set_code(input int c);
         real vd;
         vref_now = `ACC_AFE.vref_v;
         vd = (real'(c) + 0.5 - 128.0) * vref_now / 128.0
-             + (real'(`ACC_AFE.trima) - real'(`ACC_AFE.trimb)) * `ACC_AFE.vtrim_lsb;
+             - (real'(`ACC_AFE.trima) - real'(`ACC_AFE.trimb)) * `ACC_AFE.vtrim_lsb;
         `ACC_AFE.mode = 2;
         `ACC_AFE.vdc  = vd;
     endtask

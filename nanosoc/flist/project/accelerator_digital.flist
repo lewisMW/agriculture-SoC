@@ -19,8 +19,8 @@
 // ! Point this to your Accelerator RTL
 // This list is shared by simulation (top.flist), ASIC synthesis (top_ASIC.flist
 // -> genus_flist.tcl) and the FPGA (top_FPGA.flist), so it holds synthesisable
-// RTL only. Simulation-only models (the behavioural sar_afe, the nand2 cell
-// stand-in) are in accelerator_sim.flist, which only the simulation tops include.
+// RTL only. Simulation-only models (the behavioural model of the ADC macros)
+// are in accelerator_sim.flist, which only the simulation tops include.
 $(ACCELERATOR_DIR)/AHB
 $(ACCELERATOR_DIR)/FIFO/fifo_apb_adc.v
 // List the FSM/RTC design modules EXPLICITLY, not as directory entries. The

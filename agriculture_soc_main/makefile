@@ -56,15 +56,13 @@ ROM_FILE = ../software/hello/write_test.hex
 # testbenches (wrapper_control_2_tb, tb_rtc_control, fifo_apb_adc_tb, arm_rtc_tb,
 # adc_apb_wrapper_rev2_tb) and legacy revisions (adc_apb_wrapper_rev0,
 # rtc_control, rtc_control_tb_*) that collide / add extra top-levels.
-# The SAR ADC: sar_adc + latch + sarlogic (synthesisable), and the simulation-
-# only models of its nand2 cells and of the sar_afe analog macro.
+# The SAR ADC: sar_adc + sarlogic (synthesisable), and the simulation-only
+# model of the analog macros (sar_macro, sar_macro_hv; the latch is inside).
 ADC_FILES = \
     ./ADC/sar_adc.v \
-    ./ADC/sar_comp_latch.v \
     ../analog/cadence/sar_adc/sarlogic/functional/verilog.v
 ADC_SIM_FILES = \
-    ./ADC/sim/sky130_fd_sc_hd__nand2_1.v \
-    ./ADC/sim/sar_afe_model.v
+    ./ADC/sim/sar_macro_model.v
 
 # The state machine, the wrapper and the RTC control: the files the present chip
 # builds by default (FSM/wrapper_control.v and Wrapper/adc_apb_wrapper_rev1.v,

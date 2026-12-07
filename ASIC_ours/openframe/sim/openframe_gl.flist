@@ -39,4 +39,4 @@ $(OPENFRAME_GL_NETLIST_DIR)/openframe_project_wrapper.sim.v
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/primitives.v
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/sky130_fd_sc_hd.v
 $(OPENFRAME_GL_RUN)/openframe_mem_model.v
-$(ACCELERATOR_DIR)/ADC/sim/sar_afe_model.v
+$(ACCELERATOR_DIR)/ADC/sim/sar_macro_model.v

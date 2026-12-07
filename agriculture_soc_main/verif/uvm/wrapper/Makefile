@@ -42,9 +42,9 @@ FILES = $(VL_UVM) \
         $(WRAP_RTL) \
         $(FSM_RTL) \
         $(ROOT)/FIFO/fifo_apb_adc.v \
-        $(ROOT)/ADC/sar_adc.v $(ROOT)/ADC/sar_comp_latch.v \
+        $(ROOT)/ADC/sar_adc.v \
         $(ROOT)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v \
-        $(ROOT)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(ROOT)/ADC/sim/sar_afe_model.v \
+        $(ROOT)/ADC/sim/sar_macro_model.v \
         $(ROOT)/Dummy/dummy_amux.v $(ROOT)/Dummy/dummy_pll.v \
         $(RTC_RTL) \
         ../../cov/fifo_cov.sv ../../cov/fsm_cov.sv ../../cov/rtc_cov.sv ../../cov/wrapper_cov.sv \

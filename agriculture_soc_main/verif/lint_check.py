@@ -29,14 +29,14 @@ elif CFG == "ref2026":
 else:
     print("lint_check: SENS_CFG must be present or ref2026, not %s" % CFG); sys.exit(2)
 GATED = {os.path.basename(WRAP), "rtc_control_2.v", os.path.basename(FSM), "fifo_apb_adc.v",
-         "sar_adc.v", "sar_comp_latch.v", "sarlogic.v"}
+         "sar_adc.v", "sarlogic.v"}
 
 def short(path):
     return "sarlogic.v" if os.path.abspath(path) == os.path.abspath(SARLOGIC) else os.path.basename(path)
 
 files = [WRAP, "RTC/rtc_control_2.v", "FIFO/fifo_apb_adc.v", FSM,
-         "ADC/sar_adc.v", "ADC/sar_comp_latch.v", SARLOGIC, "ADC/sim/sky130_fd_sc_hd__nand2_1.v",
-         "ADC/sim/sar_afe_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
+         "ADC/sar_adc.v", SARLOGIC,
+         "ADC/sim/sar_macro_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
 extra = []
 if os.environ.get("STUB_RTC") == "1":
     files.append("verif/stubs/pl031_stub.v")
@@ -89,7 +89,7 @@ for w in hole:   print("HOLE   %s:%d %s %s" % (w[0], w[1], w[2], w[4]))
 for i, w in waived: print("WAIVED %-5s %s:%d %s %s" % (i, w[0], w[1], w[2], w[3]))
 for w in info:   print("INFO   %s:%d %s %s (outside the gated RTL)" % (w[0], w[1], w[2], w[4]))
 linted = {short(f) for f in files}
-stale = [wv for wv in waivers if wv["used"] == 0 and not wv["f"].startswith(("pl031_stub", "dummy_", "sar_afe", "sky130"))
+stale = [wv for wv in waivers if wv["used"] == 0 and not wv["f"].startswith(("pl031_stub", "dummy_", "sar_afe", "sar_macro", "sky130"))
          and any(fnmatch.fnmatch(f, wv["f"]) for f in linted)]   # waivers of files not linted here do not count
 for wv in stale: print("ERROR  lint waiver %s (%s:%s:%s) matches no warning (stale?)" % (wv["id"], wv["f"], wv["c"], wv["s"]))
 bad = len(hole) + len(errors) + len(stale)

@@ -176,9 +176,9 @@ for f in "$FSM" "$RTC" "$WRAP" "$FIFO" ${ADD[@]+"${ADD[@]}"}; do
 done
 
 # ---------------------------------------------------------------- file lists
-ADC_FILES=("$AGRI/ADC/sar_adc.v" "$AGRI/ADC/sar_comp_latch.v"
+ADC_FILES=("$AGRI/ADC/sar_adc.v"
            "$WT/analog/cadence/sar_adc/sarlogic/functional/verilog.v"
-           "$AGRI/ADC/sim/sky130_fd_sc_hd__nand2_1.v" "$AGRI/ADC/sim/sar_afe_model.v")
+           "$AGRI/ADC/sim/sar_macro_model.v")
 SENS=("$WRAP" "$FSM" "$FIFO" "${ADC_FILES[@]}"
       "$AGRI/Dummy/dummy_amux.v" "$AGRI/Dummy/dummy_pll.v" "$RTC" ${ADD[@]+"${ADD[@]}"})
 

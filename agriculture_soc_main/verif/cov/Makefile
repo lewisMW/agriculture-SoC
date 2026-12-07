@@ -46,11 +46,11 @@ else
   RTC_INC   = -I$(RTC_IP)
 endif
 
-# The SAR ADC: synthesisable sar_adc + latch + sarlogic, plus the sim-only
-# nand2 cell and behavioural sar_afe models.
-ADC_FILES  = $(ROOT)/ADC/sar_adc.v $(ROOT)/ADC/sar_comp_latch.v \
+# The SAR ADC: synthesisable sar_adc + sarlogic, plus the sim-only behavioural
+# model of the macros on the core (the comparator's latch is inside them).
+ADC_FILES  = $(ROOT)/ADC/sar_adc.v \
              $(ROOT)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v \
-             $(ROOT)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(ROOT)/ADC/sim/sar_afe_model.v
+             $(ROOT)/ADC/sim/sar_macro_model.v
 # Which file of the state machine, the wrapper and the RTC control
 # (SENS_CFG=present|ref2026, FSM_RTL, WRAP_RTL, RTC_RTL; default: what the
 # present chip builds): ../sens_rtl.mk
