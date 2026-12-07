@@ -72,12 +72,15 @@
 // held low for 64 more edges of the clock (the frame's pads may pass no clock
 // while its power-on reset is active, and TEST and SE need time to settle).
 // porb_h, por_l, resetb_h, gpio_in_h, mask_rev and analog_noesd_io are left
-// unconnected.
+// unconnected in RTL.
 // Supplies: vccd1/vssd1 are the core 1.8 V rails (VDD/VSS of the chip flow);
-// vdda1/vssa1 feed the sar_afe macro's vdda/vss; ADC_VREF is a supply net to the
-// macro's vref pin (see ../Cadence/inputs/openframe_project_wrapper.upf) and
-// is put on pad 15's analog_noesd_io[15] (default) or analog_io[15] port and pin in
-// the power plan (config.tcl's adc_vref_pin).
+// vccd2/vssd2, the frame's second 1.8 V rail, feed the ADC macros' vdda/vssa
+// (the macros have no other supply pin); ADC_VREF is a supply net to the
+// macros' vref pins (see ../Cadence/inputs/openframe_project_wrapper.upf) and
+// is put on pad 15's analog_io[15] (default: the pad's ESD-protected pin, with
+// its series resistance; the four converters' reference is decoupled inside each
+// macro) or analog_noesd_io[15] port and pin in the power plan (config.tcl's
+// adc_vref_pin).
 //-----------------------------------------------------------------------------
 `ifndef OPENFRAME_IO_PADS
 `define OPENFRAME_IO_PADS 44
@@ -484,7 +487,7 @@ assign pad_adc_vinn[1] = analog_io[13];
 `OF_GPIO(17, 3'd0, 1'b0, , 1'b1)
 assign pad_adc_vinp[0] = analog_io[16];   // ADC input pair 0 (instances 0 and 1)
 assign pad_adc_vinn[0] = analog_io[17];
-// analog_noesd_io[15] or analog_io[15] (config.tcl's adc_vref_pin) carries ADC_VREF. That is a supply net in the power intent (the
+// analog_io[15] (default) or analog_noesd_io[15] (config.tcl's adc_vref_pin) carries ADC_VREF. That is a supply net in the power intent (the
 // macro's vref is a power pin), so the port is put on it in the power plan
 // (connect_global_net -type net), not in RTL.
 
