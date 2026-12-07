@@ -6,7 +6,9 @@
  * Self-contained: only <stdint.h>. Every name starts with SENSING_ADC_TRIM or
  * sensing_adc_trim, so this file can sit beside the project's own sensing
  * header. Offsets are byte offsets from the peripheral's base address, which
- * the caller passes in (the project's sensing header has it).
+ * the caller passes in (the project's sensing header has it). That header
+ * (nanosoc/system/testcodes/sensing_ip.h) also names these registers, as
+ * fields adc_trima .. adc_trim_ovr and macros SENSING_TRIM_*: the same values.
  *
  * Each converter (ADC instance i, 0 .. NUM_ADC_INSTANCES-1) has one byte lane
  * in every register below: its five-bit code is in bits [8i+4:8i].

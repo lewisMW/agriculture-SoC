@@ -22,7 +22,13 @@ typedef struct
     volatile uint32_t adc_inst_en;       // 0x11C - [n-1:0] ADC instance enables (reset all 1); change only while the ADC is idle
     volatile uint32_t adc_inst_num;      // 0x120 - (RO) number of ADC instances n, 1..4
     volatile uint32_t adc_inst_rst;      // 0x124 - [n-1:0] bit i = 1 holds ADC instance i in reset (reset 0); calibrate it again after the release
-    volatile uint32_t RESERVED2[54];     // 0x128 padding to 0x200
+    volatile uint32_t RESERVED2[2];      // 0x128 padding to 0x130
+    volatile uint32_t adc_trima;         // 0x130 - (RO) the code on ADC instance i's macro pin trima in [8i+4:8i] (SENSING_TRIM_LANE): the complement of its calibration code, or the override
+    volatile uint32_t adc_trimb;         // 0x134 - (RO) the code on the macro pin trimb: the code instance i's calibration found (16 after reset; 0 or 31: it ran to an end stop), or the override
+    volatile uint32_t adc_trima_ovr;     // 0x138 - instance i's trima code in [8i+4:8i] while its adc_trim_ovr bit is set (reset 0)
+    volatile uint32_t adc_trimb_ovr;     // 0x13C - the same for trimb (reset 0)
+    volatile uint32_t adc_trim_ovr;      // 0x140 - [n-1:0] bit i = 1: instance i's macro takes adc_trima_ovr/adc_trimb_ovr, not its calibration's codes (reset 0); change only while the ADC is idle
+    volatile uint32_t RESERVED3[47];     // 0x144 padding to 0x200
     volatile uint32_t rtc_dr;            // 0x200 - RTC Data Register
     volatile uint32_t rtc_mr;            // 0x204 - RTC Match Register
     volatile uint32_t rtc_lr;            // 0x208 - RTC Load Register
@@ -90,6 +96,26 @@ typedef struct
 // MEASUREMENT_LO: one 8-bit result per ADC instance, all from the same capture.
 // A disabled instance's lane reads 0.
 #define SENSING_SAMPLE_LANE(sample, i) (((sample) >> (8u * (i))) & 0xFFu)
+
+// ADC_TRIMA, ADC_TRIMB (0x130, 0x134, read-only) and their override
+// ADC_TRIMA_OVR, ADC_TRIMB_OVR, ADC_TRIM_OVR (0x138, 0x13C, 0x140): one byte
+// lane per ADC instance, its 5-bit comparator trim code in bits [8i+4:8i].
+// adc_trimb is the code instance i's calibration found; adc_trima, the code on
+// the macro's other trim pin, is its complement (31 - code). After a reset
+// they read 16 and 15. A calibration that ends with adc_trimb at 0 or 31 ran to
+// an end stop: that converter's offset is outside the trim's range. Setting
+// bit i of adc_trim_ovr gives instance i's macro the codes in its lanes of
+// adc_trima_ovr and adc_trimb_ovr instead (the read-back registers then show
+// them); clearing it gives the calibration's codes back. A calibration does not
+// clear the override. Same registers as ASIC_ours/openframe/sw/sensing_trim.h.
+#define SENSING_TRIM_MASK       0x1Fu   // five bits per lane
+#define SENSING_TRIM_RESET      16u     // adc_trimb after reset (adc_trima reads 31 - 16 = 15)
+#define SENSING_TRIM_END_LO     0u      // the end stops of a calibration
+#define SENSING_TRIM_END_HI     31u
+#define SENSING_TRIM_LANE(v, i)       (((v) >> (8u * (i))) & SENSING_TRIM_MASK)   // instance i's code in a register value
+#define SENSING_TRIM_TO_LANE(c, i)    (((c) & SENSING_TRIM_MASK) << (8u * (i)))   // a register value with code c in instance i's lane
+#define SENSING_TRIM_AT_END(c)        ((((c) & SENSING_TRIM_MASK) == SENSING_TRIM_END_LO) || \
+                                       (((c) & SENSING_TRIM_MASK) == SENSING_TRIM_END_HI))
 
 #define GET_FIFO_STATUS(status_reg)    ((status_reg) & STATUS_FIFO_MASK)
 #define GET_ADC_STATUS(status_reg)     (((status_reg) & STATUS_ADC_MASK) >> STATUS_ADC_SHIFT)

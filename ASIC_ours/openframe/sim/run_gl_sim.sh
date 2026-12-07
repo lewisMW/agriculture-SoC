@@ -480,15 +480,4 @@ if [ -n "$STOPS" ]; then
     exit 0
 fi
 grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" "$RL" && exit 1
-# Known failures: still failures (the exit status says so), named here with
-# their reason so that they are not taken for new ones.
-if ! grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL"; then
-    case "$TEST" in
-        sensing_cal_test)
-            KN=${NADC:-$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")}
-            [ "${KN:-1}" -gt 1 ] 2>/dev/null && echo "    KNOWN FAILURE (open, test side): with ${KN} converters adc_inst_en resets" \
-                "with all of them on, and the test expects one lane in the measurement word; it passes with one" \
-                "converter. The fix is the test's (or a reset value of 1 for adc_inst_en)." ;;
-    esac
-    exit 1
-fi
+grep -q -E "TEST PASSED|Test Passed|_TEST: PASS" "$RL"

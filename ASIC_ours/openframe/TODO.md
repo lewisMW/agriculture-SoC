@@ -84,12 +84,14 @@ directory. Nothing of this has been run: no such layout exists yet.
 - [ ] **Gate level** with the macros' model (`ADC/sim/sar_macro_model.v`, with a
       module for each cell the netlist names, mirrored ones included): the
       boot, the ADC trigger and calibration tests, the board run; with SDF.
-- [ ] **`sensing_cal_test` fails 2 of its 4 checks with four converters**
+- [x] **`sensing_cal_test` failed 2 of its 4 checks with four converters**
       (found by the RTL package, 8 Dec): `adc_inst_en` resets with all four
-      converters on, and the test expects one lane. A mismatch on the test's
-      side, open, for the tests' author. The alternative is in the design: a
-      reset value of 1 for `adc_inst_en` (one converter on), as the backend
-      author's design had it. Never mask the failure in a regression.
+      converters on, and the test expected one lane. Fixed in the test (8 Dec):
+      it reads the number of converters (`adc_inst_num`), switches them all on,
+      calibrates every one at the same trigger and checks that the calibration
+      sample is 0 in every lane and that nothing is set above the converters'
+      lanes. It passes with four converters (chip RTL, `run_gl_sim.sh RTL=1
+      SMALL_SW=1`) and with one (the project's Xcelium entry point).
 - [ ] **Board and firmware conditions** stated in the README and kept in the
       firmware: 100 nF at the reference pin; half an ADC clock period at or
       above 300 ns (`adc_clkdiv` >= 3 at 10 MHz); inputs' common mode at 0.8 V
