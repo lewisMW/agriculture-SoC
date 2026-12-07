@@ -21,6 +21,8 @@
 #   make multi    MA-1..6: several ADC instances (sens_multi_adc_tb) at
 #                 NUM_ADC_INSTANCES = 1..4 (+SVA)
 #   make xsafe    ROB-2: directed bench with randomised initial values, 5 seeds
+#   make trim     sens_trim_tb: trim read-back (0x130, 0x134) and override
+#                 (0x138, 0x13C, 0x140) at NUM_ADC_INSTANCES = 4 (+SVA)
 #
 #   make lec      Conformal RTL-to-RTL equivalence of adc_apb_wrapper_rev1.v
 #                 against adc_apb_wrapper_rev2.v (submodules black-boxed),
@@ -46,6 +48,7 @@ CLO_FILES  = ./sens_closure_tb.sv $(SENS_DUT) $(SVA_FILE)
 SOAK_FILES = ./sens_soak_tb.sv $(SENS_DUT) $(SVA_FILE)
 ROB_FILES  = ./sens_rob_tb.sv $(SENS_DUT)
 MULTI_FILES = ./sens_multi_adc_tb.sv $(SENS_DUT) $(SVA_FILE)
+TRIM_FILES = ./sens_trim_tb.sv $(SENS_DUT) $(SVA_FILE)
 
 SEEDS     ?= 10
 SEED_LIST  = $(shell seq 1 $(SEEDS))
@@ -53,7 +56,7 @@ ADC_DIVS  ?= 1 2 8 255
 ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
-.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe lec equiv equiv-prep clean
+.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -95,6 +98,9 @@ multi:
 
 rob:
 	$(call tb_run,wrap_rob,sens_rob_tb,$(ROB_FILES),$(RTC_INC),)
+
+trim:
+	$(call tb_run,wrap_trim,sens_trim_tb,$(TRIM_FILES),$(RTC_INC) --assert,)
 
 # ROB-2: no dependence on uninitialised state.
 xsafe:
@@ -182,7 +188,12 @@ lec:
 	      echo "add compared points -all"; echo "compare"; echo "report compare data -summary"; \
 	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$c.do; \
 	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$c.do > lec_$$c.out 2>&1 ); \
-	    cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log 2>/dev/null; \
+	    if [ $(EQ_DIR)/lec/lec_$$c.log -nt $(EQ_DIR)/lec/lec_$$c.do ]; then \
+	        cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log; \
+	    else \
+	        echo "$$c: Conformal wrote no log for this run (licence? see $(EQ_DIR)/lec/lec_$$c.out)"; \
+	        : > lec_wrapper_$$c.log; \
+	    fi; \
 	    sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$c.log | grep -E '^[A-Z]' | sed "s/^/$$c: /"; \
 	done; \
 	np=0; nf=0; for c in $(LEC_CFGS); do \

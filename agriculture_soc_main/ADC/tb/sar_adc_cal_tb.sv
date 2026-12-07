@@ -58,6 +58,10 @@ module sar_adc_cal_tb;
         // then never toggles and every run timed out.
         .clk_div(8'd0), .sample_div(8'd0),
         .inst_en(1'b1), .inst_rst(1'b0),   // one instance
+        // no trim override: sarlogic's codes reach the macro (inputs: left
+        // open they would be z in Xcelium, and the trims X)
+        .trim_ovr_en(1'b0), .trima_ovr(5'd0), .trimb_ovr(5'd0),
+        .mac_trima(), .mac_trimb(),
         .valid(valid), .result(result),
         .vinp(2'b00), .vinn(2'b00)      // the behavioural macro makes its own input
     );
