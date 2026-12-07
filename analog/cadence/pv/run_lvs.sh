@@ -6,6 +6,7 @@
 #
 # Usage:
 #   ./run_lvs.sh <LIB> <CELL> [--rc] [--dp N] [--sch-view V] [--lay-view V]
+#                             [--sch-views "V1 V2 ..."] [--no-expand-m]
 #                             [--blackbox SUBCELL]... [--exclude-hcell SUBCELL]...
 #                             [--filter-source "TYPE (MODEL)"]...
 #
@@ -61,6 +62,15 @@ if [ -z "${PEGASUS_BIN:-}" ]; then
 fi
 
 LIB=""; CELL=""; DP=4; RC=0; CDLONLY=0; SCHVIEW=schematic; LAYVIEW=layout
+# --sch-views "V1 V2" (or LVS_SCH_VIEWS): schematic views tried before
+# "schematic" in the hierarchy below the top, e.g. "schematic_hv" for the core's
+# layout_hv option (sar:layout_hv -> cdac_8b:layout_hv -> bootstrap_sw:layout_hv,
+# whose schematic is bootstrap_sw:schematic_hv).
+SCHVIEWS="${LVS_SCH_VIEWS:-}"
+# The CDL starts with *.EXPAND_ON_M_FACTOR, as the CDL Out form writes it, so
+# that devices with m > 1 (the core's vref decaps, m=30) are compared one by
+# one; --no-expand-m leaves it out.
+EXPANDM=1
 BLACKBOX="${LVS_BLACKBOX:-}"
 EXCLUDE="${LVS_EXCLUDE_HCELL:-}"
 FILTERS="${LVS_FILTER_SOURCE:-}"
@@ -75,6 +85,8 @@ while [ $# -gt 0 ]; do
     --cdl-only) CDLONLY=1; shift;;
     --dp) DP="${2:?}"; shift 2;;
     --sch-view) SCHVIEW="${2:?}"; shift 2;;
+    --sch-views) SCHVIEWS="${2:?}"; shift 2;;
+    --no-expand-m) EXPANDM=0; shift;;
     --lay-view) LAYVIEW="${2:?}"; shift 2;;
     --blackbox) BLACKBOX="$BLACKBOX ${2:?}"; shift 2;;
     --exclude-hcell) EXCLUDE="$EXCLUDE ${2:?}"; shift 2;;
@@ -119,6 +131,8 @@ fi
 echo ">>> [2/3] CDL netlist (si auCdl) ..."
 # The full variable set the CDL Out form writes: the auCdl formatters read
 # shrinkFACTOR, checkScale, pinMAP etc. and fail (OSSHNL-411) if unbound.
+VIEWLIST=""; for v in $SCHVIEWS; do VIEWLIST="$VIEWLIST \"$v\""; done
+[ -n "${SCHVIEWS// /}" ] && echo "    schematic views first:$SCHVIEWS"
 cat > si.env <<EOF
 simLibName = "$LIB"
 simCellName = "$CELL"
@@ -126,7 +140,7 @@ simViewName = "$SCHVIEW"
 simSimulator = "auCdl"
 simNotIncremental = 't
 simReNetlistAll = nil
-simViewList = '("auCdl" "schematic")
+simViewList = '("auCdl" $VIEWLIST "schematic")
 simStopList = '("auCdl")
 simNetlistHier = 't
 hnlNetlistFileName = "$CELL.cdl"
@@ -154,12 +168,15 @@ globalPowerSig = ""
 globalGndSig = ""
 displayPININFO = 't
 incFILE = ""
-cdlSimViewList = '("auCdl" "schematic")
+cdlSimViewList = '("auCdl" $VIEWLIST "schematic")
 cdlSimStopList = '("auCdl")
 EOF
 si . -batch -command netlist -cdslib ./cds.lib > si.out 2>&1 \
   || { tail -20 si.out; die "si netlisting failed (see $RUN/si.out, si.log)"; }
 [ -s "$CELL.cdl" ] || die "no CDL written (see $RUN/si.out)"
+if [ "$EXPANDM" = 1 ] && ! grep -q '^\*\.EXPAND_ON_M_FACTOR' "$CELL.cdl"; then
+  { echo '*.EXPAND_ON_M_FACTOR'; cat "$CELL.cdl"; } > "$CELL.cdl.tmp" && mv "$CELL.cdl.tmp" "$CELL.cdl"
+fi
 [ "$CDLONLY" = 1 ] && { echo "    CDL: $RUN/$CELL.cdl"; exit 0; }
 
 echo ">>> [3/3] pegasus -lvs ($("$PEGASUS_BIN" -version 2>/dev/null | grep -o -m1 "[0-9][0-9]\.[0-9]*-[a-z0-9]*")) ..."

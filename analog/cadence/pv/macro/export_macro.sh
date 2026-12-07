@@ -19,6 +19,9 @@
 #
 # Usage:  ./export_macro.sh [--cell CELL]... [OUTDIR]
 #         (default: all three cells, into <repo>/ASIC_ours/macros/sar_afe)
+#         AFE_NAME=sar_afe_hv ./export_macro.sh --cell sar_afe_hv
+#         (the macro on the high-voltage switch: afe_lay.il; its views go to
+#         <repo>/ASIC_ours/macros/sar_afe_hv, its netlists are sar_afe_hv's)
 #
 # Run each cell's sign-off first; this script uses their outputs:
 #   ../run_lvs.sh sar_adc CELL --blackbox sarcta__C0  (CDL)
@@ -46,12 +49,14 @@ LVSROOT="${LVSROOT:-$PV/runs/lvs}"
 PEXROOT="${PEXROOT:-$PV/runs/pex}"
 EXPORTROOT="${EXPORTROOT:-$PV/runs/export}"
 LAYERMAP="$SKY130/libs/sky130_fd_pr_main/sky130_fd_pr_main.layermap"
-PEX="$PEXROOT/sar_afe/sar_afe.pex.scs"
+# the macro's base name: its netlists and the default cells and output dir
+BASE="${AFE_NAME:-sar_afe}"
+PEX="$PEXROOT/$BASE/$BASE.pex.scs"
 # all variants: one circuit. run_pex.sh netlists the schematic next to the
 # extraction; the AMS flow keeps a copy, which can be older than the library.
 if [ -z "${SCH:-}" ]; then
-  SCH="$PEXROOT/sar_afe/sar_afe.sch.scs"
-  [ -f "$SCH" ] || SCH="$REPO/agriculture_soc_main/AMS/spice/sar_afe.sch.scs"
+  SCH="$PEXROOT/$BASE/$BASE.sch.scs"
+  [ -f "$SCH" ] || SCH="$REPO/agriculture_soc_main/AMS/spice/$BASE.sch.scs"
 fi
 
 die(){ echo "ERROR: $*" >&2; exit 2; }
@@ -63,12 +68,12 @@ while [ $# -gt 0 ]; do
     *) OUT="$1"; shift;;
   esac
 done
-[ ${#CELLS[@]} -gt 0 ] || CELLS=(sar_afe sar_afe_r sar_afe_b)
-OUT="${OUT:-$REPO/ASIC_ours/macros/sar_afe}"
+[ ${#CELLS[@]} -gt 0 ] || CELLS=("$BASE" "${BASE}_r" "${BASE}_b")
+OUT="${OUT:-$REPO/ASIC_ours/macros/$BASE}"
 
 for t in virtuoso strmout klayout python3; do command -v "$t" >/dev/null || die "$t not on PATH"; done
-[ -f "$SCH" ] || die "no schematic netlist $SCH (netlist_spectre.sh sar_adc sar_afe $SCH)"
-PEXOPT=(); if [ -f "$PEX" ]; then PEXOPT=(--pex "$PEX" --pex-top sar_afe); else echo "WARN: no $PEX; pin capacitances are gate-only"; fi
+[ -f "$SCH" ] || die "no schematic netlist $SCH (netlist_spectre.sh sar_adc $BASE $SCH)"
+PEXOPT=(); if [ -f "$PEX" ]; then PEXOPT=(--pex "$PEX" --pex-top "$BASE"); else echo "WARN: no $PEX; pin capacitances are gate-only"; fi
 export LC_ALL="${LC_ALL:-en_US.utf8}" LANG="${LANG:-en_US.utf8}" SKY130
 mkdir -p "$OUT"
 
@@ -102,7 +107,7 @@ for CELL in "${CELLS[@]}"; do
 
   echo ">>> [4/4] LEF, Liberty, Verilog, CDL ..."
   python3 "$SCRIPT_DIR/export_macro.py" --cell "$CELL" --pins "$CELL.pins" --ant "$CELL.ant" \
-    --sch "$SCH" --sch-top sar_afe ${PEXOPT[@]+"${PEXOPT[@]}"} \
+    --sch "$SCH" --sch-top "$BASE" ${PEXOPT[@]+"${PEXOPT[@]}"} \
     --cdl "$CDL" --prefix "$PREFIX" --out "$OUT" | tee export.log
   ( cd "$OUT" && md5sum "$CELL".{gds,lef,v,cdl} "$CELL"__*.lib > "$RUN/md5.txt" )
   echo "    wrote $OUT: $(cd "$OUT" && ls "$CELL".* "$CELL"__*.lib | tr "\n" " ")"
