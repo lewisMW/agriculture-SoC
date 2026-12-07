@@ -559,6 +559,24 @@ lassign [grid_band met4 0] _b0 _b0e
 set _vk [expr {round(($_vxc - $_b0 - 10.0) / 40.0)}]
 lassign [grid_band met4 $_vk] _vb1 _vb2
 if {$_vb1 < $_rx1 || $_vb2 > $_rx2} { error "power_plan.tcl: the reference band $_vk (x $_vb1-$_vb2) is not over the reference ring's top side (x $_rx1-$_rx2)" }
+# Width (8 Dec, four macros on the core). The macro agent's condition: the route from
+# the pad to each macro at or below about 10 ohm, all four converting together. With
+# one 20 um feeder and one 20 um trunk the worst macro saw 15.1 ohm (Voltus, the
+# drop with all four drawing over one macro's current: the feeder and the trunk's
+# first segments carry the others' current too). So instance 0's feeder is two met4
+# bands side by side (ADC_VREF_FEEDERS: offsets from the band nearest the pin) and the
+# trunk two met5 bands (ADC_VREF_TRUNK_BANDS, below). The second feeder band (73)
+# lies over the reference ring's top side, clear of the right-hand vssa strap's
+# block wire (6.9 um) and of the vssd2 ring's right side.
+set ADC_VREF_FEEDERS {0 1}
+set _vfeed {}
+foreach _o $ADC_VREF_FEEDERS {
+    lassign [grid_band met4 [expr {$_vk + $_o}]] _f1 _f2
+    if {$_f1 < $_rx1 || $_f2 > $_rx2} { error "power_plan.tcl: the reference feeder band [expr {$_vk + $_o}] (x $_f1-$_f2) is not over the reference ring's top side (x $_rx1-$_rx2)" }
+    lappend _vfeed [list $_f1 $_f2]
+}
+set _vfx1 [lindex [lindex [lsort -real -index 0 $_vfeed] 0] 0]
+set _vfx2 [lindex [lindex [lsort -real -index 1 $_vfeed] end] 1]
 # the met2 strap: 2.4 um round the pin if no other port's pin comes within 2 um
 set _m1 [expr {min($_vx1, $_vxc - 1.2)}]
 set _m2 [expr {max($_vx2, $_vxc + 1.2)}]
@@ -574,44 +592,62 @@ foreach _p [get_db ports] {
     }
 }
 create_shape -net $vref_net -layer met2 -rect [list $_m1 4705.02 $_m2 $_die_y2] -shape stripe -status fixed
-create_shape -net $vref_net -layer met3 -rect [list [expr {min($_vb1, $_m1)}] 4705.02 [expr {max($_vb2, $_m2)}] 4765.02] -shape stripe -status fixed
-create_shape -net $vref_net -layer met4 -rect [list $_vb1 $_ry1 $_vb2 4765.02] -shape stripe -status fixed
+create_shape -net $vref_net -layer met3 -rect [list [expr {min($_vfx1, $_m1)}] 4705.02 [expr {max($_vfx2, $_m2)}] 4765.02] -shape stripe -status fixed
+foreach _f $_vfeed {
+    lassign $_f _f1 _f2
+    create_shape -net $vref_net -layer met4 -rect [list $_f1 $_ry1 $_f2 4765.02] -shape stripe -status fixed
+}
 update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_m1 4705.02 $_m2 4765.02]] -bottom_layer met2 -top_layer met3
 if {[llength [get_db [get_db nets $vref_net] .special_vias -if {.via_def.name == M2M3*}]] == 0} { error "power_plan.tcl: no met2-met3 via from the reference pin's strap" }
 # (the met3 patch is taller than wide, so ViaGen takes it for a vertical wire like the
 # met4 strap and, by default, joins crossing wires only: IMPPP-532 and no via. The
 # via is made without that restriction first; feed_via then counts its cuts.)
-update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_vb1 4705.02 $_vb2 4765.02]] -bottom_layer met3 -top_layer met4
-feed_via $vref_net met3 met4 $_vb1 4705.02 $_vb2 4765.02
+foreach _f $_vfeed {
+    lassign $_f _f1 _f2
+    update_power_vias -add_vias 1 -orthogonal_only 0 -nets $vref_net -area [list [list $_f1 4705.02 $_f2 4765.02]] -bottom_layer met3 -top_layer met4
+    feed_via $vref_net met3 met4 $_f1 4705.02 $_f2 4765.02
+}
 # onto the ring: ViaGen given -area drops vias wherever wires of the net cross in the
 # box and as large as the crossing allows; generate_special_via_area_only holds them
 # to the box (and then -area has to be four numbers: a list of boxes gives IMPPP-183
 # and no via at all)
-set_db generate_special_via_area_only true
-if {[catch {update_power_vias -add_vias 1 -nets $vref_net -area [list $_vb1 $_ry1 $_vb2 $_ry2] -bottom_layer met4 -top_layer met5} _err]} {
-    puts "power_plan.tcl: reference: the area-only via call failed: $_err"
+foreach _f $_vfeed {
+    lassign $_f _f1 _f2
+    set_db generate_special_via_area_only true
+    if {[catch {update_power_vias -add_vias 1 -nets $vref_net -area [list $_f1 $_ry1 $_f2 $_ry2] -bottom_layer met4 -top_layer met5} _err]} {
+        puts "power_plan.tcl: reference: the area-only via call failed: $_err"
+    }
+    set_db generate_special_via_area_only false
+    feed_via $vref_net met4 met5 $_f1 $_ry1 $_f2 $_ry2
 }
-set_db generate_special_via_area_only false
-feed_via $vref_net met4 met5 $_vb1 $_ry1 $_vb2 $_ry2
-puts "power_plan.tcl: reference $vref_net: met2 x $_m1-$_m2 from the pin, met3 across to met4 band $_vk (x $_vb1-$_vb2), down onto the ring's top side y $_ry1-$_ry2"
-# The other macros' reference (the user's plan, 6 Dec): a 20 um met5 trunk across, in
-# the free met5 band between the rings' tops (y to 4200.92) and the vccd2/vssd2 runs
-# (from band 107), from instance 0's feeder above (which it crosses with a via array)
-# to the leftmost macro; from it a met4 stem per macro, in the band that stands where
-# instance 0's feeder does relative to that macro, down onto the macro's reference
-# ring's top side, crossing its vccd2 and vssd2 rings' tops (met5, other nets).
-set ADC_VREF_TRUNK_BAND 104        ;# met5, y 4238.43-4258.43
+puts "power_plan.tcl: reference $vref_net: met2 x $_m1-$_m2 from the pin, met3 across to met4 bands [lmap _o $ADC_VREF_FEEDERS {expr {$_vk + $_o}}] ([join $_vfeed {, }]), down onto the ring's top side y $_ry1-$_ry2"
+# The other macros' reference (the user's plan, 6 Dec): 20 um met5 trunks across
+# (ADC_VREF_TRUNK_BANDS; two since 8 Dec, see above), in free met5 bands between the
+# rings' tops (y to 4200.92) and the core ring, from instance 0's feeders (which they
+# cross with via arrays) to the leftmost macro; from them a met4 stem per macro, in
+# the band that stands where instance 0's first feeder does relative to that macro,
+# down onto the macro's reference ring's top side, crossing its vccd2 and vssd2 rings'
+# tops and the other ADC wires that run across on met5 (other nets: no via).
+set ADC_VREF_TRUNK_BANDS {104 114}    ;# met5, y 4238.43-4258.43 and 4638.43-4658.43
 if {[llength $adc_insts] > 1} {
-    lassign [grid_band met5 $ADC_VREF_TRUNK_BAND] _vt1 _vt2
-    if {$_vt1 < $_ry2 + 20.0 || $_vt2 > $_cy1 - 20.0} { error "power_plan.tcl: the reference trunk (band $ADC_VREF_TRUNK_BAND, y $_vt1-$_vt2) is not between the rings' tops and the vccd2 run" }
-    set _stems [list [list 0 $_vb1 $_vb2]]
+    set _vtop 0.0
+    foreach _tb $ADC_VREF_TRUNK_BANDS {
+        lassign [grid_band met5 $_tb] _vt1 _vt2
+        if {$_vt1 < $_ry2 + 20.0 || $_vt2 > 4700.0} { error "power_plan.tcl: the reference trunk (band $_tb, y $_vt1-$_vt2) is not between the rings' tops and the core ring" }
+        foreach _ob [concat 107 108 $_vssd2_across_bands $_vccd2_across_bands $_vssd2_bridge_extra 48] {
+            if {$_ob == $_tb} { error "power_plan.tcl: the reference trunk's band $_tb is a vccd2/vssd2 band" }
+        }
+        set _vtop [expr {max($_vtop, $_vt2)}]
+    }
+    set _stems {}
+    foreach _f $_vfeed { lappend _stems [list 0 {*}$_f] }
     for {set _k 1} {$_k < [llength $adc_insts]} {incr _k} {
         lassign [lindex [get_db [lindex $adc_insts $_k] .bbox] 0] _kx1
         set _dk [expr {int(round(($_a0x1 - $_kx1) / 40.0))}]
         lassign [grid_band met4 [expr {$_vk - $_dk}]] _t1 _t2
         lassign [blockring_seg $vref_net top $_k] _qx1 _qy1 _qx2 _qy2
         if {$_t1 < $_qx1 || $_t2 > $_qx2} { error "power_plan.tcl: the reference stem of ADC macro $_k (x $_t1-$_t2) is not over its reference ring's top side (x $_qx1-$_qx2)" }
-        create_shape -net $vref_net -layer met4 -rect [list $_t1 $_qy1 $_t2 $_vt2] -shape stripe -status fixed
+        create_shape -net $vref_net -layer met4 -rect [list $_t1 $_qy1 $_t2 $_vtop] -shape stripe -status fixed
         set_db generate_special_via_area_only true
         catch {update_power_vias -add_vias 1 -nets $vref_net -area [list $_t1 $_qy1 $_t2 $_qy2] -bottom_layer met4 -top_layer met5}
         set_db generate_special_via_area_only false
@@ -619,14 +655,16 @@ if {[llength $adc_insts] > 1} {
         lappend _stems [list $_k $_t1 $_t2]
     }
     set _tl [lindex [lindex $_stems end] 1]
-    create_shape -net $vref_net -layer met5 -rect [list $_tl $_vt1 $_vb2 $_vt2] -shape stripe -status fixed
-    foreach _st $_stems {
-        lassign $_st _k _t1 _t2
-        feed_via $vref_net met4 met5 $_t1 $_vt1 $_t2 $_vt2
+    foreach _tb $ADC_VREF_TRUNK_BANDS {
+        lassign [grid_band met5 $_tb] _vt1 _vt2
+        create_shape -net $vref_net -layer met5 -rect [list $_tl $_vt1 $_vfx2 $_vt2] -shape stripe -status fixed
+        foreach _st $_stems {
+            lassign $_st _k _t1 _t2
+            feed_via $vref_net met4 met5 $_t1 $_vt1 $_t2 $_vt2
+        }
     }
-    puts "power_plan.tcl: reference trunk met5 y $_vt1-$_vt2, x $_tl-$_vb2; stems [join $_stems {, }]"
+    puts "power_plan.tcl: reference trunks met5 bands $ADC_VREF_TRUNK_BANDS, x $_tl-$_vfx2; stems (macro, x) [join $_stems {, }], up to y $_vtop"
 }
-
 
 # The grid (pattern and area: see above, before the ADC's ring)
 add_stripes -nets {vccd1 vssd1} -layer met4 -direction vertical   -width $_g_width -spacing $_g_space -set_to_set_distance $_g_pitch -start_from left   -start_offset $_g_off(met4) -stop_offset 0 -area $_pdn_area -switch_layer_over_obs false -max_same_layer_jog_length 2 -pad_core_ring_top_layer_limit 6 -pad_core_ring_bottom_layer_limit 2 -block_ring_top_layer_limit 6 -block_ring_bottom_layer_limit 2 -use_wire_group 0 -snap_wire_center_to_grid none -area_blockage $power_stripes_blockage_str
