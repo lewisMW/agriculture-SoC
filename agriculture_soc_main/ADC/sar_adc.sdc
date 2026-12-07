@@ -147,8 +147,17 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     # en_co_clk (that instance's sarlogic), an inverted, gated sar_clk. Defined on
     # the macro's clk pin because the gate that drives it has a synthesis-generated
     # name. The enable changes just after sar_clk rises, while ~sar_clk is low, so
-    # clkc cannot glitch.
-    create_generated_clock -name $sar_adc_ck -source $sar_adc_q -divide_by 1 -invert \
+    # clkc cannot glitch, provided sar_clk reaches the gate no later than the
+    # enable's flop (the gate's clock-gating hold check; cts_setup.tcl advances the
+    # macro's clk pin in the clock tree for it).
+    # -combinational: the clock is sar_clk through the gate's clock input only. Without
+    # it the tools also take the path through the enable flop (sar_clk -> CLK -> Q ->
+    # the gate) as part of the clock: Innovus' clock-tree synthesis then treats
+    # en_co_clk_reg as a clock generator, puts a clock buffer on the enable and calls
+    # the enable net a clock net, which the hold repair may not touch ("Could not be
+    # fixed because it is clock net"), and the 8 Dec build failed the gates'
+    # clock-gating hold by up to 0.725 ns with no repair attempted.
+    create_generated_clock -name $sar_adc_ck -source $sar_adc_q -divide_by 1 -invert -combinational \
         [get_pins ${sar_adc_ipp}u_afe/clk]
 
     # ---- comparator -> sarlogic ------------------------------------------------
