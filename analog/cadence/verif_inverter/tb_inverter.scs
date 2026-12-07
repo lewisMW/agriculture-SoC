@@ -1,0 +1,38 @@
+// tb_inverter.scs -- testbench for sar_adc/inverter_V2 (run with run_tb.sh).
+// run_tb.sh replaces @MODELS@, @CORNER@ and @DUT@ (path to the netlisted
+// inverter_V2 subckt: schematic or av_extracted).
+simulator lang=spectre
+global 0
+parameters vcc=1.8 cl=10f
+include "@MODELS@" section=@CORNER@
+include "@DUT@"
+
+VDD (vdd 0) vsource dc=vcc
+
+// 1. DC transfer curve of a bare inverter (VIN is swept by dc1)
+VIN (in 0) vsource dc=0
+XDC (in odc vdd 0) inverter_V2
+
+// 2. Transient: ideal pulse -> shaping inverter (realistic input edge) -> DUT
+XSH (p a vdd 0) inverter_V2
+VP (p 0) vsource type=pulse val0=0 val1=vcc period=20n width=9.9n rise=50p fall=50p delay=2n
+//    a) DUT into a 10 fF load (sr_latch input), on its own supply for energy
+VDDD (vddd 0) vsource dc=vcc
+XDUT (a y vddd 0) inverter_V2
+CL (y 0) capacitor c=cl
+//    b) DUT driving four copies of itself (FO4)
+XDUT4 (a y4 vdd 0) inverter_V2
+XL1 (y4 z1 vdd 0) inverter_V2
+XL2 (y4 z2 vdd 0) inverter_V2
+XL3 (y4 z3 vdd 0) inverter_V2
+XL4 (y4 z4 vdd 0) inverter_V2
+
+// 3. Leakage: one inverter with input low and one with input high, own supply
+VDDM (vddm 0) vsource dc=vcc
+XLK (0 lk_hi vddm 0) inverter_V2
+XLK2 (vddm lk_lo vddm 0) inverter_V2
+
+opt options rawfmt=psfascii temp=27
+dc1 dc dev=VIN param=dc start=0 stop=vcc step=1m
+tr1 tran stop=22n maxstep=5p
+save in odc a y y4 VDDM:p VDD:p VDDD:p
