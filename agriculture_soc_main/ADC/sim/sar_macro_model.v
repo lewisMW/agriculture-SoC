@@ -51,6 +51,10 @@
 //                        expected with the real 1.0 fF units)
 //   +sar_macro_vtrim_unit=<v>  VTRIM_UNIT
 //   +sar_macro_verbose   print every decision
+//   +sar_macro_report    print each conversion's code: the first eight
+//                        decisions after sample falls, MSB first (sarlogic
+//                        sets result bit k when decision k is 1), so a
+//                        gate-level run shows what every converter converted
 //
 // CDAC and comparator as in sar_afe_model: 256 Cu a side; while sample is high
 // bottom plate k sits at VREF*(1 - ctl[k]); when sample falls the top plates
@@ -111,6 +115,9 @@ module sar_macro #(
 `endif
     reg       q;                 // the latch
     reg       sup_bad, sup_nofatal, verbose, sample_q, clk_q, armed;
+    reg       report;            // +sar_macro_report
+    reg [7:0] conv_code;         // decisions of the conversion under way
+    integer   conv_bits, n_conv;
     integer   mode, n_samples, n_decisions, n_sup_err, gen, trim_law;
     real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit;
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
@@ -128,6 +135,8 @@ module sar_macro #(
         sample_q = 1'bx; clk_q = 1'b0; armed = 1'b0; gen = 0;
         n_samples = 0; n_decisions = 0; n_sup_err = 0;
         verbose     = $test$plusargs("sar_macro_verbose");
+        report      = $test$plusargs("sar_macro_report");
+        conv_code = 8'h00; conv_bits = 8; n_conv = 0;
         sup_nofatal = $test$plusargs("sar_macro_supply_nofatal");
         if ($value$plusargs("sar_macro_mode=%d", mode))   ;
         if ($value$plusargs("sar_macro_vcm=%f",  vcm))    ;
@@ -226,9 +235,21 @@ module sar_macro #(
             n_decisions = n_decisions + 1;
             q_new = (vtp + vos + vt(trima) > vtn + vt(trimb));
             q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
+            if (sample === 1'b0 && conv_bits < 8) begin
+                conv_code = {conv_code[6:0], q_new};
+                conv_bits = conv_bits + 1;
+                if (conv_bits == 8) begin
+                    n_conv = n_conv + 1;
+                    if (report)
+                        $display("sar_macro_model: %0t %m conversion %0d code 0x%02h", $time, n_conv, conv_code);
+                end
+            end
             if (verbose)
                 $display("sar_macro_model: %0t %m vtop_p=%.4f vtop_n=%.4f latch_out=%b", $time, vtp, vtn, q_new);
         end
+
+    // a conversion starts when the switches open
+    always @(negedge sample) begin conv_code = 8'h00; conv_bits = 0; end
 endmodule
 
 // The macro with the 5 V sampling switch: the same circuit to the digital design.
