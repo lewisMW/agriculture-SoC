@@ -10,10 +10,66 @@ one line what settled it.
 
 ## Which layout
 
-The layout of 19 and 20 Nov is superseded. The signed-off layout is the build of
-28 Nov (commit 64c2be6, no scan chains; README, "Result" under "Red-team review,
-fixes and rebuild"). The tree now has scan chains (merged 5 Dec); its layout can
-replace the 28 Nov one only when every item of the next section is done.
+The tree now builds the chip on the new ADC macros: four converters, `sar_macro`
+and `sar_macro_hv`, the latch inside the macro (README, "The chip on the new ADC
+macros"). **No layout of it has been built yet.** Every earlier layout (the 28 Nov
+one, 64c2be6, no scan; the scan layouts of 5 to 7 Dec on `sar_afe`) is superseded
+for submission by a build of this tree, once the next section is done. The
+sections after it are kept for their history: items in them that the new macros
+settle or change are marked so.
+
+## Owed for the layout on the new ADC macros (8 Dec)
+
+Each on the routed database of one build of this tree, each into a new output
+directory. Nothing of this has been run: no such layout exists yet.
+
+- [ ] **The build** (`Cadence/scripts/run_flow.sh`) to the end of its sign-off
+      stage: no failing endpoint in any view at the hold target the flow now
+      works to, Innovus DRC and process antennas 0, no pin over max_transition.
+- [ ] **Stream-out** (`signoff/run_stream_out.sh`): every master found, the
+      four macros' GDS merged (each names its subcells `<macro>__<cell>`), every
+      macro pin reached (`check_gds.txt`).
+- [ ] **Pegasus DRC** before and after fill (`../Cadence/signoff/run_chip_drc.sh`,
+      `run_fill.sh`): nothing in our routing or on a macro; the macros' `vssa`
+      joined in metal, and no two macros abutting (contract; LVS shows the first).
+- [ ] **Pegasus LVS** (`signoff/run_lvs.sh`): MATCH with the macros as black
+      boxes, `check_macro_supplies.py` PASS for both kinds (four placements: two
+      `sar_macro`, two `sar_macro_hv`, or the mirrored variants config.tcl names);
+      once also `--bb-default --full adc` (every macro at transistor level from its
+      own CDL; their grounds must be one net in metal or Pegasus reports a
+      stamping conflict). Port ties (`lvs_port_ties.py`).
+- [ ] **ChipFoundry's precheck** in their container on exactly the GDS to be
+      submitted (`signoff/make_cf_project.sh`: the project's `lvs_config.json`
+      names the macros the netlist has).
+- [ ] **The reference's route** from pad 15's pin to each macro at or below
+      10 ohm (`signoff/run_ir_drop_analog.sh`, per macro); the supplies' drop
+      with the macros' measured currents (7 mV static, 3.5 mV at a decision).
+- [ ] **The inputs' routes** (`signoff/run_signal_reff.sh`): `vp`/`vn` per
+      converter, the two of each pair matched.
+- [ ] **Antenna** (`signoff/antenna_adc.py`): the chip's routes into every macro
+      pin within the sky130 limits. Inside the macros it reports the
+      termination-capacitor driver of each array (35,973 against 3,748, a
+      ground-plane fragment of met2) and the `ctl` pins' own met3 (947 against
+      400 alone, covered by the drivers' diffusion once routed); the first is
+      judged harmless to the conversion by the macro agent (8 Dec) and stays a
+      FAIL of the script until a decision is recorded here.
+- [ ] **Scan** (`signoff/run_scan_check.sh`) and **the ADC through scan**
+      (`signoff/run_adc_scan_test.sh`; the bench mocks each converter at its
+      macro's `latch_out` net).
+- [ ] **Equivalence** (`signoff/run_lec.sh <dir> both`), and the unmapped and
+      not-compared counts read, not only the pass.
+- [ ] **Timing** in every view (`signoff/run_sta.sh`), with the macros'
+      clock-to-`latch_out` arc (5.1 ns slow) in the half-period path to the SAR
+      logic.
+- [ ] **ATPG** (`signoff/run_atpg.sh`): one cut point per converter on its
+      `latch_out` net; Modus has not yet seen these macros.
+- [ ] **Gate level** with the macros' model (`ADC/sim/sar_macro_model.v`, with a
+      module for each cell the netlist names, mirrored ones included): the
+      boot, the ADC trigger and calibration tests, the board run; with SDF.
+- [ ] **Board and firmware conditions** stated in the README and kept in the
+      firmware: 100 nF at the reference pin; half an ADC clock period at or
+      above 300 ns (`adc_clkdiv` >= 3 at 10 MHz); inputs' common mode at 0.8 V
+      or above.
 
 ## Owed for the layout with scan chains
 
@@ -135,7 +191,11 @@ directory (a check run into an old one can report the old result).
       the 28 Nov build. To confirm by re-timing the database with one source
       latency for both edges; it costs nothing at the board's 100 ns, where that
       path has about 25 ns to spare.
-- [ ] **Fill and density round the ADC macro.** Their knowledge base says
+- [ ] **Fill and density round the ADC macro.** (8 Dec: the new macros carry
+      both fill-block sets, 65/98 to 72/98 and the older 22/24 ... 117/4; the
+      poly block 66/98 was added on 8 Dec, macro branch 248c561. Their outline is larger, four of them: the
+      density windows round them are to be measured again on the new layout.)
+      Their knowledge base says
       their fill honours the fill-block layers the macro carries (65/98 to
       72/98), density is checked on the filled chip, the blocked area counts,
       and there are no density waivers (README, "Known gaps"). But the PDK their
@@ -263,9 +323,11 @@ These change the layout, so they come before the final sign-off run.
       trim's capacitor").
 - [ ] Trim bits 0 and 1 are one unit each, so the 32 trim codes give 17 levels.
       Intended?
-- [ ] The reference reaches the macro through an `analog_io` pad, which has a
+- [x] The reference reaches the macro through an `analog_io` pad, which has a
       150 ohm series resistor; `analog_noesd_io` is the direct path. Decide
       which the reference should use.
+      **8 Dec:** the ESD-protected pin (`adc_vref_pin esd`), with 100 nF at the
+      pin on the board and the chip's route to each macro at or below 10 ohm.
 - [ ] **+1.4 % gain in the extracted macro** (+1.5 % before the supply change,
       +2.2 % before the new array), at the reset setting. The extraction has 0.14 pF between each capacitor
       array's top plate and `vss` and `vref` (0.20 pF before), which accounts
