@@ -31,20 +31,20 @@
 					</option>
 				</tooloptions>
 				<vars>
-					<var>amp
-						<value>1.7</value>
-					</var>
 					<var>vin
 						<value>1</value>
+					</var>
+					<var>Va
+						<value>amp/2</value>
 					</var>
 					<var>Vcm
 						<value>900m</value>
 					</var>
 					<var>fin
-						<value>30k</value>
+						<value>5k, 10k, 15k, 20k, 25k, 30k</value>
 					</var>
 					<var>Rpad
-						<value>0</value>
+						<value>200</value>
 					</var>
 					<var>Tclk
 						<value>10u</value>
@@ -55,8 +55,20 @@
 					<var>vssa
 						<value>0</value>
 					</var>
-					<var>Va
-						<value>amp/2</value>
+					<var>amp
+						<value>1, 1,2, 1.4, 1.6, 1.8</value>
+					</var>
+					<var>td
+						<value>10n</value>
+					</var>
+					<var>Pw
+						<value>1u</value>
+					</var>
+					<var>Rvdd
+						<value>3</value>
+					</var>
+					<var>Rvss
+						<value>6</value>
 					</var>
 				</vars>
 				<outputs>
@@ -78,7 +90,7 @@
 					<output>vbsl
 						<evalType>point</evalType>
 					</output>
-					<output>net2
+					<output>Vg
 						<evalType>point</evalType>
 					</output>
 					<output>enb
@@ -88,6 +100,42 @@
 						<evalType>point</evalType>
 					</output>
 					<output>diff
+						<evalType>point</evalType>
+					</output>
+					<output>unsettled
+						<evalType>point</evalType>
+					</output>
+					<output>tsettle_max
+						<evalType>point</evalType>
+					</output>
+					<output>tf_max
+						<evalType>point</evalType>
+					</output>
+					<output>t_halfLSB
+						<evalType>point</evalType>
+					</output>
+					<output>samples
+						<evalType>point</evalType>
+					</output>
+					<output>fft_vout
+						<evalType>point</evalType>
+					</output>
+					<output>sinad
+						<evalType>point</evalType>
+					</output>
+					<output>vs
+						<evalType>point</evalType>
+					</output>
+					<output>Iin
+						<evalType>point</evalType>
+					</output>
+					<output>Iout
+						<evalType>point</evalType>
+					</output>
+					<output>Vbcap
+						<evalType>point</evalType>
+					</output>
+					<output>Vswitch
 						<evalType>point</evalType>
 					</output>
 				</outputs>
@@ -110,7 +158,7 @@
 				<value>(None)</value>
 			</plottingoption>
 			<plottingoption>plottingmode
-				<value>Append</value>
+				<value>Replace</value>
 			</plottingoption>
 			<plottingoption>plottype
 				<value>None</value>
@@ -140,7 +188,7 @@
 				<value>yes</value>
 			</plottingoption>
 			<plottingoption>autoplotmode
-				<value>Append</value>
+				<value>Replace</value>
 			</plottingoption>
 			<plottingoption>annotatedesignname
 				<value>yes</value>
@@ -220,7 +268,7 @@
 				<value>(None)</value>
 			</exploreroption>
 			<exploreroption>autoplotmode
-				<value>Append</value>
+				<value>Replace</value>
 			</exploreroption>
 			<exploreroption>plottype
 				<value>Auto</value>
