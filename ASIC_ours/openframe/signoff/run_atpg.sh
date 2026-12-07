@@ -43,7 +43,10 @@
 #              ss 1.60 V 100 C, then ff 1.95 V -40 C, as write_sim_netlist.tcl writes it)
 #   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
 #   SEQATPG_DEPTH= time frames for its sequential ATPG (default 16)
-#   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus)
+#   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus). Modus
+#              23.1 refuses a newer Linux kernel than it knows ("platform not
+#              supported"); on such a machine the launcher must put a uname shim
+#              that reports a supported version first in PATH
 #   ATPG_LIB=  the Modus cell library to use instead of ../Cadence/outputs/atpg's
 #   PINASSIGN= a Genus pin assignment (<top>.FULLSCAN.pinassign) to use instead of
 #              writing it from the synthesis session (to recheck an earlier build
@@ -70,7 +73,8 @@
 # capture clock high 45 ns; Modus' default 8 ns pulse is too short at the slow
 # corner for the accelerator's falling-edge flops.
 #
-# Output: <out_dir>/atpg_summary.txt; <out_dir>/<part>/ (Modus work directory:
+# Output (an existing <out_dir> is first moved aside to <out_dir>.prev-<time>):
+# <out_dir>/atpg_summary.txt; <out_dir>/<part>/ (Modus work directory:
 # testresults/logs, testresults/verilog; modus.out, patsim_<corner>.log). Exit 0 only if
 # every part traces all four chains and its simulation has no miscompare.
 # =====================================================================
@@ -85,7 +89,9 @@ S="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" && pwd)"; O="$(cd "${OF_FLOW_DI
 LIB="${ATPG_LIB:-$O/atpg/sky130_fd_sc_hd_atpg.v}"
 MTM="${SDF_MTM:-MAXIMUM MINIMUM}"; PARTS="${PARTS:-full adc}"
 MODUS="${MODUS:-$([ -x "$HOME/bin/modus" ] && echo "$HOME/bin/modus" || echo modus)}"
-rm -rf "$OUT"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+# an earlier output directory is moved aside (<out>.prev-<time>), never removed
+OUT="${OUT%/}"; [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
 source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 [ -s "$LIB" ] || { echo "no $LIB (run_flow.sh's inputs stage writes it)"; exit 2; }
