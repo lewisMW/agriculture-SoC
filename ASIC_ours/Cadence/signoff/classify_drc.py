@@ -35,7 +35,9 @@ if not (GDS and RDB):
     print("usage: klayout -b -r classify_drc.py -rd gds=.. -rd top=.. -rd rdb=.. [-rd counts=..] [-rd out=..]")
     sys.exit(2)
 T0 = time.time()
-DENS = re.compile(r"\.(local|global)\.|dens|\.fill\.")
+# (and the older fill-block layers: Pegasus reports them as <layer>.oldfill.2, "not
+# supported", wherever a macro draws them; the ADC macros carry both sets, 8 Dec)
+DENS = re.compile(r"\.(local|global)\.|dens|\.fill\.|\.oldfill\.")
 
 # ---- results database (Calibre-style ASCII written by Pegasus) ---------
 lines = open(RDB, errors="replace").read().splitlines()
