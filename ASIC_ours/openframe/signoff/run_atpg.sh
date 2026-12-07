@@ -328,6 +328,12 @@ for P in $PARTS; do
             [ -s "$OUT/$TOP.routed.v" ] || { say "adc: no hierarchical netlist (see $OUT/hier_netlist.log)"; rc=1; continue; }
             strip_pg "$OUT/$TOP.routed.v" "$OUT/$TOP.hier.v"
         fi
+        # the adc part is the sar_adc instance as a hierarchical block: synthesis must have
+        # kept that level (.../sensor_wrapper_u_adc/...); one build of 8 Dec flattened it
+        # (.../sensor_wrapper_u_adc_...), and then there is no block to test on its own
+        if ! grep -q -E "^module sar_adc" "$OUT/$TOP.hier.v"; then
+            say "adc: no sar_adc hierarchy in the netlist (synthesis flattened u_adc): the adc part needs it kept (ungroup_ok false on the sar_adc instance)"; rc=1; continue
+        fi
         # the comparators' decisions, mocked: one pseudo-input per ADC instance, so that
         # ATPG picks each instance's decisions. sar_macro* (latch inside): a cut point on
         # the net of the macro's latch_out pin. sar_afe: on its outside latch's outputs
