@@ -416,6 +416,15 @@ make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR=
      TBENCH_VC="$FLIST" DESIGN_VC="$FLIST" TB_TOP=nanosoc_tb ${MKARGS[@]+"${MKARGS[@]}"} \
      EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XOPTS:-${XRUN_OPTS:-}}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
 echo "    make exit $? (log: $LOG)"
+# A program that does not fit the chip's memories fails to link, and the software
+# build then copies the test directory's previous image into the run and still
+# exits 0: that would simulate an older program. Never run it.
+SWLOGS=("$LOG"); [ -n "${FLASH:-}" ] && SWLOGS+=("$RUN/make_sw_$TEST.log")   # the logs of this run's builds
+if grep -a -q -E "will not fit in region|region .* overflowed by" "${SWLOGS[@]}" 2>/dev/null; then
+    grep -a -h -m2 -E "will not fit in region|overflowed by" "${SWLOGS[@]}" 2>/dev/null | sed 's/^/    /'
+    echo "    ERROR: the program does not fit the chip's memories; the image built is an earlier one"
+    exit 1
+fi
 RL="$OPENFRAME_GL_RUN/logs/run_$TEST.log"
 [ -f "$RL" ] || { tail -20 "$LOG"; exit 1; }
 grep -a -E "^\[OPENFRAME\]|^\[OF_BOOT_MON\]|^\[UART2\] \"|^flash: |^memory: |^reset: |TEST (PASSED|FAILED)|Test (Passed|Failed|FAILED)|_TEST: (PASS|FAIL)|Hello world|Simulation (stopped|complete)|\*[EF]," "$RL" | head -40
