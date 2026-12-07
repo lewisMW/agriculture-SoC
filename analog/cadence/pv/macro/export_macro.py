@@ -41,13 +41,14 @@ OBS_MARGIN = 2.0  # um around a partially used layer's shapes (met5 space 1.6)
 # comparator timing (estimates for the earlier macro, pending the comparator's characterisation):
 # clk rises -> one output falls (decision); clk falls -> both rise (reset)
 T_DECIDE, T_RESET, T_SLEW, C_MAX = 1.0, 0.3, 0.3, 0.03   # ns, ns, ns, pF
-# sar_macro*: clk rising -> latch_out (comparator decision + the core's SR
-# latch), rise / fall in ns per corner: Spectre delays of the core's schematic
-# at an input common mode of 0.9 V, times 1.5 for the wiring an extraction
-# adds (7 Dec 2026). Below a common mode of about 0.8 V the decision takes
-# tens of ns, which these single numbers cannot express.
-T_LATCH = {"ss_100C_1v60": (4.6, 4.6), "tt_025C_1v80": (3.0, 3.0),
-           "tt_100C_1v80": (2.8, 2.8), "ff_100C_1v95": (1.8, 1.8)}
+# sar_macro*: clk rising -> latch_out (comparator decision, the buffers
+# behind it, the core's SR latch and its output driver), rise / fall in ns per
+# corner: Spectre delays of the core's schematic at an input common mode of
+# 0.9 V, 5 mV, 20 fF on latch_out, times 1.5 for the wiring an extraction adds
+# (8 Dec 2026, the buffered core). Below a common mode of about 0.8 V the
+# decision takes tens of ns, which these single numbers cannot express.
+T_LATCH = {"ss_100C_1v60": (4.8, 4.5), "tt_025C_1v80": (2.9, 2.7),
+           "tt_100C_1v80": (2.8, 2.6), "ff_100C_1v95": (1.8, 1.7)}
 # one Liberty file per corner of the digital flow's MMMC (ASIC_ours/Cadence/
 # scripts/nanosoc_chip_pads.mmmc); delays scaled from typical (estimate)
 CORNERS = [("ss_100C_1v60", 1, 100.0, 1.60, 1.6),
