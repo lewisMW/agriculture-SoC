@@ -424,10 +424,10 @@ the schematic netlist the export reads comes from `netlist_spectre.sh` with
 `schematic_hv` first.
 
 The timing arc clk → `latch_out` in the liberty files (rising edge of `clk`),
-rise / fall: 2.9 / 2.7 ns at tt 25 °C, 2.8 / 2.6 ns at tt 100 °C, 4.8 / 4.5 ns
-at ss 100 °C 1.60 V and 1.8 / 1.7 ns at ff 100 °C 1.95 V: Spectre delays of
+rise / fall: 3.1 / 2.9 ns at tt 25 °C, 3.0 / 2.8 ns at tt 100 °C, 5.1 / 4.7 ns
+at ss 100 °C 1.60 V and 2.0 / 1.8 ns at ff 100 °C 1.95 V: Spectre delays of
 the core's schematic (comparator, buffers, latch and output driver) with the
-inputs at a 0.9 V common mode, 5 mV apart, into 20 fF, times 1.5 for the
+inputs at a 0.9 V common mode, 5 mV apart, into 20 fF, times 1.6 for the
 wiring an extraction adds.
 **Below an input common mode of about 0.8 V the decision takes tens of ns**,
 which a library cannot express; the inputs' common mode must stay above that.

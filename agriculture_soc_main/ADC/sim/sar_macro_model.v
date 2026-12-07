@@ -63,7 +63,7 @@ module sar_macro #(
     parameter real    TDEC      = 2.3,     // ns, clk rise -> decision
     parameter real    TLATCH    = 0.5      // ns, decision -> latch_out through the
                                            // buffers, latch and driver: TDEC + TLATCH
-                                           // = about the .lib's tt arc (2.9 / 2.7 ns)
+                                           // = about the .lib's tt arc (3.1 / 2.9 ns)
 )(
 `ifdef USE_POWER_PINS
     inout  wire       vdda,

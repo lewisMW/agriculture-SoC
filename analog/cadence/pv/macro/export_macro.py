@@ -44,11 +44,11 @@ T_DECIDE, T_RESET, T_SLEW, C_MAX = 1.0, 0.3, 0.3, 0.03   # ns, ns, ns, pF
 # sar_macro*: clk rising -> latch_out (comparator decision, the buffers
 # behind it, the core's SR latch and its output driver), rise / fall in ns per
 # corner: Spectre delays of the core's schematic at an input common mode of
-# 0.9 V, 5 mV, 20 fF on latch_out, times 1.5 for the wiring an extraction adds
+# 0.9 V, 5 mV, 20 fF on latch_out, times 1.6 for the wiring an extraction adds
 # (8 Dec 2026, the buffered core). Below a common mode of about 0.8 V the
 # decision takes tens of ns, which these single numbers cannot express.
-T_LATCH = {"ss_100C_1v60": (4.8, 4.5), "tt_025C_1v80": (2.9, 2.7),
-           "tt_100C_1v80": (2.8, 2.6), "ff_100C_1v95": (1.8, 1.7)}
+T_LATCH = {"ss_100C_1v60": (5.1, 4.7), "tt_025C_1v80": (3.1, 2.9),
+           "tt_100C_1v80": (3.0, 2.8), "ff_100C_1v95": (2.0, 1.8)}
 # one Liberty file per corner of the digital flow's MMMC (ASIC_ours/Cadence/
 # scripts/nanosoc_chip_pads.mmmc); delays scaled from typical (estimate)
 CORNERS = [("ss_100C_1v60", 1, 100.0, 1.60, 1.6),
@@ -426,7 +426,7 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
     if "latch_out" in pins:
         w("   clk -> latch_out (sar_macro*): %.1f / %.1f ns (rise / fall): Spectre on the\n" % T_LATCH[cname])
         w("   core's schematic at this corner with the inputs at a 0.9 V common mode,\n")
-        w("   times 1.5 for extraction; not a sign-off characterisation. BELOW AN INPUT\n")
+        w("   times 1.6 for extraction; not a sign-off characterisation. BELOW AN INPUT\n")
         w("   COMMON MODE OF ABOUT 0.8 V THE DECISION TAKES TENS OF NS, which this\n")
         w("   library cannot express: keep the inputs' common mode at 0.8 V or above.\n")
         w("   Trim: the core's trima lowers the threshold on vp - vn (the opposite of\n")
