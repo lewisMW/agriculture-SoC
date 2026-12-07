@@ -1,0 +1,208 @@
+`timescale 1ns/1ps
+// -----------------------------------------------------------------------------
+// sar_macro_model.v -- SIMULATION ONLY. Never list it in a synthesis filelist:
+// Genus takes the cells from the .lib files in ASIC_ours/macros/sar_macro and
+// ASIC_ours/macros/sar_macro_hv.
+//
+// Behavioural model of the ADC hard macros built on the analog team's core
+// sar_adc/sar: sar_macro (1.8 V sampling switch) and sar_macro_hv (5 V
+// switch). To the digital design the two are the same circuit; sar_macro_hv
+// below is sar_macro under the other name. Port lists as the macros' stubs
+// (ASIC_ours/macros/sar_macro*/<cell>.v). The model of the earlier macro,
+// sar_afe (sar_afe_model.v), stays as it is.
+//
+// The boundary, against sar_afe's:
+//   - inputs vp/vn (sar_afe: vinp/vinn);
+//   - one output, latch_out: the core holds the SR latch behind the
+//     comparator, with two inverters on each comparator output before it and
+//     an output inverter after it (sar_afe exported the comparator's outp/outn
+//     and the digital design held the latch, sar_comp_latch). latch_out is the comparator
+//     decision, 1 when the vp side wins, held while clk is low;
+//   - TRIM SENSE: the core's trima loads its vn-side node, so raising trima
+//     LOWERS the decision threshold on vp - vn (favours vp), and trimb the
+//     opposite; sar_afe's trima lowered the vinp side. With the tape-out
+//     branch's sarlogic the chip must connect .trima(<sarlogic trimb>),
+//     .trimb(<sarlogic trima>) at this macro. The model behaves as the core
+//     does: with the buses uncrossed a simulation calibrates the wrong way,
+//     as the core does (the trim walks to its end and the codes stay offset).
+//
+// Input. Digital wires cannot carry a voltage: vp/vn are ignored and the
+// model makes its own input, as sar_afe_model does, with plusargs prefixed
+// sar_macro_ (defaults as sar_ams_shim: sine, VCM 0.9 V, 0.4 V per side, 5 kHz):
+//   +sar_macro_mode=<n>  0 sine (default), 2 dc, 3 external (the testbench
+//                        writes vext_p/vext_n)
+//   +sar_macro_vcm=<V> +sar_macro_vamp=<V> +sar_macro_fin=<Hz>
+//   +sar_macro_vdc=<V>   dc mode: vp - vn
+//   +sar_macro_vos=<V>   comparator offset, on the vp side
+//   +sar_macro_verbose   print every decision
+//
+// CDAC and comparator as in sar_afe_model: 256 Cu a side; while sample is high
+// bottom plate k sits at VREF*(1 - ctl[k]); when sample falls the top plates
+// hold vin + VREF*(ctl_sampled - ctl)/256. A clean rising edge of clk starts a
+// decision, taken TDEC later if clk is still high:
+//     vp side wins  <=>  vtop_p + VOS + trima*VTRIM_LSB > vtop_n + trimb*VTRIM_LSB
+// and latch_out follows it TLATCH after that; a clk pulse shorter than TDEC
+// gives no decision and latch_out keeps its value. A clk edge to or from X/Z
+// makes latch_out X until the next decision.
+//
+// Supplies. With USE_POWER_PINS the model has vdda, vssa and vref and reads
+// them: at a rising clk edge they must be 1, 0 and 1; otherwise latch_out is X
+// and the first such edge prints "sar_macro_model: ERROR" and ends the
+// simulation (+sar_macro_supply_nofatal: report and carry on with X).
+// -----------------------------------------------------------------------------
+`ifndef SAR_AMS
+module sar_macro #(
+    parameter integer MODE      = 0,
+    parameter real    VREF      = 1.8,
+    parameter real    VCM       = 0.9,
+    parameter real    VAMP      = 0.4,
+    parameter real    FIN_HZ    = 5.0e3,
+    parameter real    VDC       = 0.0,
+    parameter real    VOS       = 0.0,
+    parameter real    VTRIM_LSB = 5.0e-3,
+    parameter real    TDEC      = 2.3,     // ns, clk rise -> decision
+    parameter real    TLATCH    = 0.5      // ns, decision -> latch_out through the
+                                           // buffers, latch and driver: TDEC + TLATCH
+                                           // = about the .lib's tt arc (2.9 / 2.7 ns)
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,       // ignored (see "Input")
+    input  wire       vn,       // ignored
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out
+);
+`ifdef USE_POWER_PINS
+    wire      sup_ok = (vdda === 1'b1) && (vssa === 1'b0) && (vref === 1'b1);
+`else
+    wire      sup_ok = 1'b1;
+`endif
+    reg       q;                 // the latch
+    reg       sup_bad, sup_nofatal, verbose, sample_q, clk_q, armed;
+    integer   mode, n_samples, n_decisions, n_sup_err, gen;
+    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb;
+    real      vext_p, vext_n, vsp, vsn, vtp, vtn;
+    reg [7:0] csp, csn;
+
+    assign latch_out = (sup_ok && !sup_bad) ? q : 1'bx;
+
+    initial begin
+        mode = MODE; vref_v = VREF; vcm = VCM; vamp = VAMP; fin_hz = FIN_HZ;
+        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB;
+        vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
+        csp = 8'h80; csn = 8'h7f; q = 1'b0; sup_bad = 1'b0;
+        sample_q = 1'b0; clk_q = 1'b0; armed = 1'b0; gen = 0;
+        n_samples = 0; n_decisions = 0; n_sup_err = 0;
+        verbose     = $test$plusargs("sar_macro_verbose");
+        sup_nofatal = $test$plusargs("sar_macro_supply_nofatal");
+        if ($value$plusargs("sar_macro_mode=%d", mode))   ;
+        if ($value$plusargs("sar_macro_vcm=%f",  vcm))    ;
+        if ($value$plusargs("sar_macro_vamp=%f", vamp))   ;
+        if ($value$plusargs("sar_macro_fin=%f",  fin_hz)) ;
+        if ($value$plusargs("sar_macro_vdc=%f",  vdc))    ;
+        if ($value$plusargs("sar_macro_vos=%f",  vos))    ;
+        $display("sar_macro_model: behavioural %m: mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f",
+                 mode, vcm, vamp, fin_hz, vdc, vos);
+    end
+
+    function real vdiff_at;            // vp - vn at time t (s)
+        input real t;
+        begin
+            if (mode == 0)      vdiff_at = 2.0 * vamp * $sin(6.283185307179586 * fin_hz * t);
+            else if (mode == 2) vdiff_at = vdc;
+            else                vdiff_at = vext_p - vext_n;
+        end
+    endfunction
+
+    function real vtop;                // held top plate: sampled vs, code cs then c
+        input real  vs;
+        input [7:0] cs;
+        input [7:0] c;
+        integer     ics, ic;
+        begin
+            ics = {24'd0, cs};
+            ic  = {24'd0, c};
+            vtop = vs + vref_v * (ics - ic) / 256.0;
+        end
+    endfunction
+
+    // bottom plates while the switches are closed
+    always @(sample or ctlp or ctln)
+        if (sample === 1'b1) begin csp = ctlp; csn = ctln; end
+
+    // switches open: hold the inputs
+    always @(sample) begin
+        if (sample === 1'b0 && sample_q === 1'b1) begin
+            vsp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
+            vsn = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
+            n_samples = n_samples + 1;
+        end
+        sample_q = sample;
+    end
+
+    // comparator + latch
+    always @(clk) begin
+        gen = gen + 1;                 // any edge cancels a decision in flight
+        if (clk === 1'b1 && clk_q === 1'b0) begin
+            if (!sup_ok) begin
+                n_sup_err = n_sup_err + 1;
+                if (n_sup_err == 1) begin
+                    $display("sar_macro_model: ERROR at %0t (%m): clocked without its supplies (vdda 1, vssa 0, vref 1 needed); latch_out is X", $time);
+                    if (!sup_nofatal) $finish;
+                end
+            end else
+                decide(gen);
+        end else if (clk !== 1'b0 && clk !== 1'b1)
+            q = 1'bx;
+        clk_q = clk;
+    end
+
+    task decide;
+        input integer g;
+        begin
+            #(TDEC);
+            if (g == gen && clk === 1'b1) begin
+                vtp = vtop(vsp, csp, ctlp);
+                vtn = vtop(vsn, csn, ctln);
+                n_decisions = n_decisions + 1;
+                #(TLATCH) q = (vtp + vos + trima * vtrim_lsb > vtn + trimb * vtrim_lsb);
+                if (verbose)
+                    $display("sar_macro_model: %0t %m vtop_p=%.4f vtop_n=%.4f latch_out=%b", $time, vtp, vtn, q);
+            end
+        end
+    endtask
+endmodule
+
+// The macro with the 5 V sampling switch: the same circuit to the digital design.
+module sar_macro_hv (
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+endmodule
+`endif
