@@ -212,12 +212,16 @@ for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
 }
 
 # ---- the macros' bands and pins ---------------------------------------------------------
-# every met4 band already used by the ADC's wires (instance 0's: reference 72, the
+# every met4 band already used by the ADC's wires (instance 0's: reference 72 and 73, the
 # vccd2 and vssd2 drops (power_plan.tcl's _cd_k0 and _sd_k0: 64 and 65 for the macros
 # on the core, 65 and 66 for the old macro's place), its stems, and the bands in the
 # same places relative to the others), so that the top pads' drops take free ones
 lassign [grid_band met4 0] _b0 _b0e
 if {[info exists _cd_k0]} { set _ain_cd0 $_cd_k0; set _ain_sd0 $_sd_k0 } else { set _ain_cd0 65; set _ain_sd0 66 }
+# the reference's feeder bands (power_plan.tcl: instance 0 has two since 8 Dec, 72 and 73;
+# the same places are kept free beside the other macros too)
+set _ain_ref {72}
+if {[info exists ADC_VREF_FEEDERS] && [info exists _vk]} { set _ain_ref {}; foreach _o $ADC_VREF_FEEDERS { lappend _ain_ref [expr {$_vk + $_o}] } }
 set _stem_band {}
 set _used {}
 for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
@@ -228,7 +232,8 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     # the stems' band: the last one that ends 2 um or more before the outer ring
     set _bk [expr {int(floor(($_ox1 - 2.0 - $_b0e) / 40.0))}]
     lappend _stem_band $_bk
-    foreach _u [list $_bk [expr {$_ain_cd0 - $_dk}] [expr {$_ain_sd0 - $_dk}] [expr {72 - $_dk}]] { lappend _used $_u }
+    foreach _u [list $_bk [expr {$_ain_cd0 - $_dk}] [expr {$_ain_sd0 - $_dk}]] { lappend _used $_u }
+    foreach _r $_ain_ref { lappend _used [expr {$_r - $_dk}] }
     # the macro's pins: met3, on its left edge
     foreach _pin $_ain_pins {
         set _rq {}

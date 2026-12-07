@@ -157,12 +157,20 @@ set DFT 1
 # power_plan.tcl (the UPF's ADC_VREF net stays empty in the layout; a port cannot be
 # moved onto another supply net in a way that survives write_db/read_db, but a power
 # pin can be moved onto the port's net).
-#   noesd  analog_noesd_io[15], straight to the pad: no series resistance
+#   noesd  analog_noesd_io[15], straight to the pad: no series resistance, and no
+#          ESD protection on a pin that is wired by hand on the board
 #   esd    analog_io[15], through the 150 ohm the frame puts between the pad and this
-#          pin (ESD protection): a reference current of 0.8 mA would lose 120 mV there
+#          pin (ESD protection). The macros' reference currents are microamps on
+#          average; at each decision the charge comes from the macros' own decoupling
+#          (about 52 pF of vref per macro) and the board's capacitor at the pin.
+#          Spectre with four macros converting together on one pad, 300 ns half
+#          period: reference error at every decision <= 0.015 LSB with this pin,
+#          provided the on-chip route from the pad to each macro is 10 ohm or less
+#          (power_plan.tcl draws it so).
+# Chosen 8 Dec: esd (until then noesd).
 # The choice is a tracked input of the build (signoff/check_macro_supplies.py reads it
 # from here too); the bench models drive both pins.
-set adc_vref_pin noesd
+set adc_vref_pin esd
 switch -- $adc_vref_pin {
     noesd   { set vref_net {analog_noesd_io[15]} }
     esd     { set vref_net {analog_io[15]} }
