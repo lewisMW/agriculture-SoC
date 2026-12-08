@@ -5,8 +5,11 @@ set EXTCLK "clk";
 set SWDCLK "swdclk";
 set_units -time ns;
 set_units -capacitance pF;
-# 50 ns (20 MHz). AWAITING THE PROJECT LEAD'S CONFIRMATION: it was 30 ns up to and
-# including the 19 Nov build. Re-timed with the sign-off margins, that build
+# 50 ns, the period the layout is built to; the chip is signed off for the board's
+# 100 ns clock (10 MHz), not for 20 MHz: set-up is timed here at the slow hot corner
+# only, and at the slow cold corner (ss -40 C, where many cells are slower at 1.60 V)
+# build 6 met about 57 ns (8 Dec review); the sign-off timing script times that corner
+# at 100 ns. It was 30 ns up to and including the 19 Nov build. Re-timed with the sign-off margins, that build
 # does not meet 30 ns: the slow view goes from +0.094 ns to -1.532 ns once the
 # 5 % derates are on, 52 endpoints, and the hold repair leaves alone any path
 # whose setup fails. The paths are the half-cycle ones into the memory blocks'
@@ -22,8 +25,8 @@ set_units -capacitance pF;
 #   - at 50 ns it has 17.8 ns, 3 ns to spare with the full advance. A trial
 #     build of 28 Nov closed at 50 ns with the full advance: set-up +0.25 ns in
 #     the slow view with the derates on, hold positive in all five views.
-# The board's clock is 100 ns, so the chip is still constrained twice as fast
-# as it will be run. OF_CLK_PERIOD (below) tries another value; 40 ns needs
+# The board's clock is 100 ns, so the chip is constrained twice as fast as it
+# will be run (at the slow hot corner; see above for the cold one). OF_CLK_PERIOD (below) tries another value; 40 ns needs
 # OF_MEM_PID_SCALE (cts_setup.tcl) reduced with it.
 set EXTCLK_PERIOD 50.0;
 # OF_CLK_PERIOD (environment, ns) overrides the period for a trial run; it has to be
