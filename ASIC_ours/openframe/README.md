@@ -90,10 +90,15 @@ What the candidate is:
   mode, as pad 15). The first peripheral's four macros stay on pad 15 as above.
   The two peripherals then share no reference pin and no reference route, so the
   figures of the paragraph above (and `BOARD.md` T6's discipline) are for the
-  one-pin chips (build 10 and earlier); what the two still share is the macros'
-  ground return (`vssa` on `vssd2`) and, if the board feeds both pins from one
-  source, that source: not simulated. The FLASH_PROG strap that was on pad 14 is
-  on pad 35 then.
+  one-pin chips (the builds up to the trial build of 8 December). Simulated
+  (9 Dec, schematic level, ss 100 C, 150 ohm on each ESD pin): each pin from its
+  own source, 0.0001 code between the peripherals in or out of phase; both pins
+  from ONE 100 ohm source with 100 nF + 1 uF at each pin, 0.03 code at worst and
+  no code wrong; the same source WITHOUT the capacitors, 2.2 codes (so each pin
+  has its own, `BOARD.md` A3); the capacitors at the header rather than at the
+  pin change nothing behind the 150 ohm. Not simulated: the six macros' shared
+  ground return (`vssa` on `vssd2`), extracted netlists, clock skew between the
+  peripherals. The FLASH_PROG strap that was on pad 14 is on pad 35 then.
   **The ADC clock's half period must be at least 400 ns** (`adc_clkdiv` at least 4
   at 10 MHz, the reset value; `BOARD.md`, T2).
 - **Timing: signed off at the board's 100 ns clock (10 MHz) at every corner.** The
