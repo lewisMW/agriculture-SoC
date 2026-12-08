@@ -43,7 +43,7 @@ if [ "$ZG" = 1 ]; then
 fi
 [ $ok = 1 ] || exit 1
 if [ "$ZG" = 1 ]; then
-    echo "aux2nd-model: on the macros' own models the bench passes, and fails with the zero pin dead and with the lift pins dead (sar_macro_zg on both converters): all as they must"
+    echo "aux2nd-model: on the macros' own models the bench passes, and fails with the zero pin dead and with the lift pins dead (the combined macro on both converters): all as they must"
 else
     echo "aux2nd-model: on the macros' own models the bench passes, and fails with the zero pin dead: both as they must"
 fi

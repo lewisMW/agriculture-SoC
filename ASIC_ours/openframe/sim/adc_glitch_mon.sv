@@ -371,4 +371,6 @@ module adc_glitch_bind;
   // watched by the macro's model (a change while sample is high or just after: an ERROR line)
   bind sar_macro_zg   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
   bind sar_macro_zg_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg2   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg2_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
 endmodule

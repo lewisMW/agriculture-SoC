@@ -223,17 +223,19 @@ equiv2nd:
 # built with AUX_ZG (its AUX-9, AUX-10); AUX_ZG=0: with sar_macro_z and sar_macro_g, as
 # until 9 Dec (two bits each). Each writes its own build directory.
 AUX_ZG  ?= $(if $(findstring sar_macro_zg,$(shell python3 ./mk_2nd.py --kinds)),1,0)
-AUX_DIR  = $(SEC_DIR)/aux$(if $(filter 1,$(AUX_ZG)),_zg)
+AUX_DIR  = $(SEC_DIR)/aux$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
 AUX_ADC ?= $(AUX_DIR)/sar_adc_2nd_cells.v
-AUX_TAG ?= wrap_aux2nd$(if $(filter 1,$(AUX_ZG)),_zg)
+AUX_TAG ?= wrap_aux2nd$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
 AUX_DEF  = $(if $(filter 1,$(AUX_ZG)),-DAUX_ZG)
-AUX_KINDS = $(if $(filter 1,$(AUX_ZG)),sar_macro_zg$(,)sar_macro_zg,sar_macro_z$(,)sar_macro_g)
+# (the combined kind of the tree's KINDS: sar_macro_zg2 when it names that, else sar_macro_zg; AUX_ZGKIND=... for either)
+AUX_ZGKIND ?= $(if $(findstring sar_macro_zg2,$(shell python3 ./mk_2nd.py --kinds)),sar_macro_zg2,sar_macro_zg)
+AUX_KINDS = $(if $(filter 1,$(AUX_ZG)),$(AUX_ZGKIND)$(,)$(AUX_ZGKIND),sar_macro_z$(,)sar_macro_g)
 , := ,
 AUX_RTC  = $(if $(filter 1,$(SEC_RTC_FT)),$(AUX_DIR)/src/rtc_control_2nd.v $(filter-out $(SENS_DUT),$(AGRI)/RTC/rtc_control.v))
 aux2nd-src:
 	@mkdir -p $(AUX_DIR)/src
 	@python3 ./mk_2nd.py --trial $(AUX_KINDS),$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(AUX_DIR)/src > /dev/null
-	@sed 's/\bsar_macro_zg\b/aux_cell_zg/g;s/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
+	@sed 's/\bsar_macro_zg2\b/aux_cell_zg/g;s/\bsar_macro_zg\b/aux_cell_zg/g;s/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
 	@echo "(aux2nd: the second peripheral written with $(AUX_KINDS); AUX_ZG=$(AUX_ZG))"
 
 aux2nd-run:
@@ -250,7 +252,7 @@ aux2nd-neg: aux2nd-src
 # again with the model's zero pin dead. Pass: its last line, "aux2nd-model: ...
 # both as they must".
 AUX_MODEL_ADC ?= $(AUX_DIR)/src/sar_adc_2nd.v
-AUX_MODEL_TAG ?= wrap_aux2nd_model$(if $(filter 1,$(AUX_ZG)),_zg)
+AUX_MODEL_TAG ?= wrap_aux2nd_model$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
 aux2nd-model: aux2nd-src
 	@mkdir -p $(OBJ)
 	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) --assert $(AUX_DEF) --Mdir $(OBJ)/obj_$(AUX_MODEL_TAG) \

@@ -27,7 +27,7 @@
 # The improved macros. The runner reads the cell of each of the second
 # peripheral's converters from ADC/sar_adc_2nd.v and judges what the program
 # printed with their control bits set (of_adc2nd_aux_mon.sv watches the pins):
-#   converter 0 with the zero (sar_macro_z, sar_macro_zb, sar_macro_zg): "zero2"
+#   converter 0 with the zero (sar_macro_z, sar_macro_zb, sar_macro_zg, sar_macro_zg2): "zero2"
 #     must read mid-scale in lane 0 (0x7F or 0x80), that sampling must have gone
 #     through samplez, and samplep and samplez must never have been high
 #     together;
@@ -54,10 +54,10 @@ K0="$(sed -n 's/^    \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 
 K1="$(sed -n 's/^            \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
 [ -n "$K0" ] && [ -n "$K1" ] || { echo "run_adc2nd.sh: the macros of $A2V were not found by their u_afe lines"; exit 2; }
 # which control each converter's macro has: the zero on the input side, the lift
-Z0=; case "$K0" in sar_macro_z|sar_macro_zb|sar_macro_zg) Z0=1 ;; esac
-Z1=; case "$K1" in sar_macro_z|sar_macro_zb|sar_macro_zg) Z1=1 ;; esac
-G0=; case "$K0" in sar_macro_g|sar_macro_zg) G0=1 ;; esac
-G1=; case "$K1" in sar_macro_g|sar_macro_zg) G1=1 ;; esac
+Z0=; case "$K0" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg2) Z0=1 ;; esac
+Z1=; case "$K1" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg2) Z1=1 ;; esac
+G0=; case "$K0" in sar_macro_g|sar_macro_zg|sar_macro_zg2) G0=1 ;; esac
+G1=; case "$K1" in sar_macro_g|sar_macro_zg|sar_macro_zg2) G1=1 ;; esac
 if [ -n "${NEG:-}" ]; then export OF_ADC2ND=0
 else
     export OF_ADC2ND=1 XRUN_OPTS="${XRUN_OPTS:-} +define+OF_HARDEN_ADC2ND"

@@ -132,8 +132,11 @@ KINDS = ("sar_macro_zg", "sar_macro_zg")
 #           sample gives, as for sar_macro_z.
 #   sar_macro_zb is sar_macro_z with a booster on its input switches: the same
 #   pins and the same logic, so the choice between the two is the name in KINDS.
+#   sar_macro_zg2 is the revision of sar_macro_zg (stronger top-bit drivers, a
+#   binary comparator trim): the same pins and the same logic, so the switch to it
+#   is the name in KINDS (both entries), once its views exist.
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_zb": "zero",
-         "sar_macro_g": "lift", "sar_macro_zg": "zerolift"}
+         "sar_macro_g": "lift", "sar_macro_zg": "zerolift", "sar_macro_zg2": "zerolift"}
 
 
 def triples():

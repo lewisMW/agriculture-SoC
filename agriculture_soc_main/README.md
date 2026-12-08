@@ -60,6 +60,9 @@ so a program written for it does the same here; bits 2, 3 and 10 were plain stor
 converter has both blocks below side by side (the selection flops and the lift flops, all taken only while the
 converter waits, the start held while any of them differs from its bit), and the macro gets `.samplep`,
 `.samplez` and `.lift` (`Wrapper/mk_2nd.py`, kind "zerolift"; the script writes the earlier kinds as before).
+The script, the macros' model and the benches also know `sar_macro_zg2`, the macro's revision with the same pins
+(stronger top-bit drivers; a binary comparator trim, 32 levels in place of 17, whose step the model ASSUMES at
+1.05 mV until the trim cell's figure is in): the switch to it is `KINDS` alone, once its views exist.
 Everything asked below by `sar_macro_z` and by `sar_macro_g` is asked by `sar_macro_zg` on each converter; and
 with both set at once a zero works with the vn pad at ground (inside the lift's range), giving the offset at the
 lifted common mode: a calibration at the lifted level needs that zero, taken with the same lift (`sw/README.md`).
