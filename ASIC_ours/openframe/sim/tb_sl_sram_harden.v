@@ -26,7 +26,8 @@
 // an access (CS high: the only cycle in which the bus bridge takes RDATA) and
 // for the cycle after an idle one: there the blocks themselves differ (the
 // 256- and 512-word netlists hold their output, the 128-word netlist's output
-// register is not gated and returns 0). The reference is also checked against
+// register is not gated and returns 0; such a difference is counted apart: the
+// wrapper under test all 0). The reference is also checked against
 // an array here in the cycle after each read, and the bench counts what it
 // showed in the cycle after each write: the word as written, or as it was.
 module tb_sl_sram_harden;
@@ -53,7 +54,7 @@ module tb_sl_sram_harden;
     always #(`HALF) clk = ~clk;
 
     integer neg = 0, ops = 20000, seed = 32'h5eed1234;
-    integer cmp = 0, cmp_known = 0, mism = 0, mism_idle = 0, ref_errs = 0, ref_checks = 0;
+    integer cmp = 0, cmp_known = 0, mism = 0, mism_idle = 0, mism_idle0 = 0, ref_errs = 0, ref_checks = 0;
     integer wr_new = 0, wr_old = 0, wr_same = 0, wr_other = 0, writes = 0, reads = 0, idles = 0;
     integer k, r;
     reg     started = 1'b0;
@@ -74,6 +75,8 @@ module tb_sl_sram_harden;
             if (^s_ref !== 1'bx) cmp_known = cmp_known + 1;
             if (((neg == 2) ? s_dut_q : s_dut) !== s_ref) begin
                 if (p_cs) mism = mism + 1; else mism_idle = mism_idle + 1;
+                // (after an idle cycle: is it the 128-word netlist's zero, or something else?)
+                if (!p_cs && ((neg == 2) ? s_dut_q : s_dut) === 32'b0) mism_idle0 = mism_idle0 + 1;
                 if ((p_cs ? mism : mism_idle) <= 5) $display("MISMATCH @%0t after %s word %0d: wrapper under test %h, reference %h",
                                          $time, !p_cs ? "idle" : (p_we != 0) ? "write" : "read", p_a, s_dut, s_ref);
             end
@@ -147,7 +150,7 @@ module tb_sl_sram_harden;
         repeat (3) cyc(1'b0, 4'b0, 0, 32'b0);
         $display("%0d writes, %0d reads, %0d idle cycles; reference against the array: %0d reads checked, %0d wrong", writes, reads, idles, ref_checks, ref_errs);
         $display("the cycle after a write, reference: the word as written %0d times, as it was before %0d, neither %0d (%0d writes changed nothing)", wr_new, wr_old, wr_other, wr_same);
-        $display("SIDE BY SIDE: %0d cycles compared (%0d with every bit known): %0d MISMATCHES after an access, %0d after an idle cycle, reference errors %0d", cmp, cmp_known, mism, mism_idle, ref_errs);
+        $display("SIDE BY SIDE: %0d cycles compared (%0d with every bit known): %0d MISMATCHES after an access, %0d after an idle cycle (%0d of them: all 0 at the wrapper under test), reference errors %0d", cmp, cmp_known, mism, mism_idle, mism_idle0, ref_errs);
         $finish;
     end
 endmodule

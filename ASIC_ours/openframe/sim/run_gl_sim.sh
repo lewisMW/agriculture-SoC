@@ -207,13 +207,32 @@ if [ -n "${RTL:-}" ]; then
 elif grep -q -E "^ *RAM1024 " "$OPENFRAME_GL_NETLIST"; then
     MEMDEF=OF_MEM_COMPILER; MEMMODEL="$SD/dffram_pg_models.v"
     PAIRS=("OF_IMEM:RAM1024:region_imem_0" "OF_DMEM:RAM512:region_dmem_0" "OF_EXPRAM_L:RAM512:region_expram_l" "OF_EXPRAM_H:RAM512:region_expram_h")
-elif grep -q -E "^ *DFFRAM512x32 " "$OPENFRAME_GL_NETLIST"; then
-    MEMDEF=OF_MEM_DFFRAM; MEMMODEL="$SD/dffram_pg_models.v"
-    PAIRS=("OF_IMEM_LO:DFFRAM512x32:region_imem_0[^ ]*ram_lo" "OF_IMEM_HI:DFFRAM512x32:region_imem_0[^ ]*ram_hi"
-           "OF_EXPRAM_L:DFFRAM128x32:region_expram_l" "OF_EXPRAM_H:DFFRAM128x32:region_expram_h")
-    # the data memory: one 256-word block, or two of 128 words (OF_HARDEN_DMEM_128)
-    if grep -q -E "^ *DFFRAM256x32 +\\\\[^ ]*region_dmem_0" "$OPENFRAME_GL_NETLIST"; then PAIRS+=("OF_DMEM:DFFRAM256x32:region_dmem_0")
-    else PAIRS+=("OF_DMEM_LO:DFFRAM128x32:region_dmem_0[^ ]*ram_lo" "OF_DMEM_HI:DFFRAM128x32:region_dmem_0[^ ]*ram_hi"); fi
+elif grep -q -E "^ *DFFRAM(512|256|128)x32 |g_(4k|1k|512)\\.u_ff[^ ]*RAM_reg\\[0\\]\\[0\\] " "$OPENFRAME_GL_NETLIST"; then
+    # ChipFoundry's pre-hardened blocks, any of them replaced by flip-flops (the
+    # memory wrapper's OF_HARDEN_*_FF switches, ../rtl/sl_sram_dffram.v). A block is
+    # an instance with a model (PAIRS); a memory of flip-flops is flops among the
+    # netlist's cells, reached through the back door ffram_gl_preload.py writes (FFMEM).
+    MEMDEF=OF_MEM_DFFRAM; MEMMODEL="$SD/dffram_pg_models.v"; PAIRS=(); FFMEM=()
+    has ()   { grep -q -E "^ *$1 +\\\\[^ ]*$2" "$OPENFRAME_GL_NETLIST"; }
+    hasff () { grep -q -E "^ *sky130_fd_sc_hd__[a-z0-9_]+ +\\\\[^ ]*$1[^ ]*RAM_reg\\[0\\]\\[0\\] " "$OPENFRAME_GL_NETLIST"; }
+    # mem <macro> <block's cell> <block's instance pattern> <flip-flops' instance pattern> <words>
+    mem () {
+        if has "$2" "$3"; then PAIRS+=("$1:$2:$3")
+        elif hasff "$4"; then FFMEM+=("$1:$4:$5")
+        else echo "the netlist has neither a $2 matching $3 nor flip-flops matching $4"; exit 2; fi
+    }
+    mem OF_IMEM_LO  DFFRAM512x32 'region_imem_0[^ ]*ram_lo' 'region_imem_0[^ ]*g_4k\.u_ff_lo' 512
+    mem OF_IMEM_HI  DFFRAM512x32 'region_imem_0[^ ]*ram_hi' 'region_imem_0[^ ]*g_4k\.u_ff_hi' 512
+    mem OF_EXPRAM_L DFFRAM128x32 'region_expram_l'          'region_expram_l[^ ]*g_512\.u_ff'  128
+    mem OF_EXPRAM_H DFFRAM128x32 'region_expram_h'          'region_expram_h[^ ]*g_512\.u_ff'  128
+    # the data memory: one 256-word block; two of 128 words (OF_HARDEN_DMEM_128), or
+    # only the lower one under 128 words of flip-flops; or all flip-flops. (Flip-flops
+    # at the top of a memory that still has a block are not reached by the frame model.)
+    if has DFFRAM256x32 'region_dmem_0'; then PAIRS+=("OF_DMEM:DFFRAM256x32:region_dmem_0")
+    elif has DFFRAM128x32 'region_dmem_0[^ ]*ram_lo'; then
+        PAIRS+=("OF_DMEM_LO:DFFRAM128x32:region_dmem_0[^ ]*ram_lo")
+        has DFFRAM128x32 'region_dmem_0[^ ]*ram_hi' && PAIRS+=("OF_DMEM_HI:DFFRAM128x32:region_dmem_0[^ ]*ram_hi")
+    else mem OF_DMEM DFFRAM256x32 'region_dmem_0' 'region_dmem_0[^ ]*g_1k\.u_ff' 256; fi
 else
     MEMDEF=OF_MEM_OPENRAM; MEMMODEL="$OPENFRAME_SRAM_DIR/$SRAM.v"
     PAIRS=("OF_IMEM:$SRAM:region_imem_0" "OF_DMEM:$SRAM:region_dmem_0" "OF_EXPRAM_L:$SRAM:region_expram_l" "OF_EXPRAM_H:$SRAM:region_expram_h")
@@ -263,8 +282,15 @@ DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 # the directory of the hardening the flow is set to use (signoff/dffram512.sh dir, which
 # reads config.tcl: the repository's is DFFRAM_ROOT, the release's DFFRAM512_ROOT or
 # DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT); in a tree without that script, DFFRAM512_ROOT.
-if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
-else D512="${DFFRAM512_ROOT:-}"; fi
+# DFFRAM512_KIND=repository|release says which hardening the NETLIST's layout has, when
+# that is not what this tree's config.tcl names (a bench tree newer than the build).
+case "${DFFRAM512_KIND:-}" in
+    repository) D512="$DFFRAM_DIR";;
+    release)    D512="${DFFRAM512_ROOT:-$(dirname "$DFFRAM_DIR")/DFFRAM512x32-v1.0.1}";;
+    "") if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+        else D512="${DFFRAM512_ROOT:-}"; fi;;
+    *) echo "DFFRAM512_KIND: repository or release"; exit 2;;
+esac
 if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
     # never the other hardening's netlist and delays in silence
     echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
@@ -297,6 +323,10 @@ fi
       [ -n "$name" ] || { echo "no $cell instance matching $pat in the netlist" >&2; exit 2; }
       printf '`define %s u_openframe.%s \n' "$def" "$name"
   done
+  # a memory that is flops in the netlist: no instance to name; the frame model
+  # uses the tasks and wires of openframe_ff_preload.vh (written below)
+  for t in ${FFMEM[@]+"${FFMEM[@]}"}; do printf '`define %s_FLOPS\n' "${t%%:*}"; done
+  [ ${#FFMEM[@]} -gt 0 ] 2>/dev/null && echo '`define OF_FF_PRELOAD'
   # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv,
   # the improved macros and the mirrored cells are wrappers around it, as u_core):
   # the frame model gives each converter its own input, and adc_lane_check.py reads
@@ -372,13 +402,18 @@ if [ -n "${MEM_GATES:-}" ]; then
       printf '`include "%s"\n' "$GL512"
       for n in 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
     } > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
-    DM=('OF_DMEM=`OF_DMEM :256')
-    grep -q '^`define OF_DMEM_LO ' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" && DM=('OF_DMEM_LO=`OF_DMEM_LO :128' 'OF_DMEM_HI=`OF_DMEM_HI :128')
-    python3 "$SD/dffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_mem_preload.vh" \
-        'OF_IMEM_LO=`OF_IMEM_LO :512' 'OF_IMEM_HI=`OF_IMEM_HI :512' "${DM[@]}" \
-        'OF_EXPRAM_L=`OF_EXPRAM_L :128' 'OF_EXPRAM_H=`OF_EXPRAM_H :128' || exit 2
+    # (one argument per block the netlist has: <macro>=`<macro> :<words>)
+    BLK=()
+    for t in "${PAIRS[@]}"; do IFS=: read -r def cell pat <<< "$t"; w="${cell#DFFRAM}"; BLK+=("$def=\`$def :${w%x32}"); done
+    python3 "$SD/dffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_mem_preload.vh" "${BLK[@]}" || exit 2
 else
     printf '// written by run_gl_sim.sh: the memory model for this netlist\n`include "%s"\n' "$MEMMODEL" > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
+fi
+if [ ${#FFMEM[@]} -gt 0 ] 2>/dev/null; then
+    # the back door to the flip-flop memories' flops, and their address registers
+    FFA=()
+    for t in "${FFMEM[@]}"; do IFS=: read -r def pat words <<< "$t"; FFA+=("$def=u_openframe:$pat:$words"); done
+    python3 "$SD/ffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_ff_preload.vh" "$OPENFRAME_GL_NETLIST" "${FFA[@]}" || exit 2
 fi
 
 # power-aware models: the netlist connects every cell's supply pins
@@ -471,14 +506,20 @@ case "${FLASH:-}" in none|upload|rescue|busy|staleskip)
     # The first two words of the instruction memory, which the ROM reads before it
     # starts anything from there, deposited at time 0 (the rest stays unknown).
     [ -n "${MEM_GATES:-}" ] && { echo "FLASH=$FLASH needs the memory models (no MEM_GATES)"; exit 2; }
+    read -r V0 V1 <<< "${IMEM_VECTORS:-ffffffff ffffffff}"
+    if grep -q '^`define OF_IMEM_LO_FLOPS' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh"; then
+        # the lower half is flops in the netlist: the frame model deposits the two
+        # words through the back door, once the flops' clock gates are known
+        XIN="+OF_IMEM_VEC0=$V0 +OF_IMEM_VEC1=$V1"; DEFS="$DEFS +define+OF_IMEM_VECTORS"
+    else
     IMEM0="$(sed -n -E 's/^`define (OF_IMEM_LO|OF_IMEM) (.*[^ ]) *$/\2/p' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" | head -1)"
     [ -n "$IMEM0" ] || { echo "no instruction memory path in openframe_gl_paths.vh"; exit 2; }
     case "$IMEM0" in *\\*) IMEM0="$IMEM0 ";; esac     # a netlist's escaped name ends at a space
     ARR=m.RAM; [ "$MEMDEF" = OF_MEM_OPENRAM ] && ARR=mem
-    read -r V0 V1 <<< "${IMEM_VECTORS:-ffffffff ffffffff}"
     { for k in 0 1; do V=V$k; echo "deposit {nanosoc_tb.u_nanosoc_chip_pads.$IMEM0.$ARR[$k]} = 32'h${!V}"; done
       echo run; } > "$OPENFRAME_GL_RUN/imem_vectors.tcl"
-    XIN="-input $OPENFRAME_GL_RUN/imem_vectors.tcl";;
+    XIN="-input $OPENFRAME_GL_RUN/imem_vectors.tcl"
+    fi;;
 esac
 [ -n "${NOHOST:-}" ] && { DEFS="$DEFS +define+OF_NO_HOST"; EXPECT="\\[OPENFRAME\\] no host: the program started"; }
 [ -n "${HEARTBEAT_NS:-}" ] && DEFS="$DEFS +define+OF_HEARTBEAT_NS=$HEARTBEAT_NS"
@@ -585,6 +626,9 @@ PYEOF
     if [ "$FLASH" = badsum ] || [ "$FLASH" = rescue ]; then
         # one byte of the program wrong (line 21 is the image's fifth byte)
         sed -i '21s/.*/5a/' "$OPENFRAME_GL_RUN/flash.hex"
+    fi
+    if [ "$FLASH" = memfault ] && grep -q '^`define OF_IMEM_LO_FLOPS' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh"; then
+        echo "FLASH=memfault needs the instruction memory's lower half as a model (a block, or RTL=1): in this netlist it is flops"; exit 2
     fi
     if [ "$FLASH" = memfault ]; then
         # the word and the bit that will not take the image's value

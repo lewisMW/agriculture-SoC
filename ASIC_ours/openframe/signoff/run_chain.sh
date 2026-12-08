@@ -31,9 +31,11 @@
 #   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
 #   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
-#   census, antjudge, drcclass, fillclass   the short verdicts on their own (to judge an
-#            earlier run's outputs again with this tree's judges: CHAIN_JOIN=1 and that
-#            run's <out>; antjudge is antchip's verdict on the reports already there)
+#   census, antjudge, iojudge, drcclass, fillclass   the short verdicts on their own (to
+#            judge an earlier run's outputs again with this tree's judges: CHAIN_JOIN=1 and
+#            that run's <out>; antjudge is antchip's verdict on the reports already there,
+#            iojudge the pin timing table and the flash round trip from the paths already
+#            written)
 #   config   not a step to ask for: every run_chain.sh begins with it. build_config.py
 #            reads what the build under check is made of from the build's OWN records (the
 #            512-word block's hardening from the database's LEF, cross-checked with the
@@ -104,7 +106,7 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,104p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,106p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
 STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=${CHAIN_DB:-$OF/Cadence/scripts/openframe_project_wrapper_signoff}
@@ -173,6 +175,8 @@ for s in $STEPS; do case $s in
   reff)    run sigreff $(lk innovus) signoff/run_signal_reff.sh $O/signal_reff $DB
            run iranalog $(lk innovus) signoff/run_ir_drop_analog.sh $O/ir_analog $DB ;;
   io)      run io $(lk innovus) signoff/run_io_timing.sh $O/io_timing $DB ;;
+  iojudge) [ -f "$O/io.out" ] && mv "$O/io.out" "$O/io.out.first-$(date +%H%M%S)"
+           judge io python3 signoff/io_timing_summary.py $O/io_timing ;;
   drc)     run drc $(lk pegasus) ../Cadence/signoff/run_chip_drc.sh $GDS openframe_project_wrapper $O/drc ${CHAIN_DRC_ARGS:-}
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   drcclass) judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;

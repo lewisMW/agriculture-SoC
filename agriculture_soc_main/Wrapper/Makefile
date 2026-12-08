@@ -48,7 +48,10 @@
 #                   the enables never high together, moving only with sample;
 #                   a bit is taken only while the converter waits, a start is
 #                   held until it is; make aux2nd-neg: six changed designs must
-#                   fail it (aux_neg.sh)
+#                   fail it (aux_neg.sh); make aux2nd-model: the same bench with
+#                   the macros' own cells, on their models in ADC/sim (a zero
+#                   conversion must read mid-scale there), and with the model's
+#                   zero pin dead, which must fail it
 #   make acc2nd     the peripheral's acceptance regression (../verif/acceptance)
 #                   on the second peripheral's modules: its wrapper under the
 #                   first's module name, its ADC logic and its RTC control, as
@@ -107,7 +110,7 @@ X_SEEDS   ?= 1 2 3 4 5
 
 .PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean \
         check2nd second second-neg second-sva multi2nd equiv2nd lec2nd acc2nd \
-        aux2nd aux2nd-src aux2nd-run aux2nd-neg
+        aux2nd aux2nd-src aux2nd-run aux2nd-neg aux2nd-model
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -227,6 +230,17 @@ aux2nd: aux2nd-src aux2nd-run
 # Pass: "=== SENS-2ND-AUX-NEG: n of n changed designs FAILED the bench ===".
 aux2nd-neg: aux2nd-src
 	@bash ./aux_neg.sh "$(MAKE)" "$(abspath $(AUX_DIR))/neg" "$(abspath $(AUX_DIR))/sar_adc_2nd_cells.v"
+
+# The same bench on the macros' own models: the DUT's text as mk_2nd.py writes it
+# (cells sar_macro_z and sar_macro_g of $(ADC_SIM)); aux_model.sh runs it and then
+# again with the model's zero pin dead. Pass: its last line, "aux2nd-model: ...
+# both as they must".
+aux2nd-model: aux2nd-src
+	@mkdir -p $(OBJ)
+	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) --assert --Mdir $(OBJ)/obj_wrap_aux2nd_model \
+	    --top sens_2nd_aux_tb -o Vwrap_aux2nd_model ./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v \
+	    $(AUX_DIR)/src/sar_adc_2nd.v $(AUX_RTC) > build_wrap_aux2nd_model.log 2>&1 || { tail -30 build_wrap_aux2nd_model.log; false; }
+	@bash ./aux_model.sh $(OBJ)/obj_wrap_aux2nd_model/Vwrap_aux2nd_model $(AUX_DIR)
 
 # Pass: the regression's own last line, "ACCEPTANCE second: ... 0 failed, 0 skipped of <n>",
 # with the counts of "acceptance.sh <tree> --config open" (first team's RTC) or

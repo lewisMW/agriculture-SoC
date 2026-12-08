@@ -3,13 +3,15 @@
 
 Fails (exit 1) on any of, summed over the macros: a runt pulse on the comparator
 clock, X or Z on a macro input after all its inputs were first known, a change of
-sample/ctlp/ctln/trima/trimb while clk is high, a data glitch. Exit 0 also when
-the log has no summary (no macro, or the monitor not bound).
+sample/ctlp/ctln/trima/trimb (and, on a macro with the on-chip zero, of
+samplep/samplez) while clk is high, a data glitch, samplep and samplez of one
+macro high together. Exit 0 also when the log has no summary (no macro, or the
+monitor not bound).
 """
 import re
 import sys
 
-macros, runts, xz, hi, dg = set(), 0, 0, 0, 0
+macros, runts, xz, hi, dg, both = set(), 0, 0, 0, 0, 0
 for line in open(sys.argv[1], errors='replace'):
     if not line.startswith('GLITCH_MON: '):
         continue
@@ -24,10 +26,13 @@ for line in open(sys.argv[1], errors='replace'):
         hi += int(m.group(2)); continue
     m = re.match(r'GLITCH_MON: (adc\d) +\w+ +data glitches \(.*\): (\d+)', line)
     if m:
-        dg += int(m.group(2))
+        dg += int(m.group(2)); continue
+    m = re.match(r'GLITCH_MON: (adc\d) samplep and samplez high together: (\d+)', line)
+    if m:
+        both += int(m.group(2))
 if not macros:
     print("    ADC glitch monitor: no summary in the log")
     sys.exit(0)
-print("    ADC glitch monitor: %d macros, runts %d, X/Z on inputs %d, input changes while clk high %d, data glitches %d"
-      % (len(macros), runts, xz, hi, dg))
-sys.exit(1 if runts or xz or hi or dg else 0)
+print("    ADC glitch monitor: %d macros, runts %d, X/Z on inputs %d, input changes while clk high %d, data glitches %d%s"
+      % (len(macros), runts, xz, hi, dg, ", samplep and samplez high together %d" % both if both else ""))
+sys.exit(1 if runts or xz or hi or dg or both else 0)

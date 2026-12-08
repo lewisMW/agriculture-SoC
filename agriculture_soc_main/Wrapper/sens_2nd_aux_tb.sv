@@ -50,6 +50,12 @@
 //          fall; afterwards the macros are as out of reset.
 // Ends with "=== SENS-2ND-AUX: P PASSED, F FAILED ===". Changed designs that
 // must fail it: aux_neg.sh (make aux2nd-neg).
+// make aux2nd-model builds the same bench with the macros' OWN cells, on their
+// models in ADC/sim/sar_macro_model.v (the model of sar_macro_z keeps the same
+// counts as the bench's cell, and prints "sar_macro_model: ERROR" for a
+// sampling with both enables or with neither, which aux_model.sh looks for).
+// Its control: the model's zero pin dead (+sar_macro_zero_dead): a zero
+// conversion then does not read mid-scale, and the bench must fail.
 // -----------------------------------------------------------------------------
 
 // sar_macro_z as this bench sees it
@@ -127,6 +133,10 @@ module sens_2nd_aux_tb;
     wire       s1   = uut.u_adc.\g_adc[1] .u_afe.sample;
     wire [1:0] lf1  = uut.u_adc.\g_adc[1] .u_afe.lift;
     wire       wait1 = uut.u_adc.inst_wait[1];
+
+    // what converter 0's cell counted (the bench's cell, or the macro's model: the same names)
+    wire [31:0] c_norm = uut.u_adc.u_afe.n_norm, c_zero = uut.u_adc.u_afe.n_zero, c_neither = uut.u_adc.u_afe.n_neither,
+                c_mixed = uut.u_adc.u_afe.n_mixed, c_both = uut.u_adc.u_afe.n_both;
 
     int pass_count = 0, fail_count = 0;
     function automatic void check(input bit c, input string name);
@@ -346,7 +356,7 @@ module sens_2nd_aux_tb;
         $display("--- AUX-5 polling, the bits written at random moments ---");
         wr(A_CLKDIV, 32'd12); cyc(4 * 2 * 12);  // a conversion takes most of an RTC second
         wait_idle(); wr(A_FCLR, 32'h1);
-        a = uut.u_adc.u_afe.n_norm; b = uut.u_adc.u_afe.n_zero;
+        a = c_norm; b = c_zero;
         nz = 0; nn = 0; nbad = 0;
         wr(A_ALARM, 32'h1); wr(A_RTCCTRL, 32'h1);
         for (int i = 0; i < 400; i++) begin
@@ -362,7 +372,7 @@ module sens_2nd_aux_tb;
         end
         wr(A_RTCCTRL, 32'h0); wait_idle(); wr(A_PLL, 32'h0); wr(A_FCLR, 32'h1); wr(A_ALARM, 32'h5);
         $display("INFO AUX-5 %0d words read: %0d normal, %0d zero; the cell saw %0d normal and %0d zero samplings",
-                 nn + nz, nn, nz, uut.u_adc.u_afe.n_norm - a, uut.u_adc.u_afe.n_zero - b);
+                 nn + nz, nn, nz, c_norm - a, c_zero - b);
         check(nbad == 0, $sformatf("AUX-5 every stored word is a whole normal or a whole zero conversion (%0d are neither)", nbad));
         check(nn >= 5 && nz >= 5, $sformatf("AUX-5 both kinds occur (%0d normal, %0d zero)", nn, nz));
         wr(A_CLKDIV, SLOW); cyc(6 * 2 * SLOW);
@@ -404,14 +414,14 @@ module sens_2nd_aux_tb;
 
         // ------------------------------------------------------------- summary
         cyc(20);
-        check(n_both == 0 && uut.u_adc.u_afe.n_both == 0, $sformatf("ALWAYS never: samplep and samplez high together (%0d times)", n_both));
+        check(n_both == 0 && c_both == 0, $sformatf("ALWAYS never: samplep and samplez high together (%0d times)", n_both));
         check(n_follow_bad == 0, $sformatf("ALWAYS follow: one enable with sample high, none with it low (%0d violations)", n_follow_bad));
         check(n_edge_bad == 0, $sformatf("ALWAYS edges: the enables move only when sample moves (%0d violations)", n_edge_bad));
         check(n_sel_bad == 0, $sformatf("ALWAYS still: the selection changed only between two ADC clock edges with sample low (%0d violations in %0d changes)", n_sel_bad, n_sel_chg));
         check(n_lift_bad == 0, $sformatf("ALWAYS still: the lift changed only between two ADC clock edges with converter 1 waiting (%0d violations in %0d changes)", n_lift_bad, n_lift_chg));
-        check(uut.u_adc.u_afe.n_neither == 0 && uut.u_adc.u_afe.n_mixed == 0,
+        check(c_neither == 0 && c_mixed == 0,
               $sformatf("ALWAYS every sampling had one input for its whole length (%0d with none, %0d with both in turn)",
-                        uut.u_adc.u_afe.n_neither, uut.u_adc.u_afe.n_mixed));
+                        c_neither, c_mixed));
         check(n_sel_chg >= 20 && n_lift_chg >= 20, $sformatf("the controls did move (%0d selection changes, %0d lift changes)", n_sel_chg, n_lift_chg));
         check(n_timeout == 0, $sformatf("no conversion timed out (%0d)", n_timeout));
         $display("\n=== SENS-2ND-AUX: %0d PASSED, %0d FAILED ===", pass_count, fail_count);
