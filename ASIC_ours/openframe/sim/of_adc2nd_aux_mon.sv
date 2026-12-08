@@ -3,18 +3,22 @@
 // of_adc2nd_aux_mon.sv -- what the control pins of the second sensing
 // peripheral's improved macros do in a chip run at RTL. run_adc2nd.sh
 // loads it when the build has such a macro (it reads the cells from
-// ADC/sar_adc_2nd.v) and judges the lines:
-//   OF_ADC2ND_Z0   converter 0 is sar_macro_z. One line per sampling that
-//                  went through samplez (the zero). An ERROR line for a
-//                  sampling with both enables in turn or with neither, and
-//                  if samplep and samplez are ever high together.
-//   OF_ADC2ND_G1   converter 1 is sar_macro_g. One line per change of
-//                  lift[1:0]. An ERROR line if it changes while converter 1
-//                  is not waiting.
+// ADC/sar_adc_2nd.v) and judges the lines. For converter i (0 or 1):
+//   OF_ADC2ND_Z<i> converter i's macro has the zero (sar_macro_z, _zb or
+//                  _zg). One line per sampling that went through samplez
+//                  (the zero). An ERROR line for a sampling with both
+//                  enables in turn or with neither, and if samplep and
+//                  samplez are ever high together.
+//   OF_ADC2ND_G<i> converter i's macro has the lift (sar_macro_g or _zg).
+//                  One line per change of lift[1:0]. An ERROR line if it
+//                  changes while converter i is not waiting.
+//   (sar_macro_zg on a converter: both, on the same instance.)
 // Negative controls (the run must then FAIL):
-//   OF_ADC2ND_NEG_ZERO  converter 0's macro given samplep with every
-//                       sampling and samplez never (the zero bit without effect)
-//   OF_ADC2ND_NEG_LIFT  the lift pins of converter 1's macro held at 00
+//   OF_ADC2ND_NEG_ZERO   converter 0's macro given samplep with every
+//                        sampling and samplez never (the zero bit without effect)
+//   OF_ADC2ND_NEG_ZERO1  the same on converter 1's macro
+//   OF_ADC2ND_NEG_LIFT   the lift pins of converter 1's macro held at 00
+//   OF_ADC2ND_NEG_LIFT0  the lift pins of converter 0's macro held at 00
 // =====================================================================
 module of_adc2nd_aux_mon;
 `define A2ND nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.g_adc2nd.sensor2_wrapper.u_adc
@@ -41,6 +45,29 @@ module of_adc2nd_aux_mon;
   end
 `endif
 `endif
+`ifdef OF_ADC2ND_Z1
+  wire    s1 = `A2ND.\g_adc[1] .u_afe.sample, sp1 = `A2ND.\g_adc[1] .u_afe.samplep, sz1 = `A2ND.\g_adc[1] .u_afe.samplez;
+  reg     seen_p1 = 1'b0, seen_z1 = 1'b0;
+  integer n_s1 = 0;
+  always @(sp1 or sz1) begin
+    if (sp1 === 1'b1 && sz1 === 1'b1) $display("[ADC2ND] ERROR at %0t: converter 1's samplep and samplez are high together", $time);
+    if (sp1 === 1'b1) seen_p1 = 1'b1;
+    if (sz1 === 1'b1) seen_z1 = 1'b1;
+  end
+  always @(negedge s1) if ($time > 0) begin
+    n_s1 = n_s1 + 1;
+    if (seen_z1 && !seen_p1)      $display("[ADC2ND] converter 1: sampling %0d through samplez (the zero), ended at %0t", n_s1, $time);
+    else if (seen_z1 && seen_p1)  $display("[ADC2ND] ERROR at %0t: converter 1's sampling %0d had both enables in turn", $time, n_s1);
+    else if (!seen_p1)            $display("[ADC2ND] ERROR at %0t: converter 1's sampling %0d had neither enable", $time, n_s1);
+    seen_p1 = 1'b0; seen_z1 = 1'b0;
+  end
+`ifdef OF_ADC2ND_NEG_ZERO1
+  initial begin
+    force `A2ND.\g_adc[1] .afe1_samplep = `A2ND.inst_sample[1]; force `A2ND.\g_adc[1] .afe1_samplez = 1'b0;
+    $display("[ADC2ND] NEGATIVE CONTROL: converter 1's macro gets samplep with every sampling, samplez never");
+  end
+`endif
+`endif
 `ifdef OF_ADC2ND_G1
   wire [1:0] lf = `A2ND.\g_adc[1] .u_afe.lift;
   always @(lf) if ($time > 0) begin
@@ -52,6 +79,20 @@ module of_adc2nd_aux_mon;
   initial begin
     force `A2ND.\g_adc[1] .u_afe.lift = 2'b00;
     $display("[ADC2ND] NEGATIVE CONTROL: the lift pins of converter 1's macro held at 00");
+  end
+`endif
+`endif
+`ifdef OF_ADC2ND_G0
+  wire [1:0] lf0 = `A2ND.u_afe.lift;
+  always @(lf0) if ($time > 0) begin
+    #0.1;
+    if (`A2ND.inst_wait[0] !== 1'b1) $display("[ADC2ND] ERROR at %0t: converter 0's lift changed to %b while converter 0 was not waiting", $time, lf0);
+    else                             $display("[ADC2ND] converter 0: lift %b at %0t", lf0, $time);
+  end
+`ifdef OF_ADC2ND_NEG_LIFT0
+  initial begin
+    force `A2ND.u_afe.lift = 2'b00;
+    $display("[ADC2ND] NEGATIVE CONTROL: the lift pins of converter 0's macro held at 00");
   end
 `endif
 `endif
