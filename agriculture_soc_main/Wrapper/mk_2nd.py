@@ -84,7 +84,7 @@ AGRI = os.path.normpath(os.path.join(HERE, ".."))
 # The macro of each converter of the second peripheral (the cell's name),
 # converter 0 first. To give a converter another macro: change the name here,
 # run this script, and commit the two copies with it.
-KINDS = ("sar_macro_zg", "sar_macro_zg")
+KINDS = ("sar_macro_zg2", "sar_macro_zg2")
 
 # What each cell needs beyond sar_macro_hv's pins (every cell has those, with
 # the same sense; <cell>_r is its mirrored variant). The control bits of an
@@ -92,18 +92,18 @@ KINDS = ("sar_macro_zg", "sar_macro_zg")
 # (0x100: 32 bits, read/write, reset 0, which otherwise drives only the
 # behavioural stand-in dummy_pll). All 0 (the reset value): the macro behaves
 # as sar_macro_hv. Two layouts of that register, chosen by KINDS:
-#   PAIRS (no sar_macro_zg in KINDS; the layout until 9 Dec, and with it the
+#   PAIRS (no "zerolift" kind in KINDS; the layout until 9 Dec, and with it the
 #     copies are byte for byte what they were): converter 0 has bits [1:0],
 #     converter 1 bits [9:8], which reach sar_adc_2nd as aux[1:0] and aux[3:2];
 #     a "zero" macro takes the lower bit of its pair, a "lift" macro both.
-#   TRIPLES (a sar_macro_zg in KINDS): three bits a converter, zero and
+#   TRIPLES (a "zerolift" kind in KINDS: sar_macro_zg or a revision of it): three bits a converter, zero and
 #     lift[1:0]: converter 0 its zero in bit 0 and its lift in bits [3:2],
 #     converter 1 its lift in bits [9:8] and its zero in bit 10. Bit 0 and bits
 #     [9:8] keep the meaning they had with KINDS (sar_macro_z, sar_macro_g), so
 #     a program written for that build does the same here; the two new fields
 #     are in bits that were plain storage. They reach sar_adc_2nd as aux[5:0]:
 #     aux[3i] is converter i's zero, aux[3i+2:3i+1] its lift. A "zero" macro
-#     takes its zero bit, a "lift" macro its lift bits, sar_macro_zg both.
+#     takes its zero bit, a "lift" macro its lift bits, a "zerolift" macro both.
 # A macro must not see its control change during a conversion, and a program
 # cannot know when a polled conversion runs. So the bits are not wired to the
 # macro: each converter TAKES its bits into flops of its own on the ADC clock
@@ -132,15 +132,17 @@ KINDS = ("sar_macro_zg", "sar_macro_zg")
 #           sample gives, as for sar_macro_z.
 #   sar_macro_zb is sar_macro_z with a booster on its input switches: the same
 #   pins and the same logic, so the choice between the two is the name in KINDS.
-#   sar_macro_zg2 is the revision of sar_macro_zg (stronger top-bit drivers, a
-#   binary comparator trim): the same pins and the same logic, so the switch to it
-#   is the name in KINDS (both entries), once its views exist.
+#   sar_macro_zg2 is the revision of sar_macro_zg (helper drivers on the top bits,
+#   input clamps, comparator_bin's 32-level trim): the same pins and the same logic,
+#   so the switch between the two is the name in KINDS (both entries). A later
+#   revision with the same pins (sar_macro_zg3, ...): one more "zerolift" entry here;
+#   what else names a kind: the files outside ASIC_ours/macros that name sar_macro_zg2.
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_zb": "zero",
          "sar_macro_g": "lift", "sar_macro_zg": "zerolift", "sar_macro_zg2": "zerolift"}
 
 
 def triples():
-    """True when the register has three control bits a converter (a sar_macro_zg in KINDS)."""
+    """True when the register has three control bits a converter (a "zerolift" kind in KINDS)."""
     return any(EXTRA.get(k) == "zerolift" for k in KINDS)
 
 
