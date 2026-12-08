@@ -169,8 +169,14 @@ module of_board_mon;
     if (scale == 1.0) $display("[BOARD] clock %0.0f ns, the board's 10 MHz", clk_ns);
     else              $display("[BOARD] clock %0.0f ns: the board's is %0.0f ns, so time is scaled, the receiver's bit time with it", clk_ns, BOARD_CLK_NS);
     @(posedge `BRD_TB.NRST);
+`ifdef OF_HARDEN_ADC2ND
+    // the second sensing peripheral: pad 11 is an analog input (its input buffer is off)
+    // and the mode strap is tied high inside the chip
+    #(2 * clk_ns) $display("[BOARD] the mode strap is tied high inside the chip (FT1248 + UART2); pad 11 is an analog input and reads %b", `BRD_PADS.gpio_in[11]);
+`else
     #(2 * clk_ns) $display("[BOARD] the mode strap reads %b (1: FT1248 + UART2)", `BRD_PADS.gpio_in[11]);
     if (`BRD_PADS.gpio_in[11] !== 1'b1) $display("[BOARD] ERROR: the mode strap is not high");
+`endif
   end
 
   // ------------------------------------------------- the USB serial port

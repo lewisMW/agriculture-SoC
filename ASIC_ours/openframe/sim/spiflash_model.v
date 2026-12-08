@@ -203,7 +203,13 @@ module of_boot_mon;
   wire clk   = nanosoc_tb.u_nanosoc_chip_pads.CLK;
   wire txd   = nanosoc_tb.u_nanosoc_chip_pads.gpio_out[6];
   wire txoeb = nanosoc_tb.u_nanosoc_chip_pads.gpio_oeb[6];
+`ifdef OF_HARDEN_ADC2ND
+  // with the second sensing peripheral pad 11 is an analog input and the mode strap is
+  // tied high inside the chip (FT1248 + UART2 always): UART2 is decoded always
+  wire strap = 1'b1;
+`else
   wire strap = nanosoc_tb.u_nanosoc_chip_pads.gpio_in[11];
+`endif
 `ifdef OF_RTL_SIM
   wire remap = nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.SYSIO_REMAP_CTRL;
 `else

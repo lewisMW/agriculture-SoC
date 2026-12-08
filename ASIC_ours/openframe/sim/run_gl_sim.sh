@@ -210,6 +210,12 @@ else
     A2ND=0; grep -q -E "^ *sar_macro[a-z_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
 fi
 [ "$A2ND" = 1 ] || A2ND=0
+if [ "$A2ND" = 1 ] && [ -z "${BOARD:-}" ]; then
+    # with the second peripheral the mode strap is tied high inside the chip: there is no
+    # HOSTIO4 mode, and the testbench as a host must use FT1248, as with BOARD=1
+    echo "    note: the design has the second sensing peripheral (mode strap tied high inside): run as with BOARD=1 (FT1248 + UART2)"
+    BOARD=1
+fi
 # hsw <X>: the value of the wrapper's hardening switch OF_HARDEN_<X> in an RTL run
 hsw () {
     local v kv

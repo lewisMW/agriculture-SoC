@@ -76,6 +76,10 @@
 #                           reads are short). DEADMEM defaults
 #                           to dmem or imem_lo. Any other outcome, a boot that
 #                           works included, is exit 1;
+#      EXPECT_ABSENT=1      with DEADMEM: the run passes only if NONE of the blocks
+#                           named is in the design (that memory is flip-flops):
+#                           the standing test of "this memory has no block left
+#                           to die". The program must run as in any board run;
 #      ROM_LINES="a|b|c"    the lines the boot ROM must put on UART2 before the
 #                           program's (default "nanosoc OpenFrame boot|flash:
 #                           loaded|REMAP->IMEM0");
@@ -179,6 +183,10 @@ if [ $((KILLED + NABS)) -lt "$NASK" ]; then fail "of_dead_mem killed $KILLED blo
 DNOTE=""
 [ "$NABS" != 0 ] && DNOTE="; NOTE: $NABS block(s) of DEADMEM=\"$DEADMEM\" are not in this design (flip-flops there), $KILLED killed"
 [ -n "${DEADMEM:-}" ] && [ "$NABS" = 0 ] && DNOTE="; $KILLED block(s) dead: $DEADMEM"
+# EXPECT_ABSENT=1: the run is to show that the memory named has no block left to die
+if [ -n "${EXPECT_ABSENT:-}" ] && { [ "$KILLED" != 0 ] || [ "$NABS" = 0 ]; }; then
+    fail "EXPECT_ABSENT: $KILLED block(s) of DEADMEM=\"${DEADMEM:-}\" were in the design and were killed, $NABS were not there (the run is to show that this memory has no block)"
+fi
 if [ -n "${EXPECT_DEAD:-}" ]; then
     # The negative control: only the failure a chip without the stand-ins shows is exit 0.
     grep -a -E "^\[BOARD\] UART2 (rom |prog)" "$RL" | sed 's/^/    /' | head -12

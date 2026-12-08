@@ -16,7 +16,9 @@
 //        of the memory is flip-flops) is reported as absent, not killed;
 //   +OF_STUCK31_DMEM, +OF_STUCK31_DLO, +OF_STUCK31_DHI
 //        bit 31 of that data-memory block's read data is held at 0 from time 0
-//        (the rest works): a fault a program survives (its stack holds no word
+//        (the rest works; +OF_STUCK31_DMEM also where the whole data memory is
+//        flip-flops: there it is a control of the test, not a dead block): a
+//        fault a program survives (its stack holds no word
 //        with that bit set) and a memory test must find. The negative control
 //        of of_mem_test's data-memory ranges;
 //   +OF_ROMLESS
@@ -42,8 +44,12 @@ module of_dead_mem;
     if ($value$plusargs("OF_DEADVAL=%h", deadval)) ;
 `ifdef OF_DMEM
     if ($test$plusargs("OF_KILL_DMEM")) begin
+  `ifdef OF_DMEM_FF
+      $display("[DEADMEM] ABSENT: the data memory has no block (flip-flops)");
+  `else
       force `ODM_CHIP.`OF_DMEM .Do0 = deadval;
       $display("[DEADMEM] the data memory reads %08h", deadval);
+  `endif
     end
 `else
     if ($test$plusargs("OF_KILL_DMEM") || $test$plusargs("OF_KILL_DLO")) begin
@@ -63,8 +69,12 @@ module of_dead_mem;
   `endif
     end
 `endif
+    // (a memory the runner marks OF_<name>_FF is flip-flops under a block's pins: not a
+    // pre-hardened block, so it is not killed)
     if ($test$plusargs("OF_KILL_IMEM_LO")) begin
-`ifdef OF_IMEM_LO
+`ifdef OF_IMEM_LO_FF
+      $display("[DEADMEM] ABSENT: the instruction memory has no lower block (flip-flops)");
+`elsif OF_IMEM_LO
       force `ODM_CHIP.`OF_IMEM_LO .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's lower block reads %08h", deadval);
 `else
@@ -72,7 +82,9 @@ module of_dead_mem;
 `endif
     end
     if ($test$plusargs("OF_KILL_IMEM_HI")) begin
-`ifdef OF_IMEM_HI
+`ifdef OF_IMEM_HI_FF
+      $display("[DEADMEM] ABSENT: the instruction memory has no upper block (flip-flops)");
+`elsif OF_IMEM_HI
       force `ODM_CHIP.`OF_IMEM_HI .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's upper block reads %08h", deadval);
 `else
@@ -80,7 +92,9 @@ module of_dead_mem;
 `endif
     end
     if ($test$plusargs("OF_KILL_EXPRAM")) begin
-`ifdef OF_EXPRAM_L
+`ifdef OF_EXPRAM_L_FF
+      $display("[DEADMEM] ABSENT: the expansion RAMs have no block (flip-flops)");
+`elsif OF_EXPRAM_L
       force `ODM_CHIP.`OF_EXPRAM_L .Do0 = deadval;
       force `ODM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
       $display("[DEADMEM] both expansion RAMs read %08h", deadval);
