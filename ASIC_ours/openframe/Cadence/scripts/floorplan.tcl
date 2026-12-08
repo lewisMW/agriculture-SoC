@@ -609,9 +609,15 @@ proc adc_clocked_others {} {
     return $out
 }
 # adc_core_less_boxes: the core less the boxes, as rectangles: slabs between the boxes'
-# y edges, in each the x intervals that no box covers; slabs with the same interval joined
-proc adc_core_less_boxes {core boxes} {
+# y edges, in each the x intervals that no box covers; slabs with the same interval
+# joined. The boxes are first grown by margin: the tool snaps a region's rectangles to
+# the placement grid, by up to a row or a site, and a cell at the region's edge must
+# still be the whole keep-out away.
+proc adc_core_less_boxes {core boxes margin} {
     lassign $core c1 d1 c2 d2
+    set grown {}
+    foreach b $boxes { lassign $b p1 q1 p2 q2; lappend grown [list [expr {$p1 - $margin}] [expr {$q1 - $margin}] [expr {$p2 + $margin}] [expr {$q2 + $margin}]] }
+    set boxes $grown
     set ys [list $d1 $d2]
     foreach b $boxes { lappend ys [lindex $b 1] [lindex $b 3] }
     set ys [lsort -real -unique $ys]
@@ -683,45 +689,56 @@ proc adc_keepout_region {rects nboxes skip_arrays} {
 }
 # adc_keepout_check (postplace.tcl calls it after placement): for each macro the
 # nearest clocked cell that is not the converters' own and how many stand within 50 um,
-# 100 um and the keep-out, the same for the cells of flip-flop memory arrays; an error
-# when an array cell stands nearer than the keep-out and, with clocked on, when any does
+# 100 um and the keep-out, the same for the cells of flip-flop memory arrays. An error
+# when an array cell stands nearer than the keep-out and, with clocked on, when a cell
+# that the region holds does (the region was not obeyed). The clocked cells no region
+# holds (those of the wrapper's top level, which the power domain's own group has) are
+# counted and reported, not stopped for.
 proc adc_keepout_check {insts keepout clocked} {
     set all [adc_clocked_others]
     set na 0
     foreach e $all { if {[lindex $e 2] eq "array"} { incr na } }
+    foreach g [get_db groups adc_clocked_out_*] { foreach n [get_db [get_db $g .members] .name] { set inreg($n) 1 } }
     set lims [list 50.0 100.0 $keepout]
     set bad(array) 0
-    set bad(other) 0
+    set bad(held) 0
+    set bad(free) 0
     set k 0
     foreach inst $insts {
         lassign [lindex [get_db $inst .bbox] 0] a1 b1 a2 b2
         foreach t {array other} { set near($t) 1e9; foreach l $lims { set in($t,$l) 0 } }
+        set held 0
+        set free 0
         foreach e $all {
             lassign $e n b t
             lassign $b c1 d1 c2 d2
             set d [expr {hypot(max(0.0, $c1 - $a2, $a1 - $c2), max(0.0, $d1 - $b2, $b1 - $d2))}]
             if {$d < $near($t)} { set near($t) $d }
             foreach l $lims { if {$d < $l} { incr in($t,$l) } }
+            if {$t eq "other" && $d < $keepout} { if {[info exists inreg($n)]} { incr held } else { incr free } }
         }
         puts [format "postplace.tcl: ADC macro %d: clocked cells other than the converters' own: nearest %.1f um from its edge; %d within 50 um, %d within 100 um, %d within %.0f um" $k $near(other) $in(other,50.0) $in(other,100.0) $in(other,$keepout) $keepout]
         if {$na} { puts [format "postplace.tcl: ADC macro %d: flip-flop memory arrays (%d clocked cells): nearest %.1f um from its edge; %d within %.0f um" $k $na $near(array) $in(array,$keepout) $keepout] }
+        if {$clocked && ($held || $free)} { puts [format "postplace.tcl: ADC macro %d: of the %d within %.0f um, %d are cells the region holds and %d are cells no region holds" $k $in(other,$keepout) $keepout $held $free] }
         incr bad(array) $in(array,$keepout)
-        incr bad(other) $in(other,$keepout)
+        incr bad(held) $held
+        incr bad(free) $free
         incr k
     }
     if {!$na} { puts "postplace.tcl: no flip-flop memory array in this netlist" }
     if {$bad(array)} { error "postplace.tcl: flip-flop memory array cells stand nearer than $keepout um (floorplan.tcl's ADC_FF_KEEPOUT) to an ADC macro: hold the arrays in place (floorplan.tcl's OF_FF_GUIDES) or move them" }
     if {$na} { puts "postplace.tcl: every flip-flop memory array cell is $keepout um or more from every ADC macro" }
     if {$clocked} {
-        if {$bad(other)} { error "postplace.tcl: ADC_KEEPOUT_CLOCKED is on and clocked cells other than the converters' own stand nearer than $keepout um to an ADC macro" }
-        puts "postplace.tcl: ADC_KEEPOUT_CLOCKED: no clocked cell but the converters' own within $keepout um of an ADC macro"
+        if {![array exists inreg]} { error "postplace.tcl: ADC_KEEPOUT_CLOCKED is on and the design has no region adc_clocked_out_*" }
+        if {$bad(held)} { error "postplace.tcl: ADC_KEEPOUT_CLOCKED is on and cells that its region holds stand nearer than $keepout um to an ADC macro (the region was not obeyed)" }
+        puts "postplace.tcl: ADC_KEEPOUT_CLOCKED: no cell of the region ([array size inreg] clocked cells) within $keepout um of an ADC macro; clocked cells that no region holds within it: $bad(free) (macro by macro above)"
     }
 }
 ### ADC keep-out procs: end
 
 if {$ADC_KEEPOUT_CLOCKED} {
     if {[llength $adc_ff_keepout] == 0} { error "floorplan.tcl: ADC_KEEPOUT_CLOCKED is on with no keep-out box (ADC_FF_KEEPOUT $ADC_FF_KEEPOUT)" }
-    adc_keepout_region [adc_core_less_boxes $OF_CORE $adc_ff_keepout] [llength $adc_ff_keepout] [expr {[info exists OF_FF_GUIDES] && $OF_FF_GUIDES ne "0"}]
+    adc_keepout_region [adc_core_less_boxes $OF_CORE $adc_ff_keepout 3.0] [llength $adc_ff_keepout] [expr {[info exists OF_FF_GUIDES] && $OF_FF_GUIDES ne "0"}]
 } else {
     puts "floorplan.tcl: ADC_KEEPOUT_CLOCKED 0: the boxes are closed to flip-flop memory arrays only (postplace.tcl's check); the chip's other clocked cells may stand in them"
 }

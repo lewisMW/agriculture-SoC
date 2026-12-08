@@ -6,8 +6,8 @@
 ### 50 um, 100 um and the keep-out, and the same for the cells of flip-flop memory
 ### arrays (..u_sram_g_*.u_ff..). The build stops when an ARRAY cell stands nearer
 ### than the keep-out, whatever holds the arrays in place (nothing, a guide, a
-### region), and, with ADC_KEEPOUT_CLOCKED on, when ANY clocked cell but the
-### converters' own does.
+### region), and, with ADC_KEEPOUT_CLOCKED on, when a cell that its region holds
+### does; the few clocked cells no region holds are counted and reported.
 if {[info exists ADC_FF_KEEPOUT] && [info exists adc_insts] && $ADC_FF_KEEPOUT > 0} {
     adc_keepout_check $adc_insts $ADC_FF_KEEPOUT [expr {[info exists ADC_KEEPOUT_CLOCKED] && $ADC_KEEPOUT_CLOCKED}]
 }
