@@ -745,10 +745,18 @@ def main():
                 dp.append("lvs_join_nets %s %s %s -source_layout" % (c, a_, b_))
     if full_afe:
         # the macro's own LVS black-boxes the trim's MOM unit cap (plain metal
-        # fingers, no device rule extracts them): same here, by its renamed name
+        # fingers, no device rule extracts them): same here, by its renamed name;
+        # and every other unit of that kind its CDL holds (<macro>__sarcta__C0...:
+        # comparator_bin's 3/4 unit sarcta__C0b in sar_macro_zg2), read from the CDL
         for c in sorted(leaf):
             if is_adc(c) and c not in bb:
-                dp.append("lvs_black_box %s__sarcta__C0 -source_layout" % c)
+                units = {c + "__sarcta__C0"}
+                cdl = adc_view(c, ".cdl")
+                if cdl:
+                    units |= set(re.findall(r"^\.SUBCKT\s+(%s__sarcta__C0\w*)\s" % re.escape(c),
+                                            open(cdl, errors="replace").read(), re.M | re.I))
+                for u in sorted(units):
+                    dp.append("lvs_black_box %s -source_layout" % u)
         dp = list(dict.fromkeys(dp))
     open(os.path.join(a.out, "deck_pins.pvl"), "w").write("\n".join(dp) + "\n")
     # diagnostic (run_chip_lvs.sh --no-bulk-pins): std-cell well/substrate pins
