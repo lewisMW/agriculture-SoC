@@ -16,6 +16,9 @@
 #                                prebuilt memory blocks (see below)
 # Environment
 #   DFFRAM_ROOT             the prebuilt memory blocks, if not in ../ip/OL-DFFRAM
+#   DFFRAM512_ROOT          the shuttle's released 512-word block, when config.tcl's
+#                           of_dffram512 is release (dffram512.sh: default beside the
+#                           former)
 #   OF_DFFRAM_ETM           auto (default), 0 or 1: the two small blocks' extracted
 #                           models (timing/pt-etm, ../fetch_dffram.sh gets them), as
 #                           in the .mmmc
@@ -91,12 +94,22 @@ small () {   # small <block> <ss|tt|ff> <min|nom|max>: the block's file for a co
     if [ "$USE_ETM" = 1 ]; then echo "$MEM/timing/pt-etm/$1/$2/$1.$3.lib"
     else case "$2" in ss) echo "$MEM/timing/lib/$3/$1.Slowest.lib" ;; tt) echo "$MEM/timing/lib/$3/$1.Typical.lib" ;; ff) echo "$MEM/timing/lib/$3/$1.Fastest.lib" ;; esac; fi
 }
-big () { echo "$MEM/timing/lib/$1/DFFRAM512x32__$1.lib"; }
-SLOW="$SC/sky130_fd_sc_hd__ss_100C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
-SLOWCOLD="$SC/sky130_fd_sc_hd__ss_n40C_1v60.lib $(big max_ss_100C_1v60) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
-TYPICAL="$SC/sky130_fd_sc_hd__tt_100C_1v80.lib $(big nom_tt_025C_1v80) $(small DFFRAM256x32 tt nom) $(small DFFRAM128x32 tt nom) $(afe tt_100C_1v80)"
-FAST="$SC/sky130_fd_sc_hd__ff_100C_1v95.lib $(big min_ff_n40C_1v95) $(small DFFRAM256x32 ff min) $(small DFFRAM128x32 ff min) $(afe ff_100C_1v95)"
-COLD="$SC/sky130_fd_sc_hd__ff_n40C_1v95.lib $(big max_ff_n40C_1v95) $(small DFFRAM256x32 ff max) $(small DFFRAM128x32 ff max) $(afe ff_100C_1v95)"
+# the 512-word block: the repository's has one library per corner by the corner's name;
+# the shuttle's released one (config.tcl's of_dffram512 release; dffram512.sh says which
+# and where) has the two kinds the small blocks have. A tree from before that choice, or
+# without the helper, has the repository's block.
+W512="$("$SD/dffram512.sh" which 2> /dev/null)" || W512=repository
+D512="$("$SD/dffram512.sh" dir 2> /dev/null)" || D512="$MEM"
+big () {   # big <the repository block's corner name> <ss|tt|ff> <min|nom|max>
+    if [ "$W512" != release ]; then echo "$MEM/timing/lib/$1/DFFRAM512x32__$1.lib"
+    elif [ "$USE_ETM" = 1 ]; then echo "$D512/timing/pt-etm/DFFRAM512x32/$2/DFFRAM512x32.$3.lib"
+    else case "$2" in ss) echo "$D512/timing/lib/$3/DFFRAM512x32.Slowest.lib" ;; tt) echo "$D512/timing/lib/$3/DFFRAM512x32.Typical.lib" ;; ff) echo "$D512/timing/lib/$3/DFFRAM512x32.Fastest.lib" ;; esac; fi
+}
+SLOW="$SC/sky130_fd_sc_hd__ss_100C_1v60.lib $(big max_ss_100C_1v60 ss max) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
+SLOWCOLD="$SC/sky130_fd_sc_hd__ss_n40C_1v60.lib $(big max_ss_100C_1v60 ss max) $(small DFFRAM256x32 ss max) $(small DFFRAM128x32 ss max) $(afe ss_100C_1v60)"
+TYPICAL="$SC/sky130_fd_sc_hd__tt_100C_1v80.lib $(big nom_tt_025C_1v80 tt nom) $(small DFFRAM256x32 tt nom) $(small DFFRAM128x32 tt nom) $(afe tt_100C_1v80)"
+FAST="$SC/sky130_fd_sc_hd__ff_100C_1v95.lib $(big min_ff_n40C_1v95 ff min) $(small DFFRAM256x32 ff min) $(small DFFRAM128x32 ff min) $(afe ff_100C_1v95)"
+COLD="$SC/sky130_fd_sc_hd__ff_n40C_1v95.lib $(big max_ff_n40C_1v95 ff max) $(small DFFRAM256x32 ff max) $(small DFFRAM128x32 ff max) $(afe ff_100C_1v95)"
 
 EXEC=""; GIVEN_LIBS=0
 for a in "$@"; do
