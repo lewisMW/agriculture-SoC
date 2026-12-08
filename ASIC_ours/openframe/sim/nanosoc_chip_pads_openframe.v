@@ -272,14 +272,6 @@ module nanosoc_chip_pads (
   // the host link and UART2: P1[7:0] (GPIO 11, the mode strap P1[7], is an input
   // with the pad's pull-up, which the testbench's driver overrides; GPIO 0 and
   // GPIO 8, the data line, have the pull-up while the chip does not drive them)
-`ifdef OF_NO_HOST
-  wire [7:0] of_nh;             // the host-link pads with nothing connected
-  // The data line gets no pull here: the board has none. Its pad's own pull-up
-  // holds it high, which the chip reads as "the host cannot take a character".
-  always @(of_nh[2] or porb) #2 if (porb === 1'b1 && of_nh[2] === 1'bz)
-    $display("[OPENFRAME] ERROR: the host link's data line (GPIO 8) floats at %0t", $time);
-  `OF_PAD(u_pad0, 0, of_nh[0])  `OF_PAD(u_pad7, 7, of_nh[1])  `OF_PAD(u_pad8, 8, of_nh[2])  `OF_PAD(u_pad9, 9, of_nh[3])
-  `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])    `OF_PAD(u_pad10, 10, of_nh[6])  `OF_PAD(u_pad11, 11, of_nh[7])
 `ifdef OF_FF_PRELOAD
   // Memories that are flops in the netlist (the memory wrapper's flip-flop
   // memories; run_gl_sim.sh marks them OF_<name>_FLOPS): of_dep_<name> and
@@ -302,6 +294,14 @@ module nanosoc_chip_pads (
 `define OF_FF_CLK of_ffclk_OF_EXPRAM_L
 `endif
 `endif
+`ifdef OF_NO_HOST
+  wire [7:0] of_nh;             // the host-link pads with nothing connected
+  // The data line gets no pull here: the board has none. Its pad's own pull-up
+  // holds it high, which the chip reads as "the host cannot take a character".
+  always @(of_nh[2] or porb) #2 if (porb === 1'b1 && of_nh[2] === 1'bz)
+    $display("[OPENFRAME] ERROR: the host link's data line (GPIO 8) floats at %0t", $time);
+  `OF_PAD(u_pad0, 0, of_nh[0])  `OF_PAD(u_pad7, 7, of_nh[1])  `OF_PAD(u_pad8, 8, of_nh[2])  `OF_PAD(u_pad9, 9, of_nh[3])
+  `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])    `OF_PAD(u_pad10, 10, of_nh[6])  `OF_PAD(u_pad11, 11, of_nh[7])
   // the program has started when the processor reads word 0 of the instruction
   // memory after the boot ROM's dealings with the flash are over
   initial begin
