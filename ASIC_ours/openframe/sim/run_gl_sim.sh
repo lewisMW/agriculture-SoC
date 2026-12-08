@@ -128,8 +128,10 @@
 #      NO_GLITCH_MON=1 leaves the ADC glitch monitor (adc_glitch_mon.sv) out;
 #      HARDEN="<X>=<n> ..." (RTL only) sets hardening switches of the memory
 #      wrapper (../rtl/sl_sram_dffram.v, OF_HARDEN_<X>) for this run, e.g.
-#      HARDEN="DMEM_128=0"; without it the file's own values are simulated. A
-#      netlist has what it was built with: its blocks are found by name.
+#      HARDEN="DMEM_128=0" or HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"
+#      (every memory flip-flops); without it the file's own values are
+#      simulated. A netlist has what it was built with: its blocks are found
+#      by name.
 #
 # The testbench is SoC Labs' nanosoc_tb_GATE.v, unchanged. The design under
 # test is the module in nanosoc_chip_pads_openframe.v: the gate netlist inside a
@@ -254,18 +256,36 @@ fi
       done
   fi
   if [ -n "${RTL:-}" ]; then
-      # the same blocks by their RTL names (../rtl/sl_sram_dffram.v)
+      # the same memories by their RTL names (../rtl/sl_sram_dffram.v and its hardening
+      # switches). A memory of flip-flops has a block's pins and the array m.RAM, so
+      # the frame model reaches it as it reaches a block's model; OF_<name>_FF marks
+      # it as no block. OF_DMEM_WIN: the flip-flops at the top of a data memory that
+      # is part block.
       S=u_openframe.u_nanosoc_chip.u_system
-      echo "\`define OF_IMEM_LO $S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k.u_ram_lo "
-      echo "\`define OF_IMEM_HI $S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k.u_ram_hi "
-      if [ "$(hsw DMEM_128)" != 0 ]; then
-          echo "\`define OF_DMEM_LO $S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k.u_ram_lo "
-          echo "\`define OF_DMEM_HI $S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k.u_ram_hi "
-      else
-          echo "\`define OF_DMEM $S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k.u_ram "
-      fi
-      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.g_512.u_ram "
-      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.g_512.u_ram "
+      I=$S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k
+      DM=$S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k
+      case "$(hsw IMEM_FF)" in
+          0)    echo "\`define OF_IMEM_LO $I.u_ram_lo "; echo "\`define OF_IMEM_HI $I.u_ram_hi ";;
+          2048) echo "\`define OF_IMEM_LO $I.u_ff_lo ";  echo "\`define OF_IMEM_HI $I.u_ram_hi "; echo "\`define OF_IMEM_LO_FF";;
+          4096) echo "\`define OF_IMEM_LO $I.u_ff_lo ";  echo "\`define OF_IMEM_HI $I.u_ff_hi ";  echo "\`define OF_IMEM_LO_FF"; echo "\`define OF_IMEM_HI_FF";;
+          *) echo "OF_HARDEN_IMEM_FF: 0, 2048 or 4096" >&2; exit 2;;
+      esac
+      case "$(hsw DMEM_FF):$(hsw DMEM_128)" in
+          1024:*)       echo "\`define OF_DMEM $DM.u_ff "; echo "\`define OF_DMEM_FF";;
+          512:0|256:0)  echo "\`define OF_DMEM $DM.u_ram ";    echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          512:*)        echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          256:*)        echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_HI $DM.u_ram_hi "; echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          0:0)          echo "\`define OF_DMEM $DM.u_ram ";;
+          0:*)          echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_HI $DM.u_ram_hi ";;
+          *) echo "OF_HARDEN_DMEM_FF: 0, 256, 512 or 1024" >&2; exit 2;;
+      esac
+      case "$(hsw EXPRAM_FF)" in
+          0)   X=u_ram;;
+          512) X=u_ff; echo "\`define OF_EXPRAM_L_FF"; echo "\`define OF_EXPRAM_H_FF";;
+          *) echo "OF_HARDEN_EXPRAM_FF: 0 or 512" >&2; exit 2;;
+      esac
+      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.g_512.$X "
+      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.g_512.$X "
   fi
 } > "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" || exit 2
 if [ -n "${MEM_GATES:-}" ]; then

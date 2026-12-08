@@ -5,37 +5,63 @@
 # (every switch 0), cycle by cycle at the wrapper's pins (tb_sl_sram_harden.v).
 #
 # Usage: ./run_sram_harden.sh <run_dir> <case> [gl|rtl|pg] [NEG]
-#   case   dmem128   AW 10: OF_HARDEN_DMEM_128 on (two DFFRAM128x32) against
-#                    the one DFFRAM256x32. After a cycle with CS low the two
-#                    differ when the blocks are their gate netlists, and that
-#                    is expected (IDLE=differ): the 128-word block returns 0
-#                    there, the 256-word block holds its last word
+#   case   the setting under test (REF is always every switch 0):
+#            dmem128       AW 10  OF_HARDEN_DMEM_128 (two DFFRAM128x32)
+#            dmemff256     AW 10  the one DFFRAM256x32 + flip-flops for the top 256 bytes
+#            dmemff512     AW 10  the same, top 512 bytes
+#            dmem128ff256  AW 10  two DFFRAM128x32 + flip-flops for the top 256 bytes
+#            dmem128ff512  AW 10  one DFFRAM128x32 + flip-flops for the upper half
+#            dmemff1024    AW 10  all flip-flops
+#            imemff2048    AW 12  flip-flops for the lower half + one DFFRAM512x32
+#            imemff4096    AW 12  all flip-flops
+#            expramff512   AW  9  all flip-flops
+#          add _en for flops with a write enable in place of the clock gates
+#          (OF_HARDEN_FF_CG 0), e.g. imemff4096_en.
+#          The cases with DFFRAM128x32 in the data memory are marked IDLE=differ:
+#          after a cycle with CS low the 128-word block returns 0 where the
+#          256-word block of the reference holds its last word (the blocks' gate
+#          netlists; their structural source holds in both).
 #   model  what the DFFRAM blocks are on both sides:
 #            gl   ChipFoundry's gate netlists (OL-DFFRAM hdl/gl), default;
 #            rtl  the blocks' structural source (OL-DFFRAM hdl/rtl), same cells;
 #            pg   the behavioural model of the chip-level simulations
-#                 (dffram_pg_models.v);
+#                 (dffram_pg_models.v). It returns the word as it was BEFORE a
+#                 write in the cycle after the write; the netlists, the source
+#                 and the flip-flop memories return the word as written, so a
+#                 flip-flop case fails against it, and has to;
 #          the standard cells are the PDK's functional models, unit delay.
 #   NEG    1 or 2: a negative control (the bench's +NEG): the run must then
 #          report mismatches, and this script exits 0 only if it does.
 # Env: OPS=<n> random operations (default 20000), SEED=<n>,
 #      DUT_PARAMS / REF_PARAMS replace the case's parameter overrides,
-#      DFFRAM_ROOT (default ../ip/OL-DFFRAM).
+#      DFFRAM_ROOT (default ../ip/OL-DFFRAM),
+#      SIMULATOR=iverilog runs Icarus Verilog in place of xrun (slow: minutes).
 # Prints the bench's result lines; exits 0 when 0 mismatches and 0 reference
 # errors were counted over at least 1000 compared cycles (with NEG: when at
 # least one mismatch was). A case marked IDLE=differ passes with mismatches in
 # the cycle after an idle cycle (their number is printed); any other case does not.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,24p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,44p' "$0"; exit 2; }
 mkdir -p "$1"; RUN="$(cd "$1" && pwd)"; CASE="$2"; MODEL="${3:-gl}"; NEG="${4:-}"
-REF=", .OF_HARDEN_DMEM_128(0)"
-case "$CASE" in
-    dmem128) AW=10; DUT=", .OF_HARDEN_DMEM_128(1)"; IDLE=differ;;
-    *) echo "case: dmem128"; exit 2;;
+REF=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(0), .OF_HARDEN_IMEM_FF(0), .OF_HARDEN_EXPRAM_FF(0)"
+CGV=1; BASE="$CASE"; case "$CASE" in *_en) CGV=0; BASE="${CASE%_en}";; esac
+IDLE=
+case "$BASE" in
+    dmem128)      AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(0)"; IDLE=differ;;
+    dmemff256)    AW=10; DUT=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(256)";;
+    dmemff512)    AW=10; DUT=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(512)";;
+    dmem128ff256) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(256)"; IDLE=differ;;
+    dmem128ff512) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(512)"; IDLE=differ;;
+    dmemff1024)   AW=10; DUT=", .OF_HARDEN_DMEM_FF(1024)";;
+    imemff2048)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(2048)";;
+    imemff4096)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(4096)";;
+    expramff512)  AW=9;  DUT=", .OF_HARDEN_EXPRAM_FF(512)";;
+    *) echo "case: dmem128 dmemff256 dmemff512 dmem128ff256 dmem128ff512 dmemff1024 imemff2048 imemff4096 expramff512 (each also with _en)"; exit 2;;
 esac
+DUT="$DUT, .OF_HARDEN_FF_CG($CGV)"
 DUT="${DUT_PARAMS-$DUT}"; REF="${REF_PARAMS-$REF}"
-command -v xrun > /dev/null || { echo "xrun not on PATH"; exit 2; }
+[ "${SIMULATOR:-xrun}" = iverilog ] || command -v xrun > /dev/null || { echo "xrun not on PATH"; exit 2; }
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 PDKV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 W="$RUN/${CASE}_${MODEL}${NEG:+_neg$NEG}"; mkdir -p "$W"; cd "$W" || exit 2
@@ -58,9 +84,18 @@ case "$MODEL" in
     *) echo "model: gl, rtl or pg"; exit 2;;
 esac
 # (the blocks' sources set `default_nettype none: the wrapper and the bench are read first)
-xrun -64bit -timescale 1ns/1ps -access +r "${DEFS[@]}" "+define+AW=$AW" "+incdir+$W" \
-     "$SD/../rtl/sl_sram_dffram.v" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" \
-     -top tb_sl_sram_harden ${OPS:+"+OPS=$OPS"} ${SEED:+"+SEED=$SEED"} ${NEG:+"+NEG=$NEG"} -exit -l xrun.log > xrun.out 2>&1
+if [ "${SIMULATOR:-xrun}" = iverilog ]; then
+    command -v iverilog > /dev/null || { echo "iverilog not on PATH"; exit 2; }
+    IDEFS=(); for d in "${DEFS[@]}"; do IDEFS+=("-D${d#+define+}"); done
+    iverilog -g2005 "${IDEFS[@]}" "-DAW=$AW" -I "$W" -s tb_sl_sram_harden -o sim.vvp \
+        "$SD/../rtl/sl_sram_dffram.v" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" > xrun.out 2>&1 &&
+    vvp -n sim.vvp ${OPS:+"+OPS=$OPS"} ${SEED:+"+SEED=$SEED"} ${NEG:+"+NEG=$NEG"} > xrun.log 2>&1
+    rm -f sim.vvp
+else
+    xrun -64bit -timescale 1ns/1ps -access +r "${DEFS[@]}" "+define+AW=$AW" "+incdir+$W" \
+         "$SD/../rtl/sl_sram_dffram.v" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" \
+         -top tb_sl_sram_harden ${OPS:+"+OPS=$OPS"} ${SEED:+"+SEED=$SEED"} ${NEG:+"+NEG=$NEG"} -exit -l xrun.log > xrun.out 2>&1
+fi
 rm -f gl_DFFRAM*.v; rm -rf xcelium.d
 echo "=== $CASE, blocks as $MODEL${NEG:+, negative control $NEG}: REF sl_sram #(.AW($AW)$REF)  DUT sl_sram #(.AW($AW)$DUT)"
 grep -a -E "^NEG=|^MISMATCH|^REFERENCE|writes, .* reads|the cycle after a write|^SIDE BY SIDE" xrun.log | head -20

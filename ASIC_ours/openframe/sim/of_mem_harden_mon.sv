@@ -18,8 +18,17 @@
 //                     that the bus bridge takes RDATA in no other cycle. (The
 //                     128-word block returns 0 there, the larger blocks hold
 //                     their last word.)
-//   +OF_ACCESS_X      the negative control of +OF_IDLE_X: RDATA is unknown in
-//                     the cycle AFTER each access instead. Nothing can run.
+//   +OF_WRITE_X       RDATA of each wrapper is unknown in the cycle after a
+//                     WRITE (CS and a byte enable high at the edge before):
+//                     shows that the bridge does not take what a read during
+//                     a write returns. (The blocks' gate netlists return the
+//                     word as written, their behavioural model the word as it
+//                     was; the flip-flop memories do as the netlists.)
+//   +OF_ACCESS_X      the negative control of both: RDATA is unknown in the
+//                     cycle after EVERY access instead. Nothing can run.
+// Words read before any byte of them was written (flip-flops and latches
+// power up unknown) are counted for the instruction and the data memory and
+// the first few are printed:  [HARDEN] unwritten ...
 // =====================================================================
 `timescale 1ns/1ps
 `include "openframe_gl_paths.vh"
@@ -32,13 +41,18 @@ module of_mem_harden_mon;
 `define OHM_EXPL `OHM_SYS.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram
 `define OHM_EXPH `OHM_SYS.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram
   reg [31:0] deadval;
-  reg        idle_x, access_x;
+  reg        idle_x, access_x, write_x;
+  integer    n_dead = 0;
   integer    n_imem_lo = 0, n_imem_hi = 0, n_dmem = 0, n_expl = 0, n_exph = 0;
   integer    dmem_low_wr = 256, dmem_low_rd = 256;
   integer    dmem_words [0:3];          // accesses by quarter of the data memory
   initial begin
     dmem_words[0] = 0; dmem_words[1] = 0; dmem_words[2] = 0; dmem_words[3] = 0;
-    deadval = 32'h0; idle_x = 1'b0; access_x = 1'b0;
+    deadval = 32'h0; idle_x = 1'b0; access_x = 1'b0; write_x = 1'b0;
+    if ($test$plusargs("OF_WRITE_X")) begin
+      write_x = 1'b1;
+      $display("[HARDEN] RDATA of the four memory wrappers is unknown in the cycle after each write");
+    end
     if ($test$plusargs("OF_ACCESS_X")) begin
       access_x = 1'b1;
       $display("[HARDEN] negative control: RDATA of the four memory wrappers is unknown in the cycle after each access");
@@ -49,36 +63,88 @@ module of_mem_harden_mon;
       $display("[HARDEN] RDATA of the four memory wrappers is unknown in every cycle that does not follow an access");
     end
     if ($test$plusargs("OF_DFFRAM_DEAD")) begin
-`ifdef OF_IMEM_LO_FF
-      $display("[HARDEN] the instruction memory's lower half is flip-flops: not held");
-`else
-      force `OHM_CHIP.`OF_IMEM_LO .Do0 = deadval;
+      // (a path marked OF_<name>_FF is a memory of flip-flops: left alone)
+`ifndef OF_IMEM_LO_FF
+      force `OHM_CHIP.`OF_IMEM_LO .Do0 = deadval; n_dead = n_dead + 1;
 `endif
-      force `OHM_CHIP.`OF_IMEM_HI .Do0 = deadval;
+`ifndef OF_IMEM_HI_FF
+      force `OHM_CHIP.`OF_IMEM_HI .Do0 = deadval; n_dead = n_dead + 1;
+`endif
+`ifndef OF_DMEM_FF
 `ifdef OF_DMEM
-      force `OHM_CHIP.`OF_DMEM .Do0 = deadval;
+      force `OHM_CHIP.`OF_DMEM .Do0 = deadval; n_dead = n_dead + 1;
+`endif
 `endif
 `ifdef OF_DMEM_LO
-      force `OHM_CHIP.`OF_DMEM_LO .Do0 = deadval;
+      force `OHM_CHIP.`OF_DMEM_LO .Do0 = deadval; n_dead = n_dead + 1;
 `endif
 `ifdef OF_DMEM_HI
-      force `OHM_CHIP.`OF_DMEM_HI .Do0 = deadval;
+      force `OHM_CHIP.`OF_DMEM_HI .Do0 = deadval; n_dead = n_dead + 1;
 `endif
-      force `OHM_CHIP.`OF_EXPRAM_L .Do0 = deadval;
-      force `OHM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
-      $display("[HARDEN] every DFFRAM block reads %08h from time 0", deadval);
+`ifndef OF_EXPRAM_L_FF
+      force `OHM_CHIP.`OF_EXPRAM_L .Do0 = deadval; n_dead = n_dead + 1;
+`endif
+`ifndef OF_EXPRAM_H_FF
+      force `OHM_CHIP.`OF_EXPRAM_H .Do0 = deadval; n_dead = n_dead + 1;
+`endif
+      $display("[HARDEN] every DFFRAM block (%0d of them) reads %08h from time 0", n_dead, deadval);
     end
   end
 
   // RDATA unknown except in the cycle after an access
 `define OHM_IDLE_X(W, q) \
-  reg q = 1'b0; \
-  always @(posedge W.CLK) q <= (W.CS === 1'b1); \
-  always @(q or idle_x or access_x) if ((idle_x && !q) || (access_x && q)) force W.RDATA = 32'bx; else release W.RDATA;
+  reg q = 1'b0, q``_w = 1'b0; \
+  always @(posedge W.CLK) begin q <= (W.CS === 1'b1); q``_w <= (W.CS === 1'b1) && (W.WREN !== 4'b0); end \
+  always @(q or q``_w or idle_x or access_x or write_x) \
+    if ((idle_x && !q) || (access_x && q) || (write_x && q``_w)) force W.RDATA = 32'bx; else release W.RDATA;
   `OHM_IDLE_X(`OHM_IMEM, q_imem)
   `OHM_IDLE_X(`OHM_DMEM, q_dmem)
   `OHM_IDLE_X(`OHM_EXPL, q_expl)
   `OHM_IDLE_X(`OHM_EXPH, q_exph)
+
+  // which bytes have been written; reads of a word none of whose bytes has been
+  reg [3:0]  imem_wr [0:1023];
+  reg [3:0]  dmem_wr [0:255];
+  integer    k, n_unw_imem = 0, n_unw_dmem = 0, n_part_imem = 0, n_part_dmem = 0;
+  initial begin
+    for (k = 0; k < 1024; k = k + 1) imem_wr[k] = 4'b0;
+    for (k = 0; k < 256; k = k + 1) dmem_wr[k] = 4'b0;
+  end
+  // (a bench that preloads a memory by the back door has written it)
+  task preloaded_imem; begin for (k = 0; k < 1024; k = k + 1) imem_wr[k] = 4'hF; end endtask
+  initial if ($test$plusargs("OF_IMEM_PRELOADED")) preloaded_imem;
+  wire remap = `OHM_SYS.SYSIO_REMAP_CTRL;
+  always @(posedge `OHM_IMEM.CLK) begin
+    if (`OHM_IMEM.CS === 1'b1) begin
+      if (`OHM_IMEM.WREN !== 4'b0) imem_wr[`OHM_IMEM.ADDR[11:2]] = imem_wr[`OHM_IMEM.ADDR[11:2]] | `OHM_IMEM.WREN;
+      else if (imem_wr[`OHM_IMEM.ADDR[11:2]] == 4'b0) begin
+        n_unw_imem = n_unw_imem + 1;
+        if (n_unw_imem <= 6) $display("[HARDEN] unwritten: instruction memory word %0d read at %0t (REMAP %b)", `OHM_IMEM.ADDR[11:2], $time, remap);
+      end else if (imem_wr[`OHM_IMEM.ADDR[11:2]] != 4'hF) n_part_imem = n_part_imem + 1;
+    end
+    if (`OHM_DMEM.CS === 1'b1) begin
+      if (`OHM_DMEM.WREN !== 4'b0) dmem_wr[`OHM_DMEM.ADDR[9:2]] = dmem_wr[`OHM_DMEM.ADDR[9:2]] | `OHM_DMEM.WREN;
+      else if (dmem_wr[`OHM_DMEM.ADDR[9:2]] == 4'b0) begin
+        n_unw_dmem = n_unw_dmem + 1;
+        if (n_unw_dmem <= 6) $display("[HARDEN] unwritten: data memory word %0d read at %0t (REMAP %b)", `OHM_DMEM.ADDR[9:2], $time, remap);
+      end else if (dmem_wr[`OHM_DMEM.ADDR[9:2]] != 4'hF) n_part_dmem = n_part_dmem + 1;
+    end
+  end
+  // the data memory's written words as ranges: when the boot ROM hands over
+  // (REMAP falls) and at the end. The top range is the stack.
+  task dmem_ranges(input [8*24-1:0] when_);
+    integer a, b;
+    begin
+      $write("[HARDEN] data memory words written, %0s:", when_);
+      a = -1;
+      for (b = 0; b <= 256; b = b + 1) begin
+        if (b < 256 && dmem_wr[b] != 4'b0) begin if (a < 0) a = b; end
+        else if (a >= 0) begin $write(" %0d-%0d", a, b - 1); a = -1; end
+      end
+      $write("\n");
+    end
+  endtask
+  always @(negedge remap) if ($time > 0) dmem_ranges("when REMAP fell");
 
   always @(posedge `OHM_IMEM.CLK) begin
     if (`OHM_IMEM.CS === 1'b1) begin if (`OHM_IMEM.ADDR[11]) n_imem_hi = n_imem_hi + 1; else n_imem_lo = n_imem_lo + 1; end
@@ -100,5 +166,8 @@ module of_mem_harden_mon;
              dmem_words[0], dmem_words[1], dmem_words[2], dmem_words[3]);
     $display("[HARDEN] data memory, word 0 apart: lowest word written %0d (%0d bytes from the top), lowest word read %0d",
              dmem_low_wr, 1024 - 4 * dmem_low_wr, dmem_low_rd);
+    dmem_ranges("at the end");
+    $display("[HARDEN] reads of a word no byte of which had been written: instruction memory %0d, data memory %0d (some bytes written: %0d, %0d)",
+             n_unw_imem, n_unw_dmem, n_part_imem, n_part_dmem);
   end
 endmodule

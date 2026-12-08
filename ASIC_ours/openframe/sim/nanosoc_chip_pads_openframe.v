@@ -25,7 +25,10 @@
 //   OF_MEM_DFFRAM defined: ChipFoundry's DFFRAM blocks (dffram_pg_models.v),
 //                 OF_IMEM_LO and OF_IMEM_HI (512 words each), OF_DMEM (256;
 //                 or OF_DMEM_LO and OF_DMEM_HI, 128 words each, when the
-//                 data memory is two blocks),
+//                 data memory is two blocks; OF_DMEM_HI is not there when
+//                 flip-flops are its upper half). In an RTL run a path may
+//                 be a memory of flip-flops (rtl/sl_sram_dffram.v, sl_sram_ff):
+//                 same pins and the same array m.RAM as a block's model,
 //                 OF_EXPRAM_L and OF_EXPRAM_H (128 each);
 //   OF_MEM_COMPILER defined: blocks from the DFFRAM compiler (same file), OF_IMEM
 //                 (1024 words), OF_DMEM, OF_EXPRAM_L and OF_EXPRAM_H (512 each);
@@ -511,7 +514,9 @@ module nanosoc_chip_pads (
     $sdf_annotate(`OF_SDF_512, `OF_IMEM_HI , , "sdf_imem_hi.log", "MAXIMUM");
 `ifdef OF_DMEM_LO
     $sdf_annotate(`OF_SDF_128, `OF_DMEM_LO , , "sdf_dmem_lo.log", "MAXIMUM");
+`ifdef OF_DMEM_HI
     $sdf_annotate(`OF_SDF_128, `OF_DMEM_HI , , "sdf_dmem_hi.log", "MAXIMUM");
+`endif
 `else
     $sdf_annotate(`OF_SDF_256, `OF_DMEM , , "sdf_dmem.log", "MAXIMUM");
 `endif
@@ -653,7 +658,12 @@ module nanosoc_chip_pads (
     end
 `elsif OF_MEM_GATES
 `ifdef OF_DMEM_LO
-    for (k = 0; k < 128; k = k + 1) begin of_dep_OF_DMEM_LO(k, 32'h0); of_dep_OF_DMEM_HI(k, 32'h0); end
+    for (k = 0; k < 128; k = k + 1) begin
+      of_dep_OF_DMEM_LO(k, 32'h0);
+`ifdef OF_DMEM_HI
+      of_dep_OF_DMEM_HI(k, 32'h0);
+`endif
+    end
 `else
     for (k = 0; k < 256; k = k + 1) of_dep_OF_DMEM(k, 32'h0);
 `endif
@@ -663,9 +673,22 @@ module nanosoc_chip_pads (
     end
 `elsif OF_MEM_DFFRAM
 `ifdef OF_DMEM_LO
-    for (k = 0; k < 128; k = k + 1) begin `OF_DMEM_LO .m.RAM[k] = 32'h0; `OF_DMEM_HI .m.RAM[k] = 32'h0; end
+    for (k = 0; k < 128; k = k + 1) begin
+      `OF_DMEM_LO .m.RAM[k] = 32'h0;
+`ifdef OF_DMEM_HI
+      `OF_DMEM_HI .m.RAM[k] = 32'h0;
+`endif
+`ifdef OF_DMEM_WIN
+      `OF_DMEM_WIN .m.RAM[k] = 32'h0;      // (64 or 128 words: a write past its end does nothing)
+`endif
+    end
 `else
-    for (k = 0; k < 256; k = k + 1) `OF_DMEM .m.RAM[k] = 32'h0;
+    for (k = 0; k < 256; k = k + 1) begin
+      `OF_DMEM .m.RAM[k] = 32'h0;
+`ifdef OF_DMEM_WIN
+      `OF_DMEM_WIN .m.RAM[k] = 32'h0;
+`endif
+    end
 `endif
     for (k = 0; k < 128; k = k + 1) begin
       `OF_EXPRAM_L .m.RAM[k] = 32'h0;
