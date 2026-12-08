@@ -1317,3 +1317,205 @@ the leaf cells are `sar_macro_g`'s (`sarg_nor2`, `sarg_dly`, the team's
 | `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree; LEF pins and obstructions identical to `sar_macro_g`'s | the same |
 | The gates, evaluated from the schematic netlist over 4096 states against the table | 0 wrong; a trunk swapped in the expectation: 576 wrong | |
 
+
+## `comparator_bin`: the comparator with 32 trim levels (9 Dec 2026)
+
+Each comparator trim array of the team's `comparator` carries 8, 4, 2, 1 and 1
+units of `sarcta__C0` on its five bits, so the logic's 32 codes give 17
+levels. `comparator_bin` is a copy of `comparator` whose arrays carry 8, 4, 2,
+1 and 3/4: 32 distinct, strictly monotonic levels, in the same footprint, with
+the same 17 pins in the same places and the same trim sense (`trima` loads the
+`vn` input's drain, so raising it lowers the threshold on `vp - vn`). A macro
+takes it by re-pointing its comparator instance. The team's cells are not
+edited.
+
+| Cell | What | Made by |
+|---|---|---|
+| `sarcta__C0b` | a copy of `sarcta__C0` with its middle (`cn`) finger cut from y 3.93 to 2.985 um: 0.756 fF extracted against the unit's 1.001; schematic 0.9375 fF (3/4 of the unit's 1.25) | `macro/macro_trim_cells.il` |
+| `sarct__trim_array_bin` | a copy of `sarct__trim_array` whose bit-0 unit (slot 8, x 4.48) is `sarcta__C0b` | the same |
+| `trim_bin` | a copy of `trim` (the five switches, unchanged) holding that array | the same |
+| `comparator_bin` | a copy of `comparator` with both trims re-pointed to `trim_bin` | the same |
+
+The generator checks the parents before it draws (the unit's finger, the 18
+slots, and which unit each bit's switch reaches, traced from the trim cell's
+own met2 stubs onto the units' `cn` pins) and counts again on the copy.
+`macro/macro_trim_count.py` counts the units per bit on the layout side of an
+LVS run (Pegasus' netlist from the GDS, the units as black boxes).
+
+**Why 3/4 and not 1/2.** An off switch leaves `C.Cs / (C + Cs)` of its unit on
+the comparator's node, `Cs` being the bottom plate's junction and wiring. Per
+unit that is largest on the single-finger bits 1 and 0 (bit 4's eight fingers
+share their diffusion), so on the extracted comparator the team's bits act as
+9.0 : 4.5 : 2.2 : 1 (bits 4 to 1), today and here. A half unit cut the same way
+on bit 0's own 1 um switch acts as 0.41 of bit 1 (steps 1.5 to 4.2 mV at tt,
+hardly better than today's 4.4); on a 0.5 um switch it acts as 0.49 and the
+steps are 1.9 to 3.9 mV, the bit-2, -3 and -4 carries then being the widest. A
+3/4 unit on the team's switch acts as 0.67 to 0.70 of bit 1 and shares those
+carries' excess: the evenest steps this array allows, with no device changed.
+The generator can build the half unit on a 0.5 um switch instead
+(`MT_FRAC=0.5 MT_YTOP=2.01 MT_W0=0.5`: the switch keeps its bottom edge and two
+li1 pieces join it to the routing); that variant was simulated only as an edit
+of the extracted netlist and is not offered.
+
+**The common mode sets the scale.** The trim is a capacitive imbalance in a
+dynamic comparator: what it cancels grows with the input pair's overdrive.
+From a common mode of 0.9 V to 1.2 V every figure below about doubles, today's
+included (and the decision is 2.7 times faster). The comparator alone predicts
+the closed loop: on the schematic comparator, with a 28.1 mV offset in front of
+`vp`, the logic must end on code 20 at 0.9 V and on 18 at 1.2 V, the codes the
+closed-loop calibrations of `sar_macro_z` and `sar_macro_zg` ended on (on the
+extracted comparators the loop's thresholds sit about 0.6 mV higher, below).
+
+| Check (9 Dec 2026) | Result |
+|---|---|
+| Pegasus LVS, `trim_bin` and `comparator_bin` (`--blackbox sarcta__C0 --blackbox sarcta__C0b`) | MATCH and Extraction Clean |
+| A copy with bit 0's and bit 1's units exchanged in the layout only (`MT_NEG=1`, scratch) | LVS MISMATCH; the count shows 1 and 0.75 on bits 0 and 1 |
+| Units per bit, counted on the LVS layout netlist | 8 / 4 / 2 / 1 / 0.75 and 2 dummies, on each side |
+| Pegasus DRC, real violations | 0 (12 density and fill rules, as every small cell) |
+| Extraction, units as metal (`run_pex.sh --filter-source "C (CP)"`, no black box): bits to the common plate | 8.038 / 4.001 / 2.008 / 1.001 / 0.756 fF (the team's: 8.03 / 4.00 / 2.01 / 1.00 / 1.00) |
+| Pins, shapes, outline against `comparator` (layout, schematic, symbol) | the same; only the two trim masters differ |
+| Spectre netlist of the schematic (`netlist_spectre.sh`) | 5 subckts |
+
+LVS treats each unit as a black box: it checks the wiring (which bit each unit
+hangs on, and that a short unit sits where the schematic has it, since the two
+unit cells are different black boxes), not the units' metal. The metal is what
+the extraction measures, and the count is what checks the number of units per
+bit.
+
+The comparator alone, extracted (today's comparator through a scratch exact
+copy, so that nothing is written into the team's cell), every instance finding
+its own threshold by bisection on the logic's 32 complementary codes
+(`trima` = 31 - k, `trimb` = k), half period 20 ns; then the shared logic's own
+calibration (`sarlogic`, unchanged, in Icarus) against each measured law, the
+comparator's offset swept over the range every 0.1 mV, noise-free. "Ends
+inside": calibrations that ended at 0 or 31 for an offset inside the range (all
+of them within the first step of the edge, where 0 is the right answer);
+"wrong": an end stop for an offset more than a step inside. (a) is today's
+extracted comparator with a second extracted array on each side
+(16-8-4-2-1 units), at five points only.
+
+| Corner, common mode | Comparator | Threshold at the logic's codes 31 / 0, mV | Steps min / max / mean, mV | Monotonic | Distinct thresholds (> 0.05 mV apart) | Bit 0 / bit 1 | Decision at threshold +/- 10 mV, ns: balance / ends | The logic's calibration: threshold left, mV (mean of its size) | Ends inside | Wrong |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ss -40 C 1.8 V, CM 0.9 V | today | +24.1 / -26.9 | -0.02 / 3.05 / 1.65 | 8 flat steps | 24 | 1.00 | 3.73 / 3.69 | -3.03 .. -0.00 (1.33) | 31 | 0 |
+| ss -40 C 1.8 V, CM 0.9 V | comparator_bin | +23.7 / -26.6 | 0.90 / 2.22 / 1.62 | strict | 32 | 0.67 | 3.71 / 3.67 | -2.15 .. -0.00 (0.87) | 21 | 0 |
+| ss -40 C 1.8 V, CM 0.9 V | (a) 16-8-4-2-1 | +28.8 / -31.2 | 1.61 / 3.22 / 1.94 | strict | 32 | 0.49 | 5.56 / 5.46 | -3.17 .. -0.00 (1.01) | 19 | 0 |
+| ss 27 C 1.8 V, CM 0.9 V | today | +30.1 / -33.8 | -0.02 / 3.83 / 2.06 | 8 flat steps | 24 | 1.00 | 3.21 / 3.17 | -3.76 .. -0.00 (1.66) | 38 | 0 |
+| ss 27 C 1.8 V, CM 0.9 V | comparator_bin | +29.6 / -33.3 | 1.15 / 2.76 / 2.03 | strict | 32 | 0.68 | 3.19 / 3.16 | -2.71 .. -0.00 (1.08) | 26 | 0 |
+| ss 27 C 1.8 V, CM 0.9 V | (a) 16-8-4-2-1 | +36.3 / -39.4 | 2.10 / 4.05 / 2.44 | strict | 32 | 0.51 | 4.73 / 4.65 | -4.05 .. -0.01 (1.27) | 23 | 0 |
+| ss 125 C 1.8 V, CM 0.9 V | today | +37.0 / -41.5 | -0.02 / 4.69 / 2.53 | 8 flat steps | 24 | 1.00 | 2.93 / 2.90 | -4.67 .. -0.01 (2.06) | 47 | 0 |
+| ss 125 C 1.8 V, CM 0.9 V | comparator_bin | +36.3 / -40.9 | 1.42 / 3.34 / 2.49 | strict | 32 | 0.69 | 2.91 / 2.89 | -3.31 .. -0.00 (1.34) | 32 | 0 |
+| ss 125 C 1.8 V, CM 0.9 V | (a) 16-8-4-2-1 | +44.7 / -48.7 | 2.61 / 5.00 / 3.01 | strict | 32 | 0.50 | 4.26 / 4.20 | -4.97 .. -0.00 (1.57) | 29 | 0 |
+| tt -40 C 1.8 V, CM 0.9 V | today | +28.5 / -31.9 | -0.02 / 3.66 / 1.95 | 8 flat steps | 24 | 1.00 | 2.11 / 2.09 | -3.64 .. -0.01 (1.60) | 37 | 0 |
+| tt -40 C 1.8 V, CM 0.9 V | comparator_bin | +28.1 / -31.5 | 1.07 / 2.54 / 1.92 | strict | 32 | 0.69 | 2.10 / 2.08 | -2.53 .. -0.00 (1.03) | 25 | 0 |
+| tt 27 C 1.8 V, CM 0.9 V | today | +34.6 / -38.8 | -0.02 / 4.44 / 2.37 | 8 flat steps | 24 | 1.00 | 1.94 / 1.92 | -4.39 .. -0.01 (1.95) | 44 | 0 |
+| tt 27 C 1.8 V, CM 0.9 V | comparator_bin | +34.1 / -38.3 | 1.32 / 3.05 / 2.33 | strict | 32 | 0.69 | 1.93 / 1.91 | -3.03 .. -0.01 (1.26) | 30 | 0 |
+| tt 27 C 1.8 V, CM 0.9 V | (a) 16-8-4-2-1 | +41.5 / -45.2 | 2.44 / 4.54 / 2.80 | strict | 32 | 0.51 | 2.84 / 2.79 | -4.48 .. -0.00 (1.45) | 27 | 0 |
+| tt 125 C 1.8 V, CM 0.9 V | today | +41.3 / -46.4 | -0.02 / 5.37 / 2.83 | 8 flat steps | 24 | 1.00 | 1.85 / 1.84 | -5.37 .. -0.01 (2.34) | 54 | 0 |
+| tt 125 C 1.8 V, CM 0.9 V | comparator_bin | +40.6 / -45.7 | 1.56 / 3.66 / 2.78 | strict | 32 | 0.69 | 1.85 / 1.83 | -3.62 .. -0.00 (1.50) | 37 | 0 |
+| ff -40 C 1.8 V, CM 0.9 V | today | +33.9 / -38.0 | -0.02 / 4.47 / 2.32 | 8 flat steps | 24 | 1.00 | 1.32 / 1.30 | -4.40 .. -0.00 (1.94) | 44 | 0 |
+| ff -40 C 1.8 V, CM 0.9 V | comparator_bin | +33.4 / -37.5 | 1.29 / 2.98 / 2.29 | strict | 32 | 0.69 | 1.31 / 1.30 | -2.98 .. -0.00 (1.23) | 30 | 0 |
+| ff 27 C 1.8 V, CM 0.9 V | today | +40.1 / -45.0 | -0.02 / 5.22 / 2.74 | 8 flat steps | 24 | 1.00 | 1.28 / 1.26 | -5.18 .. -0.00 (2.29) | 52 | 0 |
+| ff 27 C 1.8 V, CM 0.9 V | comparator_bin | +39.4 / -44.3 | 1.51 / 3.54 / 2.70 | strict | 32 | 0.69 | 1.27 / 1.26 | -3.54 .. -0.00 (1.45) | 35 | 0 |
+| ff 125 C 1.8 V, CM 0.9 V | today | +46.7 / -52.3 | -0.02 / 6.05 / 3.19 | 8 flat steps | 24 | 1.00 | 1.27 / 1.26 | -6.05 .. -0.00 (2.67) | 60 | 0 |
+| ff 125 C 1.8 V, CM 0.9 V | comparator_bin | +46.0 / -51.6 | 1.76 / 4.17 / 3.15 | strict | 32 | 0.70 | 1.26 / 1.25 | -4.17 .. -0.00 (1.69) | 41 | 0 |
+| ff 125 C 1.8 V, CM 0.9 V | (a) 16-8-4-2-1 | +55.8 / -60.9 | 3.32 / 5.40 / 3.77 | strict | 32 | 0.50 | 1.82 / 1.79 | -5.33 .. -0.00 (1.93) | 37 | 0 |
+| ss -40 C 1.6 V, CM 0.9 V | today | +23.7 / -26.2 | -0.02 / 3.00 / 1.61 | 8 flat steps | 24 | 1.00 | 3.70 / 3.66 | -2.95 .. -0.00 (1.30) | 30 | 0 |
+| ss -40 C 1.6 V, CM 0.9 V | comparator_bin | +23.4 / -25.9 | 0.88 / 2.17 / 1.59 | strict | 32 | 0.68 | 3.68 / 3.64 | -2.11 .. -0.00 (0.85) | 21 | 0 |
+| ss -40 C 1.6 V, CM 0.9 V | (a) 16-8-4-2-1 | +28.3 / -30.3 | 1.59 / 3.15 / 1.89 | strict | 32 | 0.50 | 5.57 / 5.48 | -3.11 .. -0.00 (0.99) | 18 | 0 |
+| ff 125 C 1.95 V, CM 0.9 V | today | +47.0 / -53.1 | -0.02 / 6.25 / 3.23 | 8 flat steps | 24 | 1.00 | 1.29 / 1.28 | -6.25 .. -0.00 (2.71) | 63 | 0 |
+| ff 125 C 1.95 V, CM 0.9 V | comparator_bin | +46.3 / -52.3 | 1.78 / 4.20 / 3.18 | strict | 32 | 0.69 | 1.28 / 1.27 | -4.20 .. -0.00 (1.71) | 42 | 0 |
+| ss -40 C 1.8 V, CM 1.2 V | today | +54.4 / -60.3 | -0.02 / 6.88 / 3.70 | 8 flat steps | 24 | 1.00 | 0.87 / 0.86 | -6.82 .. -0.01 (3.00) | 69 | 0 |
+| ss -40 C 1.8 V, CM 1.2 V | comparator_bin | +53.5 / -59.4 | 2.08 / 4.93 / 3.64 | strict | 32 | 0.68 | 0.87 / 0.86 | -4.92 .. -0.00 (1.95) | 45 | 0 |
+| tt 27 C 1.8 V, CM 1.2 V | today | +67.1 / -74.7 | -0.05 / 8.54 / 4.57 | 8 flat steps | 24 | 1.00 | 0.73 / 0.73 | -8.54 .. -0.00 (3.76) | 85 | 0 |
+| tt 27 C 1.8 V, CM 1.2 V | comparator_bin | +66.0 / -73.7 | 2.54 / 5.88 / 4.51 | strict | 32 | 0.70 | 0.73 / 0.72 | -5.86 .. -0.00 (2.42) | 59 | 0 |
+| tt 27 C 1.8 V, CM 1.2 V | (a) 16-8-4-2-1 | +79.2 / -85.5 | 4.69 / 8.52 / 5.31 | strict | 32 | 0.50 | 1.03 / 1.02 | -8.45 .. -0.01 (2.74) | 52 | 0 |
+| ff 125 C 1.8 V, CM 1.2 V | today | +82.5 / -92.2 | -0.05 / 10.64 / 5.63 | 8 flat steps | 24 | 1.00 | 0.64 / 0.64 | -10.64 .. -0.00 (4.70) | 106 | 0 |
+| ff 125 C 1.8 V, CM 1.2 V | comparator_bin | +81.2 / -91.0 | 3.10 / 7.42 / 5.56 | strict | 32 | 0.69 | 0.64 / 0.64 | -7.34 .. -0.01 (2.99) | 74 | 0 |
+| ss -40 C 1.6 V, CM 1.2 V | today | +53.1 / -58.6 | -0.05 / 6.64 / 3.60 | 8 flat steps | 24 | 1.00 | 0.89 / 0.88 | -6.59 .. -0.01 (2.91) | 66 | 0 |
+| ss -40 C 1.6 V, CM 1.2 V | comparator_bin | +52.4 / -57.8 | 2.03 / 4.86 / 3.56 | strict | 32 | 0.68 | 0.88 / 0.87 | -4.82 .. -0.00 (1.89) | 45 | 0 |
+| ff 125 C 1.95 V, CM 1.2 V | today | +83.1 / -93.2 | -0.05 / 10.84 / 5.69 | 8 flat steps | 24 | 1.00 | 0.65 / 0.64 | -10.79 .. -0.00 (4.75) | 107 | 0 |
+| ff 125 C 1.95 V, CM 1.2 V | comparator_bin | +81.8 / -91.9 | 3.15 / 7.52 / 5.60 | strict | 32 | 0.68 | 0.65 / 0.64 | -7.51 .. -0.00 (3.02) | 76 | 0 |
+
+What the table says:
+
+- **32 distinct thresholds, strictly monotonic, at every corner and both
+  common modes.** Today's 8-4-2-1-1 gives 17 unit counts; in effect 24 distinct
+  thresholds: 8 steps flat (some 0.02 to 0.05 mV down), 7 small ones of 0.5 to
+  1.6 mV where a big bit's excess shows, and 16 of the full size.
+- **Steps 1.3 to 3.1 mV at tt, 0.9 V** (today up to 4.4), **2.5 to 5.9 mV at
+  1.2 V** (today up to 8.5); over the corners 0.88 to 4.2 mV at 0.9 V (today up
+  to 6.3) and 2.0 to 7.5 mV at 1.2 V (today up to 10.8). The range is today's
+  within 2 %. Bit 0 acts as 0.67 to 0.70 of bit 1 at every point.
+- **The logic's search ends within one step BELOW the offset, never within
+  half a step**, with either comparator: it keeps the largest code at which the
+  `vp` side still wins, so the threshold left is between minus one step and
+  zero. With `comparator_bin` that is at most 3.0 mV at tt 0.9 V (today 4.4)
+  and 5.9 mV at 1.2 V (today 8.5), 7.5 mV at worst (ff 125 C 1.95 V, 1.2 V;
+  today 10.8); the mean is a third lower. It never ended at
+  an end stop more than a step inside the range. The logic serves both
+  comparators unchanged.
+- **Each side alone is strictly monotonic too** (one array swept, the other
+  at 0, tt 27 C, 0.9 V): steps 0.54 to 2.1 mV on each side. Today's is not:
+  8 and 9 steps of 0 to -0.15 mV.
+- **Nothing is slower**: the decision delay is today's within 0.02 ns (the
+  short unit is 0.25 fF less load on each internal node). At the lowest common
+  mode the rules allow, fs -40 C with a 400 ns half period and 0.5 mV beyond
+  each instance's own threshold: 144 to 152 ns at 0.70 V (today 145 to 153;
+  (a) 207 to 219); at 0.65 V no comparator, today's included, brings an
+  output through `vdd`/2 within the 400 ns (the sign at the end is right):
+  `BOARD.md` A5's floor, unchanged.
+- **(a) does not buy twice the range**: the second array doubles the internal
+  nodes' capacitance (22.7 to about 43 fF), which dilutes every unit; the range
+  grows about 20 %, the steps stay today's size, and the decision is 47 % slower
+  (at the low common mode above too: 207 to 219 ns against 145 to 153). It
+  would not fit either: by my estimate from the core's layout, 31 units and
+  their switches need about 8 um more at each end of the comparator, where the
+  core's trim routes run.
+
+**In the macro, closed loop.** `sar_macro_zg`'s schematic netlist (the one its
+builder proved equal to the Virtuoso schematics) with its comparator replaced
+by the EXTRACTED today's comparator or `comparator_bin`, a bench offset in
+series with the comparator's `vp` input, and the same bench's Verilog-A copy of
+`sarlogic` with the trims crossed as on the chip: a calibration with the zero
+set (both plates on the `vn` pad), then conversions.
+
+| Corner (plates during the calibration) | Bench offset | Today's comparator: code (comparator alone predicts) | `comparator_bin`: code (predicts) | Conversions afterwards |
+|---|---|---|---|---|
+| tt 27 C 1.8 V (1.2 V) | +28.1 mV | 22 (22) | 22 (22) | all within one code; see below |
+| | -13.7 mV | 12 (12) | 12 (13, on a 0.62 mV margin) | |
+| | +6.1 mV | 16 (18, on a 0.30 mV margin) | 17 (17) | |
+| | -31.3 mV | 8 (8) | 8 (8) | |
+| ss -40 C 1.6 V (1.067 V) | +28.1 / -13.7 mV | 26 / 10 | 26 / 10 | within one code |
+| ff 125 C 1.95 V (1.3 V) | +28.1 / -13.7 mV | 20 / 14 | 20 / 14 | exact |
+
+Six of the eight tt calibrations end on the code the comparator alone
+predicts; the two others were on margins of 0.30 and 0.62 mV and ended one
+level lower: in the loop the thresholds sit at least 0.6 mV above the
+comparator-alone ones at 1.2 V (not explained; the plates' source impedance
+during the calibration is a guess). The conversions read what the residual
+says: today's comparator at +6.1 mV kept code 16 (its codes 17 and 18 are one
+level), a residual of 8.1 mV, and then reads 157 for 156 and 132 for 131.
+
+**Noise.** Transient noise to 10 GHz, tt 27 C, 0.9 V, the inputs held at four
+levels round each comparator's code-15/16 threshold, 148 decisions each,
+probit fit: 566 uV rms today, 556 uV rms on `comparator_bin`, the same within
+the fit's precision (about 10 %). The calibration's 4-of-7 vote works on steps
+of 1.3 mV and more, against this noise.
+
+**Not proven here.** Only Quantus' typical corner exists, so the units'
+capacitance has no process spread in these figures; no Monte Carlo (the units'
+mismatch, the comparator's own offset); the closed-loop runs are of
+`sar_macro_zg` with the comparator replaced in its netlist, not of a macro
+built on `comparator_bin` (that is the `sar_macro_zg2` builder's); the shift
+of 0.6 mV between the comparator alone and the loop is not explained.
+
+**For a converter built on `comparator_bin`** (the first peripheral keeps
+today's comparator; the logic serves both unchanged): the behavioural model's
+trim law is the sum over the code's set bits of 9.09 / 4.49 / 2.21 / 1 / 0.69
+times a bit-1 shift of about 2.2 mV at tt and 0.9 V (4.2 at 1.2 V), a side;
+firmware's dither (`sw/sensing_adc.h`) must step the code with the two codes
+complementary instead of today's units (one code is 1.3 to 3.1 mV at tt,
+0.9 V); `BOARD.md` C3 holds (same range, "reject 0 or 31"), the step is 1.3 to
+3.1 mV instead of up to 4.4, and the residual after a calibration is within
+one step below (true of today's converters as well).
+
