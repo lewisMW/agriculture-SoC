@@ -28,7 +28,12 @@
 //                 data memory is two blocks; OF_DMEM_HI is not there when
 //                 flip-flops are its upper half). In an RTL run a path may
 //                 be a memory of flip-flops (rtl/sl_sram_dffram.v, sl_sram_ff):
-//                 same pins and the same array m.RAM as a block's model,
+//                 same pins and the same array m.RAM as a block's model. In a
+//                 NETLIST such a memory is flops among the cells: there is no
+//                 path then, OF_<name>_FLOPS is defined instead, and the
+//                 memory is reached through openframe_ff_preload.vh
+//                 (ffram_gl_preload.py: of_dep_<name>, of_peek_<name>,
+//                 of_aq_<name>, of_ffclk_<name>),
 //                 OF_EXPRAM_L and OF_EXPRAM_H (128 each);
 //   OF_MEM_COMPILER defined: blocks from the DFFRAM compiler (same file), OF_IMEM
 //                 (1024 words), OF_DMEM, OF_EXPRAM_L and OF_EXPRAM_H (512 each);
@@ -267,6 +272,28 @@ module nanosoc_chip_pads (
   // the host link and UART2: P1[7:0] (GPIO 11, the mode strap P1[7], is an input
   // with the pad's pull-up, which the testbench's driver overrides; GPIO 0 and
   // GPIO 8, the data line, have the pull-up while the chip does not drive them)
+`ifdef OF_FF_PRELOAD
+  // Memories that are flops in the netlist (the memory wrapper's flip-flop
+  // memories; run_gl_sim.sh marks them OF_<name>_FLOPS): of_dep_<name> and
+  // of_peek_<name> as the blocks' gate netlists have them further down, and the
+  // memory's registered address of_aq_<name> and clock of_ffclk_<name>. (Here,
+  // before their first use: a wire has to be declared first.)
+  `include "openframe_ff_preload.vh"
+  reg [31:0] of_ffrb;
+  integer    of_ffbad, of_ffn;
+  reg [31:0] of_vec;
+  // A deposit into a flop stays only while its clock is quiet, and the flops'
+  // clock gates start unknown: wait for the clock to have run under reset.
+`ifdef OF_IMEM_LO_FLOPS
+`define OF_FF_CLK of_ffclk_OF_IMEM_LO
+`elsif OF_IMEM_HI_FLOPS
+`define OF_FF_CLK of_ffclk_OF_IMEM_HI
+`elsif OF_DMEM_FLOPS
+`define OF_FF_CLK of_ffclk_OF_DMEM
+`else
+`define OF_FF_CLK of_ffclk_OF_EXPRAM_L
+`endif
+`endif
 `ifdef OF_NO_HOST
   wire [7:0] of_nh;             // the host-link pads with nothing connected
   // The data line gets no pull here: the board has none. Its pad's own pull-up
@@ -279,7 +306,14 @@ module nanosoc_chip_pads (
   // memory after the boot ROM's dealings with the flash are over
   initial begin
     wait (u_flash.reads >= 1 && P1[8] === 1'b1);
-`ifdef OF_MEM_DFFRAM
+`ifdef OF_IMEM_LO_FLOPS
+    // flops in a netlist: no enable pin to watch. Once the flash is deselected the
+    // ROM leaves the instruction memory alone until it starts the program: it then
+    // reads the two vector words and the processor fetches from the memory without
+    // a pause. Eight changes of the memory's registered address are that start (one
+    // change, a write the bus bridge still held back, is not).
+    repeat (8) @(of_aq_OF_IMEM_LO);
+`elsif OF_MEM_DFFRAM
     wait (`OF_IMEM_LO .EN0 === 1'b1 && `OF_IMEM_LO .WE0 === 4'b0 && `OF_IMEM_LO .A0 === 0);
 `else
     wait (0);                   // only written for the pre-hardened DFFRAM blocks
@@ -510,18 +544,27 @@ module nanosoc_chip_pads (
   // The memory blocks' own delays: one SDF per block and corner, each value in
   // it given three times, so the choice of column does not matter here.
   initial begin
+`ifndef OF_IMEM_LO_FLOPS
     $sdf_annotate(`OF_SDF_512, `OF_IMEM_LO , , "sdf_imem_lo.log", "MAXIMUM");
+`endif
+`ifndef OF_IMEM_HI_FLOPS
     $sdf_annotate(`OF_SDF_512, `OF_IMEM_HI , , "sdf_imem_hi.log", "MAXIMUM");
+`endif
 `ifdef OF_DMEM_LO
     $sdf_annotate(`OF_SDF_128, `OF_DMEM_LO , , "sdf_dmem_lo.log", "MAXIMUM");
 `ifdef OF_DMEM_HI
     $sdf_annotate(`OF_SDF_128, `OF_DMEM_HI , , "sdf_dmem_hi.log", "MAXIMUM");
 `endif
+`elsif OF_DMEM_FLOPS
 `else
     $sdf_annotate(`OF_SDF_256, `OF_DMEM , , "sdf_dmem.log", "MAXIMUM");
 `endif
+`ifndef OF_EXPRAM_L_FLOPS
     $sdf_annotate(`OF_SDF_128, `OF_EXPRAM_L , , "sdf_expram_l.log", "MAXIMUM");
+`endif
+`ifndef OF_EXPRAM_H_FLOPS
     $sdf_annotate(`OF_SDF_128, `OF_EXPRAM_H , , "sdf_expram_h.log", "MAXIMUM");
+`endif
   end
 `endif
 `endif
@@ -592,12 +635,34 @@ module nanosoc_chip_pads (
     // idle, and the blocks' clock gates start unknown. So wait until every
     // block's write enables are low and its clock has run, which is the case
     // during reset, long before the boot code hands over to this program.
-    wait ((`OF_IMEM_LO .WE0 === 4'b0) && (`OF_IMEM_HI .WE0 === 4'b0) && (`OF_DMEM0 .WE0 === 4'b0)
+    // (A memory that is flops has no pin to watch: OF_<name>_FLOPS, below.)
+    wait (1'b1
+`ifndef OF_IMEM_LO_FLOPS
+          && (`OF_IMEM_LO .WE0 === 4'b0)
+`endif
+`ifndef OF_IMEM_HI_FLOPS
+          && (`OF_IMEM_HI .WE0 === 4'b0)
+`endif
+`ifndef OF_DMEM_FLOPS
+          && (`OF_DMEM0 .WE0 === 4'b0)
+`endif
 `ifdef OF_DMEM_HI
           && (`OF_DMEM_HI .WE0 === 4'b0)
 `endif
-          && (`OF_EXPRAM_L .WE0 === 4'b0) && (`OF_EXPRAM_H .WE0 === 4'b0));
+`ifndef OF_EXPRAM_L_FLOPS
+          && (`OF_EXPRAM_L .WE0 === 4'b0)
+`endif
+`ifndef OF_EXPRAM_H_FLOPS
+          && (`OF_EXPRAM_H .WE0 === 4'b0)
+`endif
+          );
+`ifndef OF_FF_PRELOAD
     repeat (8) @(posedge `OF_IMEM_LO .CLK);
+    #1;
+`endif
+`endif
+`ifdef OF_FF_PRELOAD
+    repeat (16) @(posedge `OF_FF_CLK);
     #1;
 `endif
     // the first word of the data memory: some value, or the boot ROM's skip word
@@ -606,7 +671,13 @@ module nanosoc_chip_pads (
 `else
     of_word = 32'h00000000;
 `endif
-`ifdef OF_MEM_GATES
+`ifdef OF_DMEM_FLOPS
+`ifdef OF_FF_CONTROL          // (a control, +define+OF_FF_CONTROL: one bit of the word goes in wrong;
+    of_dep_OF_DMEM(0, of_word ^ 32'h00000001);      //  the read-back below and the ROM must both see it)
+`else
+    of_dep_OF_DMEM(0, of_word);
+`endif
+`elsif OF_MEM_GATES
 `ifdef OF_DMEM_LO
     of_dep_OF_DMEM_LO(0, of_word);
 `else
@@ -621,6 +692,12 @@ module nanosoc_chip_pads (
 `endif
 `ifdef OF_NO_IMEM_PRELOAD
     $display("[OPENFRAME] the instruction memory is not preloaded: the program has to come from the flash");
+`ifdef OF_IMEM_VECTORS
+    // (run_gl_sim.sh, where the ROM reads the memory's first two words before anything
+    // wrote them and the lower half is flops in the netlist: the two words by the back door)
+    if ($value$plusargs("OF_IMEM_VEC0=%h", of_vec)) of_dep_OF_IMEM_LO(0, of_vec);
+    if ($value$plusargs("OF_IMEM_VEC1=%h", of_vec)) of_dep_OF_IMEM_LO(1, of_vec);
+`endif
 `else
     for (k = 0; k < IMEM_WORDS; k = k + 1) begin
       of_word = {of_image[4*k+3], of_image[4*k+2], of_image[4*k+1], of_image[4*k]};
@@ -629,7 +706,19 @@ module nanosoc_chip_pads (
 `elsif OF_MEM_GATES
       if (k < 512) of_dep_OF_IMEM_LO(k, of_word); else of_dep_OF_IMEM_HI(k - 512, of_word);
 `elsif OF_MEM_DFFRAM
-      if (k < 512) `OF_IMEM_LO .m.RAM[k] = of_word; else `OF_IMEM_HI .m.RAM[k-512] = of_word;
+      if (k < 512) begin
+`ifdef OF_IMEM_LO_FLOPS
+        of_dep_OF_IMEM_LO(k, of_word);
+`else
+        `OF_IMEM_LO .m.RAM[k] = of_word;
+`endif
+      end else begin
+`ifdef OF_IMEM_HI_FLOPS
+        of_dep_OF_IMEM_HI(k - 512, of_word);
+`else
+        `OF_IMEM_HI .m.RAM[k-512] = of_word;
+`endif
+      end
 `else
       `OF_IMEM .mem[k] = of_word;
 `endif
@@ -649,6 +738,33 @@ module nanosoc_chip_pads (
 `endif
     if (of_last >= 4 * IMEM_WORDS)
       $display("[OPENFRAME] ERROR: the image is larger than the %0d byte instruction memory", 4 * IMEM_WORDS);
+`ifdef OF_FF_PRELOAD
+    // what went into flops by the back door: is it still there four clock cycles on?
+    repeat (4) @(posedge `OF_FF_CLK);
+    #1;
+    of_ffbad = 0; of_ffn = 0;
+`ifndef OF_NO_IMEM_PRELOAD
+    for (k = 0; k < IMEM_WORDS; k = k + 1) begin
+      of_word = {of_image[4*k+3], of_image[4*k+2], of_image[4*k+1], of_image[4*k]};
+`ifdef OF_IMEM_LO_FLOPS
+      if (k < 512) begin of_peek_OF_IMEM_LO(k, of_ffrb); of_ffn = of_ffn + 1; if (of_ffrb !== of_word) of_ffbad = of_ffbad + 1; end
+`endif
+`ifdef OF_IMEM_HI_FLOPS
+      if (k >= 512) begin of_peek_OF_IMEM_HI(k - 512, of_ffrb); of_ffn = of_ffn + 1; if (of_ffrb !== of_word) of_ffbad = of_ffbad + 1; end
+`endif
+    end
+`endif
+`ifdef OF_DMEM_FLOPS
+`ifdef OF_BOOT_SKIP
+    of_word = 32'h50494B53;
+`else
+    of_word = 32'h00000000;
+`endif
+    of_peek_OF_DMEM(0, of_ffrb); of_ffn = of_ffn + 1; if (of_ffrb !== of_word) of_ffbad = of_ffbad + 1;
+`endif
+    if (of_ffbad == 0) $display("[OPENFRAME] %0d words put into flip-flop memories by the back door are in their flops at %0t", of_ffn, $time);
+    else $display("[OPENFRAME] ERROR: %0d of %0d words put into flip-flop memories by the back door did not stay in their flops", of_ffbad, of_ffn);
+`endif
 `ifdef OF_ZERO_RAM
 `ifdef OF_MEM_COMPILER
     for (k = 0; k < 512; k = k + 1) begin
