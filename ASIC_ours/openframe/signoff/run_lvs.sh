@@ -24,6 +24,11 @@
 #     taps in the same substrate, and without the marker both grounds stamp it and
 #     every macro cell gets an extra pin (build 2 of 8 Dec). The copy is for LVS
 #     only; the submitted GDS has no such marker.
+#   - "Run Result : MATCH" does not say whether the extraction joined two nets through
+#     a well or the substrate: lvs_stamping.py reads the run's summary for that after
+#     every run (LVS_STAMPING: PASS: no stamping conflict; none is known on this chip)
+#     and this script fails on one. LVS_ISOLATE_ARGS="-rd control_skip=0" is the
+#     control of that judge: the full run with ONE macro left without its substrate cut.
 #   - Each frame supply has several pins on the wrapper's edge, joined outside
 #     it by the frame, so texts of one supply name are one net here
 #     (virtual_connect -name). The core grid itself carries no text: it gets
@@ -95,7 +100,7 @@ export LVS_EXTRA_LEF="$MEMLEF"
 LVS_GDS="$ST/$TOP.gds"
 case " $* " in
   *" --full sar_afe "*|*" --full adc "*)
-    klayout -b -r "$SD/lvs_isolate_macros.py" -rd gds="$ST/$TOP.gds" -rd out="$IN/$TOP.lvs.gds" -rd top="$TOP" \
+    klayout -b -r "$SD/lvs_isolate_macros.py" -rd gds="$ST/$TOP.gds" -rd out="$IN/$TOP.lvs.gds" -rd top="$TOP" ${LVS_ISOLATE_ARGS:-} \
         || { echo "lvs_isolate_macros.py failed"; exit 2; }
     LVS_GDS="$IN/$TOP.lvs.gds" ;;
 esac
@@ -119,4 +124,7 @@ case " $* " in
         echo "RESULT FAIL: no $OUT/$TOP.spi (the extraction did not finish)"; SUP_RC=1
     fi ;;
 esac
-[ "$LVS_RC" -eq 0 ] && [ "$SUP_RC" -eq 0 ]
+# what the comparison does not show: two nets joined through a well or the substrate
+echo "=== stamping conflicts of the extraction (lvs_stamping.py)"
+python3 "$SD/lvs_stamping.py" "$OUT"; STAMP_RC=$?
+[ "$LVS_RC" -eq 0 ] && [ "$SUP_RC" -eq 0 ] && [ "$STAMP_RC" -eq 0 ]
