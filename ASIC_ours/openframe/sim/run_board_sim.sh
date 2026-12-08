@@ -117,7 +117,19 @@
 #                           "flash: in place", no program line. Give
 #                           TIMEOUT_NS: the run ends there;
 #      OF_LD=<script>       the program's linker script (run_gl_sim.sh); with
-#                           ROMLESS the default is ../sw/openframe_expram.ld.
+#                           ROMLESS the default is ../sw/openframe_expram.ld;
+#      BOARD_ADCV=1         a known voltage on each converter's input, a
+#                           different one for each, stepped after every sample
+#                           (of_adc_value_mon.sv; BOARD_ADCV_ARGS adds its
+#                           plusargs): the values the program prints are then
+#                           checked against the ideal code of each converter's
+#                           own input (below). Use of_logger_sim_all, which
+#                           prints all four converters.
+# The VALUES: every line of the logger's form ("t=<n> adc 1h=<code> ...") is
+# checked by board_value_check.py: against the ideal codes of the inputs with
+# BOARD_ADCV=1, otherwise against the codes the converters' model reports; one
+# capture a line, in order (a repeated or stale sample fails). A line that
+# matches no capture is FAIL.
 # Exits 0 on PASS (with EXPECT_FAIL=1: on the expected FAIL), 1 otherwise, 2
 # when nothing was simulated.
 # =====================================================================
@@ -209,6 +221,7 @@ case "${XIP_IO3:-}" in
     *) echo "XIP_IO3: low or nodrive"; exit 2;;
 esac
 export -n DEADMEM 2> /dev/null      # (run_gl_sim.sh has the option too: the bench is named once, here)
+[ -n "${BOARD_ADCV:-}" ] && MON="$MON $SD/of_adc_value_mon.sv -top of_adc_value_mon ${BOARD_ADCV_ARGS:-}"
 if [ "$MODE" = sdf ]; then export XRUN_OPTS="${XRUN_OPTS--nonotifier} $MON"
 else                       export XRUN_OPTS="${XRUN_OPTS:-} $MON"; fi
 
@@ -310,6 +323,9 @@ grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration
 # (a run in which the ROM must stop ends on the time limit: that one line is not an error then)
 ENDS=; [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}${XIP_HELD:-}" ] && ENDS="no end of test"
 grep -a "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" | grep -v -e "${ENDS:-^\$}" | grep -q . && fail "errors (above)"
+# what the program printed: each logger line's codes against the converters (board_value_check.py)
+python3 "$SD/board_value_check.py" "$RL" || fail "a printed ADC value is not what its converter converted from its input (above)"
+[ -n "${BOARD_ADCV:-}" ] && ! grep -a -q "^\[ADCV\] [0-9]" "$RL" && fail "BOARD_ADCV=1 and no converter input was reported"
 
 if [ -n "${EXPECT_FAIL:-}" ]; then
     [ -z "$why" ] && { echo "RESULT: PASS, where a FAIL was expected"; exit 1; }
