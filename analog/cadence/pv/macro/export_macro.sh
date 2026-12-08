@@ -10,6 +10,8 @@
 #              nothing collides with the standard-cell/SRAM/IO GDS (or with
 #              another variant)
 #   CELL.lef   CLASS BLOCK abstract: pins, OBS on li1..met5, antenna areas
+#              (gate and diffusion per pin, and the macro's own metal and cut
+#              area on each pin per layer, traced from the GDS by antenna.py)
 #   CELL__<corner>.lib  timing/capacitance model per corner of the digital
 #              flow's MMMC (ss_100C_1v60 tt_025C_1v80 tt_100C_1v80 ff_100C_1v95)
 #   CELL.v     port declaration (black box)
@@ -17,14 +19,22 @@
 #
 # Usage:  ./export_macro.sh [--cell CELL]... [OUTDIR]
 #         (default: all three cells, into <repo>/ASIC_ours/macros/sar_afe)
+#         AFE_NAME=sar_afe_hv ./export_macro.sh --cell sar_afe_hv
+#         (the macro on the high-voltage switch: afe_lay.il; its views go to
+#         <repo>/ASIC_ours/macros/sar_afe_hv, its netlists are sar_afe_hv's)
 #
 # Run each cell's sign-off first; this script uses their outputs:
 #   ../run_lvs.sh sar_adc CELL --blackbox sarcta__C0  (CDL)
-#   ../run_pex.sh sar_adc sar_afe --blackbox sarcta__C0
+#   ../run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"
 #       (wire C, optional; the variants are sar_afe mirrored/rotated, so its
 #       extraction gives their pin capacitances too)
 # Env overrides: SKY130, CDSLIB (default ../../cds.lib), LVSROOT (default
-# ../runs/lvs), PEXROOT (../runs/pex), EXPORTROOT (../runs/export).
+# ../runs/lvs), PEXROOT (../runs/pex), EXPORTROOT (../runs/export), SCH (the
+# Spectre netlist of sar_afe's schematic: default the extraction run's
+# sar_afe.sch.scs, else the AMS flow's copy).
+# The supplies are named in one place, the table at the top of
+# export_macro.py; the export stops if the layout's pins, or the ports of a
+# netlist it reads, do not fit it.
 # Needs virtuoso, strmout, klayout and python3 on PATH (the Cadence box).
 # =====================================================================
 set -euo pipefail
@@ -39,8 +49,15 @@ LVSROOT="${LVSROOT:-$PV/runs/lvs}"
 PEXROOT="${PEXROOT:-$PV/runs/pex}"
 EXPORTROOT="${EXPORTROOT:-$PV/runs/export}"
 LAYERMAP="$SKY130/libs/sky130_fd_pr_main/sky130_fd_pr_main.layermap"
-SCH="$REPO/agriculture_soc_main/AMS/spice/sar_afe.sch.scs"   # all variants: one circuit
-PEX="$PEXROOT/sar_afe/sar_afe.pex.scs"
+# the macro's base name: its netlists and the default cells and output dir
+BASE="${AFE_NAME:-sar_afe}"
+PEX="$PEXROOT/$BASE/$BASE.pex.scs"
+# all variants: one circuit. run_pex.sh netlists the schematic next to the
+# extraction; the AMS flow keeps a copy, which can be older than the library.
+if [ -z "${SCH:-}" ]; then
+  SCH="$PEXROOT/$BASE/$BASE.sch.scs"
+  [ -f "$SCH" ] || SCH="$REPO/agriculture_soc_main/AMS/spice/$BASE.sch.scs"
+fi
 
 die(){ echo "ERROR: $*" >&2; exit 2; }
 CELLS=(); OUT=""
@@ -51,12 +68,12 @@ while [ $# -gt 0 ]; do
     *) OUT="$1"; shift;;
   esac
 done
-[ ${#CELLS[@]} -gt 0 ] || CELLS=(sar_afe sar_afe_r sar_afe_b)
-OUT="${OUT:-$REPO/ASIC_ours/macros/sar_afe}"
+[ ${#CELLS[@]} -gt 0 ] || CELLS=("$BASE" "${BASE}_r" "${BASE}_b")
+OUT="${OUT:-$REPO/ASIC_ours/macros/$BASE}"
 
 for t in virtuoso strmout klayout python3; do command -v "$t" >/dev/null || die "$t not on PATH"; done
-[ -f "$SCH" ] || die "no schematic netlist $SCH (netlist_spectre.sh sar_adc sar_afe $SCH)"
-PEXOPT=(); if [ -f "$PEX" ]; then PEXOPT=(--pex "$PEX" --pex-top sar_afe); else echo "WARN: no $PEX; pin capacitances are gate-only"; fi
+[ -f "$SCH" ] || die "no schematic netlist $SCH (netlist_spectre.sh sar_adc $BASE $SCH)"
+PEXOPT=(); if [ -f "$PEX" ]; then PEXOPT=(--pex "$PEX" --pex-top "$BASE"); else echo "WARN: no $PEX; pin capacitances are gate-only"; fi
 export LC_ALL="${LC_ALL:-en_US.utf8}" LANG="${LANG:-en_US.utf8}" SKY130
 mkdir -p "$OUT"
 
@@ -71,11 +88,11 @@ for CELL in "${CELLS[@]}"; do
   echo "INCLUDE $(cd "$(dirname "$CDSLIB")" && pwd)/$(basename "$CDSLIB")" > cds.lib
   echo "=== $CELL"
 
-  echo ">>> [1/3] pins and outline (afe_pins.il) ..."
+  echo ">>> [1/4] pins and outline (afe_pins.il) ..."
   PINS_CELL="$CELL" PINS_OUT="$RUN/$CELL.pins" virtuoso -nograph -replay "$SCRIPT_DIR/afe_pins.il" -log afe_pins.log > /dev/null 2>&1 || true
   [ -s "$CELL.pins" ] || { grep -h "Error" afe_pins.log | head; die "pin dump failed (see $RUN/afe_pins.log)"; }
 
-  echo ">>> [2/3] GDS (strmout, subcells prefixed $PREFIX) ..."
+  echo ">>> [2/4] GDS (strmout, subcells prefixed $PREFIX) ..."
   strmout -library sar_adc -topCell "$CELL" -view layout -strmFile "$CELL.raw.gds" \
     -layerMap "$LAYERMAP" -case preserve -convertPin geometryAndText \
     -logFile strmout.log -summaryFile strmout.sum > /dev/null 2>&1 \
@@ -83,10 +100,19 @@ for CELL in "${CELLS[@]}"; do
   klayout -b -r "$SCRIPT_DIR/gds_prefix.py" -rd src="$CELL.raw.gds" -rd dst="$OUT/$CELL.gds" \
     -rd top="$CELL" -rd prefix="$PREFIX" | tee gds_prefix.log
 
-  echo ">>> [3/3] LEF, Liberty, Verilog, CDL ..."
-  python3 "$SCRIPT_DIR/export_macro.py" --cell "$CELL" --pins "$CELL.pins" \
-    --sch "$SCH" --sch-top sar_afe ${PEXOPT[@]+"${PEXOPT[@]}"} \
+  echo ">>> [3/4] antenna trace of the GDS (antenna.py) ..."
+  klayout -b -r "$SCRIPT_DIR/antenna.py" -rd gds="$OUT/$CELL.gds" -rd cell="$CELL" \
+    -rd pins="$RUN/$CELL.pins" -rd out="$RUN/$CELL.ant" | tee antenna.log
+  [ -s "$CELL.ant" ] || die "antenna trace failed (see $RUN/antenna.log)"
+
+  echo ">>> [4/4] LEF, Liberty, Verilog, CDL ..."
+  python3 "$SCRIPT_DIR/export_macro.py" --cell "$CELL" --pins "$CELL.pins" --ant "$CELL.ant" \
+    --sch "$SCH" --sch-top "$BASE" ${PEXOPT[@]+"${PEXOPT[@]}"} \
     --cdl "$CDL" --prefix "$PREFIX" --out "$OUT" | tee export.log
   ( cd "$OUT" && md5sum "$CELL".{gds,lef,v,cdl} "$CELL"__*.lib > "$RUN/md5.txt" )
   echo "    wrote $OUT: $(cd "$OUT" && ls "$CELL".* "$CELL"__*.lib | tr "\n" " ")"
 done
+
+echo "=== the views against each other and the supply table (check_views.py)"
+klayout -b -r "$SCRIPT_DIR/check_views.py" -rd dir="$OUT" -rd cells="${CELLS[*]}" \
+  || die "the hand-off views in $OUT disagree (see above)"

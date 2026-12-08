@@ -7,14 +7,14 @@ on the Cadence box; run `source ~/.bashrc` first to get the licence and tool pat
 
 | Script | Does |
 |---|---|
-| `run_lvs.sh <LIB> <CELL>` | strmout → GDS, `si` → CDL, then Pegasus LVS. Exits 0 only on MATCH. `--rc` also writes the Quantus input. `--cdl-only` only netlists. `--blackbox SUBCELL` compares a subcell by its pins only, and `--exclude-hcell SUBCELL` compares it flattened into its parent (see below). |
-| `run_drc.sh <LIB> <CELL>` | strmout + Pegasus DRC. `violations.txt` separates REAL rules from density/fill rules (CDR/CDRW), which only chip fill can meet. |
+| `run_lvs.sh <LIB> <CELL>` | strmout → GDS, `si` → CDL, then Pegasus LVS. Exits 0 only on MATCH. `--rc` also writes the Quantus input. `--cdl-only` only netlists. `--blackbox SUBCELL` compares a subcell by its pins only, and `--exclude-hcell SUBCELL` compares it flattened into its parent (see below). `--sch-views "schematic_hv"` puts schematic views before `schematic` in the netlister's view list (the core's `layout_hv` option); the CDL starts with `*.EXPAND_ON_M_FACTOR` (`--no-expand-m` leaves it out). |
+| `run_drc.sh <LIB> <CELL>` | strmout + Pegasus DRC. `violations.txt` separates REAL rules from density/fill rules (CDR/CDRW), which only chip fill can meet. Runs with the deck's fill-block layers kept apart from its res layers. |
 | `run_pex.sh <LIB> <CELL>` | LVS `--rc` → Quantus (`rc_coupled`, ground `vss`) → OA view `av_extracted` → `<CELL>.pex.scs`. Takes `--blackbox`, `--exclude-hcell` and `--filter-source` too. Run it on our own cells only: Hee's and Jaime's cells already have an `av_extracted` view of their own, which it would overwrite. |
 | `netlist_spectre.sh <LIB> <CELL> <OUT> [views]` | Spectre netlist of a cell as `subckt <CELL> … ends`, with its children. |
 | `lvs_deck.sh` | Prints the PDK LVS deck with our fixes applied (below). The deck itself isn't committed; the script generates it from `$SKY130`. |
 | `rebind_moved.il` | After Erick's cells are copied from `sky130_analog_lib` into `sar_adc`, points their references at the copies and runs Check-and-Save. |
-| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics (`schgen.il`, `afe_sch.il`), the comparator wrapper (`cmp_lay.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). |
-| `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of `sar_afe`, `sar_afe_r` and `sar_afe_b` to `ASIC_ours/macros/sar_afe`. |
+| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics (`schgen.il`, `afe_sch.il`), the comparator wrapper (`cmp_lay.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). For the chip's macros on the analog team's core: `sar_macro.il` (the thin top cells `sar_macro`, `sar_macro_hv` and their mirrored variants) and `sar_ant_bridge.il` (the met5 bridge on the core's top-plate routes, an edit inside the core); see the last section. |
+| `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of a macro and its variants to `ASIC_ours/macros/<name>`: `sar_afe*` by default, `AFE_NAME=sar_macro` or `sar_macro_hv` for the macros on the core. `export_macro.py` writes the views from one supply table, `antenna.py` traces each pin's antenna areas from the GDS, `check_views.py` checks the views against each other, and `gds_prefix.py` renames every cell below the macro's top `<macro>__<cell>` (the CDL likewise), so several macros can share one chip. |
 | `macro/innovus_smoke/` | Innovus smoke test of those views with `sky130_fd_sc_hd`: all three variants along the bottom of one die. |
 
 Outputs go to `runs/` (gitignored).
@@ -318,3 +318,175 @@ run's `si` directory. The normal Spectre netlister then netlists the OA
 extracted view, so devices come out with the model names the sky130 model files
 define (`nfet_01v8`, `cap_mim_m3_1 l= w=`). Parasitics are plain
 `capacitor`/`resistor`.
+
+## The chip's macros on the core: `sar_macro` and `sar_macro_hv` (7 Dec 2026)
+
+The chip places the core `sar_adc/sar` through a thin top cell per switch
+option, made by `macro/sar_macro.il`. The top cell places one layout view of
+`sar` unchanged and adds, at its own level, only what place and route needs:
+
+| Macro | Core view | Size (µm) | Analog inputs | Digital pins |
+|---|---|---|---|---|
+| `sar_macro` | `sar:layout` (1.8 V switch) | 293.795 × 569.32 | `vp`, `vn`, left edge (met3) | right edge (met3) |
+| `sar_macro_hv` | `sar:layout_hv` (5 V switch) | 293.795 × 569.32 | left edge | right edge |
+| `sar_macro_r`, `sar_macro_hv_r` | the same, mirrored | 293.795 × 569.32 | right edge | left edge |
+
+What the top cell adds:
+- **Placement of the core** at (6.7, 70.04): its left edge (the `vp`/`vn` pins)
+  on x = 0, and its lowest shape (the bottom row of `vref` decaps) just above
+  y = 0. 70.04 µm is a multiple of 0.68 µm, so the core's met3 pins stay on the
+  `sky130_fd_sc_hd` met3 tracks (0.34 + 0.68 k).
+- **A 2 µm strip right of the core.** Each of the core's met3 pins on its right
+  edge carries on to the macro's edge. `latch_out`, a met1 pin on the core's
+  edge, steps up to met3 on the nearest track (y = 283.9 µm in the macro).
+- **Pins** over the core's pins, with their names. The six met4 supply straps
+  (`vssa`, `vdda`, `vref` from each edge inward) carry on over the decap rows
+  to the macro's top and bottom edges; in the rows the core has no metal under
+  them, and the decoupling below runs its met1 to met3 there.
+- **`vdda` decoupling (8 Dec 2026).** The core has well under 1 pF from `vdda`
+  to `vssa`, and the chip's converters decide together: with the bond wire and
+  the board in series, Spectre puts `vdda` at a core 43 mV low in the 5 ns after
+  a decision (four transistor-level cores, 300 ns half period). The top cell
+  adds about 245 pF of thin-oxide MOS capacitance in the core's two `vref` decap
+  rows (macro y 0 to 70 and 499 to 569 µm), which hold only the core's met3,
+  capm, via3 and met4: eight `nfet_01v8` pcells (l 4 µm, 62 fingers of 15.5 µm,
+  30,752 µm² of gate), gate on `vdda`, source, drain and body on `vssa`. Per row
+  two mirrored pairs share their gate bars and their body taps; met1 `vssa`
+  plates cover the taps and the strips' ends and run out to the `vssa` straps,
+  met2 `vdda` strips cover the gate bars and run out to the `vdda` straps, and a
+  full-height via stack at each strap (clear of the core's met3) goes up into
+  the strap. The outline, the pins and the core are unchanged; the generator
+  stops if the rows hold anything of the core below met3, or met3 where the
+  stacks go. Capacitance at 1.8 V (Spectre, the devices as netlisted): 244 pF
+  tt 27 °C, 235 pF ss 100 °C, 251 pF ff 100 °C. From the extracted macro's
+  pins: 247 pF at 10 MHz, and 2.0 Ω in series from 30 MHz to 300 MHz, with the
+  extraction joining each supply at one place, so that one row sits behind the
+  straps' full length (about 7 Ω of met4 there and back); fed at both edges, as
+  the chip's grid does, the rows' own plates and strips leave about 0.3 to
+  0.6 Ω (by hand: met1 plates 1.6 to 1.9 µm wide over 277 µm). Leakage: the PDK's
+  models have no gate-tunnelling current (`igcmod = igbmod = 0`) and source,
+  drain and body sit at `vssa`, so the simulated leakage is zero; for 4.1 nm of
+  oxide at 1.8 V tunnelling is of the order of nA per macro. In closed loop
+  (one extracted macro beside three schematic cores, all converting together
+  through the bond and board model), the comparator's own supply node inside
+  the extracted macro moves by at most 1.0 mV in the 5 ns after a decision,
+  against 34 mV with the macro extracted before the decoupling.
+- **met1 under the arrays (8 Dec 2026).** The met1 fill block keeps the chip's
+  fill out of the arrays, where the core has almost no met1 (2.5 % of the
+  blocked 80,808 µm²; 6 % as the deck's measure, met1 grown by 0.6 µm). With
+  two macros 306 µm apart, 700 µm windows that hold parts of both fell to
+  76.3 % against the deck's 80 % (`CDR.m1.local.min`, after the chip's fill).
+  Every unit capacitor (`mim_cap_adc`, 648 with the dummies, on an 8.8 µm
+  pitch) now gets the same met1 square: 4.4 µm, centred under the unit's own
+  solid 4.8 µm `vssa` met2 shield, 0.2 µm inside it, tied to it by four via1
+  cuts. The pattern is grounded, regular and the same in both arrays, and the
+  shield (with the met3 bottom plate above it) lies between it and the top
+  plate everywhere; the gaps between units, where top-plate met4 runs with
+  nothing under it, get no met1. In the blocked area met1 rises to 18.1 %
+  (31.1 % as the deck's measure), which puts the worst window at about 83 %.
+  Extracted top-plate capacitance to fixed nets moves by 0.03 fF on each side
+  (139.90 / 139.74 fF before, `sar_macro`), the same on both, so gain and
+  matching do not change; `sample` gains 2.6 fF.
+- **Fill blocks** over the two arrays with the gap between them, the inputs'
+  corridor, and the comparator with the latch: diffusion, poly, li1 and met1
+  to met5 `fill_block` (GDS 65/98, 66/98, 67/98, 68/98 to 72/98), and the same boxes on the
+  older obstruction layers `cfom` and `cmm1` to `cmm5` `waffleDrop` (GDS 22/24,
+  62/24, 105/52, 107/24, 112/4, 117/4), which are the only ones some releases
+  of the open PDK's Magic read (`MACRO_OLD_FILLBLOCK=0` leaves them out).
+  Pegasus reports the older layers as `diff.oldfill.2` and `m1.oldfill.2` to
+  `m5.oldfill.2`, "not supported", which `run_drc.sh` files with the fill rules.
+  Poly needs its own block: the PDK's fill deck (`Sky130_FILLGEN/fillgen.v08.pvl`)
+  keeps poly fill out of `poly_fill_block` (66/98) and of drawn diffusion and
+  poly, not out of the diffusion block. Until 8 Dec 2026 the macros had no poly
+  block, so a chip fill run would have put poly fill over the arrays and the
+  comparator.
+- **The PR boundary** (the LEF's SIZE).
+
+The schematic is the core's symbol with a pin per core pin, and the eight
+decoupling devices (`DCAP0` to `DCAP7`, as placed).
+
+**The boundary differs from `sar_afe`'s:** `vp`/`vn` for `vinp`/`vinn`, and one
+output, `latch_out`, for `outp`/`outn`: the comparator decision (1 when the
+`vp` side wins), through two inverters on each side to the core's SR latch,
+held there, and driven out by an inverter on the latch's inverted output. The core's `trima` loads its `vn`
+side, so raising `trima` lowers the decision threshold, the opposite of
+`sar_afe`. Behavioural model: `agriculture_soc_main/ADC/sim/sar_macro_model.v`.
+
+**The met5 bridge (an edit inside the core).** Each comparator input gate
+(0.30 µm²) is wired to its array's top plate on met1/met2, so from the met4
+etch on it carries the array's met4 top-plate grid: a partial side-area ratio
+of 23,604 against a limit of about 2,700 (2600 + 400 per µm² of diffusion on the
+net). `macro/sar_ant_bridge.il` takes each input to its top plate over a met5
+bridge in the gap between the arrays instead: it removes the M1M2 via that joins
+the array's met1 stub to the comparator's met2 riser, and adds a met1 strap and
+a met1-to-met5 stack on the array side, the riser carried on with a
+met2-to-met5 stack on the comparator side, and a 1.6 µm met5 bridge between
+them (N at y 211, P at y 218.3 in the core's frame, clear of the comparator
+clock's met5). No device changes, so the schematic is unchanged. It edits
+`sar:layout` and `sar:layout_hv` alike, refuses to run twice, and before it
+draws anything checks every new shape against the metal of other nets, at the
+core's level and inside its cells, and stops with the offending object.
+
+| Check (7 Dec 2026) | `sar:layout` | `sar:layout_hv` |
+|---|---|---|
+| Pegasus LVS of the core as committed (`--blackbox sarcta__C0`; `layout_hv` with `--sch-views schematic_hv`) | MATCH | MATCH |
+| The same after the bridge | MATCH | MATCH |
+| Pegasus DRC after the bridge, real violations | 0 | 0 |
+| Antenna, each comparator input gate, partial side-area ratio: met4 / met5 | 23,604 → 13.3 / 47 | 23,604 → 13.3 / 47 |
+
+| Check (8 Dec 2026, with the decoupling and the met1 under the arrays) | `sar_macro`, `sar_macro_r` | `sar_macro_hv`, `sar_macro_hv_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0`; hv with `--sch-views schematic_hv`) | MATCH, 34 ports; 496 decoupling fingers against 8 devices, reduced to 1 : 1 | MATCH, 34 ports (the same) |
+| Pegasus DRC, real violations | 0 (17 fill rules: 11 density rules and the 6 `oldfill.2` warnings; poly's local minimum is met now) | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 630 FETs, 716 MIM caps, 44.0k C, 33.8k R | 632 FETs, 718 MIM caps, 43.9k C, 33.8k R |
+| Top-plate capacitance to `vssa`, `vdda` and `vref` (extracted; P / N) | 139.93 / 139.77 fF (139.90 / 139.74 without the met1 under the arrays) | 140.77 / 140.61 fF (140.74 / 140.58) |
+| Antenna (partial side-area model), the decoupling's gate net, li1 / met1 / met2 / met3 / met4 | 0.007 / 0.025 / 0.030 / 0.016 / 0.064 (limits 75 / 400 / 400 / 400 / 6,832); no other net changes, and `vssa` at met4 (19,378 against 12,688 before) now passes on the devices' diffusion; the met1 under the arrays changes no ratio | the same |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
+
+**Two macros on one chip.** Both options use the cell names `sar`, `cdac_8b`,
+`bootstrap_sw` (and others) with different contents. The export renames every
+cell below a macro's top `<macro>__<cell>`, in the GDS and in the CDL. Across
+the four exported macros no cell name occurs twice (534 cells), and no CDL
+subckt either. A test top holding `sar_macro` and `sar_macro_hv` 60 µm apart,
+with a `vssa` strap of each joined on met5, is LVS MATCH cell for cell. The
+join matters: the substrate is one region under both macros, and with the two
+grounds apart Pegasus reports "Stamping conflict in SCONNECT", gives the
+substrate to one of them, and the other macro's cells each get an extra pin.
+The chip's power grid joins them in metal.
+
+**Regenerate** (from a directory whose `cds.lib` includes `analog/cadence/cds.lib`;
+`macro/sar_ant_bridge.il` is already applied to the committed core):
+```
+MACRO_DIR=$PWD/macro MACRO_VIEW=layout    virtuoso -nograph -replay macro/sar_macro.il
+MACRO_DIR=$PWD/macro MACRO_VIEW=layout_hv virtuoso -nograph -replay macro/sar_macro.il
+MACRO_DIR=$PWD/macro MACRO_VIEW=layout    MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro.il
+MACRO_DIR=$PWD/macro MACRO_VIEW=layout_hv MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro.il
+./run_lvs.sh sar_adc sar_macro --blackbox sarcta__C0
+./run_lvs.sh sar_adc sar_macro_hv --blackbox sarcta__C0 --sch-views schematic_hv   # and the _r cells
+./run_drc.sh sar_adc sar_macro                                                     # each cell
+./netlist_spectre.sh sar_adc sar_macro_hv runs/sar_macro_hv.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
+./run_pex.sh sar_adc sar_macro --gnd vssa --filter-source "C (CP)"
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_hv --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro    SCH=runs/pex/sar_macro/sar_macro.sch.scs macro/export_macro.sh --cell sar_macro --cell sar_macro_r
+AFE_NAME=sar_macro_hv SCH=runs/sar_macro_hv.sch.scs            macro/export_macro.sh --cell sar_macro_hv --cell sar_macro_hv_r
+```
+`run_pex.sh` netlists the schematic with the plain view list, so for the hv macro
+the schematic netlist the export reads comes from `netlist_spectre.sh` with
+`schematic_hv` first.
+
+The timing arc clk → `latch_out` in the liberty files (rising edge of `clk`),
+rise / fall: 3.1 / 2.9 ns at tt 25 °C, 3.0 / 2.8 ns at tt 100 °C, 5.1 / 4.7 ns
+at ss 100 °C 1.60 V and 2.0 / 1.8 ns at ff 100 °C 1.95 V: Spectre delays of
+the core's schematic (comparator, buffers, latch and output driver) with the
+inputs at a 0.9 V common mode, 5 mV apart, into 20 fF, times 1.6 for the
+wiring an extraction adds.
+**Below an input common mode of about 0.8 V the decision takes tens of ns**,
+which a library cannot express; the inputs' common mode must stay above that.
+
+**Trim sense.** The core's `trima` loads its `vn` side, so raising `trima`
+lowers the threshold on vp − vn: the opposite of `sar_afe`. With the tape-out
+branch's `sarlogic`, the chip connects `.trima(trimb)`, `.trimb(trima)` at the
+macro. The macros keep the core's pin names and sense.
+
+Not done: the Innovus smoke test of these views.

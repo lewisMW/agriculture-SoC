@@ -1,8 +1,12 @@
 ; schgen.il -- build a schematic from a connection list (SKILL, batch).
 ;
 ;   m1SchBuild(lib cell insts pins)
-;     insts: list of (name lib cell x y conns)  conns: (("term" "net") ...)
-;            every symbol terminal must appear in conns
+;     insts: list of (name lib cell x y conns [props])
+;            conns: (("term" "net" [stub direction]) ...), every symbol
+;            terminal must appear; the direction ("left" "right" "up" "down")
+;            overrides the guess from the pin's place on the symbol
+;            props: (("param" "type" value) ...), set on the instance as is
+;            (no CDF callbacks run: give every derived parameter too)
 ;     pins:  list of (name direction x y)       direction: "input" "output"
 ;                                               or "inputOutput"
 ; Each instance terminal gets a short wire stub carrying a net label, and
@@ -42,13 +46,17 @@ procedure(m1SchBuild(lib cell insts pins)
         master = dbOpenCellViewByType(ilib icell "symbol" nil "r")
         unless(master error("no symbol %s/%s" ilib icell))
         inst = dbCreateInst(cv master name x:y "R0")
+        ; optional 7th element: instance parameters, (name type value) each
+        foreach(pr nth(6 spec)
+          unless(dbCreateProp(inst nth(0 pr) nth(1 pr) nth(2 pr))
+            error("%s: cannot set %s" name nth(0 pr))))
         foreach(term master~>terminals
           let((net fig xy)
             net = cadr(assoc(term~>name conns))
             unless(net error("%s: terminal %s of %s/%s has no net" name term~>name ilib icell))
             fig = car(term~>pins)~>fig
             xy = dbTransformPoint(centerBox(fig~>bBox) inst~>transform)
-            m1Stub(cv xy m1PinDir(inst xy) net)))
+            m1Stub(cv xy caddr(assoc(term~>name conns)) || m1PinDir(inst xy) net)))
         ; conns naming a terminal the symbol lacks is a spec error too
         foreach(c conns
           unless(member(car(c) master~>terminals~>name)
@@ -69,6 +77,29 @@ procedure(m1SchBuild(lib cell insts pins)
       schViewToView(lib cell lib cell "schematic" "symbol" "schSchemToPinList" "schPinListToSymbolGen")
       printf("SCHGEN %s/%s symbol generated\n" lib cell))
     car(res) == 0))
+
+; m1SymDropStale(lib cell names): delete the cell's symbol view when its
+; terminals are not exactly `names`, so that the next m1SchBuild generates it
+; again from the schematic (schViewToView cannot overwrite an existing symbol
+; in batch mode, but it can make a new one). The cell's base CDF goes with
+; the symbol: it holds the old terminal order for the netlisters, and with a
+; CDF present schViewToView asks whether to overwrite it, in a modal dialog
+; that ends a batch replay. Does nothing when the symbol agrees or does not
+; exist. Nothing may instantiate the symbol: a generated symbol places its
+; pins afresh.
+procedure(m1SymDropStale(lib cell names)
+  let((cv have cdf)
+    cv = dbOpenCellViewByType(lib cell "symbol" nil "r")
+    when(cv
+      have = sort(copy(cv~>terminals~>name) 'alphalessp)
+      dbPurge(cv)
+      unless(equal(have sort(copy(names) 'alphalessp))
+        unless(ddDeleteObj(ddGetObj(lib cell "symbol"))
+          error("cannot delete the stale symbol %s/%s" lib cell))
+        cdf = cdfGetBaseCellCDF(ddGetObj(lib cell))
+        when(cdf cdfDeleteCDF(cdf))
+        printf("SCHGEN %s/%s symbol%s deleted, its terminals were %L\n" lib cell
+               if(cdf " and base CDF" "") have)))))
 
 ; m1SymAddPin(lib cell name from dx): give an existing symbol the terminal
 ; `name` as a copy of terminal `from`'s pin, stub and label, placed dx past
