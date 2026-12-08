@@ -365,16 +365,29 @@ proc of_signoff_reports {dir tag} {
         foreach_in_collection c [all_clocks] { puts $fh [format "%-12s %s" [get_object_name $c] [get_property $c is_propagated_clock]] }
         close $fh
     } e]} { catch {close $fh}; puts "timing_margins.tcl: timing_clock_modes_${tag}.rep failed: $e" }
-    # the worst paths per kind of check, then at the pins
+    # the worst paths per kind of check, then at the pins. The tool refuses -check_type
+    # together with -late / -early ("incompatible options": the six sections were empty
+    # on the chip of 8 Dec), and without a side it takes the hold-side check types only
+    # in simultaneous setup/hold mode: so the six are written in that mode, without a
+    # side (on that chip's database: 20 paths each), and the mode is put back after.
+    # The cost is two more timing updates, into the mode and out of it (about four
+    # minutes each on that chip).
+    set _sim [get_db timing_enable_simultaneous_setup_hold_mode]
+    set_db timing_enable_simultaneous_setup_hold_mode true
     foreach {side types} {late {setup recovery clock_gating_setup} early {hold removal clock_gating_hold}} {
         set f ${t}_checks_${tag}_$side.rep
         file delete -force $f
         foreach ct $types {
             set fh [open $f a]; puts $fh "\n######## check type: $ct ########"; close $fh
-            if {[catch { report_timing -$side -check_type $ct -max_paths 20 -path_type full_clock >> $f } e]} {
+            if {[catch { report_timing -check_type $ct -max_paths 20 -path_type full_clock >> $f } e]} {
                 puts "timing_margins.tcl: [file tail $f], $ct: $e"
+                set fh [open $f a]; puts $fh "REPORT_ERROR: $e"; close $fh
             }
         }
+    }
+    set_db timing_enable_simultaneous_setup_hold_mode $_sim
+    foreach {side types} {late {setup recovery clock_gating_setup} early {hold removal clock_gating_hold}} {
+        set f ${t}_checks_${tag}_$side.rep
         foreach {what args} [list "from the input pins" [list -from [all_inputs]] "to the output pins" [list -to [all_outputs]]] {
             set fh [open $f a]; puts $fh "\n######## $what ########"; close $fh
             if {[catch { report_timing -$side {*}$args -max_paths 20 -path_type full_clock >> $f } e]} {

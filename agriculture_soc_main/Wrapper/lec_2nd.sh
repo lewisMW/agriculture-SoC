@@ -236,30 +236,61 @@ fi
 # ---- the adapter of the first team's RTC, its copy against the original ----------
 # RTC/rtc_control_2nd.v (module rtc_control_2nd) against RTC/rtc_control_v1core.v
 # (module rtc_control_2), the first team's RTC (RTC/rtc_control.v) read on both
-# sides: every output and flop EQUIVALENT (the copy differs in its name alone).
+# sides. The copy differs in its name and in one bound (mk_2nd.py): a read whose
+# two samples differ is re-run at most three times, counted in rr_n.
+#   rtc_adapter        rr_n held at 0 in the copy (the bound never reached, as
+#                      within the tick's rule): every output and flop EQUIVALENT,
+#                      and rr_n's two flops the only key points without a partner;
+#   rtc_adapter_bound  rr_n free: exactly PREADY and PRDATA[31:0] NON-EQUIVALENT
+#                      (a read that completes on the bound) and every flop
+#                      EQUIVALENT: the bound changes the bus answer and nothing
+#                      else. (Also the control of the run above.)
 RTCG="$AGRI/RTC/rtc_control_v1core.v"; RTCR="$AGRI/RTC/rtc_control_2nd.v"; RTCC="$AGRI/RTC/rtc_control.v"
-{   echo "set log file lec_rtc_adapter.log -replace"
-    echo "read design -verilog2k -golden $RTCG $RTCC"
-    echo "read design -verilog2k -revised $RTCR $RTCC"
-    echo "set root module rtc_control_2 -golden"
-    echo "set root module rtc_control_2nd -revised"
-    echo "set mapping method -unreach"
-    echo "set system mode lec"
-    echo "report unmapped points -summary"
-    echo "add compared points -all"
-    echo "compare"
-    echo "report compare data -summary"
-    echo "exit -force"; } > lec_rtc_adapter.do
-: > lec_rtc_adapter.log
-"$LEC" -XL -nogui -dofile lec_rtc_adapter.do > lec_rtc_adapter.out 2>&1
-s="$(awk '/^\/\/ Command: report compare data -summary/{p=1; next} /^\/\/ Command:/{p=0} p' lec_rtc_adapter.log \
-     | grep -E '^(Equivalent|Non-equivalent|Abort|Not-compared|Inverted-equivalent)' | tr -s ' ' | tr '\n' ';')"
-if [ -n "$s" ] && ! echo "$s" | tr ';' '\n' | grep -v '^$' | grep -qv '^Equivalent ' &&
-   ! grep -q 'unmapped key points which will not be compared' lec_rtc_adapter.log; then
-    np=$((np+1)); echo "rtc_adapter (the adapter's copy rtc_control_2nd against rtc_control_2 of rtc_control_v1core.v): as expected: $s"
-else
-    nf=$((nf+1)); echo "rtc_adapter (the adapter's copy against the original): NOT as expected: ${s:-no result, see $W/lec_rtc_adapter.out}"
-fi
+rtc_run() {    # <name> <hold: 1 = rr_n held at 0> <what>
+    local c="$1" hold="$2" what="$3" s neq names un ok=0
+    {   echo "set log file lec_$c.log -replace"
+        echo "read design -verilog2k -golden $RTCG $RTCC"
+        echo "read design -verilog2k -revised $RTCR $RTCC"
+        echo "set root module rtc_control_2 -golden"
+        echo "set root module rtc_control_2nd -revised"
+        [ "$hold" = 1 ] && echo "add instance constraints 0 rr_n_reg[0] rr_n_reg[1] -revised"
+        echo "set mapping method -unreach"
+        echo "set system mode lec"
+        echo "report unmapped points"
+        echo "add compared points -all"
+        echo "compare"
+        echo "report compare data -class nonequivalent"
+        echo "report compare data -summary"
+        echo "exit -force"; } > "lec_$c.do"
+    : > "lec_$c.log"
+    "$LEC" -XL -nogui -dofile "lec_$c.do" > "lec_$c.out" 2>&1
+    s="$(awk '/^\/\/ Command: report compare data -summary/{p=1; next} /^\/\/ Command:/{p=0} p' "lec_$c.log" \
+         | grep -E '^(Equivalent|Non-equivalent|Abort|Not-compared|Inverted-equivalent)' | tr -s ' ' | tr '\n' ';')"
+    if [ -z "$s" ]; then
+        echo "$c ($what): NO RESULT (licence? see $W/lec_$c.out)"; nf=$((nf+1)); return
+    fi
+    neq="$(echo "$s" | tr ';' '\n' | grep -E '^Non-equivalent' | awk '{print $NF}')"; neq="${neq:-0}"
+    # the key points without a partner: rr_n's two flops in the copy, nothing else
+    un="$(awk '/^\/\/ Command: report unmapped points/{p=1; next} /^\/\/ Command:/{p=0} p && /\([GR]\)/{print $1, $NF}' \
+          "lec_$c.log" | LC_ALL=C sort | tr '\n' ' ')"
+    names="$(awk '/^\/\/ Command: report compare data -class nonequivalent/{p=1; next} /^\/\/ Command:/{p=0}
+                  p && /^Compared points are: Non-equivalent/{h=1; next}
+                  p && h && /\(G\)/{print $NF; h=0}' "lec_$c.log" | LC_ALL=C sort -u)"
+    if [ "$un" = "(R) /rr_n_reg[0] (R) /rr_n_reg[1] " ]; then
+        if [ "$hold" = 1 ]; then
+            echo "$s" | tr ';' '\n' | grep -v '^$' | grep -qv '^Equivalent ' || ok=1
+        else
+            [ "$neq" = 33 ] && [ "$(echo "$names" | grep -cE '^/(PREADY|PRDATA\[[0-9]+\])$')" = 33 ] &&
+                ! echo "$s" | tr ';' '\n' | grep -v '^$' | grep -qvE '^(Equivalent|Non-equivalent) ' &&
+                ! echo "$s" | tr ';' '\n' | grep -E '^Non-equivalent' | grep -qvE '^Non-equivalent 33 0 33 ?$' && ok=1
+            echo "    different: $(echo "$names" | tr '\n' ' ' | cut -c1-160)"
+        fi
+    fi
+    if [ $ok = 1 ]; then np=$((np+1)); echo "$c ($what): as expected: $s without a partner: $un"
+    else nf=$((nf+1)); echo "$c ($what): NOT as expected: $s without a partner: ${un:-none}"; fi
+}
+rtc_run rtc_adapter 1 "the adapter's copy rtc_control_2nd, re-run bound held off, against rtc_control_2 of rtc_control_v1core.v: equivalent"
+rtc_run rtc_adapter_bound 0 "the same with the bound free: only PREADY and PRDATA differ"
 
 echo "=== LEC-2ND: $np PASSED, $nf FAILED ==="
 [ "$nf" = 0 ]

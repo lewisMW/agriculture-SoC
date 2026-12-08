@@ -40,7 +40,8 @@
 // it cannot be full in that cycle).
 //
 // Ties together (as adc_apb_wrapper_rev2.v):
-//   - rtc_control_2  : autonomous PL031-based RTC. Arms a periodic alarm (period
+//   - rtc_control_2  : autonomous PL031-based RTC [this copy: rtc_control_2nd, the
+//                    first team's RTC, no PL031]. Arms a periodic alarm (period
 //                    = alarm_offset seconds) and pulses rtc_trig. Also exposes
 //                    the PL031 registers to firmware via APB passthrough.
 //   - wrapper_control_2 (FSM) : on each trigger runs one ADC conversion and
@@ -111,6 +112,9 @@
 //                            takes adc_trima_ovr/adc_trimb_ovr instead of its
 //                            calibration's codes (reset 0)
 //   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)
+//                            [this copy: the first team's RTC, at the PL031's
+//                            offsets and names, with the differences listed in
+//                            RTC/rtc_control_2nd.v's header]
 //   0x220 fifo_clear    (WO) any write flushes the FIFO
 //   0x224 rtc_alarm_off (RW) polling period in RTC seconds (default below)
 //   0x228 rtc_ctrl      (RW) bit0 = autonomous-polling enable (reset = 1)
@@ -118,6 +122,9 @@
 //                            i.e. half the PCLK frequency in Hz (reset
 //                            RTC_PRESCALE_RESET). The tick itself is divided
 //                            from PCLK outside this block, from RTC_PRESCALE.
+//                            [this copy: on the chip RTC_PRESCALE drives nothing;
+//                            the tick is the first peripheral's, whose
+//                            rtc_prescale must stay at 16 or more]
 // Change adc_clkdiv, adc_samplediv and the trim override (0x138-0x140) only while
 // the ADC is idle (autonomous polling off, rtc_ctrl bit0 = 0, and then
 // status[3:2] = 0: otherwise a trigger can start a capture between the two).

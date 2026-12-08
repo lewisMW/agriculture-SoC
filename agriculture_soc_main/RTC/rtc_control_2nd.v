@@ -11,6 +11,11 @@
 //     peripheral's when mk_2nd.py's RTC is "first_team", and is not instantiated
 //     otherwise.) The core it drives, rtc_control of RTC/rtc_control.v, is the first
 //     team's file as it is.
+//   - a passthrough read whose two samples differ is re-run at most three times
+//     (rr_n; the fourth run completes with its last sample), so that a tick faster
+//     than the rule (rtc_prescale 0 or 1) cannot hold the bus for ever. Within the
+//     rule no read is re-run twice and the copy behaves as the source, cycle for
+//     cycle.
 // Everything the text below says of the source's module holds for this one,
 // read with those differences.
 // -----------------------------------------------------------------------------
@@ -102,7 +107,8 @@
 //   C1 counter -> PCLK (32 bit, 2-flop copy, can tear for one PCLK): every
 //      read is double-sampled: the time is used only when two consecutive
 //      PCLK samples agree (control-unit reads at each tick; passthrough reads
-//      are re-run when the READ and RESP cycle values differ).
+//      are re-run when the READ and RESP cycle values differ; at most three
+//      times in this copy, see fw_ok).
 //   C2 load request -> CLK1HZ (one flop): its output is used one whole 1 Hz
 //      period later, which is its resolution time (MTBF beyond any concern).
 //   C3 load acknowledge -> PCLK (no flop): feeds only the request flop, which
@@ -230,6 +236,7 @@ reg         lr_pend;
 reg  [2:0]  lr_ticks;           // ticks still to wait after a load write
 reg         init_ccr;           // RTCCR = 1 still to be written (after a reset)
 reg         icr_evt;            // firmware wrote 1 to RTCICR
+reg  [1:0]  rr_n;               // re-runs of the passthrough read under way
 wire [2:0]  fw_word;
 wire        fw_req, own_req, lr_busy, cb_fw, cb_done, fw_ok, cb_imsc_done;
 
@@ -504,7 +511,13 @@ assign lr_busy      = (lr_ticks != 3'd0);
 assign own_req      = init_ccr | imsc_req | (lr_pend & ~lr_busy);
 assign cb_fw        = (cb_src == SRC_FW);
 assign cb_done      = (cb_st == CB_END);
-assign fw_ok        = cb_done & cb_fw & (core_pwrite | cb_defer | (rd_a == rd_b));
+// A read is re-run at most three times: the fourth run completes with the
+// sample of the core's RESP cycle (rd_b, the time as it stood a few PCLK
+// earlier) even if its two samples differ. Within the rule above (a tick of
+// at least 32 PCLK) no read is re-run twice, so the bound is never reached;
+// with a faster tick (rtc_prescale 0 or 1 makes the time change every two
+// PCLK) the samples may never agree, and the bus must not wait for ever.
+assign fw_ok        = cb_done & cb_fw & (core_pwrite | cb_defer | (rd_a == rd_b) | (rr_n == 2'd3));
 // (a deferred or outside-the-map read has rd_a = rd_b = 0)
 assign cb_imsc_done = cb_done & (cb_src == SRC_IMSC);
 
@@ -527,6 +540,7 @@ always @(posedge PCLK or negedge rst_n) begin
         lr_pend      <= 1'b0;
         init_ccr     <= 1'b1;
         icr_evt      <= 1'b0;
+        rr_n         <= 2'd0;
     end else begin
         if (cb_hold != 2'd0)   cb_hold  <= cb_hold - 2'd1;
         if (!decide && icr_evt) icr_evt <= 1'b0;   // taken by the alarm logic
@@ -587,6 +601,7 @@ always @(posedge PCLK or negedge rst_n) begin
             last_fw <= cb_fw;
             if (cb_fw) begin
                 fw_taken <= 1'b0;   // done, or re-run a read whose two samples differ
+                rr_n     <= fw_ok ? 2'd0 : rr_n + 2'd1;
                 if (core_pwrite && !cb_defer && core_paddr == A_ICR && core_pwdata[0])
                     icr_evt <= 1'b1;
             end else begin
