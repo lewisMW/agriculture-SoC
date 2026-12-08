@@ -16,7 +16,7 @@
 #   lvs      run_lvs.sh, macros as black boxes; port ties          3 min / 10 GB   MATCH, macro supplies PASS, port ties PASS
 #   lvsfull  run_lvs.sh --bb-default --full adc                    3 min / 2 GB    MATCH, every macro at transistor level
 #   antenna  antenna_adc.py, adc_macro_gds_check.py               5-9 min / 5.3 GB  ANTENNA_ADC: PASS (KNOWN COUNT PASS, MACROS as expected); ADC_MACRO_GDS: PASS
-#   antchip  run_antenna_chip.sh, the whole chip                  25 min / 3.3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' recorded items exactly)
+#   antchip  run_antenna_chip.sh, the whole chip                  17-25 min / 3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' recorded items exactly; no memory block's item over MEMORY_LIMIT_FACTOR, default 2, times its limit). ANTENNA_JOBS=4: its four stage groups side by side, about 3 GB each
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
 #   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=<n> mismatches=0 x=0 (Icarus on PATH)
 #   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
@@ -27,10 +27,20 @@
 #   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
-#   atpg     run_atpg.sh on scan's netlist                         ~1 h / 6 GB     ATPG: PASS (the whole chip, then each sensing peripheral's ADC block; ATPG_TIMEOUT_H for a larger chip)
+#   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
+#   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
-#   census, drcclass, fillclass   the three short verdicts on their own (to judge an
-#            earlier run's outputs again: CHAIN_JOIN=1 and that run's <out>)
+#   census, antjudge, drcclass, fillclass   the short verdicts on their own (to judge an
+#            earlier run's outputs again with this tree's judges: CHAIN_JOIN=1 and that
+#            run's <out>; antjudge is antchip's verdict on the reports already there)
+#   config   not a step to ask for: every run_chain.sh begins with it. build_config.py
+#            reads what the build under check is made of from the build's OWN records (the
+#            512-word block's hardening from the database's LEF, cross-checked with the
+#            build's synthesis log and this tree's config.tcl; the macro list; the memory
+#            arrangement) into <out>/config.out, and the lane stops (BUILD_CONFIG: FAIL)
+#            if they contradict each other. The steps then take the block's views
+#            (OF_DFFRAM512), the macro list and the census's memory expectation
+#            (OF_BUILD_OUTPUTS) from those records, whatever this tree's config.tcl says
 #   wait:<step>   not a check: wait (up to CHAIN_WAIT_MIN, default 240 min) until <step> of
 #            another lane has ended in <out>/status, and stop this lane if it did not end
 #            with rc=0 (e.g. wait:stream before the steps that read the GDS)
@@ -48,6 +58,15 @@
 #
 # Environment (nothing machine-specific is written here):
 #   DFFRAM_ROOT   the memory blocks' views (required by stream, lvs, lec)
+#   DFFRAM512_ROOT  the released 512-word block's directory, for a build made with it
+#                 (default: DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT; the chain stops at its
+#                 head with a message naming this variable if the block is not there)
+#   MEMORY_LIMIT_FACTOR  antchip: a memory block's antenna item over that many times its
+#                 limit fails. Default 2 (the hardened chip's criterion); "none" judges by
+#                 the blocks' records alone, and chain_verdict.sh then does not pass antchip
+#   ANTENNA_JOBS  antchip: stage groups side by side (run_antenna_chip.sh; default 1)
+#   DRC_MIN_FREE_GB  the memory run_chip_drc.sh waits for (default 20), also for the DRC
+#                 inside the fill step, which CHAIN_DRC_ARGS does not reach
 #   CF_PDK_ROOT   the shuttle's PDK copy for the stream-out (required by stream)
 #   CHAIN_LOCKS   a directory of <tool>.lock files to take with flock (innovus, pegasus,
 #                 xcelium, conformal); none if unset
@@ -55,34 +74,41 @@
 #                 <tool> (e.g. CHAIN_LOCK_INNOVUS=innovus2 for a second lane)
 #   CHAIN_GUARD   a command to run every step under (a memory or time guard); none if unset
 #   CHAIN_JOIN    1: join an <out> that exists (lanes)
-#   CHAIN_DB      the sign-off database to check, if not the tree's own (an earlier
+#   CHAIN_DB      the sign-off database to check, if not the tree's own (another
 #                 build's, with this tree's scripts; the stream-out still refuses a
 #                 database whose build inputs are not this checkout's)
 #   CHAIN_OUTPUTS that build's synthesis outputs directory (scan report, scan DEF, gate
-#                 netlist, ROM image), if not the tree's Cadence/outputs
+#                 netlist, ROM image, and its records: of_mem_config.vh, of_adc_macros.txt),
+#                 if not the tree's Cadence/outputs. Default with CHAIN_DB: the outputs
+#                 directory beside the database's scripts directory
+#   ADC_MACROS    the macro of each converter, only for a database of another build that
+#                 recorded none (no of_adc_macros.txt: the builds before 8 Dec 15:00)
 #   ANTENNA_ADC_ARGS  options for antenna_adc.py (e.g. "-rd margin=300": its region is the
 #                 macros' boxes grown by 800 um, which with macros in two rows is most of
 #                 the chip: more memory and time than the 5.3 GB and 5 to 12 min of one row)
 #   CHAIN_DRC_ARGS  options for run_chip_drc.sh (e.g. "--min-free-gb 12": it waits until
 #                 20 GB of memory are available by default, which lanes beside it may
 #                 not leave for a long time)
-#   CENSUS_EXPECT the blocks expected in the netlist, "<cell>=<n> ..." (e.g. the memory
-#                 blocks of a build with the two-block data memory); the ADC macros are
-#                 always compared with config.tcl's adc_macros
+#   CENSUS_EXPECT more to require of the netlist, "<cell>=<n> ..."; the ADC macros and
+#                 the memories are always judged against the build's records (config)
 #   BENCH         the ADC scan bench, if not ../sim/tb_adc_scan.v
 # The Cadence tools must be on PATH (the shell's own set-up).
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,74p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,96p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
 STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=${CHAIN_DB:-$OF/Cadence/scripts/openframe_project_wrapper_signoff}
 [ -d "$DB" ] || { echo "no sign-off database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"
-# the synthesis outputs of the build (scan report, scan DEF, gate netlist, ROM image)
-OUTS=${CHAIN_OUTPUTS:-$OF/Cadence/outputs}
-if [ -n "${CHAIN_OUTPUTS:-}" ]; then
+# the synthesis outputs of the build (scan report, scan DEF, gate netlist, ROM image, and
+# its records): CHAIN_OUTPUTS; else, for another build's database, the outputs directory
+# beside its scripts directory; else the tree's
+if [ -n "${CHAIN_OUTPUTS:-}" ]; then OUTS=$CHAIN_OUTPUTS
+elif [ -n "${CHAIN_DB:-}" ] && [ -d "$(dirname "$DB")/../outputs" ]; then OUTS="$(cd "$(dirname "$DB")/../outputs" && pwd)"
+else OUTS=$OF/Cadence/outputs; fi
+if [ "$OUTS" != "$OF/Cadence/outputs" ]; then
     export SCAN_REPORT="${SCAN_REPORT:-$OUTS/openframe_project_wrapper_scan_chains_44pin.rep}" SCAN_DEF="${SCAN_DEF:-$OUTS/openframe_project_wrapper.def}"
 fi
 [ -e "$O" ] && [ "${CHAIN_JOIN:-0}" != 1 ] && mv "$O" "$O.prev-$(date +%Y%m%d-%H%M%S)"
@@ -101,7 +127,18 @@ waitfor () { local s=$1 n=0
     done
     grep "^STEP $s rc=" "$O/status" | tail -1 | grep -q "rc=0 " || { echo "wait:$s: it did not pass; this lane stops" | tee -a "$O/status"; return 1; }; }
 cd "$OF"
+# ---- the build under check, from its own records (see "config" above) ----------------
+python3 signoff/build_config.py chain --db "$DB" --outputs "$OUTS" ${CHAIN_DB:+--other-build} --env "$O/config.env.$$" > "$O/config.out.$$" 2>&1; crc=$?
+if [ $crc -eq 0 ]; then
+    . "$O/config.env.$$"
+    # the 512-word block's views must be where the steps will look for them
+    [ -z "${OF_DFFRAM512:-}" ] || signoff/dffram512.sh dir > /dev/null 2>> "$O/config.out.$$" || { crc=2; echo "BUILD_CONFIG: FAIL (the 512-word block's views: the line above)" >> "$O/config.out.$$"; }
+fi
+mv "$O/config.env.$$" "$O/config.env" 2> /dev/null; mv "$O/config.out.$$" "$O/config.out"
+st config "rc=$crc"; grep -E "^DFFRAM512x32:|^ADC macros:|^  in all:|^FAIL|^dffram512.sh:|^BUILD_CONFIG" "$O/config.out"
+[ $crc -eq 0 ] || { echo "run_chain.sh: the build's records do not agree ($O/config.out): no step run"; exit 2; }
 for s in $STEPS; do case $s in
+  config)  : ;;
   wait:*)  waitfor "${s#wait:}" || exit 1 ;;
   stream)  run stream $(lk innovus) signoff/run_stream_out.sh $O/stream $DB PDK_ROOT=${CF_PDK_ROOT:?set CF_PDK_ROOT}
            judge census python3 signoff/block_census.py $O/stream/openframe_project_wrapper.pg.flat.v ${CENSUS_EXPECT:-} ;;
@@ -113,6 +150,8 @@ for s in $STEPS; do case $s in
   antenna) run antenna klayout -b -r signoff/antenna_adc.py -rd gds=$GDS -rd out=$O/antenna_adc.txt ${ANTENNA_ADC_ARGS:-}
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
+  antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
+           ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   scan)    run scan $(lk innovus) $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
@@ -129,6 +168,8 @@ for s in $STEPS; do case $s in
            judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
   fillclass) judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
   atpg)    NET_DIR=$O/scan/net run atpg signoff/run_atpg.sh $O/atpg $DB ;;
+  atpgfull) NET_DIR=$O/scan/net PARTS=full run atpgfull signoff/run_atpg.sh $O/atpg_full $DB ;;
+  atpgadc) NET_DIR=$O/scan/net PARTS=adc run atpgadc signoff/run_atpg.sh $O/atpg_adc $DB ;;
   cf)      run cfprj signoff/make_cf_project.sh $O/stream $O/cf_project
            echo "then: the shuttle's precheck on a project directory of its own, in its container (signoff/run_precheck_cf.sh)" ;;
   *) echo "unknown step $s" | tee -a "$O/status" ;;

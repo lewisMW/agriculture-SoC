@@ -137,7 +137,14 @@ case "${OF_MEM:-prebuilt}" in
               # the 512-word block: its own directory FIRST when the build has the
               # released block (config.tcl's of_dffram512; dffram512.sh). The first
               # directory that holds <master>.gds is the one taken (stream_out.tcl).
+              # Which one: what the DATABASE was built with (build_config.py reads its own
+              # LEF and cross-checks the build's log and this tree's config.tcl), not what
+              # this tree's config.tcl says today.
+              K512="$(python3 "$SD/build_config.py" dffram512 --db "$DB" ${OF_DFFRAM512:+--other-build})" \
+                  || { echo "$K512"; echo "run_stream_out.sh: the 512-word block of the database is not the one this run would stream"; exit 2; }
+              [ "$K512" = none ] || export OF_DFFRAM512="$K512"
               D512="$("$SD/dffram512.sh" dir)" || exit 2
+              "$SD/dffram512.sh" which > "$OUT/dffram512.txt"     # (run_lvs.sh takes the block's pins by this record)
               if [ "$D512/layout/gds" != "$MEMGDS" ]; then
                   [ -s "$D512/layout/gds/DFFRAM512x32.gds" ] || { echo "no $D512/layout/gds/DFFRAM512x32.gds (../fetch_dffram.sh; DFFRAM512_ROOT)"; exit 2; }
                   MEMGDS="$D512/layout/gds $MEMGDS"

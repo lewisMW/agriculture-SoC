@@ -100,10 +100,14 @@ small () {   # small <block> <ss|tt|ff> <min|nom|max>: the block's file for a co
 }
 # the 512-word block: the repository's has one library per corner by the corner's name;
 # the shuttle's released one (config.tcl's of_dffram512 release; dffram512.sh says which
-# and where) has the two kinds the small blocks have. A tree from before that choice, or
-# without the helper, has the repository's block.
-W512="$("$SD/dffram512.sh" which 2> /dev/null)" || W512=repository
-D512="$("$SD/dffram512.sh" dir 2> /dev/null)" || D512="$MEM"
+# and where) has the two kinds the small blocks have. Which one: what the DATABASE was
+# built with (build_config.py reads the database's own LEF), not what this tree's
+# config.tcl says; no fall-back if its views are not found.
+K512="$(python3 "$SD/build_config.py" dffram512 --db "$DB" --other-build)" || { echo "$K512"; exit 2; }
+[ "$K512" = none ] || export OF_DFFRAM512="$K512"
+W512="$("$SD/dffram512.sh" which)" || exit 2
+D512="$("$SD/dffram512.sh" dir)" || exit 2
+echo "DFFRAM512x32: the $W512 block's libraries, from $D512"
 big () {   # big <the repository block's corner name> <ss|tt|ff> <min|nom|max>
     if [ "$W512" != release ]; then echo "$MEM/timing/lib/$1/DFFRAM512x32__$1.lib"
     elif [ "$USE_ETM" = 1 ]; then echo "$D512/timing/pt-etm/DFFRAM512x32/$2/DFFRAM512x32.$3.lib"
