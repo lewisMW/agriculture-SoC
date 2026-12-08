@@ -20,6 +20,10 @@
 # form): a scan flop stitched nowhere else fails by name. The chains' lengths are synthesis's,
 # whatever they are (the flip-flop memories make them longer); the bench holds chains
 # up to its TMAX - 400 bits (../sim/tb_scan_gl.v) and says so if one is longer.
+# TOOL_LOCK_INNOVUS, TOOL_LOCK_XCELIUM (environment; run_chain.sh sets them): a command
+# prefix, "flock <lock file>", under which the Innovus run and the simulation are started,
+# each for its own run only: the Innovus slot is free again before the simulator's is
+# waited for. Without them nothing is locked here (a caller's own lock is then the only one).
 # Output: <out_dir>/net (sim netlist), xrun.log, scan_check.txt. Exit 0 only if both pass.
 # =====================================================================
 set -uo pipefail
@@ -37,7 +41,7 @@ SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 
 # 1. flat netlist with power pins from the routed database
 if [ ! -f "$OUT/net/SIM_NETLIST_OK" ]; then
-    innovus -stylus -no_gui -batch -execute "set DB $DB; set OUT $OUT/net" \
+    ${TOOL_LOCK_INNOVUS:-} innovus -stylus -no_gui -batch -execute "set DB $DB; set OUT $OUT/net" \
         -files "$SD/../sim/write_sim_netlist.tcl" < /dev/null > "$OUT/netlist.log" 2>&1
     [ -f "$OUT/net/SIM_NETLIST_OK" ] || { echo "sim netlist failed, see $OUT/netlist.log"; exit 1; }
 fi
@@ -106,7 +110,7 @@ adc_models () {
 MODELS="$(adc_models "$OUT/net/openframe_project_wrapper.sim.v")" || exit 2
 # 3. simulate: unit-delay power-aware cell models, as run_gl_sim.sh
 cd "$OUT"
-xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
+${TOOL_LOCK_XCELIUM:-} xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
      -top tb_scan_gl "$SD/../sim/tb_scan_gl.v" "$OUT/net/openframe_project_wrapper.sim.v" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
      $MODELS $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1

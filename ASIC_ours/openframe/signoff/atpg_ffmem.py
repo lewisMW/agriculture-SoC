@@ -283,6 +283,7 @@ def rules(argv):
                 group_lines += ["%s\t%s\t%s\t*" % (grp, mod, insts[i][1]) for i in sorted(members)]
             group_lines += ["read data taken\t%s\t%s\t%s" % (mod, insts[i][1], p) for i, p in sorted(set(recv))]
     print("atpg_ffmem.py: %s" % net)
+    on_chains = False
     if records is not None:
         try:
             aw, sw, src = build_config.memory_records(build_config.outputs_dir(records or None))
@@ -294,6 +295,7 @@ def rules(argv):
             else:       # (a design without the records and without an array: nothing to compare)
                 print("  no flip-flop array in the netlist and no memory records of a build to compare with (%s)" % e)
         on_scan = bool(plan) and sw.get("OF_HARDEN_FF_SCAN", 0)
+        on_chains = bool(on_scan) and any(ffw for _, _, _, ffw in plan)
         for region, tag, _, ffw in plan:
             n = per.get(tag, {}).get("storage flops", 0)
             # (with the build's OF_HARDEN_FF_SCAN the arrays are on the scan chains: their flops are scan
@@ -347,7 +349,8 @@ def rules(argv):
               "memory), the firmware memory test (of_mem_test) and the gate-level runs: a functional test, not a scan test" % (
                   len(rule_lines), tot["storage flops"], tot["clock gates"] + tot["buffers on the gated clocks"], tot["cells of the read multiplexer"], 2 * pins_apart, pins_apart))
     else:
-        print("FFMEM: no flip-flop memory in this netlist: nothing set apart")
+        print("FFMEM: %s: nothing set apart" % ("the flip-flop memories are ON the scan chains (OF_HARDEN_FF_SCAN): their faults are in the fault model, tested by scan"
+                                                 if on_chains else "no flip-flop memory in this netlist"))
     for f in fails[:12]:
         print("FAIL: %s" % f)
     if len(fails) > 12:

@@ -58,7 +58,13 @@
 # needs drc; reset, adcscan and atpg need scan's netlist (wait:scan in another lane);
 # scan, rom, lec, sta and reff need only the database and the tree. Three lanes that fit
 # 32 GB beside the container precheck are in ../README.md ("The chain in lanes").
-# The lec step writes a netlist with Innovus first: it takes the Innovus lock as well.
+# LOCKS: no step holds one tool's lock while it waits for another's. A step with one tool
+# runs under that tool's lock. The two steps with two tools (scan: Innovus for the netlist,
+# then the simulator; lec: Conformal, Innovus for the routed netlist, Conformal again) get
+# each lock as a command prefix (TOOL_LOCK_INNOVUS, TOOL_LOCK_XCELIUM, TOOL_LOCK_CONFORMAL)
+# and start each tool run under its own, for that run only: the Innovus slot is free again
+# before the simulator's or Conformal's is waited for. run_atpg.sh takes its locks the same
+# way, itself (CHAIN_LOCKS). A step's time limit (CHAIN_GUARD) counts its waits as well.
 #
 # Environment (nothing machine-specific is written here):
 #   DFFRAM_ROOT   the memory blocks' views (required by stream, lvs, lec)
@@ -167,11 +173,11 @@ for s in $STEPS; do case $s in
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
            ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
-  scan)    run scan $(lk innovus) $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
+  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
-  lec)     run lec $(lk innovus) $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
+  lec)     TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_CONFORMAL="$(lk conformal)" run lec signoff/run_lec.sh $O/lec both $DB ;;
   sta)     run sta $(lk innovus) signoff/run_sta.sh $O/sta $DB ;;
   sampleedges) if python3 signoff/adc_macros.py kinds | grep -q "^sar_macro_z"; then
                run sampleedges $(lk innovus) signoff/run_adc_sample_edges.sh $O/sample_edges $DB

@@ -522,7 +522,11 @@ without judging does not pass), then `CHAIN: PASS`, `FAIL` or `INCOMPLETE`.
 The steps need not run one after another. With `CHAIN_JOIN=1` several `run_chain.sh`
 share one output directory, each with its own steps; `wait:<step>` holds a lane until
 a step of another lane has passed; `CHAIN_LOCK_INNOVUS=innovus2` and
-`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. The lanes
+`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. No step holds
+one tool's lock while it waits for another's: a step with one tool runs under that
+tool's lock, and the steps with two (`scan`: Innovus for the netlist, then the
+simulator; `lec`: Conformal, Innovus, Conformal; `atpg`) take each lock for that
+tool's run only, so that a slot is free again before the next is waited for. The lanes
 (`$T` the build tree, `$O` a new directory per build; `DRC_MIN_FREE_GB=12` in the
 environment so that neither DRC waits for 20 GB):
 
