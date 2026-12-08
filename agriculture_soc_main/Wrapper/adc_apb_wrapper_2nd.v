@@ -11,7 +11,7 @@
 //   - the parameter ADC_INST_EN_RESET: the reset value of adc_inst_en (0x11C).
 //     Its default, all ones, is the first peripheral's reset value;
 //   - pll_control (0x100) bits [1:0] and [9:8] are the control bits of the improved
-//     macros of ADC instances 0 and 1 (sar_macro_z, sar_macro_hv: ADC/sar_adc_2nd.v);
+//     macros of ADC instances 0 and 1 (sar_macro_z, sar_macro_g: ADC/sar_adc_2nd.v);
 //   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
 //     team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.
 //     At 0x200-0x21C a program sees that RTC's registers (the adapter's header);

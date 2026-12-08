@@ -87,12 +87,33 @@
  *     switches in series). The chip does not refuse a smaller value; sensing_adc_set_timing() never lowers
  *     the register and raises it to this floor;
  *   converter 1 as sar_macro_g: LIFT1(n) lifts both top plates after sampling (n = 0 none, 1 a quarter of
- *     vref, 2 or 3 half of it) for inputs near ground; discard one conversion after changing it, and
- *     calibrate with 0. */
+ *     vref, 2 or 3 half of it), for a sensor whose outputs sit near ground. Its rules:
+ *       - a lift only on a channel whose sensor cannot exceed that lift's range. The macro's README
+ *         (ASIC_ours/macros/sar_macro_g) is the authority; the ranges in which every code is right, in mV at
+ *         the lowest supply (1.60 V): SENSING_ADC_LIFT_HALF: both inputs 0..400, common mode 0..300;
+ *         SENSING_ADC_LIFT_QUARTER: VINP 0..800, VINN 300..800, common mode 300..700 (by the supply: inputs
+ *         up to vccd2/2 - 0.4 V and common mode up to vccd2/2 - 0.5 V; 0.75 x vccd2 less the same). Up to
+ *         300 mV above them the code is at most one high (hot, high supply). From vccd2/2 (HALF) or
+ *         0.75 x vccd2 (QUARTER) upwards the plates pass the supply while the comparator decides: that is
+ *         overstress, not only a wrong code. The code and the code-to-volt formula are unchanged;
+ *       - with a lift set keep adc_clkdiv (0x110) at SENSING_ADC_LIFT_CLKDIV (4, the reset value; 8 at
+ *         most): the slow clock of a low common mode (16 to 32) is for the plain converters only and costs
+ *         up to 1 LSB with a lift on warm silicon, so sensing_adc_set_timing() is not for a lifted converter.
+ *         adc_clkdiv is one register for both converters of the peripheral: converter 0 converts at that
+ *         clock too while the lift is set (or use the two in turn);
+ *       - do not calibrate this converter while its inputs sit near ground (the lift does not act during a
+ *         calibration: the trim ends anywhere): calibrate with the pair at mid level, a common mode of 0.8 V
+ *         or more, or keep the reset trim and subtract a zero reading;
+ *       - both inputs at ground need a reference of 1.5 V or more.
+ *     No conversion needs discarding after a change: the bits are taken before the conversion starts. */
 #define SENSING_ADC_AUX_ZERO0    0x00000001u
 #define SENSING_ADC_2ND_SAMPLE_NS 800u         /* shortest sampling phase of the second peripheral (sar_macro_z),
                                                 * for a stiff source; with a real sensor: the reset 1.6 us or more */
 #define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)
+#define SENSING_ADC_LIFT_OFF     0u            /* the n of SENSING_ADC_AUX_LIFT1: the plain converter (reset) */
+#define SENSING_ADC_LIFT_QUARTER 1u            /* both top plates up by 64/256 of VREF */
+#define SENSING_ADC_LIFT_HALF    2u            /* by 127/256 of VREF (3 acts as 2) */
+#define SENSING_ADC_LIFT_CLKDIV  4u            /* adc_clkdiv to keep while converter 1 has a lift set (8 at most) */
 
 /* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
 static inline int sensing_adc_2nd_present(void)

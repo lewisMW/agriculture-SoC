@@ -117,7 +117,7 @@ register map from there). Nothing of the first peripheral changes.
 * **Its sources are copies.** `Wrapper/mk_2nd.py` writes `ADC/sar_adc_2nd.v` (module `sar_adc_2nd`) from
   `sar_adc.v` and `Wrapper/adc_apb_wrapper_2nd.v` (module `adc_apb_wrapper_2nd`) from
   `Wrapper/adc_apb_wrapper_rev1.v`, by a short list of substitutions that is all that differs: the module names;
-  the macro of each converter (converter 0 `sar_macro_z`, converter 1 `sar_macro_hv`; a table in the script); converter 1 on input pair 1 of its
+  the macro of each converter (converter 0 `sar_macro_z`, converter 1 `sar_macro_g`; a table in the script); converter 1 on input pair 1 of its
   module and not on pair 0, so each converter has a pair of its own; and a parameter for the reset value of
   `adc_inst_en`. Why not parameters of the one module: converter 0's macro is an instance at module level
   (`u_afe`), and Verilog can make its cell follow a parameter only inside a generate block, whose name becomes
