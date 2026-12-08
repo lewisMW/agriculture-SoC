@@ -217,15 +217,17 @@ A1 OF `../BOARD.md`). MOVE THE WIRE BEFORE THE CHIP IS POWERED.**
    J12.1: it is the serial port's DTR#, which would hold the chip in reset whenever a terminal is open. Without the
    wire: `--prog-pin none`, and FLASH_PROG high by hand from a clean source (BOARD.md, S5).
 2. Close any terminal on the board's serial port: the FT232H has one channel, serial port or SPI.
-3. `pip install pyftdi`, then `python3 flashprog.py PROGRAM.bin` (a raw binary or a `.hex`, linked for address 0
-   with `openframe.ld`; or an image `mkflashimg.py` made). 1 MHz by default (`--freq`).
+3. `pip install pyftdi`, then `python3 flashprog.py PROGRAM.bin --strap-pin J10.6` (or `--strap-pin J10.27` on
+   build 10 and earlier: the pin J12.2 is wired to; a raw binary or a `.hex`, linked for address 0 with
+   `openframe.ld`; or an image `mkflashimg.py` made). 1 MHz by default (`--freq`). Without `--strap-pin` the tool
+   refuses to raise FLASH_PROG (there is no default: it cannot tell the chip, and the wrong pin is the reference).
 4. The tool: ACBUS0 high (the board's UART buffers off, because one of them drives the same data line) and FLASH_PROG
    high from the moment it opens the port; ACBUS1, the chip's reset, left an input; wake the flash; JEDEC identity
    EF 40 16 or stop before writing anything; clear any block protection; erase the 4 kbyte sectors the image covers;
    program 256-byte pages with the header's page last; read back and apply the boot ROM's own check; FLASH_PROG
    low (the chip boots from the flash); ACBUS0 back to an input.
 5. Open the serial port (38,400 8N1) and press RESET: `nanosoc OpenFrame boot`, `flash: loaded`, the program.
-   `python3 flashprog.py PROGRAM.bin --verify` reads it back without writing.
+   `python3 flashprog.py PROGRAM.bin --strap-pin J10.6 --verify` reads it back without writing.
 
 If the identity reads `ffffff`: FLASH_PROG is not high or the board's UART buffer is still on (fit J2 as well);
 `000000`: a short or the flash unpowered.
@@ -255,9 +257,10 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
 
 ### What has been tested, and what has not
 
-- Tested without a board: `flashprog.py --selftest`, the tool against its flash model (13 cases: blank flash, deep
+- Tested without a board: `flashprog.py --selftest`, the tool against its flash model (25 cases: blank flash, deep
   power-down, block protection, a locked status register, two wrong identities, a slow and a stuck erase, a session
-  stopped at 40 points never leaving a header over a partial program, an oversized program, verify only).
+  stopped at 40 points never leaving a header over a partial program, an oversized program, verify only, the
+  program to run from the flash, and four for the refusal to raise FLASH_PROG without `--strap-pin`).
 - Tested without a board: the tool's own SPI transfers replayed byte for byte through the chip's FLASH_PROG
   pass-through into the simulation's flash model, after which the chip boots from it
   (`FLASH=prog FLASH_TOOL=1 sim/run_gl_sim.sh ...`, at RTL and on the layout's gate-level netlist).
@@ -501,7 +504,7 @@ through the real ports; runs of `../sim/run_board_sim.sh` unless said):**
 - Both programs in the flash on a healthy chip: the ordinary one starts as ever (`flash: loaded`, `REMAP->IMEM0`).
 - The existing boot scenarios of `../sim/run_gl_sim.sh` with the new ROM: see `../README.md`'s list; the stop path
   (bad sums, no image, the host's rescue) ends as before when the flash holds no second program.
-- The tools: `flashprog.py --selftest` (21 cases: five for `--xip`, two for the note on a program left at 0x2000,
+- The tools: `flashprog.py --selftest` (25 cases: four for `--strap-pin`, five for `--xip`, two for the note on a program left at 0x2000,
   one for `--erase-xip`; each of the last three fails on a mutant of the tool); both tools on the two loggers' real
   images;
   `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, four cases: with the
