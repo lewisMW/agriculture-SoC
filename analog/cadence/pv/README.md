@@ -865,3 +865,36 @@ MACRO_DIR=$PWD/macro MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro_z
 LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_z --gnd vssa --filter-source "C (CP)"
 AFE_NAME=sar_macro_z SCH=runs/sar_macro_z.sch.scs macro/export_macro.sh --cell sar_macro_z --cell sar_macro_z_r
 ```
+
+## `sar_macro_g`: the macro with a common-mode lift (8 Dec 2026)
+
+`sar_macro_g` is `sar_macro_hv` for a sensor near ground: after sampling, both
+top plates are lifted by 64/256 or 127/256 of `vref` on the core's own
+arrays, so that the comparator sees its usual common mode
+(`ASIC_ours/macros/sar_macro_g/README.md` has the pins, the ranges and the
+proofs). The analog team's cells are not edited. What is ours:
+
+| Cell | What | Made by |
+|---|---|---|
+| `sarg_nor2` | NOR of the two device pcells of the team's `inverter`, twice, in its 4.14 µm row; `a` and `y` on the edges as the inverter's pins, `b` on met2 over its contact | `macro/sar_g_lay.py`, `macro/sar_macro_g.il` (schematic) |
+| `sarg_dly` | a delay stage: an inverter of the sampling switch's thick-oxide devices (1/0.5 µm) and a thick-oxide MOS capacitor (5 × 4 µm); stages abut | the same |
+| `sar_g` | a COPY of `sar:layout_hv`; ten control lines are cut right of the arrays and taken through `sarg_nor2` / `inverter` rows under their own lines; six delay stages and the decode between the `sample` line and `ctlp<7>`; met2 trunks; fill blocks (diffusion, poly, li1, met1) over the thick-oxide row. Its schematic is `sar`'s instances as `sar` connects them, plus the gates | the same |
+| `sar_macro_g`, `sar_macro_g_r` | `sar_g` under the top cell of `sar_macro_hv` | `macro/sar_macro.il` with `MACRO_CORE=sar_g MACRO_VIEW=layout MACRO_NAME=... MACRO_FILL_SKIP='^X'` (the gates' instances are named `X...`: the fill block over the comparator stays as it was) |
+
+`macro/sar_g_lay.py` writes SKILL at fixed coordinates (rectangles, the PDK's
+device pcells and standard single-cut vias) and, before it writes, checks
+its met1, met2 and met3 shapes against each other by net and against the
+core's metal in the strip (a `gv`-style dump of the hv macro's GDS as the
+third argument). `export_macro.py` knows the pins `lift<1:0>` and, per pin, the
+supply of the lines the lift gates take (`RELATED_POWER_PIN`).
+
+| Check (8 Dec 2026) | `sar_macro_g` | `sar_macro_g_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`) | MATCH, 36 ports; a netlist with one gate on the wrong trunk: MISMATCH | MATCH, 36 ports |
+| Pegasus LVS of `sarg_nor2`, `sarg_dly` | MATCH | |
+| Pegasus DRC, real violations | 0 (the 17 density and fill rules of `sar_macro_hv`); the leaf cells 0 | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction (`LVS_SCH_VIEWS=schematic_hv run_pex.sh sar_adc sar_macro_g --gnd vssa --filter-source "C (CP)"`) | 738 FETs, 718 MIM caps, 48.4k C, 35.0k R | |
+| `signoff/antenna_adc.py` on the macro alone | no net of the lift over its limit. Over: the four XI9 items of the arrays (as in `sar_macro_hv`; the script's known-item patterns must admit the new cell names) and the six control lines the lift does not gate (946.7 at met3 on the macro alone; the same script on `sar_macro_hv` alone gives the four XI9 items and all sixteen control lines; on the chip the route completes them) | the same |
+| Antenna trace of the export, the gated control pins, worst layer | 77 (met1 or met3), against 896 for an ungated line; `lift<0>` 165, `lift<1>` 114 | |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree; size and all 34 pins of `sar_macro_hv` identical in the LEF, plus `lift[0]`, `lift[1]` | the same |
