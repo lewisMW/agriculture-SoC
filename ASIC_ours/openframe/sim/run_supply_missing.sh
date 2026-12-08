@@ -60,8 +60,9 @@ for case_ in ${SUPPLY_CASES:-OF_NO_VCCD2 OF_NO_ADC_VREF}; do
                 g1=$(grep -a "sar_macro_model: ERROR" "$RL" 2>/dev/null | grep -v "sensor2_wrapper" | grep -c "sensor_wrapper")
             fi
             echo "    reports: first peripheral's macros ${g1:-0}, second peripheral's ${g2:-0}"
-            if [ "$case_" = OF_NO_ADC_VREF2 ]; then want="${g2:-0} -ge 1 && ${g1:-0} -eq 0"; else want="${g1:-0} -ge 1 && ${g2:-0} -eq 0"; fi
-            if [ $rc != 0 ] && eval "[ $want ]" && ! grep -a -q "no end of test" "$RL" 2>/dev/null; then
+            # the reported group must have reports, the other none
+            if [ "$case_" = OF_NO_ADC_VREF2 ]; then hit=${g2:-0}; miss=${g1:-0}; else hit=${g1:-0}; miss=${g2:-0}; fi
+            if [ $rc != 0 ] && [ "$hit" -ge 1 ] && [ "$miss" -eq 0 ] && ! grep -a -q "no end of test" "$RL" 2>/dev/null; then
                 echo "    pass: the missing reference is reported for its own peripheral's macros only, and the test ends"
             else
                 echo "    FAIL: exit $rc; the fault must be reported for the one peripheral and the run must end"; RC=1
