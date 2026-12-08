@@ -35,6 +35,40 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
 
+## The second sensing peripheral
+
+A chip built with `OF_HARDEN_ADC2ND` has a second sensing peripheral at `SENSING_ADC_2ND_BASE` (`0x60001000`,
+defined in `sensing_adc.h`): the first one's register map again, 0x1000 above it. Every helper in `sensing_trim.h`
+and `sensing_adc.h` takes a base address and works on either. What differs:
+
+- it has two converters, each on an input pair of its own (converter 0: pads 22 and 23; converter 1: pads 10 and
+  11): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance masks are 0x1 to 0x3;
+- **no converter is enabled at reset** (`adc_inst_en`, 0x11C, reads 0): call
+  `sensing_adc_select(SENSING_ADC_2ND_BASE, 0x3)` (or write the register) before the first conversion. Its polling
+  is on at reset like the first's, so until a converter is enabled every poll ends in the conversion time-out
+  (status bit 6) and stores nothing; `sensing_adc_quiet()` turns the polling off;
+- its `rtc_prescale` register (0x22C) has no effect: the RTC tick of both peripherals is the first's;
+- its RTC (0x200 to 0x21C) is the first team's RTC control, where the first peripheral has the licensed block:
+  the same offsets and names, its own time, alarm period (0x224) and polling switch (0x228). What differs for
+  firmware:
+  - a time load (RTCLR, 0x208) lands on the second tick after the write (on the fourth, written just after
+    power-on); the first peripheral shows it within a second;
+  - RTCMR (0x204) is read-only: it shows the armed match, time + period - 1; a write is ignored;
+  - RTCRIS and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is served or RTCICR (0x21C)
+    is written; RTCICR also drops a held alarm;
+  - each access to 0x200-0x21C takes about 4 wait states (under 20);
+  - keep the FIRST peripheral's `rtc_prescale` at 16 or more (a tick of at least 32 clock cycles);
+- its interrupt is the subsystem's second line: interrupt 12 at the processor (the first peripheral's is 11);
+- on a chip without it the whole window reads 0: `sensing_adc_2nd_present()` tells.
+
+**Tested:** `../sim/run_adc2nd.sh <run_dir>` runs `testcodes/of_adc2nd_test` on the chip's RTL built with the
+second peripheral: its reset values, registers apart from the first's, six samples from each peripheral on its own
+trigger (printed as `sample 0x...` and `sample2 0x...` for `../sim/adc_lane_check.py`), both interrupt lines
+pending at the processor, and each peripheral sampling on its own RTC's alarm (the second's samples 8 ticks of
+its own time apart). `NEG=1` runs it on the chip without the second peripheral, where it must fail. Such a chip
+has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
+`BOARD=1`.
+
 ## sensing_adc.h: more accuracy and a lower common mode, in firmware
 
 `sensing_adc.h` (header only, beside `sensing_trim.h`) puts the converter studies' firmware recipes into functions

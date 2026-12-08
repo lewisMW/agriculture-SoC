@@ -25,6 +25,24 @@
  *
  * Every function takes the peripheral's base address (SENSING_IP_REGS_BASE, 0x60000000, in the project's sensing
  * header). Costs, and the test that runs it: ./README.md ("sensing_adc.h").
+ *
+ * The second sensing peripheral (a chip built with OF_HARDEN_ADC2ND): the same register map at
+ * SENSING_ADC_2ND_BASE, so every function here and in sensing_trim.h works on it with that base. What differs:
+ *   - two converters, each on an input pair of its own (converter 0: pads 22/23, converter 1: pads 10/11);
+ *     adc_inst_num (0x120) reads 2, a sample has two lanes (bits 15:0), masks are 0x1, 0x2, 0x3;
+ *   - adc_inst_en (0x11C) resets to 0: nothing converts until sensing_adc_select(SENSING_ADC_2ND_BASE, mask).
+ *     Its polling resets on like the first's, so until then each poll ends in the conversion time-out
+ *     (status bit 6) and stores nothing: call sensing_adc_quiet() on it first, or enable its converters;
+ *   - its rtc_prescale register (0x22C) has no effect: the RTC tick of both peripherals is the first's;
+ *   - its RTC (0x200-0x21C) is the first team's RTC control, at the first peripheral's offsets and names. What
+ *     differs for firmware: a time load (RTCLR, 0x208) lands on the SECOND tick after the write (the fourth,
+ *     just after power-on); RTCMR (0x204) is read-only and shows the armed match, time + period - 1; RTCRIS
+ *     and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is served or RTCICR (0x21C) is
+ *     written, and RTCICR drops a held alarm; each access there takes about 4 wait states. The alarm period
+ *     (0x224) and the polling switch (0x228) work as the first's. Keep the FIRST peripheral's rtc_prescale
+ *     at 16 or more (a tick of at least 32 clock cycles) while this RTC is in use;
+ *   - its interrupt is interrupt 12 at the processor (the first's is 11);
+ *   - a chip without it reads 0 everywhere in its window (adc_inst_num 0): sensing_adc_2nd_present().
  */
 #ifndef SENSING_ADC_H
 #define SENSING_ADC_H
@@ -50,6 +68,14 @@
 #define SENSING_ADC_TIMEOUT      400000u  /* polls of the status register before a conversion is given up */
 
 #define SENSING_ADC_REG(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))
+
+#define SENSING_ADC_2ND_BASE     0x60001000u   /* the second sensing peripheral: 0x1000 above the first */
+
+/* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
+static inline int sensing_adc_2nd_present(void)
+{
+    return SENSING_ADC_REG(SENSING_ADC_2ND_BASE, SENSING_ADC_R_INST_NUM) != 0u;
+}
 
 /* Polling off, the ADC idle, the FIFO empty. Returns the polling bit to give back to
  * sensing_adc_resume(). */
