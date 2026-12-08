@@ -9,6 +9,8 @@ with the condition it was measured or derived at, and the bring-up sequence that
 (called below "the common-mode study", "the accuracy study" and "the pad-sharing study"): rules A2, A5, T2, C1, U1,
 U2 and F1 changed; A7, A8 and U5 are new; section 3 has new circuits. From the off-chip study (the layout inside
 ChipFoundry's own frame with the PDK's pad models): T1 and S3 changed, and section 5 lists what is left to the bench.
+From the boot study: section 4 has "A chip whose memories do not work" (signatures, a memory screen and the
+converters over SWD).
 Changed and new rows are marked so.
 
 **Nothing here has been measured on silicon.** Every number comes from simulation of the macros' transistor-level
@@ -112,7 +114,7 @@ differs on J10.1-7 and in its UART buffers).
 | `vccd2` | - | J11.21 | S1, S2: link to J11.22 (+1V8) |
 | +1V8, +3V3 | - | J11.22-24, J11.26-27 (J10.3 is +3V3) | never feed VREF from J10.3 |
 | TEST, SE | 18, 19 | J10.23, J10.22 | S4: to ground |
-| SWDCK, SWDIO | 20, 21 | J10.21, J10.20 | a 3.3 V probe that pulls SWDIO up |
+| SWDCK, SWDIO | 20, 21 | J10.21, J10.20 | a 3.3 V probe that pulls SWDIO up; not on the board: on the bring-up list (section 4, "A chip whose memories do not work") |
 | FLASH_PROG | 14 | J10.27 | S5; high = program the flash through the chip |
 | RESET | - | J10.1 (button SW1) | also the USB chip's ACBUS1: a programming tool must leave ACBUS1 alone |
 | clock | 38 | J11.19 | the 10 MHz oscillator; a link on J6 stops it |
@@ -160,7 +162,9 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
    boot ROM is running. The serial port
    (38,400 8N1) shows `nanosoc OpenFrame boot`, then, with a blank flash, `flash: no image, memory: no program,
    stopped`, repeated every 0.12 s. One junk character at reset is normal (pad 6 floats while the chip is in reset).
-5. **First program.** Either a debug probe on SWD (3.3 V, pulls SWDIO up, 1 MHz or slower): attach after the
+   The banner and then silence, or `memory: BAD SUM`: a memory block (below, "A chip whose memories do not work").
+5. **First program.** On every chip, first screen the five memory blocks over SWD (`of_memscreen`, below; it takes
+   seconds and overwrites the instruction memory). Then either a debug probe on SWD (3.3 V, pulls SWDIO up, 1 MHz or slower): attach after the
    `stopped` line, halt, load the image at address 0, request a system reset: the ROM prints
    `flash: skipped, warm reset` and starts it. Or write the board's flash from its USB port through the chip with
    `sw/flashprog.py` (J12.2 wired to J10.27 so that it drives FLASH_PROG; it keeps the USB chip's ACBUS0 high, the
@@ -193,6 +197,52 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
 13. **Odd behaviour after a reset** (time stamps running about ten million times too fast, the debug probe silent,
     pads 0, 7, 8 or 9 driven hard): the chip took a test mode at the reset. Check TEST and SE (S4) and press RESET; the
     watchdog does not clear it.
+
+### A chip whose memories do not work (new)
+
+The chip has five memory blocks (DFFRAM macros): the instruction memory's lower and upper 2 kbyte (0x20000000 and
+0x20000800; at address 0 once REMAP is 0), the data memory, 1 kbyte (0x30000000), and the expansion RAMs L and H,
+512 bytes each (0x80000000, 0x90000000). The boot ROM needs the data memory (its stack) and the instruction
+memory's lower block. **The converters need none of them:** their registers and the 16-sample FIFO are flip-flops,
+and a debug master reaches them at 0x60000000 with no memory working.
+
+**Signatures** (gate-level runs of the layout's netlist with a block's read data held at a constant; the boot study):
+
+| What the serial port shows | The fault |
+|---|---|
+| `nanosoc OpenFrame boot`, then silence (no flash access, REMAP stays 1) | the data memory (or the processor): no path through the ROM starts a program, the debug probe's start by reset request included |
+| `memory: BAD SUM` three times, then `memory: BAD SUM, stopped`, with a flash that verifies | the instruction memory's lower block |
+| a normal boot; programs over 2 kbyte fail, shorter ones run (the logger is under 2 kbyte) | the instruction memory's upper block |
+| a normal boot; a program's buffers in 0x80000000 or 0x90000000 go wrong | an expansion RAM (the ROM never uses them) |
+| `flash: no image` with a programmed flash | not a memory: the flash's wiring, or a busy flash |
+| nothing at all: no banner, GPIO 7 still, the debug probe silent too | FLASH_PROG (pad 14) high: it holds the whole chip in reset, SWD included (S5) |
+
+**A 3.3 V SWD probe is on the bring-up list** (a CMSIS-DAP probe with OpenOCD 0.12 or later): the development board
+has no host-link adapter, and SWD is the only way in that survives a dead data memory. `sw/openocd_openframe.tcl`
+has the procedures below; `sw/README.md` has the commands.
+
+- **Memory screen, on every chip:** `of_memscreen`: a March C- test, an address pass (each word its own address)
+  and a checkerboard over all five blocks, one line a block. Nothing else screens the data memory or the expansion
+  RAMs (the ROM's read-back check covers only the program's image in the instruction memory, and scan does not reach
+  inside the blocks). Load the program again afterwards.
+- **The converters by register, with no working memory:** halt; polling off (`rtc_ctrl` 0x228 = 0), wait for
+  status (0x004) bits [3:2] to read 0, clear the FIFO (0x220 = 1); trigger (0x108 = 1), wait for status [1:0] to be
+  non-zero, read the sample word at 0x6000000C (converter i in bits [8i+7:8i]). Calibrate with the pair's inputs
+  joined (C1): `adc_cal` 0x10C = the converters' bits, trigger, 0x10C = 0, one more conversion discarded (C2), the
+  codes at 0x134 (C3). Force trim codes with 0x138 / 0x13C (five bits a lane) and 0x140 (bit i). Read 0x00C until
+  status [1:0] is 0 to drain the FIFO (polling's samples, U4). (`of_adc_quiet`, `of_adc_convert`,
+  `of_adc_calibrate`, `of_adc_override`, `of_adc_drain`.)
+- **A program started without the ROM:** `of_start_romless image.bin`: halt, load the image at 0x20000000, write 0
+  to REMAP (0x4001F000), set SP and PC from the image's first two words, resume. With a dead data memory the program
+  must keep its data and stack out of it (`sw/README.md`). A reset runs the ROM again, which stops.
+
+What has been simulated and what has not: the same register sequence over the **host link** (gate level, the layout's
+netlist, the coordinator's run of 8 Dec) gave, with the data, instruction and expansion memories all reading 0, the
+same replies as with working memories: the sample word 0x984a73b8 (the four converter models' codes) and the
+calibration codes 0x10101010. **The SWD path is not simulated** on this layout (SWD reached the debug port and memory
+at gate level on the 5 Dec layout, never with dead memories), and the OpenOCD procedures have run only in plain Tcl
+against a stand-in for OpenOCD's memory commands (healthy blocks, a dead block, a stuck bit, an address fault, the
+converter registers), not in OpenOCD and not on a probe.
 
 ## 5. Open until there is silicon
 

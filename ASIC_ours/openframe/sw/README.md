@@ -97,3 +97,42 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
 - **Not tested until there is a board:** the FT232H itself (its USB access, ACBUS0 overpowering the board's 500 ohm
   pull-down on the buffers' enable), the pass-through at 1 MHz on the real wiring, the W25Q32JV's real timings and
   status bits, the OpenOCD commands with a real probe, and the J7 path.
+
+## A chip whose memories do not work: `openocd_openframe.tcl`
+
+`../BOARD.md` (section 4, "A chip whose memories do not work") has the failure signatures and the reasoning; this is
+how to run the checks. Every procedure is in `openocd_openframe.tcl`, which also sets up the SWD target (a 3.3 V
+CMSIS-DAP probe on J10.21 SWDCK, J10.20 SWDIO, ground J10.28, 1 MHz; OpenOCD 0.12 or later). The debug port needs no
+memory: these work with all five memory blocks dead.
+
+    # the memory screen, on every chip at bring-up (it overwrites the instruction memory)
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_memscreen; shutdown"
+
+    # the four converters by register: polling off, one conversion, then calibrate the thick-oxide pair (0b1010)
+    # with each pair's inputs joined, and read the codes
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl \
+      -c "init; halt; of_adc_quiet; echo [format 0x%08x [of_adc_convert]]" \
+      -c "echo [format 0x%08x [of_adc_calibrate 0xa]]; shutdown"
+
+    # start a program without the boot ROM
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_start_romless PROGRAM.bin; shutdown"
+
+`of_memscreen` prints one line a block (`ok` or `BAD (n mismatches)`) and returns the number of bad blocks. Its test:
+March C- (write 0 up; read 0 write 1 up; read 1 write 0 up; read 0 write 1 down; read 1 write 0 down; read 0), then
+each word written with its own address and read back, then 0x55555555 and 0xAAAAAAAA. At 1 MHz with a USB probe
+expect tens of seconds for the 6 kbyte. `of_adc_override i a b` writes converter i's two trim codes (`a` to the
+trima pin, `b` to trimb; complementary codes `a = 31 - b` keep the trim's total) and enables the override;
+`of_adc_drain` returns the FIFO's samples. The memory map: instruction memory 0x20000000 (lower 2 kbyte) and
+0x20000800 (upper), data memory 0x30000000 (1 kbyte), expansion RAMs 0x80000000 and 0x90000000 (512 bytes each),
+REMAP 0x4001F000, the sensing peripheral 0x60000000.
+
+`of_start_romless` loads at 0x20000000 (the instruction memory's own address, valid whatever REMAP holds), writes 0
+to REMAP so that address 0 is the instruction memory and the image's vector table is the processor's, sets MSP and PC
+from the image's first two words and xPSR's Thumb bit, and resumes. The ROM never runs; a reset runs it again.
+
+**Tested how:** the procedures ran in plain Tcl 8.5 (OpenOCD uses Jim Tcl) against a stand-in for OpenOCD's
+`read_memory`, `write_memory`, `reg` and `load_image`: the screen passes five healthy blocks and fails exactly the
+block with a fault (a dead data memory, one stuck bit in one word of expansion RAM H, an address bit stuck in the
+instruction memory's upper block, all five dead); the converter procedures write the register sequence above to a
+stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself, a
+probe, and SWD on this layout (not simulated; the host link was, see `../BOARD.md`).
