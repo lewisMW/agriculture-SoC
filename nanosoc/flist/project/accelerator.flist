@@ -26,3 +26,11 @@ $(ACCELERATOR_DIR)/Dummy/dummy_pll.v
 
 $(ACCELERATOR_DIR)/ADC/sar_adc.v
 $(ACCELERATOR_DIR)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v
+
+// The second sensing peripheral (accelerator_subsystem with ADC2ND = 1; not built
+// otherwise, and not on the FPGA): the first one's wrapper and ADC logic under
+// other module names (copies written by Wrapper/mk_2nd.py), and the block that
+// shares the APB port between the two
+$(ACCELERATOR_DIR)/ADC/sar_adc_2nd.v
+$(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_2nd.v
+$(ACCELERATOR_DIR)/Wrapper/sens_apb_split.v

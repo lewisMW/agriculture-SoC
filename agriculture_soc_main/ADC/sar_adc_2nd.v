@@ -1,0 +1,523 @@
+// -----------------------------------------------------------------------------
+// GENERATED FILE: do not edit. Written by agriculture_soc_main/Wrapper/mk_2nd.py
+// from agriculture_soc_main/ADC/sar_adc.v; change that file or the script and run the
+// script again (mk_2nd.py --check fails while this copy is stale).
+//
+// Module sar_adc_2nd: the logic of the SECOND sensing peripheral, which is the
+// first one's line for line. The text below is the source's; what differs:
+//   - the module name; one or two converters (the blocks of converters 2 and 3
+//     below are never built);
+//   - converter 0's macro is sar_macro_hv, converter 1's sar_macro_hv (the mirrored
+//     cells sar_macro_hv_r and sar_macro_hv_r with SAR_ADC_2ND_MIRROR_0 / _1;
+//     SAR_ADC_MIRROR_<i> does not act here);
+//   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
+//     converter has an input pair of its own.
+// Everything the text below says of the first peripheral's module holds for
+// this one, read with those differences.
+// -----------------------------------------------------------------------------
+`timescale 1ns/1ps
+// -----------------------------------------------------------------------------
+// sar_adc.v
+//
+// Synthesisable 8-bit SAR ADC of the sensing peripheral: the digital half of
+// the converters around the ADC hard macros sar_macro and sar_macro_hv
+// (ASIC_ours/macros/sar_macro, sar_macro_hv: the analog team's core with its
+// bootstrapped switches, CDACs, comparator and the SR latch behind it). It has
+// dummy_adc's digital interface (clk rstn en cal valid result) plus the
+// analog inputs, and replaces dummy_adc in adc_apb_wrapper_rev2.
+//
+//   clk -> divider -> sar_clk -> u_logic (sarlogic)
+//                                  | sample, ctlp/ctln, clkc,
+//                                  | trima/trimb (crossed at the macro)
+//                                  v
+//   vinp/vinn ----------------> u_afe (sar_macro / sar_macro_hv)
+//                                  |
+//                                  +-- latch_out --> comp of u_logic
+//
+// Instances (stable names, referenced by sar_adc.sdc and the physical flow).
+// In the nanosoc chip this module is
+//   u_nanosoc_chip/u_system/u_ss_expansion/u_region_exp/u_ss_accelerator/sensor_wrapper/u_adc
+//   sar_clk_reg  the divider's output flop: sar_clk = clk / (2*CLK_DIV)
+//   u_logic      sarlogic, the SAR state machine
+//                (analog/cadence/sar_adc/sarlogic/functional/verilog.v);
+//                Genus may flatten it, and nothing refers inside it
+//   u_afe        the ADC hard macro (dont_touch): sampling switches, CDACs,
+//                comparator and its latch. latch_out is the decision, 1 when
+//                the vp side wins, from the rising edge of the macro's clk
+//                until the next one (it holds while clk is low), so it goes
+//                straight to sarlogic's comp: there is no latch outside the
+//                macro any more (sar_comp_latch, the two-NAND latch the
+//                earlier macro sar_afe needed, is not instantiated).
+// sar_adc.sdc finds the instances from u_afe, so it also works on a netlist in
+// which synthesis has flattened this level (names then become u_adc_<name>).
+//
+// Several converters (NUM_ADC_INSTANCES, 1..4; design notes in
+// extra_adc_instances.md next to this file). Each instance is a sarlogic and
+// a macro; the clock divider is shared, so all run on one sar_clk and share
+// rstn, en and the supplies. The analog inputs are two pairs,
+// vinp[1:0]/vinn[1:0]: instance i takes pair i/2 (instances 0 and 1 pair 0,
+// instances 2 and 3 pair 1), whatever NUM_ADC_INSTANCES is; with fewer than
+// three instances pair 1 is unused. Instance 0 keeps the names above
+// (u_logic, u_afe), so with NUM_ADC_INSTANCES = 1 the design is the
+// single-ADC one, instance names included. Instance i >= 1 is g_adc[i].u_logic
+// and g_adc[i].u_afe.
+//
+// Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V
+// sampling switch; odd instances (1, 3) sar_macro_hv, the 5 V thick-oxide
+// switch. So each input pair feeds one converter of each kind, and the two
+// switches can be compared on one signal. The two are the same circuit to the
+// logic: the same pins, the same trim sense, the same timing.
+//
+// Mirrored cells. Each macro also exists mirrored (sar_macro_r,
+// sar_macro_hv_r: analog pins on the right edge, digital on the left). The
+// netlist names one cell per instance and placement cannot swap them, so the
+// choice is made here, per instance, by a define the flow can set: with
+// SAR_ADC_MIRROR_<i> defined (i = 0..3), instance i is the mirrored cell of its
+// kind. Default (none defined): unmirrored everywhere.
+//
+// How the names are kept. A module chosen per instance inside the g_adc loop
+// would need a generate-if there, and that adds a scope: synthesis would name
+// the macro g_adc[i].genblk1.u_afe. So the loop g_adc holds each instance's
+// sarlogic and wires, and the macro of instance i >= 1 is in a block of its own
+// named \g_adc[i] (an escaped identifier). Synthesis names its macro
+// g_adc[i].u_afe, as before. In a simulation it is u_adc.\g_adc[i] .u_afe;
+// the instance's sarlogic and its wires (ctlp, trima, comp, ...) are still
+// u_adc.g_adc[i].<name>.
+//
+//   inst_en[i]  enables instance i.
+//   inst_rst[i] holds instance i's sarlogic in reset (level; its state,
+//               valid, result and calibration trim). Nothing else is reset.
+//               It is sarlogic's synchronous reset (srst): it acts at the
+//               next rising edge of sar_clk (the divider runs meanwhile), and
+//               rstn, the asynchronous reset, stays the system's alone, so the
+//               reset tree and the scan configuration are as with one ADC.
+//               An instance is active when it is enabled and not held in
+//               reset. One that is not gets no en (it stays in, or after its
+//               current conversion returns to, sWait; or it sits in reset), is
+//               left out of the barrier, valid and sample below, and its lane
+//               of result reads 0.
+//   cal[i]      a level: while it is 1, every conversion instance i starts
+//               is a calibration (42 sar_clk instead of 10); sarlogic reads
+//               it at each start, so a trigger with en held runs two.
+//   result      instance i's result in bits 8*i+7:8*i.
+//   valid       all active instances have valid high from a conversion they
+//               sampled since they last became active (0 if none is active).
+//   sample      (to the divider) any active instance is sampling.
+//   Barrier     an instance's en is held low unless every active instance is
+//               where it is: all in sWait, or all in sDone (sarlogic reads en
+//               only in these two states). One that finishes early (a
+//               conversion while another calibrates) so waits in sWait with
+//               valid high and its result held, and the others join it there;
+//               in step, all start together from sWait or, back to back, from
+//               sDone. Mixed sWait/sDone must not start: the one in sWait would
+//               drop valid on the edge where the one in sDone raises it, and
+//               the combined valid would never rise. With one instance it
+//               passes en through in both states.
+//
+// Comparator trim: crossed at the macro. sarlogic's calibration raises its
+// trima to lower the vinp side's threshold (the sense of the earlier macro,
+// sar_afe). The core's trima loads its vn side instead, so raising it LOWERS
+// the threshold on vp - vn. Each macro therefore gets .trima(<sarlogic
+// trimb>) and .trimb(<sarlogic trima>). Uncrossed, the calibration walks the
+// trim to its end stop and the codes read about 6 LSB high.
+//
+// Trim read-back and override (test access). mac_trima/mac_trimb are the
+// codes on each macro's trima/trimb pins, instance i in [5i+4:5i], in the
+// macro's sense (so mac_trimb is sarlogic's trima, the code its calibration
+// found: 16 after reset, 0 or 31 when a calibration ran to an end stop; while
+// inst_rst holds the instance, mac_trima reads 31 and mac_trimb 0). With
+// trim_ovr_en[i] set, instance i's macro takes trima_ovr/trimb_ovr instead of
+// sarlogic's codes, so a calibration that fails in silicon need not cost the
+// converter: firmware can set the trims itself. The override is a static
+// control from the clk domain, off the decision path (the trim pins carry no
+// timing arc in the macro's library): change it only while the converter is
+// idle. sarlogic still runs its own calibration when asked; with the override
+// on, its result is neither used nor visible here (mac_trima/mac_trimb show the
+// override).
+//
+// Clocking (constraints in sar_adc.sdc)
+//   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
+//     FALLING edge of clk. N is set at run time:
+//       clk_div     N for an ordinary half period. 0 selects the CLK_DIV
+//                   parameter, so an instance that ties the port to 0 behaves
+//                   as before the port existed.
+//       sample_div  N while sarlogic's sample output is high (the sampling
+//                   state, and calibration); 0 means "as clk_div". It lengthens
+//                   the time the sampling switch is closed without slowing the
+//                   bit decisions: the sampling state lasts one sar_clk period,
+//                   so about 2 * sample_div cycles of clk.
+//     Both are static controls from the clk domain (wrapper registers); change
+//     them only while the converter is idle. The fastest setting, N = 1, is
+//     what sar_adc.sdc constrains. The macros need half a sar_clk period of at
+//     least 300 ns (at a 10 MHz clk, N >= 3; the reset value 4 gives 400 ns).
+//   - sar_clk is a divided clk, so the two domains are
+//     related. Running the divider on the falling edge puts every sar_clk edge
+//     half a clk period away from the clk-domain logic: en and cal (clk domain)
+//     reach sarlogic with half a period of setup and hold, and the RTL
+//     simulation has no same-time-step race between the two domains.
+//   - clkc = ~sar_clk & en_co_clk (inside sarlogic) clocks the comparator. The
+//     enable changes just after the rising edge of sar_clk, while ~sar_clk is
+//     low, so clkc cannot glitch. The comparator decides on the rising edge of
+//     clkc (falling edge of sar_clk); latch_out follows a few ns later (the
+//     macro's clk-to-latch_out arc: 2 to 5 ns over the corners) and sarlogic
+//     samples it on the next rising edge of sar_clk, half a sar_clk period
+//     after the decision.
+//   - valid and result change on sar_clk. The wrapper synchronises valid into
+//     the clk domain (two flops; the state machine takes the second, and a
+//     third gives the rising edge on which result is captured); result then
+//     holds until the next conversion completes.
+//
+// Conversion timing (sarlogic, PR #130): sSample + 8 x sConv + sDone = 10
+// sar_clk periods back to back, 11 when started from idle; calibration takes
+// 1 + 40 + 1. With en still high at sDone the next conversion starts at once,
+// so valid is high for one sar_clk period (2*N clk cycles).
+//
+// Supplies
+//   Each macro has three supply pins and no others: vdda (1.8 V analog
+//   supply: the sampling switches, the comparator and its latch), vssa (its
+//   only ground, and its substrate) and vref (the CDAC reference, the
+//   bit-driver inverters' supply; a pin of its own so it can be decoupled on
+//   its own). On the chip vdda is the frame's vccd2, vssa its vssd2 and vref
+//   the net of pad 15; the macros' vssa must be one net, joined in metal. The
+//   logic is on the core rail (vccd1/vssd1), so latch_out crosses from vccd2
+//   to vccd1 and clk, sample, ctlp/ctln, trima/trimb the other way; both
+//   rails are 1.8 V.
+//
+//   How the supplies reach the macros: NOT through this module's ports.
+//   Synthesis and plain RTL simulation read this file without USE_POWER_PINS
+//   and without SAR_AMS, so the module has no supply ports and the u_afe
+//   instances no supply connections; the power intent (connect_supply_net on
+//   <u_afe>/vdda, vssa, vref) and connect_global_net in the power plan connect
+//   the macros' pins, and the powered netlist Innovus writes then carries
+//   them. The ports below exist only
+//     - with SAR_AMS (the mixed-signal flow): vdda/vssa/vref, driven by
+//       sar_ams_shim for the SPICE-bound macros;
+//     - with USE_POWER_PINS (a simulation of this RTL with powered models):
+//       the same three. Whatever instantiates sar_adc must then drive them:
+//       the macros' behavioural model stops the simulation when it is clocked
+//       without vdda = 1, vssa = 0 and vref = 1.
+//
+// Analog inputs
+//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros' vp/vn
+//   and carry no logic. In the chip each pair comes from two analog pads
+//   through the hierarchy as ADC_VINP[1:0]/ADC_VINN[1:0]
+//   (nanosoc_chip -> nanosoc_system -> nanosoc_ss_expansion ->
+//   nanosoc_region_exp -> accelerator_subsystem -> adc_apb_wrapper_rev2).
+//   Plain RTL simulation uses the sim-only behavioural model of the macros
+//   (ADC/sim/sar_macro_model.v), which makes its own input from parameters
+//   and plusargs and ignores these wires.
+// -----------------------------------------------------------------------------
+
+// The macros' supply pins: powered simulation, or the AMS flow (see "Supplies" above).
+`ifdef USE_POWER_PINS
+  `define SAR_ADC_PG
+`elsif SAR_AMS
+  `define SAR_ADC_PG
+`endif
+
+module sar_adc_2nd #(
+    parameter CLK_DIV  = 4, // clk cycles per sar_clk half period (>= 1) when the
+                            // clk_div port is 0
+    parameter DIV_BITS = 8, // width of clk_div, sample_div and the divider
+    parameter NUM_ADC_INSTANCES = 1 // converters, 1 or 2 (second peripheral)
+)(
+`ifdef SAR_ADC_PG
+    inout  wire       vdda,     // macro supply: sampling switches, comparator, latch
+    inout  wire       vssa,     // macro ground and substrate
+    inout  wire       vref,     // macro CDAC reference: bit-driver inverters
+`endif
+    input  wire       clk,      // PCLK
+    input  wire       rstn,     // active-low, asynchronous
+    input  wire       en,       // start / hold conversions (wrapper_control_2 adc_en)
+    input  wire [NUM_ADC_INSTANCES-1:0] cal, // per instance, a level: conversions started while 1 calibrate
+    input  wire [DIV_BITS-1:0] clk_div,     // clk cycles per sar_clk half period; 0 = CLK_DIV
+    input  wire [DIV_BITS-1:0] sample_div,  // the same while sampling; 0 = as clk_div
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // instance enables (static, clk domain)
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // hold instance in reset (level, clk domain)
+    input  wire [NUM_ADC_INSTANCES-1:0] trim_ovr_en, // per instance: the macro takes trima_ovr/trimb_ovr
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trima_ovr, // override of the macros' trima, instance i in [5i+4:5i]
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trimb_ovr, // override of the macros' trimb
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trima, // the codes on the macros' trima pins (read-back)
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trimb, // the codes on the macros' trimb pins
+    output wire       valid,    // conversion complete: all enabled instances (sar_clk domain)
+    output wire [8*NUM_ADC_INSTANCES-1:0] result, // last results, instance i in [8i+7:8i],
+                                // held until the next ones (sar_clk domain)
+    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1
+    input  wire [1:0] vinn      // analog inputs, - side
+);
+
+    // ------------------------------------------------------------------------
+    // Clock divider: sar_clk = clk / (2*N), from one flop (sar_clk_reg) on the
+    // falling edge of clk. div_ph is the divider's phase; sar_clk_reg retimes
+    // it, so the clock flop's D is plain data rather than its own (clock)
+    // output fed back. rstn holds the divider, so sar_clk stands still (low)
+    // for as long as rstn is low: sarlogic sees no clock edge during reset and
+    // has to be reset asynchronously (sar_adc_tb, section 6).
+    //
+    // N is div_now: clk_div (or CLK_DIV when that is 0), replaced by sample_div
+    // while sample is high and sample_div is not 0. sample comes from sarlogic's
+    // state, which changes just after a rising edge of sar_clk, itself launched
+    // by a falling edge of clk; the divider reads it on the next falling edge,
+    // a full clk period later. The count is compared with >=, so a smaller N
+    // taking effect in mid-count ends the half period at once instead of
+    // letting the counter run on.
+    // ------------------------------------------------------------------------
+    wire              sample;                      // any enabled instance sampling, below
+    localparam integer DIV_PARAM = (CLK_DIV < 1) ? 1 : CLK_DIV;
+    wire [DIV_BITS-1:0] div_base = (clk_div == {DIV_BITS{1'b0}}) ? DIV_PARAM[DIV_BITS-1:0] : clk_div;
+    wire [DIV_BITS-1:0] div_now  = (sample && (sample_div != {DIV_BITS{1'b0}})) ? sample_div : div_base;
+
+    reg [DIV_BITS-1:0] div_cnt;
+    reg                div_ph;
+    reg                sar_clk;
+
+    always @(negedge clk or negedge rstn) begin
+        if (!rstn) begin
+            div_cnt <= {DIV_BITS{1'b0}};
+            div_ph  <= 1'b0;
+            sar_clk <= 1'b0;
+        end else begin
+            sar_clk <= div_ph;
+            if ({1'b0, div_cnt} + 1'b1 >= {1'b0, div_now}) begin
+                div_cnt <= {DIV_BITS{1'b0}};
+                div_ph  <= ~div_ph;
+            end else begin
+                div_cnt <= div_cnt + 1'b1;
+            end
+        end
+    end
+
+    // ------------------------------------------------------------------------
+    // The instances together: barrier, valid, sample, result lanes (header)
+    // ------------------------------------------------------------------------
+    localparam integer NADC = NUM_ADC_INSTANCES;
+    generate
+        if (NADC < 1 || NADC > 2) begin : g_bad_num_adc_instances
+            // elaboration fails here, in simulation and in synthesis
+            NUM_ADC_INSTANCES_must_be_1_or_2 u_error ();
+        end
+    endgenerate
+
+    wire [NADC-1:0]   inst_valid, inst_sample, inst_wait, inst_done, inst_go;
+    wire [8*NADC-1:0] inst_result;
+    // inst_rst is each sarlogic's synchronous reset (srst, below); rstn goes
+    // to every sarlogic as it is.
+    wire [NADC-1:0] inst_act  = inst_en & ~inst_rst;        // takes part in captures
+    wire           all_wait = &(inst_wait | ~inst_act);   // inactive ones count as there
+    wire           all_done = &(inst_done | ~inst_act);
+    assign inst_go = {NADC{en}} & inst_act &
+                     ((inst_wait & {NADC{all_wait}}) | (inst_done & {NADC{all_done}}));
+    // inst_fresh[i]: instance i has sampled since it last became active. An
+    // instance that was disabled (inst_en) keeps valid and its last result in
+    // sWait; enabled again while a capture waits, it would count as valid with
+    // that old result, and when the others finished, the capture would store
+    // the old result in its lane. Counted only once fresh, it joins the
+    // others' next conversion and its lane is new. inst_act is a
+    // clk-domain level, read here on sar_clk like srst and en (half a clk
+    // period). One flop per instance.
+    reg  [NADC-1:0] inst_fresh;
+    always @(posedge sar_clk or negedge rstn) begin
+        if (!rstn) inst_fresh <= {NADC{1'b0}};
+        else       inst_fresh <= inst_act & (inst_fresh | inst_sample);
+    end
+    assign valid   = (|inst_act) & (&((inst_valid & inst_fresh) | ~inst_act));
+    assign sample  = |(inst_sample & inst_act);
+    genvar g;
+    generate
+        for (g = 0; g < NADC; g = g + 1) begin : g_lane
+            assign result[8*g +: 8] = inst_act[g] ? inst_result[8*g +: 8] : 8'h00;
+        end
+    endgenerate
+
+    // Each instance's connections between its sarlogic and its macro, all
+    // instances in one bus each (instance i at [8i+7:8i], [5i+4:5i], [i]):
+    // instances i >= 1 have their sarlogic in g_adc[i] and their macro in
+    // \g_adc[i] (header, "How the names are kept"), so the two meet here.
+    wire [8*NADC-1:0] inst_ctlp, inst_ctln;
+    wire [5*NADC-1:0] inst_trima, inst_trimb;  // sarlogic's trim codes (its sense)
+    wire [NADC-1:0]   inst_clkc;               // comparator clocks
+    wire [NADC-1:0]   inst_comp;               // the macros' latch_out
+
+    // The codes each macro gets: sarlogic's, crossed (header), or the override
+    generate
+        for (g = 0; g < NADC; g = g + 1) begin : g_trim
+            assign mac_trima[5*g +: 5] = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : inst_trimb[5*g +: 5];
+            assign mac_trimb[5*g +: 5] = trim_ovr_en[g] ? trimb_ovr[5*g +: 5] : inst_trima[5*g +: 5];
+        end
+    endgenerate
+
+    // ------------------------------------------------------------------------
+    // Instance 0: SAR state machine
+    // ------------------------------------------------------------------------
+    wire       comp;            // the comparator decision: the macro's latch_out
+    wire [7:0] ctlp, ctln;
+    wire [4:0] trima, trimb;    // sarlogic's trim codes (crossed at the macro)
+    wire       clkc;            // comparator clock
+
+    sarlogic u_logic (
+        .clk    (sar_clk),
+        .rstn   (rstn),
+        .srst   (inst_rst[0]),
+        .en     (inst_go[0]),
+        .comp   (comp),
+        .cal    (cal[0]),
+        .valid  (inst_valid[0]),
+        .result (inst_result[7:0]),
+        .sample (inst_sample[0]),
+        .ctlp   (ctlp),
+        .ctln   (ctln),
+        .trima  (trima),
+        .trimb  (trimb),
+        .clkc   (clkc),
+        .in_wait(inst_wait[0]),
+        .in_done(inst_done[0])
+    );
+    assign inst_ctlp[7:0]  = ctlp;
+    assign inst_ctln[7:0]  = ctln;
+    assign inst_trima[4:0] = trima;
+    assign inst_trimb[4:0] = trimb;
+    assign inst_clkc[0]    = clkc;
+    assign comp            = inst_comp[0];
+
+    // ------------------------------------------------------------------------
+    // Instance 0's macro: sar_macro (pair 0), or mirrored with SAR_ADC_MIRROR_0
+    // ------------------------------------------------------------------------
+`ifdef SAR_ADC_2ND_MIRROR_0
+    sar_macro_hv_r u_afe (
+`else
+    sar_macro_hv u_afe (
+`endif
+`ifdef SAR_ADC_PG
+        .vdda      (vdda),
+        .vssa      (vssa),
+        .vref      (vref),
+`endif
+        .vp        (vinp[0]),            // pair 0
+        .vn        (vinn[0]),
+        .sample    (inst_sample[0]),
+        .clk       (inst_clkc[0]),
+        .ctlp      (inst_ctlp[7:0]),
+        .ctln      (inst_ctln[7:0]),
+        .trima     (mac_trima[4:0]),     // sarlogic's trimb (crossed, header) or the override
+        .trimb     (mac_trimb[4:0]),
+        .latch_out (inst_comp[0])
+    );
+
+    // ------------------------------------------------------------------------
+    // Instances 1 .. N-1: their SAR state machines, on the same sar_clk, rstn
+    // and en; their macros follow below
+    // ------------------------------------------------------------------------
+    generate
+        for (g = 1; g < NADC; g = g + 1) begin : g_adc
+            wire       comp;
+            wire [7:0] ctlp, ctln;
+            wire [4:0] trima, trimb;
+            wire       clkc;
+
+            sarlogic u_logic (
+                .clk    (sar_clk),
+                .rstn   (rstn),
+                .srst   (inst_rst[g]),
+                .en     (inst_go[g]),
+                .comp   (comp),
+                .cal    (cal[g]),
+                .valid  (inst_valid[g]),
+                .result (inst_result[8*g +: 8]),
+                .sample (inst_sample[g]),
+                .ctlp   (ctlp),
+                .ctln   (ctln),
+                .trima  (trima),
+                .trimb  (trimb),
+                .clkc   (clkc),
+                .in_wait(inst_wait[g]),
+                .in_done(inst_done[g])
+            );
+            assign inst_ctlp[8*g +: 8]  = ctlp;
+            assign inst_ctln[8*g +: 8]  = ctln;
+            assign inst_trima[5*g +: 5] = trima;
+            assign inst_trimb[5*g +: 5] = trimb;
+            assign inst_clkc[g]         = clkc;
+            assign comp                 = inst_comp[g];
+        end
+    endgenerate
+
+    // ------------------------------------------------------------------------
+    // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
+    // the netlist names the macro g_adc[i].u_afe (header). Odd instances are
+    // sar_macro_hv, even ones sar_macro; SAR_ADC_MIRROR_<i> picks the mirrored
+    // cell. Instance i takes input pair i/2. Trims crossed as for instance 0.
+    // ------------------------------------------------------------------------
+    generate
+        if (NADC > 1) begin : \g_adc[1]
+`ifdef SAR_ADC_2ND_MIRROR_1
+            sar_macro_hv_r u_afe (
+`else
+            sar_macro_hv u_afe (
+`endif
+`ifdef SAR_ADC_PG
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
+`endif
+                .vp        (vinp[1]),            // pair 1: a pair of its own
+                .vn        (vinn[1]),
+                .sample    (inst_sample[1]),
+                .clk       (inst_clkc[1]),
+                .ctlp      (inst_ctlp[15:8]),
+                .ctln      (inst_ctln[15:8]),
+                .trima     (mac_trima[9:5]),     // crossed, or the override
+                .trimb     (mac_trimb[9:5]),
+                .latch_out (inst_comp[1])
+            );
+        end
+        if (NADC > 2) begin : \g_adc[2]
+`ifdef SAR_ADC_MIRROR_2
+            sar_macro_r u_afe (
+`else
+            sar_macro u_afe (
+`endif
+`ifdef SAR_ADC_PG
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
+`endif
+                .vp        (vinp[1]),            // pair 1
+                .vn        (vinn[1]),
+                .sample    (inst_sample[2]),
+                .clk       (inst_clkc[2]),
+                .ctlp      (inst_ctlp[23:16]),
+                .ctln      (inst_ctln[23:16]),
+                .trima     (mac_trima[14:10]),     // crossed, or the override
+                .trimb     (mac_trimb[14:10]),
+                .latch_out (inst_comp[2])
+            );
+        end
+        if (NADC > 3) begin : \g_adc[3]
+`ifdef SAR_ADC_MIRROR_3
+            sar_macro_hv_r u_afe (
+`else
+            sar_macro_hv u_afe (
+`endif
+`ifdef SAR_ADC_PG
+                .vdda      (vdda),
+                .vssa      (vssa),
+                .vref      (vref),
+`endif
+                .vp        (vinp[1]),            // pair 1
+                .vn        (vinn[1]),
+                .sample    (inst_sample[3]),
+                .clk       (inst_clkc[3]),
+                .ctlp      (inst_ctlp[31:24]),
+                .ctln      (inst_ctln[31:24]),
+                .trima     (mac_trima[19:15]),     // crossed, or the override
+                .trimb     (mac_trimb[19:15]),
+                .latch_out (inst_comp[3])
+            );
+        end
+    endgenerate
+
+endmodule
+
+`ifdef SAR_ADC_PG
+  `undef SAR_ADC_PG
+`endif
