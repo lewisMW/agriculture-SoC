@@ -1,7 +1,12 @@
 // =====================================================================
 // of_adc_input_mon_gl.sv -- of_adc_input_mon.sv for a GATE-LEVEL run
 // (sim/run_gl_sim.sh with a netlist), plus a watch on every converter's trim
-// pins. For ../sw/testcodes/of_adc_dither on the routed netlist.
+// pins. For ../sw/testcodes/of_adc_dither on the routed netlist; also at RTL
+// (OF_RTL_SIM: the amux register by its RTL name): run_adc_dither.sh uses it at
+// both levels and fails a run whose watch does not end in "YES".
+// +of_adc_vos<i>=<V> gives converter i a comparator offset (vp side; +of_adc_vos3
+// as before), so that converters with different offsets calibrate to different
+// trims: a swap between converters then shows in the printed calibration.
 //
 // Inputs, as of_adc_input_mon.sv gives them at RTL (the macros' behavioural
 // model in its external-input mode, +sar_macro_mode=3; every converter the
@@ -28,10 +33,15 @@
 
 module of_adc_input_mon_gl;
 `define AIG_F nanosoc_tb.u_nanosoc_chip_pads
+`ifdef OF_RTL_SIM
+`define AIG_AMUX0 nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.amux_reg[0]
+`define AIG_AMUX1 nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.amux_reg[1]
+`else
 `define AIG_AMUX0 nanosoc_tb.u_nanosoc_chip_pads.u_openframe.\u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_amux_reg[0]
 `define AIG_AMUX1 nanosoc_tb.u_nanosoc_chip_pads.u_openframe.\u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_amux_reg[1]
+`endif
 
-  real lsb, vcm, vd [0:3], vos3, v;
+  real lsb, vcm, vd [0:3], vos3, v, vos [0:2];
   integer ch, nlines;
   wire [1:0] amux = {`AIG_AMUX1 , `AIG_AMUX0 };
 
@@ -58,10 +68,18 @@ module of_adc_input_mon_gl;
     if ($value$plusargs("of_adc_ch3=%f", v)) vd[3] = v;
     vos3 = 0.0;
     if ($value$plusargs("of_adc_vos3=%f", vos3)) ;
+    vos[0] = 0.0; vos[1] = 0.0; vos[2] = 0.0;
+    if ($value$plusargs("of_adc_vos0=%f", v)) vos[0] = v;
+    if ($value$plusargs("of_adc_vos1=%f", v)) vos[1] = v;
+    if ($value$plusargs("of_adc_vos2=%f", v)) vos[2] = v;
     nlines = 0;
     #2;                                                 // after the models' own initial blocks
+    `AIG_F.`OF_ADC_MODEL_0.vos = vos[0];
+    `AIG_F.`OF_ADC_MODEL_1.vos = vos[1];
+    `AIG_F.`OF_ADC_MODEL_2.vos = vos[2];
     `AIG_F.`OF_ADC_MODEL_3.vos = vos3;
     $display("[ADCIN] gate level: converter 3 comparator offset %.4f V", vos3);
+    $display("[ADCIN] comparator offsets: converter 0 %.4f V, 1 %.4f V, 2 %.4f V, 3 %.4f V", vos[0], vos[1], vos[2], vos3);
     apply(0);
   end
 
