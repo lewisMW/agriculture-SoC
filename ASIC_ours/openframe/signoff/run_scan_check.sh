@@ -13,7 +13,11 @@
 # must hold SCAN_CHAINS of them (default 4), so that an empty report cannot pass.
 # Before the simulation, scan_membership.py traces every chain through the routed
 # netlist and requires the same flops as synthesis put in it (and chain_ACCEL to be
-# the accelerator subsystem only).
+# the accelerator subsystem only), and every scan flop that is on no chain to be in the
+# mode-capture block (SCAN_OFFCHAIN, default u_nanosoc_chip_cfg/: its 16 self-looped
+# cells; a scan flop stitched nowhere else fails). The chains' lengths are synthesis's,
+# whatever they are (the flip-flop memories make them longer); the bench holds chains
+# up to its TMAX - 400 bits (../sim/tb_scan_gl.v) and says so if one is longer.
 # Output: <out_dir>/net (sim netlist), xrun.log, scan_check.txt. Exit 0 only if both pass.
 # =====================================================================
 set -uo pipefail
@@ -77,7 +81,8 @@ echo "chains: $ARGS" | tee "$OUT/scan_check.txt"
 #    chain_ACCEL must stay the accelerator subsystem alone (SCAN_ONLY= to change)
 python3 "$SD/scan_membership.py" "$OUT/net/openframe_project_wrapper.sim.v" "$REP" \
     --def "${SCAN_DEF:-$SD/../Cadence/outputs/openframe_project_wrapper.def}" \
-    --only "${SCAN_ONLY:-chain_ACCEL=u_ss_accelerator}" | tee -a "$OUT/scan_check.txt"
+    --only "${SCAN_ONLY:-chain_ACCEL=u_ss_accelerator}" \
+    --off-chain "${SCAN_OFFCHAIN:-u_nanosoc_chip_cfg/}" | tee -a "$OUT/scan_check.txt"
 MEMBERSHIP=${PIPESTATUS[0]}
 
 # the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
