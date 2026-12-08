@@ -1049,11 +1049,11 @@ only the masters used; the antenna judge skips a block that is not in the layout
 and fails an item in a block the layout does not have.
 
 **Twice the limit.** `signoff/antenna_chip_judge.py` prints each memory block's
-worst item as a multiple of its limit and, with `--memory-limit-factor 2`
-(`MEMORY_LIMIT_FACTOR=2 signoff/run_antenna_chip.sh`), fails above it: build 7's
-layout fails (DFFRAM256x32 4.50 times, the repository's DFFRAM512x32 2.05), a
-layout on the released 512-word block and 128-word blocks only does not (1.79
-and 1.50).
+worst item as a multiple of its limit and, with `--memory-limit-factor <f>`, fails
+above it; `signoff/run_antenna_chip.sh` passes 2 unless `MEMORY_LIMIT_FACTOR` gives
+another factor or `none` (reported only). Build 7's layout fails it (DFFRAM256x32
+4.50 times, the repository's DFFRAM512x32 2.05), a layout on the released 512-word
+block and 128-word blocks only does not (1.79 and 1.50).
 
 **The release's models misspell the ground pin.** Its nine extracted models declare
 `pin("VNGD")`; read as they are, each DFFRAM512x32 instance gets a signal input pin
