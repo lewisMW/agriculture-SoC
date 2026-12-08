@@ -431,6 +431,18 @@ extracted view, so devices come out with the model names the sky130 model files
 define (`nfet_01v8`, `cap_mim_m3_1 l= w=`). Parasitics are plain
 `capacitor`/`resistor`.
 
+**The arrays' plate-to-plate parasitics in the extracted netlist (8 Dec 2026).**
+Each unit capacitor has about 2.5 fF of parasitic between its two plates
+beside the MIM device, and the extraction gives it to every unit alike: per
+array 322.2 fF on bit 7 (128 units), 161.4 on bit 6, 81.9, 41.4, 21.6, 10.0,
+5.4 and 3.0 fF on bits 5 to 0, the same figures in `sar_macro_hv` and
+`sar_macro_z` and on both arrays. A caution for anybody who adds such sums up
+from a `*.pex.scs`: the netlister wraps a capacitor statement whose node names
+are long, also between the two nodes, so a parser that expects one space
+there silently drops 3 to 4 % of the statements, and exactly those of the
+long-named nets (the upper bits). That mistake was made here once and read as
+an unevenness of the extraction; it is not one.
+
 **Transistor sizes in the extracted view (8 Dec 2026).** Quantus measures each
 MOS's `l` and `w` on the layout, but the Spectre netlist prints the finger
 width from the property `fw`, and `fw`, `as`, `ad`, `ps` and `pd` are copied
@@ -721,6 +733,38 @@ macro. The macros keep the core's pin names and sense.
 
 Not done: the Innovus smoke test of these views.
 
+**How long `sample` may stay high (8 Dec 2026).** This is the thick-oxide
+bootstrapped switch as it is in `sar_macro_hv` and in every macro built on it.
+While `sample` is high the boosted gate of each sampling switch leaks down, on
+hot silicon fast enough to matter. Spectre on the netlist of `sar_macro_hv`'s
+schematic, sf and ff (in this model library the first letter is the PMOS),
+1.6 to 1.95 V; a conversion after a long sampling against the same conversion
+after the usual 1.6 µs, and a second set in which `vp` moves by 100 mV halfway
+through the sampling:
+
+| | sf 125 °C | ff 125 °C | sf 85 °C | ff 85 °C |
+|---|---|---|---|---|
+| Gate drive of a switch with its input at the supply falls by | 11 mV/µs | 4.8 | 2.4 | 1.1 |
+| An input at the supply that moves is still followed after | 80 µs | 200 µs | 350 µs | 600 µs |
+| ... and no longer after | 120 µs | 350 µs | 600 µs | 1.2 ms |
+| A steady input: conversion within 0.05 LSB of the usual one up to | 600 µs | 600 µs | 5 ms | 5 ms |
+
+When the drive is down to about 0.7 V the gate collapses to about 0.3 V under
+the supply and stays there: the switch is then a plain NMOS that still passes
+inputs below about two thirds of the supply (slowly, between 120 and 600 µs at
+sf 125 °C) and nothing above. A plate that was on its input when the switch
+died holds it and drifts by 1.1 mV per ms at 125 °C (0.2 at 85 °C): 0.10 LSB
+after 1.2 ms, 0.20 after 2.4 ms, 0.43 after 5 ms with the input at the supply.
+So a sampling longer than the second row does not take the input "at its
+falling edge" for inputs in the upper part of the range: it holds what the
+input was when the switch died. The logic holds `sample` for one period of
+the sampling divider in a conversion (1.6 µs at reset, 51 µs with
+`adc_samplediv` at 255 and a 10 MHz clock): below every limit. A calibration
+holds it for 41 periods (66 µs at reset, 262 µs at 32, 2.1 ms at 255): past the
+limit on hot silicon from 32 on, which is harmless as long as the calibration's
+inputs do not move while it runs (it compares two plates that already hold
+the same voltage).
+
 ## The macro with an on-chip zero: `sar_macro_z` (8 Dec 2026)
 
 `sar_macro_z` is `sar_macro_hv` with a zero input made inside the chip, so that
@@ -797,8 +841,13 @@ zero; the core's frame, the macro adds (6.7, 70.04)):
   415.14 µm in the macro), met2 up to the `en` pins. `XMN`'s `en` hangs on
   the core's own `sample` line to the N array.
 - `vdda` and `vssa` of the three switches: met1 to the right-hand straps.
-- Fill blocks (diffusion to met4) over the three switches. No met5 is added,
-  so the LEF's met5 obstruction is `sar_macro_hv`'s.
+- Fill blocks (diffusion to met4) over the three switches, and deliberately
+  not on met5: the macro adds no met5, the LEF's met5 obstruction is
+  `sar_macro_hv`'s and covers the three switches (no route can cross them), so
+  only the chip's met5 fill can lie over them: a few fF on each switch's 269 fF
+  boost capacitor, alike on the three (the core's own two switches have the
+  met5 block). A later regeneration can extend the two layers if the met5
+  density of a build allows it.
 - Before drawing, the script checks each of its 161 shapes, grown by the
   layer's spacing, against all metal of other nets through the hierarchy and
   stops with the offending object.
@@ -819,7 +868,7 @@ the two switches' outputs are on one net by design (never enabled together).
 
 | Net | Total | Of which |
 |---|---|---|
-| Top plates, P / N | 143.4 / 143.7 fF (142.3 / 142.5) | to `vssa`, `vdda`, `vref`: 138.5 / 138.3 (140.8 / 140.6); to `vpi` / `vni`: 4.1 / 4.1 |
+| Top plates, P / N, to everything but their own bottom plates | 147.5 / 147.6 fF (146.4 / 146.3) | to `vssa`, `vdda`, `vref`: 138.4 / 138.3 (140.7 / 140.6); to `vpi` / `vni`: 4.1 / 4.1 |
 | `vpi` / `vni` | 61.4 / 45.1 fF | to the pad wire beside it 21.6 / 21.9, to `vref` 25.1 / 16.5 |
 | `vp` / `vn` pins | 45.1 / 63.9 fF (17.5 / 17.5) | |
 | `sample`, `samplep`, `samplez` wire | 71.2, 9.7, 9.3 fF (`sample` 68.5) | |
@@ -839,24 +888,66 @@ against `sar_macro_hv`'s; `LSB` = 2 × supply / 256):
 | A long conversion (half period 3.2 µs), ideal residue known | at ff 125 °C `sar_macro_hv` is 0.5 to 0.75 LSB off after the hold, this macro under 0.05; at ff 85 °C 0.14 to 0.2 against under 0.02 |
 
 **Extracted conversions** (Spectre APS on the Quantus netlists of both macros,
-the same controller; `sar_macro_hv`'s "zero" is a conversion with both pads on
-`vn`'s voltage; the ideal code is 170 for the first row, the extraction's
-known gain error of +1.5 % makes it 171 on both):
+extracted with the corrected flow, see "Transistor sizes in the extracted
+view" above; the same controller; 15 kΩ in series with each input and 2 pF at
+each pin; `sar_macro_hv`'s "zero" is a conversion with both pads on `vn`'s
+voltage; codes are `sar_macro_z` / `sar_macro_hv`, then the difference of
+code × LSB + residue):
 
-| Corner | Conversion | `sar_macro_z` | `sar_macro_hv` | Residues apart |
+| Corner | Normal, ideal 170 | Zero, pads 1.07 to 1.30 V apart (`vp` at 0 V) | Bottom of the range (`vp` 0 V, `vn` at the supply) | Below mid-scale, ideal 85 |
 |---|---|---|---|---|
-| tt 27 °C 1.8 V | vp 1.5 V, vn 0.9 V | 171 | 171 | 0.010 LSB |
-| | zero, pads at 1.8 V and 1.2 V | 128, plates 0.083 mV apart at the first decision | 128, 0.018 mV (pads shorted at 1.2 V) | 0.005 LSB |
-| | vp 0 V, vn 1.8 V | 0 | 0 | 0.001 LSB |
-| ss -40 °C 1.6 V | vp 1.33 V, vn 0.8 V | 171 | 171 | 0.005 LSB |
-| | zero, pads at 1.6 V and 1.07 V | 128, plates 0.066 mV apart | 128, 0.016 mV | 0.004 LSB |
-| | vp 0 V, vn 1.6 V | 0 | 0 | 0.010 LSB |
+| tt 27 °C 1.8 V | 171 / 171, -0.010 LSB | 128; plates 0.155 mV apart (`sar_macro_hv`, pads shorted: 0.202) | 0 / 0, +0.020 LSB | 84 / 84, -0.017 LSB |
+| ss -40 °C 1.6 V | 171 / 171, -0.062 | 128; 0.122 mV (0.319) | 0 / 0, +0.061 | 84 / 84, -0.053 |
+| ff 125 °C 1.95 V | 171 / 171, -0.005 | 128; 0.171 mV (0.190) | 0 / 0, +0.098 | 84 / 84, -0.006 |
+| sf -40 °C 1.6 V | 171 / 171, -0.001 | 128; 0.139 mV (0.211) | 0 / 0, -0.204 | 84 / 84, -0.016 |
 
-**Skew between the three sampling inputs** (schematic, tt and ss -40 °C):
-5 ns between `sample` and `samplep`/`samplez` moves the converter's offset by
-+0.5 mV (the two late) or -1.1 mV (the two early), alike for normal and zero
-conversions, so the zero still reads what the conversions have. A nanosecond
-between `samplep` and `samplez` themselves is 0.01 LSB of error in the zero.
+On the extracted netlists every normal conversion is within 0.25 LSB of
+`sar_macro_hv` and every zero within 0.2 mV. The codes are one off the ideal on
+both macros alike: the extraction's gain error of about +1.5 % (top-plate
+parasitic), which also puts both 1.4 to 1.6 LSB below the nominal ideal at the
+bottom of the range. There, at sf, this macro is 0.20 LSB below `sar_macro_hv`
+because it draws less through its off switches when the bit drivers pull the P
+plate to -0.64 V: against each macro's own tt value scaled by the supply
+`sar_macro_hv` is 7.7 mV (0.62 LSB) high and this macro 4.9 mV (0.39 LSB).
+"Toward the ideal, never further" is a statement about the schematic tables
+(stiff sources, no gain error); on the extracted netlists the statement is
+"within 0.25 LSB". An independent review ran its own extracted set and found
+the same residues to 0.004 mV. Tables made before 8 Dec 17:20 (in earlier
+versions of this file: tt and ss, stiff sources) came from netlists with the
+sampling transistors 2.5 times too narrow in both macros.
+
+**Order of the three sampling edges** (schematic, tt, ss -40 °C 1.6 V,
+ff 125 °C 1.95 V, sf -40 °C 1.6 V, fs 125 °C 1.6 V; seven conversions each;
+`samplep`/`samplez` falling 1, 2 and 5 ns after and before `sample`): the
+effect is a step, not a slope: 1, 2 and 5 ns give the same shift to 0.05 mV.
+With the two enables after `sample` (the array's own switch opens first) the
+converter's offset moves by +0.20 to +0.73 mV, the same in normal and zero
+conversions to 0.10 mV. With them before, by -0.24 to -1.26 mV, 0.8 mV of it
+dependent on the input; zero and normal conversions agree to 0.21 mV. With one
+before and one after, the zero misses the normal conversions' offset by up to
+2.0 mV (0.14 LSB). No code changed except one conversion on a code edge.
+The request to the build: the three falling edges within 5 ns at the macro's
+pins, both enables on the same side of `sample`, best after it.
+
+**The sampling phase** (schematic; each conversion against the same one at the
+reset value's 1.6 µs; ss -40 and 125 °C 1.6 V, tt; five conversions each, one a
+zero after a full-scale conversion):
+
+| Source | Sampling | `sar_macro_hv` | `sar_macro_z` |
+|---|---|---|---|
+| stiff | 0.4 µs | 0.07 to 0.20 LSB off on slow silicon, 0.00 at tt | 0.23 to 0.45 at ss -40 °C, 0.39 to 1.20 at ss 125 °C, 0.00 at tt; a zero's plates 1.4 to 4.2 mV apart |
+| stiff | 0.8 µs | 0.00 | 0.00; zero within 0.35 mV |
+| 15 kΩ + 2 pF at each pin | 0.4 µs | 9 to 31 LSB off | 10 to 38 LSB off |
+| 15 kΩ + 2 pF | 0.8 µs | 1.1 to 4.2 LSB off | 1.4 to 6.0 LSB off; zero 1.0 to 1.5 mV |
+
+So: 0.8 µs (`adc_samplediv` ≥ 4 at 10 MHz) is enough with a low-impedance
+source, for both macros; with 15 kΩ in the source the reset value 8 is needed,
+for both; this macro, with two switches in series, is the further from
+settled whenever the time is short (its time constant with a 15 kΩ source is
+about 11 % longer). The independent review's 24 runs with a 150 Ω source: at
+0.4 µs on slow silicon -0.40 to -0.74 LSB for `sar_macro_hv` and -0.89 to
+-1.47 LSB for this macro, a zero after a full-scale conversion up to 9.1 mV
+off; at 0.8 µs both within 0.01 LSB and the zero within 0.05 mV.
 
 **Antenna** (`ASIC_ours/openframe/signoff/antenna_adc.py` on the exported GDS
 alone): 186 net-layer pairs, 20 over their limit, and they are the 20 of
