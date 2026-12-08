@@ -205,6 +205,26 @@ set_false_path -from [get_ports {gpio_loopback_one[*] gpio_loopback_zero[*]}]
 set_false_path -from [get_ports {gpio_in[14]}]
 set_max_delay 15 -from [get_ports {gpio_in[2] gpio_in[3] gpio_in[4] gpio_in[42]}] \
                  -to   [get_ports {gpio_out[1] gpio_oeb[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
+# The flash read block's pads (../../rtl/of_xip_flash.v, the wrapper's OF_HARDEN_XIP; 8 Dec).
+# The block clocks the flash from the system clock: the flash's clock (pad 40) falls on a
+# system clock edge, the flash answers within its clock-to-output time (7 ns for the
+# board's part), and the block takes the answer (pad 42) on the next system clock edge.
+# So the way out to pad 40, the flash and the way back from pad 42 have ONE system clock
+# period together (100 ns on the board), and the two cycles the port lines above allow each
+# leg are too many: each leg inside the wrapper is bounded here at XIP_PAD_MAX_DELAY, 30 ns,
+# which with 7 ns of flash and some 12 ns of the frame's two pads and the board leaves 20 ns
+# at 100 ns. Select (pad 39) and data out (pad 41) get the same bound, so that they stay
+# within it of the clock at the flash (set-up before its rising edge, one period after
+# they change; hold after it). The pads' other uses are far inside 30 ns; the pass-through
+# while FLASH_PROG is high keeps its own 15 ns (a bound from port to port is the more
+# specific one). In ns, not scaled with EXTCLK_PERIOD: it is the board's clock that sets it.
+# Only where the netlist has the block.
+if {[sizeof_collection [get_cells -quiet -hierarchical -filter {name =~ *g_xip.u_xip_flash*}]] > 0} {
+    set XIP_PAD_MAX_DELAY 30.0
+    set_max_delay $XIP_PAD_MAX_DELAY -from [get_clocks $EXTCLK] -to [get_ports {gpio_out[39] gpio_out[40] gpio_out[41]}]
+    set_max_delay $XIP_PAD_MAX_DELAY -from [get_ports {gpio_in[42]}] -to [get_clocks $EXTCLK]
+    puts "constraints.sdc: the flash read block's pads: $XIP_PAD_MAX_DELAY ns to gpio_out\[39\], \[40\], \[41\] and from gpio_in\[42\]"
+}
 set_false_path -setup -through [get_nets soc_scan_mode]
 
 # Functional mode: scan off. cfg_scan (nanosoc_chip_cfg) selects the scan-out pads and,
