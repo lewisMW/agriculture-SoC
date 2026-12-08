@@ -610,4 +610,31 @@ module nanosoc_chip_pads (
     else             $display("[OPENFRAME] pad configuration check FAILED for %0d pads", of_bad);
   end
 
+  // Every ADC converter its own input. The macros' behavioural model makes its
+  // own input (a 5 kHz sine; it ignores vp/vn), so all four lanes would carry
+  // the same code and a dead or swapped converter could not be told apart.
+  // Each model gets its own frequency at time 1 ns (converter i: 5 kHz + i x
+  // 700 Hz), so the lanes differ at nearly every sample; adc_lane_check.py
+  // then checks every word the firmware prints against what each converter
+  // converted. OF_ADC_LANES_SAME keeps the old, equal inputs. The paths are
+  // run_gl_sim.sh's (openframe_gl_paths.vh).
+`ifndef OF_ADC_LANES_SAME
+`ifdef OF_ADC_MODEL_0
+  initial begin
+    #1;
+    `OF_ADC_MODEL_0.fin_hz = 5000.0;
+`ifdef OF_ADC_MODEL_1
+    `OF_ADC_MODEL_1.fin_hz = 5700.0;
+`endif
+`ifdef OF_ADC_MODEL_2
+    `OF_ADC_MODEL_2.fin_hz = 6400.0;
+`endif
+`ifdef OF_ADC_MODEL_3
+    `OF_ADC_MODEL_3.fin_hz = 7100.0;
+`endif
+    $display("[OPENFRAME] ADC converters' inputs: 5 kHz + 700 Hz per converter (OF_ADC_LANES_SAME keeps them equal)");
+  end
+`endif
+`endif
+
 endmodule
