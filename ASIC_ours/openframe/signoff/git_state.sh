@@ -25,6 +25,7 @@
 #   signoff/sta_signoff.tcl,
 #   signoff/signal_reff.tcl,
 #   signoff/ir_drop_analog_reff.tcl,
+#   signoff/rom/,                     (the bench of the boot ROM's read-back)
 #   Cadence/scripts/ir_drop_analog.tcl
 #   sim/, cf/                         simulation, the ChipFoundry project files
 #   ASIC_ours/Cadence/signoff/        the stream-out, DRC and LVS scripts
@@ -53,6 +54,7 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/io_timing.tcl' ':(exclude)ASIC_ours/openframe/signoff/hold_whatif.tcl'
          ':(exclude)ASIC_ours/openframe/signoff/sta_signoff.tcl' ':(exclude)ASIC_ours/openframe/Cadence/scripts/ir_drop_analog.tcl'
          ':(exclude)ASIC_ours/openframe/signoff/signal_reff.tcl' ':(exclude)ASIC_ours/openframe/signoff/ir_drop_analog_reff.tcl'
+         ':(exclude)ASIC_ours/openframe/signoff/rom'
          ':(exclude)ASIC_ours/openframe/sim' ':(exclude)ASIC_ours/openframe/cf'
          ':(exclude)ASIC_ours/Cadence/signoff'
          ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
