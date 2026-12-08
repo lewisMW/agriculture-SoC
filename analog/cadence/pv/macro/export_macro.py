@@ -74,7 +74,12 @@ RELATED_POWER = {"vinp": "vdda", "vinn": "vdda", "sample": "vdda",   # the switc
                  "latch_out": "vdda",                                 # the core's SR latch (sar_macro*)
                  "ctlp": "vref", "ctln": "vref",                     # the bit drivers
                  "clk": "vdda", "trima": "vdda", "trimb": "vdda",    # the comparator
-                 "outp": "vdda", "outn": "vdda"}
+                 "outp": "vdda", "outn": "vdda",
+                 "lift": "vdda"}                                      # the lift's gates (sar_macro_g)
+# single pins whose devices are not their bus's: in sar_macro_g the control lines that the lift gates take
+# end on gates that run from vdda, not on the bit drivers
+RELATED_POWER_PIN = {"sar_macro_g": dict([("ctlp<%d>" % i, "vdda") for i in range(7)] +
+                                         [("ctln<%d>" % i, "vdda") for i in (7, 6, 0)])}
 RELATED_GROUND = "vssa"
 SUPPLY_NAMES = [s[0] for s in SUPPLIES]
 SUPPLY_KIND = {s[0]: s[1] for s in SUPPLIES}
@@ -429,6 +434,11 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
         w("   times 1.6 for extraction; not a sign-off characterisation. BELOW AN INPUT\n")
         w("   COMMON MODE OF ABOUT 0.8 V THE DECISION TAKES TENS OF NS, which this\n")
         w("   library cannot express: keep the inputs' common mode at 0.8 V or above.\n")
+        if "lift<0>" in pins:
+            w("   LIFT (sar_macro_g): with lift = 01 or 1x both top plates are raised by vref/4 or\n")
+            w("   vref/2 after `sample` falls, so the comparator works at the inputs' common mode\n")
+            w("   plus that step: the 0.8 V above is then asked of the sum. lift is static while a\n")
+            w("   conversion runs; it has no timing arc.\n")
         w("   Trim: the core's trima lowers the threshold on vp - vn (the opposite of\n")
         w("   sar_afe); with the tape-out branch's sarlogic connect .trima(trimb),\n")
         w("   .trimb(trima) at the macro. */\n")
@@ -468,7 +478,7 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
         p = pins[n]
         s = ""
         rel = "related_power_pin : %s ; related_ground_pin : %s ;" % (
-            RELATED_POWER[busof(n)[0]], RELATED_GROUND)
+            RELATED_POWER_PIN.get(re.sub(r"_r$", "", CELL), {}).get(n, RELATED_POWER[busof(n)[0]]), RELATED_GROUND)
         if p["dir"] == "output" and n == "latch_out":
             # the core's SR latch behind the comparator: latch_out takes the decision
             # (1 when vp > vn) after clk rises, and holds it while clk is low.

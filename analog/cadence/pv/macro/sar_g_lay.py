@@ -62,6 +62,8 @@ class Draw:
         if lay in ('met1', 'met2', 'met3'): self.sh.append((lay, x0, y0, x1, y1, name))
     def dev(self, cell, name, x, y, params):
         self.il.append(f'sgDev(cv "{cell}" "{name}" {g(x)} {g(y)} list({" ".join(params)}))')
+    def mark(self, lay, purpose, x0, y0, x1, y1):
+        self.il.append(f'dbCreateRect(cv list("{lay}" "{purpose}") list({g(x0 - self.dx)}:{g(y0 - self.dy)} {g(x1 - self.dx)}:{g(y1 - self.dy)}))')
     def raw(self, s): self.il.append(s)
 
 # ------------------------------------------------------------------ leaf cells (their own frames) --
@@ -262,6 +264,11 @@ def core():
     xde = XD0 + 6 * DLY_W                                                         # 265.3
     c.rect('met1', xde, YD, XVSS + 0.23, YD + 0.3, 'vssa'); c.via('M1M2_C', XVSS, YD + 0.15, 'vssa')
     c.rect('met1', xde, YD + 7.3, XVDD + 0.23, YD + 7.6, 'vdda'); c.via('M1M2_C', XVDD, YD + 7.45, 'vdda')
+    # no front-end or met1 fill in the thick-oxide row (the fill deck may put diffusion fill inside hvi): the layers
+    # the macro's top cell blocks with, on the row and 1 um round it
+    for lay, pur in (('diff', 'fill_block'), ('poly', 'fill_block'), ('li1', 'fill_block'), ('met1', 'fill_block'),
+                     ('cfom', 'waffleDrop'), ('cmm1', 'waffleDrop')):
+        c.mark(lay, pur, XD0 - 1.0, YD - 1.0, xde + 1.0, YD + DLY_H + 1.0)
     # sample -> first stage: down from the `sample` line (met3, y 323.34) left of the row
     YS = 323.34
     c.via('M2M3_C', XD0 - 0.35, YS, 'sample')
