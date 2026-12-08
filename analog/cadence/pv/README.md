@@ -432,23 +432,16 @@ define (`nfet_01v8`, `cap_mim_m3_1 l= w=`). Parasitics are plain
 `capacitor`/`resistor`.
 
 **The arrays' plate-to-plate parasitics in the extracted netlist (8 Dec 2026).**
-Each unit capacitor has about 2.4 fF of parasitic between its two plates
-beside the MIM device (one lump per unit, 2.3 to 2.5 fF). Quantus gives the
-lump to some units and not to others of the same cell: bits 0 to 3 get all
-of them (2.5 to 3.0 fF a unit), bit 7 gets 1.06 fF a unit in one array and
-1.45 in the other, although the two arrays are one cell placed twice;
-`sar_macro_hv` and `sar_macro_z`, with the same arrays in the same places,
-differ by up to 17 fF on a bit; and a bottom plate that is brought out of the
-cell as a net of the macro gets every lump (322 fF on the MSB instead of 185).
-Excluding the arrays, and the core, as hierarchical cells in the LVS and
-setting the coupling thresholds to zero change nothing; the log has no
-warning. Identical unit capacitors cannot have different parasitics, so the
-per-bit differences are the extractor's: an extracted netlist shows array
-mismatch that the layout does not have (the MSB about 3 % light against the
-low bits in `sar_macro_hv`). Do not read linearity, or a step at mid-scale,
-off an extracted run; when two macros are compared below mid-scale, part of
-what separates them is this. Summing the capacitors between each bottom plate
-and its top plate in any `*.pex.scs` shows it.
+Each unit capacitor has about 2.5 fF of parasitic between its two plates
+beside the MIM device, and the extraction gives it to every unit alike: per
+array 322.2 fF on bit 7 (128 units), 161.4 on bit 6, 81.9, 41.4, 21.6, 10.0,
+5.4 and 3.0 fF on bits 5 to 0, the same figures in `sar_macro_hv` and
+`sar_macro_z` and on both arrays. A caution for anybody who adds such sums up
+from a `*.pex.scs`: the netlister wraps a capacitor statement whose node names
+are long, also between the two nodes, so a parser that expects one space
+there silently drops 3 to 4 % of the statements, and exactly those of the
+long-named nets (the upper bits). That mistake was made here once and read as
+an unevenness of the extraction; it is not one.
 
 **Transistor sizes in the extracted view (8 Dec 2026).** Quantus measures each
 MOS's `l` and `w` on the layout, but the Spectre netlist prints the finger
