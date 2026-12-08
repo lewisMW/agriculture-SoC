@@ -107,6 +107,17 @@ EOF
 quantus -cmd qrc.cmd > quantus.out 2>&1 || { tail -30 quantus.out; die "quantus failed (see $RUN/quantus.log)"; }
 grep -E -i "^(ERROR|\*\*ERROR)" quantus.out quantus.log 2>/dev/null | head -5 || true
 
+# Quantus copies each MOS's finger width and junction sizes from the view
+# named "schematic", not from the view the LVS netlist was made from (see
+# pex_props.il): take them from the LVS views, and insist that every MOS is
+# netlisted at the width extracted from the layout.
+echo "    device sizes from the schematic views the LVS used ..."
+PEX_LIB="$LIB" PEX_CELL="$CELL" PEX_VIEW="$VIEW" PEX_VIEWMAP="$LVSRUN/ihnl/blockdirmap" \
+  virtuoso -nograph -replay "$SCRIPT_DIR/pex_props.il" -log "$RUN/pex_props.log" < /dev/null > /dev/null 2>&1 || true
+sed -n 's/^\\o \(PEXPROPS .*\)$/    \1/p' "$RUN/pex_props.log" 2>/dev/null | cut -c1-200 || true
+grep -q '^\\o PEXPROPS OK' "$RUN/pex_props.log" 2>/dev/null \
+  || die "the extracted view's MOS sizes could not be set (see $RUN/pex_props.log)"
+
 echo ">>> [3/3] Spectre netlist of the extracted view ..."
 RUNDIR="$RUN/netlist" "$SCRIPT_DIR/netlist_spectre.sh" "$LIB" "$CELL" "$RUN/$CELL.pex.scs" \
     "$VIEW" spectre cmos_sch cmos.sch schematic veriloga
