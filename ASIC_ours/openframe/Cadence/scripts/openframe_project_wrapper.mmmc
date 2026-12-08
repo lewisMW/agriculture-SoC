@@ -22,6 +22,12 @@ set io_min_libs [list \
 #   default_analysis_view_hold    ff 100 C 1.95 V          x   default_libset_min
 #   cold_analysis_view_hold       ff -40 C 1.95 V          x   cold_libset_min
 #
+# Setup is not analysed at the slow cold corner (ss -40 C), where at 1.60 V many
+# sky130_fd_sc_hd arcs are slower than at 100 C: timed there, build 6 met about
+# 57 ns, not the 50 ns of constraints.sdc (8 Dec review), so the layouts are signed
+# off for the board's 100 ns clock (../../signoff/sta_signoff.tcl times set-up at that
+# corner and clock).
+#
 # Hold at the cold fast corner: sky130_fd_sc_hd is up to 7 % faster at -40 C than
 # at 100 C (ff, 1.95 V; 17 % for a NAND2), and the 19 Nov build's worst hold slack
 # was 0.049 ns at 100 C.
