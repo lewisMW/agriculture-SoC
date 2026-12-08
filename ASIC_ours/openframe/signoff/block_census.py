@@ -52,19 +52,22 @@ def main(argv):
     nsff = nff = 0
     feat = collections.Counter()            # feature -> flops
     ffmem = collections.Counter()           # memory instance -> flops of its flip-flop array
-    flop = re.compile(r"^\s*sky130_fd_sc_hd__(s?)d(?:f|l)\w*\s+(\\\S+|\S+)")
-    ffm = re.compile(r"u_region_(\w+?)_u_\w+?_u_sram[_/]g_\w+\.(u_ff\w*?)[_/]")
+    flop = re.compile(r"^\s*sky130_fd_sc_hd__(s?)d(f|lx|lr|lclk)\w*\s+(\\\S+|\S+)")
+    ffm = re.compile(r"u_region_(\w+?)_u_\w+?_u_sram[_/]g_\w+\.(u_ff(?:_lo|_hi)?)[_/.]")
+    ncg = 0
     pat = re.compile(r"^\s*((?:DFFRAM|RAM\d|sar_macro|sar_afe)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\(")
     with open(net, errors="replace") as fh:
         for line in fh:
             if "sky130_fd_sc_hd__" in line:
                 m = flop.match(line)
-                if m:
+                if m and m.group(2) == "lclk":
+                    ncg += 1            # an integrated clock gate (dlclkp): not a storage cell
+                elif m:
                     if m.group(1):
                         nsff += 1
                     else:
                         nff += 1
-                    name = m.group(2)
+                    name = m.group(3)
                     if "g_adc2nd." in name:
                         feat["second sensing peripheral (g_adc2nd.*)"] += 1
                     if "g_xip." in name:
@@ -110,7 +113,7 @@ def main(argv):
         words += w * len(insts)
         print("memory block %-14s x%d (%d words each): %s" % (cell, len(insts), w, "; ".join(re.sub(r"^.*u_region_", "", i) for i in insts)))
     print("memory blocks: %d words in all (%d kbyte)" % (words, words * 4 // 1024))
-    print("standard-cell flops and latches: %d scan cells, %d others" % (nsff, nff))
+    print("standard-cell flops and latches: %d scan cells, %d others; %d clock-gate cells" % (nsff, nff, ncg))
     print("features in the netlist: %s" % ("; ".join(
         ["%s: %d flops" % kv for kv in sorted(feat.items())] +
         ["flip-flop memory %s: %d flops" % kv for kv in sorted(ffmem.items())]) or "none of the round's (no second peripheral, no flash read block, no flip-flop memory)"))
