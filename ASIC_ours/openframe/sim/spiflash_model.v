@@ -256,6 +256,7 @@ module of_boot_mon;
 
 `ifdef OF_MEM_DFFRAM
 `ifndef OF_MEM_GATES
+`ifndef OF_IMEM_LO_FLOPS      // (flops in a netlist have no model array: run_gl_sim.sh refuses FLASH=memfault there)
   always @(posedge clk) if (n_stuck >= 0) begin
     #1;     // after the memory's own write at this edge
     if (nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck][b_stuck] !== v_stuck[0])
@@ -268,6 +269,7 @@ module of_boot_mon;
              nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[0],
              nanosoc_tb.u_nanosoc_chip_pads.`OF_IMEM_LO .m.RAM[n_stuck], n_stuck);
   end
+`endif
 `endif
 `endif
 
