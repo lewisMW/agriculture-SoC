@@ -4,12 +4,13 @@
 # (ASIC_ours/openframe/Cadence/scripts/config.tcl reads it in place of the PDK's
 # file when OF_ANTENNA_RULES is magic, the default). The PDK's licence and
 # copyright notice follow below and apply to this file: it is the PDK's file with
-# one change, marked "was:" / "now:" where it is made.
+# the changes marked "was:" / "now:" where they are made.
 #
 # What differs: the process-antenna limits of the five routing layers (met1 to
-# met5, ANTENNADIFFSIDEAREARATIO). Nothing else: THICKNESS and every other value
-# are the PDK's (the extraction this flow uses builds its capacitance tables from
-# them).
+# met5, ANTENNADIFFSIDEAREARATIO), and of via1 ("via", ANTENNADIFFAREARATIO: 3 + 18 A
+# as mcon's, Magic's rule for via1, where the PDK's LEF has 6 + 36 A; 8 Dec). Nothing
+# else: THICKNESS and every other value are the PDK's (the extraction this flow uses
+# builds its capacitance tables from them).
 #
 # Why: the limits here are this flow's own, stricter than the open PDK's tools: a
 # layer's side area over the gate area it reaches, at most 400 without diffusion on
@@ -168,7 +169,9 @@ LAYER via
   ENCLOSURE ABOVE 0.055 0.085 ; # Met2 4 / Met2 5
   RESISTANCE 4.50 ;
 
-  ANTENNADIFFAREARATIO PWL ( ( 0 6 ) ( 0.0125 6 ) ( 0.0225 6.81 ) ( 22.5 816 ) ) ;
+  # was: ANTENNADIFFAREARATIO PWL ( ( 0 6 ) ( 0.0125 6 ) ( 0.0225 6.81 ) ( 22.5 816 ) ) ;
+  # now: 3 + 18 A, as mcon's: the open PDK's Magic rule for via1 ("antenna v1 surface 3 0 18"); the PDK's LEF has 6 + 36 A
+  ANTENNADIFFAREARATIO PWL ( ( 0 3 ) ( 0.0125 3 ) ( 0.0225 3.405 ) ( 22.5 408 ) ) ;
   DCCURRENTDENSITY AVERAGE 0.29 ; # mA per via Iavg_max at Tj = 90oC
 END via
 
