@@ -192,12 +192,21 @@ case "${SDF_CORNER:-slow}" in
     *) echo "SDF_CORNER: slow, typical or fast"; exit 2;;
 esac
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
+# The 512-word block may be another hardening than the repository's (the released
+# DFFRAM512x32 v1.0.1 has its own gate netlist and SDF, named as the small blocks'):
+# DFFRAM512_ROOT names its directory; without it, the directory the flow is set to
+# use (signoff/dffram512.sh dir, which reads config.tcl), else the repository's.
+D512="${DFFRAM512_ROOT:-}"
+[ -z "$D512" ] && [ -x "$SD/../signoff/dffram512.sh" ] && D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+[ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
+GL512="$D512/hdl/gl/DFFRAM512x32.v"
 if [ -n "${MEM_GATES:-}" ]; then
     [ "$MEMDEF" = OF_MEM_DFFRAM ] || { echo "MEM_GATES=1 needs a netlist with the pre-hardened DFFRAM blocks"; exit 2; }
-    SDF512="$DFFRAM_DIR/timing/sdf/$C512/DFFRAM512x32__$C512.sdf"
+    SDF512="$D512/timing/sdf/$CDIR/DFFRAM512x32.$CNAME.sdf"                                   # the release's name
+    [ -f "$SDF512" ] || SDF512="$D512/timing/sdf/$C512/DFFRAM512x32__$C512.sdf"               # the repository's
     SDF256="$DFFRAM_DIR/timing/sdf/$CDIR/DFFRAM256x32.$CNAME.sdf"
     SDF128="$DFFRAM_DIR/timing/sdf/$CDIR/DFFRAM128x32.$CNAME.sdf"
-    for f in "$DFFRAM_DIR"/hdl/gl/DFFRAM{512,256,128}x32.v "$SDF512" "$SDF256" "$SDF128"; do
+    for f in "$GL512" "$DFFRAM_DIR"/hdl/gl/DFFRAM{256,128}x32.v "$SDF512" "$SDF256" "$SDF128"; do
         [ -f "$f" ] || { echo "MEM_GATES=1: no $f (run ../fetch_dffram.sh --sim)"; exit 2; }
     done
 fi
@@ -251,7 +260,8 @@ fi
 if [ -n "${MEM_GATES:-}" ]; then
     # the blocks' gate netlists in place of the models, and the backdoor to their latches
     { echo "// written by run_gl_sim.sh: the DFFRAM blocks' gate netlists"
-      for n in 512 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
+      printf '`include "%s"\n' "$GL512"
+      for n in 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
     } > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
     python3 "$SD/dffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_mem_preload.vh" \
         'OF_IMEM_LO=`OF_IMEM_LO :512' 'OF_IMEM_HI=`OF_IMEM_HI :512' 'OF_DMEM=`OF_DMEM :256' \
