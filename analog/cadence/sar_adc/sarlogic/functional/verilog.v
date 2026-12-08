@@ -142,6 +142,7 @@ module sarlogic (
 						state <= sDone;
 						en_co_clk <= 0;
 					end
+					if (mask == 0) reset_regs; // no bit left (a corrupted state): back to sInit, as srst
 				end
 
 				// Calibrate comparator adding a voltage offset
@@ -173,6 +174,7 @@ module sarlogic (
 						end
 						cal_itt <= cal_itt + 1; // adding iterations
 					end
+					if (trim_mask == 0) reset_regs; // no trim bit left (a corrupted state): back to sInit, as srst
 				end
 
 				// Finished either calibrating or converting
@@ -185,6 +187,9 @@ module sarlogic (
 					if (en) start_conv;
 					else state <= sWait;
 				end
+
+				// State values 6 and 7 are no state (a corrupted state): back to sInit, as srst
+				default : reset_regs;
 			endcase
 		end
 	end

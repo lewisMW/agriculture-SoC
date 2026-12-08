@@ -247,8 +247,9 @@ reg        rtc_enabled;
 // match the FSM armed - so nothing can be pending: that arm writes RTCCR = 1
 // instead and skips the clear. An arm therefore runs at most one of the two
 // extra writes (the enable or the clear), so the passthrough stall bound stays
-// 13 PCLK. Under nanosoc nPOR is derived from HRESETn, so every reset is a
-// power-on and FIX-4 never adds the clear there.
+// 13 PCLK. Under nanosoc nPOR is the system's PORESETn
+// (accelerator_subsystem.v), which stays high through a system reset: after a
+// warm reset rtc_enabled is still 1, and the first arm adds the clear.
 reg        need_clr;        // warm reset since the last arm from S_IDLE
 reg        arm_clr;         // this arm writes RTCICR = 1 (S_ICR_* without a trigger)
 
