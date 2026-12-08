@@ -1,5 +1,36 @@
 # Executive Summary
 
+**8 Dec 2026, fix round: the mixed-signal benches check every conversion.**
+
+- **Per-conversion check (AMSMON, `sar_ams_shim.vams`).** For each converter
+  the shim takes its pair's differential input at the instant the converter's
+  sample signal falls, the ideal code 128 + 128 x vd / VREF, and at valid
+  prints `AMSMON ... CONV code ... err` (`CAL` for calibration samples, not
+  checked) and `AMSMON FAIL` when |code + 0.5 - ideal| > `AMS_TOL_LSB` (1.0).
+  The pair bench fails on any (A4), the firmware suite gives each test a
+  verdict (Spectre without errors, the firmware's pass line, no SENSING_CHECK
+  FAIL, no AMSMON FAIL), needs the negative control NOT CLEAN and exits non-zero
+  ("SUITE_DONE: n not clean"). Measured: pair bench with calibration at a
+  300 ns half period 53/0, every conversion -0.34..+0.60 LSB; a 20 mV
+  comparator offset in one converter fails A4 (10 of 24); the suite: negative
+  control caught, six tests clean, 182 conversions, 0 AMSMON FAIL. The counts
+  match `AMSMON` anywhere in a line: xmsim's progress dots can come first.
+- **Netlists with the decoupling.** `spice/sar_macro.sch.scs` and
+  `spice/sar_macro_hv.sch.scs` netlisted again from the frozen library: the
+  macros' eight DCAP devices (nfet_01v8, vdda to vssa) are in; nothing else
+  changed.
+- **The suite's second pair** runs at 0.7 x the first pair's frequency
+  (`FIN1_HZ` by defparam), inside the same step bound.
+- **The wrapper bench** (`run_wrapper_ams.sh`) runs at the chip's ADC timing
+  (dividers 40 and 80 by defparam: 400/800 ns at its 100 MHz PCLK) and fails
+  unless AMSMON checked at least one conversion and none failed: WRAPPER 11/0,
+  4 conversions within -0.21..+0.17 LSB (at the old 40 ns half period one
+  conversion failed the check).
+- **The plain-digital model** (`ADC/sim/sar_macro_model.v`) now defaults to the
+  core's trim law, 2.1 mV a trim unit and ceil(code/2) units a side (+/-34 mV
+  at the stop; `+sar_macro_trim_law=0` gives the old linear 5 mV a code), and
+  its latch starts unknown, as the silicon's, until the first decision.
+
 **8 Dec 2026: the converters are built on the macros of the analog team's core,
 `sar_macro` (1.8 V sampling switch) and `sar_macro_hv` (thick-oxide switch),
 with the comparator's latch inside them; `sar_afe`, the NAND latch and its
