@@ -4,7 +4,7 @@ apart from the fault model, counted and checked, and what is kept and reported a
 
   atpg_ffmem.py rules <netlist.v> <rules out> <groups out>
                 [--records <outputs dir> | --no-records] [--bbox-out <netlist for the ATPG tool>]
-                [--add <instance>] [--add-write <instance>]
+                [--add <instance>] [--add-write <instance>] [--write-bound <cells a word>]
   atpg_ffmem.py report <groups> <Modus' fault listing> [<testmode faults> <testmode tested>]
 
 A memory built from flip-flops (../rtl/sl_sram_dffram.v's OF_HARDEN_*_FF switches) is kept
@@ -58,6 +58,14 @@ CHECKED, so that the rule cannot take anything else out of the fault model (FAIL
     without records; a netlist with one does not);
   - the clock gates are none or 4 to 8 a word (one a byte; a clock tree may double them),
     the read multiplexer at most one cell per stored bit;
+  - the write paths (kept in the fault model, held inactive by the tool) are at most 10
+    cells a word. By its shape the write side of an array is one enable cell per word and
+    byte lane (4 a word) and the buffer trees of the 32 data bits and of the lane enables:
+    5.0 cells a word in synthesis and after placement, 6.4 after the clock tree and 6.3
+    after routing on the first chip with a 256-word array (8 Dec, set from that routed
+    netlist). A set above the bound is no longer "the paths into the array" and fails, so
+    that the group whose faults no scan test reaches cannot quietly grow
+    (--write-bound <n> is the control of this bound);
   - every cell of the read multiplexer is verified again after the search: all of its
     inputs from the storage flops, the multiplexer or the address; and the multiplexer
     leaves through exactly 32 gates per array (the read data's bits; buffers after them
@@ -97,6 +105,7 @@ STMT = re.compile(r"^\s*(sky130_fd_sc_hd__\w+)\s+(\\\S+|[A-Za-z_][\w$]*(?:\[\d+\
 CONN = re.compile(r"\.(\w+)\s*\(\s*([^()]*?)\s*\)")
 CONST = re.compile(r"^1'b[01]$")
 WORD = 32
+WRITE_PATHS_PER_WORD = 10.0     # (see the header: 6.3 a word on the first routed netlist with an array)
 OUTSIDE = "outside the four memory regions"
 
 
@@ -125,6 +134,7 @@ def rules(argv):
         sys.exit(__doc__)
     net, rules_out, groups_out = argv[:3]
     records, added, added_w, bbox, rest = "", [], [], None, list(argv[3:])
+    wbound = WRITE_PATHS_PER_WORD
     while rest:
         a = rest.pop(0)
         if a == "--no-records":
@@ -137,6 +147,8 @@ def rules(argv):
             bbox = rest.pop(0)
         elif a == "--add-write" and rest:
             added_w.append(rest.pop(0).lstrip("\\"))
+        elif a == "--write-bound" and rest:
+            wbound = float(rest.pop(0))
         else:
             sys.exit(__doc__)
     text = open(net, errors="replace").read()
@@ -317,13 +329,16 @@ def rules(argv):
         g = c["clock gates"]
         if not (g == 0 or bits // 8 <= g <= bits // 4):
             fails.append("%s: %d clock gates for %d stored bits (none, or one a byte up to two a byte)" % (tag, g, bits))
+        if c["kept: cells of the write paths"] > wbound * bits / WORD:
+            fails.append("%s: %d cells in the write paths of %d words: %.1f a word, over the bound of %.1f a word (the group no scan test reaches must stay the paths into the array)" % (
+                tag, c["kept: cells of the write paths"], bits // WORD, c["kept: cells of the write paths"] * float(WORD) / bits, wbound))
         if c["cells of the read multiplexer"] > bits:
             fails.append("%s: %d cells in the read multiplexer for %d stored bits (more than one a bit)" % (tag, c["cells of the read multiplexer"], bits))
         print("  %s (%d array(s)): SET APART %d storage flops, %d clock gates, %d buffers on the gated clocks, %d cells of the read multiplexer; "
-              "KEPT and reported apart: %d cells of the write paths (%.2f per stored bit, %.1f per word; no bound set yet: it is to be set from a routed netlist), "
+              "KEPT and reported apart: %d cells of the write paths (%.2f per stored bit, %.1f per word; bound %.1f per word), "
               "%d address register flops (scan-type cells on no chain: untestable by scan, counted as such) and %d cells that buffer or decode the address, %d pins that take the read data" % (
                   tag, c["arrays"], bits, g, c["buffers on the gated clocks"], c["cells of the read multiplexer"], c["kept: cells of the write paths"],
-                  c["kept: cells of the write paths"] / float(bits), c["kept: cells of the write paths"] * float(WORD) / bits,
+                  c["kept: cells of the write paths"] / float(bits), c["kept: cells of the write paths"] * float(WORD) / bits, wbound,
                   c["kept: address register flops (scan cells)"], c["kept: cells that buffer or decode the address"], c["kept: pins that take the read data"]))
         tot.update(c)
     if bbox and stor_names:

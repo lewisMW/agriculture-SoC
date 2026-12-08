@@ -21,6 +21,9 @@
 # configuration names (../Cadence/scripts/config.tcl's adc_macros, per kind; or
 # -rd expect=<macro>:<n>,... ; -rd expect=none for no expectation): a macro left
 # without the marker would compare with the chip's other ground on its substrate.
+# -rd control_skip=<k> is a CONTROL, not a use: the k-th macro found (0 first) is left
+# WITHOUT the marker, so that its ground and the core's stamp one substrate; the LVS
+# of that copy must show a stamping conflict and lvs_stamping.py must fail on it.
 import os
 import re
 import sys
@@ -52,7 +55,10 @@ while not it.at_end():
     c = ly.cell(it.inst_cell().cell_index())
     if ADC.match(c.name) and "__" not in c.name:
         b = c.bbox().transformed(it.trans() * it.inst_trans())
-        top.shapes(li).insert(b)
+        if str(globals().get("control_skip", "")) == str(n):
+            print("lvs_isolate_macros.py: CONTROL (control_skip=%d): %s at (%.3f, %.3f) is left WITHOUT the marker" % (n, c.name, b.left * ly.dbu, b.bottom * ly.dbu))
+        else:
+            top.shapes(li).insert(b)
         boxes.append("%s (%.3f, %.3f)-(%.3f, %.3f)" % (c.name, b.left * ly.dbu, b.bottom * ly.dbu, b.right * ly.dbu, b.top * ly.dbu))
         n += 1
         kinds[c.name] = kinds.get(c.name, 0) + 1

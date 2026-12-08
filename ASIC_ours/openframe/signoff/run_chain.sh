@@ -34,6 +34,10 @@
 #   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
 #   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
+#   lvsjudge  lvs_stamping.py on the two LVS runs already there (<out>/lvs/run1, <out>/lvs/full): did the
+#            extraction join two nets through a well or the substrate (LVS_STAMPING: PASS: no stamping
+#            conflict). run_lvs.sh ends with it; this step is for a chain whose own run_lvs.sh is older: it
+#            adds the judge's lines to lvs.out and lvsfull.out, where the verdict requires them
 #   census, antjudge, iojudge, drcclass, fillclass   the short verdicts on their own (to
 #            judge an earlier run's outputs again with this tree's judges: CHAIN_JOIN=1 and
 #            that run's <out>; antjudge is antchip's verdict on the reports already there,
@@ -173,6 +177,12 @@ for s in $STEPS; do case $s in
   antenna) run antenna klayout -b -r signoff/antenna_adc.py -rd gds=$GDS -rd out=$O/antenna_adc.txt ${ANTENNA_ADC_ARGS:-}
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
+  lvsjudge) for p in lvs:run1 lvsfull:full; do n=${p%%:*}; dd=$O/lvs/${p##*:}
+               [ -f "$O/$n.out" ] || { echo "lvsjudge: no $O/$n.out (the step $n has not run here)" | tee -a "$O/status"; continue; }
+               sed -i '/^=== lvsjudge: /,$d' "$O/$n.out"
+               { echo "=== lvsjudge: the stamping conflicts of the extraction, read from $dd (lvs_stamping.py)"; python3 signoff/lvs_stamping.py "$dd"; } >> "$O/$n.out" 2>&1
+           done
+           judge lvsjudge python3 signoff/lvs_stamping.py $O/lvs/run1 $O/lvs/full ;;
   antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
            ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB

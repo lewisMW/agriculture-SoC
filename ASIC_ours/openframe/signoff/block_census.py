@@ -37,6 +37,13 @@ Counts the instances of every memory block (DFFRAM<w>x<b>, RAM<n>) and ADC macro
     synchroniser, 6) and the cells of a flip-flop memory's array. Any other plain flop
     fails: logic that the scan set-up was to bring onto a chain and did not (the scan
     check itself only follows scan cells, so it cannot see a flop that never became one).
+  - at every ADC macro with the zero on the input side (a sar_macro_z kind) the two extra
+    enables, samplep and samplez, each to be driven by one two-input AND gate of the
+    macro's own sample net and a flop's output, through buffers only
+    (sample_struct_check.py: an enable rebuilt from other nets could move where `sample`
+    does not). Judged in this netlist and, with the build's records, in its synthesis
+    netlist too (<outputs>/openframe_project_wrapper_gate.v); a netlist without such a
+    macro has nothing to judge.
 Prints the blocks, the standard-cell flops (scan and plain), and the round's features as
 the netlist shows them (information, for the record of what a build holds): the second
 sensing peripheral (flops named g_adc2nd.*), the flash read block (g_xip.*), the
@@ -52,6 +59,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adc_macros  # noqa: E402
 import build_config  # noqa: E402
+import sample_struct_check  # noqa: E402
 
 # flops that are not scan cells by design (name of the flop in the flat netlist)
 NONSCAN_OK = (("the wrapper's reset hold register", re.compile(r"^nrst_hold_reg\[")),
@@ -247,6 +255,26 @@ def main(argv):
                 fails.append("the flash read block: %d flops named g_xip.*, the build's switch OF_HARDEN_XIP is %d" % (nx, ft["xip"]))
             if not ok2:
                 fails.append("the second sensing peripheral: %d flops named g_adc2nd.*, the build's of_mem_config.vh %s OF_HARDEN_ADC2ND" % (n2, "defines" if ft["adc2nd"] else "does not define"))
+    # the two extra enables of a macro with the zero on the input side: what drives them
+    znets = [("this netlist", net)]
+    if records is not None:
+        gate = os.path.join(build_config.outputs_dir(records or None), "openframe_project_wrapper_gate.v")
+        if os.path.isfile(gate) and os.path.abspath(gate) != os.path.abspath(net):
+            znets.append(("the build's synthesis netlist", gate))
+    nz = sum(1 for k in conv if sample_struct_check.ZKIND.match(k))
+    ztot = 0
+    for what, path in znets:
+        zl, zf, zn = sample_struct_check.check(path)
+        ztot += zn
+        if zn or zf:
+            print("the enables of the macros with the zero on the input side, %s (%s): %d macro(s)" % (what, path, zn))
+            for line in zl:
+                print(line)
+        fails += ["samplep / samplez in %s: %s" % (what, f) for f in zf]
+        if what == "this netlist" and zn != nz:
+            fails.append("sample_struct_check.py judged %d macro(s) of a sar_macro_z kind in this netlist; the census counts %d" % (zn, nz))
+    if not ztot:
+        print("the enables of the macros with the zero on the input side: no such macro in %s: nothing to judge" % " or ".join(w for w, _ in znets))
     for f in fails:
         print("FAIL: %s" % f)
     print("CENSUS: %s (%d ADC macro(s), %d memory block(s), %d failure(s))" % (
