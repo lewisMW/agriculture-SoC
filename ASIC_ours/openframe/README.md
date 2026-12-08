@@ -130,6 +130,11 @@ look at the layout itself, not at the LEFs: `antenna_adc.py` in and round the AD
 macros, and `run_antenna_chip.sh` over the whole chip, the memory blocks' insides
 included (Magic's whole-chip check does not finish on this chip, misses violations
 when hierarchical and counts a diode as a gate).
+- **Thick-oxide gates**: `antenna_adc.py` judges a net that has thin-oxide and
+  thick-oxide gates by its thin-oxide gate area alone, and lists what it left out
+  (the model it follows counts every gate alike, which understates the ratio the thin
+  gates see: on `sar_macro_g`'s `sample` pin, 1.0 of 2.7455 um2 is one thick-oxide
+  gate).
 - **The ADC macros' known item**: the arrays' termination-capacitor driver (`XI9`
   in each `cdac_8b`, a 0.15 um2 gate tied to a ground-plane fragment of met2 before
   met4 joins it to `vssa`), 35,973 at met2 against 3,748. A damaged oxide there costs
@@ -511,6 +516,7 @@ database whose build inputs are not its checkout's.
 | `sampleedges` (`run_adc_sample_edges.sh`) | at each macro with the zero on the input side (`sar_macro_z` kinds) the falling edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every view, and the order they come in (the measurement script comes with the first build that has such a macro); `NONE`, with no run made, on a build without one | the two enables ending the sampling apart from the core's own switch |
 | `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
 | `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
+| `fillmacros` (`fill_in_macros.py`, run by `fill`) | on the filled layout, in every ADC macro's box: no fill shape under a fill block of its own layer, and no fill poly over drawn diffusion or drawn poly over fill diffusion (reported: the fill under no block by layer; the met5 fill where a macro blocks met4 and not met5) | a fill block that was not read; a device made by fill, which the LVS, run before fill, would not see |
 | `atpg` (`atpg_cutpoints.py`, `atpg_ffmem.py`) | one stand-in per configured converter; one block per sensing peripheral; a flip-flop memory's cells set apart from the fault model exactly as its size predicts; every generated test simulated | a converter whose decision ATPG saw as unknown; logic hidden in the memory's exclusion |
 | the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
 
@@ -1171,6 +1177,89 @@ ADC macros (200 um from the macros' edges, one box per row: the ADC section's
 `adc_ff_keepout`), which is the setting for a chip with every memory as flip-flops.
 Trial figures for that chip (a stand-in, 122,624 array cells): it places, with the
 early global route overflow of the chips that route clean (0.14 % H, 0.18 % V).
+
+### The flip-flop memories (8 Dec 2026)
+
+`rtl/sl_sram_dffram.v` can build each memory, or the part of one that a boot needs,
+from flip-flops in place of a pre-built block (`sl_sram_ff`). The switches
+`OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF` and `OF_HARDEN_EXPRAM_FF` (bytes from
+flip-flops) and their values are in that file's header, the one place where they are
+set. As merged, the 1 kbyte data memory is all flip-flops (`g_1k.u_ff`, 256 words)
+and the other memories are blocks.
+
+**What it is.** One 32-bit register per word, without a reset. The address is
+registered when the memory is selected and a multiplexer reads the addressed word, so
+the read data comes as a block's does, in the cycle after the access. Each byte lane
+of each word has a clock gate (`sky130_fd_sc_hd__dlclkp_1`, instantiated in the RTL)
+with plain flops behind it (`OF_HARDEN_FF_CG` 1; 0 gives flops with a write enable on
+the one clock: larger, and eight times the clock loads). Every path into the array is
+checked at the rising edge: a memory built this way has none of the blocks'
+half-cycle address and enable paths. The flops are kept off the scan chains
+(`Cadence/scripts/dft_setup.tcl`, before the rule check; it stops if the switches ask
+for an array and the netlist has none). The address register is the exception in
+kind, not in function: Genus builds a register with an enable that is off the chains
+from a scan cell, with the cell's multiplexer as the enable, so a netlist has eight
+`sdfxtp_1` per array on no chain.
+
+**The same at the pins.** `sim/run_sram_harden.sh <run_dir> <case>` runs the wrapper
+with a setting beside the wrapper with every switch 0, cycle by cycle (20,399 to
+23,087 random cycles a case, the blocks as ChipFoundry's gate netlists): no
+difference in the cycle after an access for any case, flip-flops with clock gates or
+with enables; a fourth argument `NEG` changes one side and must fail. Two things
+differ from what a reader of the benches' block model might expect, and neither is
+the flip-flops': after a cycle without an access the 128-word block returns 0 where
+the larger blocks hold their last word (the flip-flop expansion memory copies that;
+the bus bridge takes read data only in the cycle after a read, shown at chip level
+with `sim/of_mem_harden_mon.sv` and `+OF_IDLE_X +OF_WRITE_X`, which make the read data
+unknown in every other cycle), and after a write the gate netlists and the flip-flop
+memory both show the word as written, where `sim/dffram_pg_models.v` shows the old
+one. `sim/run_ffram_gl_unit.sh <run_dir> <netlist.v> <AW>` repeats the check on a
+mapped netlist of the wrapper (1 kbyte: 6,775 checks, 512 byte: 6,391, 4 kbyte:
+9,079; none failed; with one bit deposited wrong, its fourth argument, the run
+fails: shown for 1 kbyte and 512 byte).
+
+**What it costs** (Genus, slow corner, 50 ns clock; flops, clock gates, cell area
+with the read multiplexer): 512 byte 0.114 mm2; 1 kbyte 8,200 flops, 1,024 gates,
+0.231 mm2 (0.265 mm2 and 8,200 clock loads in place of 1,032 with enable flops);
+4 kbyte 32,787 flops, 4,096 gates, 67,787 cells, 0.923 mm2.
+
+**In a layout.** The first routed layout with the 1 kbyte array (commit ea2510e, no
+placement guide): the placer puts its 9,224 flops and gates (0.182 mm2) into
+0.81 mm2 where the data memory's blocks stood; the clock tree (14,449 sinks, the
+array's 1,024 clock gates in it) meets its skew target (0.349 ns against 0.362); the
+router ends with 0 DRC violations. On the routed database the array has +22.14 ns of
+set-up slack at its clock gates' enables, +30.04 ns at its data pins and +23.85 ns on
+the way out to the processor; hold +0.916, +0.427 and +0.175 ns (the chip's worst:
+set-up +0.103 ns at an instruction-memory block's address pin, hold +0.074 ns). The
+4 kbyte array is another matter: in a trial without a guide the placer spread its
+36,882 cells over 3.3 mm2 as far as the rows under the converters, a congestion
+hotspot stayed after placement and the clock tree as built (37,871 sinks, 4,096
+gates) missed the skew target (0.488 ns). It needs the guide of
+`Cadence/scripts/floorplan.tcl` (`OF_FF_GUIDES`) before a build takes it.
+
+**Simulating it.** At RTL, `HARDEN="DMEM_FF=0"` or
+`HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"` on `sim/run_gl_sim.sh` (with
+`RTL=1`) sets the switches for one run. In a gate netlist a flip-flop memory has no
+instance to load: the runner finds its flops by name (`...RAM_reg[word][bit]`) and
+`sim/ffram_gl_preload.py` writes a back door that puts each word on its flops 16 clock
+cycles in and reads it back 4 cycles later: "n words put into flip-flop memories by
+the back door are in their flops at ...". That is how the host's skip word, and a
+program for an instruction memory of flip-flops, get into a netlist. Its control is
+`XRUN_OPTS=+define+OF_FF_CONTROL` (one bit wrong: the read-back says so and the ROM
+does not skip). Run at unit delay on the synthesis, placed, clock-tree and routed
+netlists of that layout: hello under the host link, the control (fails as it must),
+hello loaded from the flash, `of_mem_test`. Not run to its end as this is written:
+the same with the netlist's delays (a chip with the second peripheral prints its
+ROM's lines on UART2 first: 150,000 clock cycles, hours of simulation with delays).
+
+**A chip whose blocks are all dead** (RTL only; no build has this setting). With
+`OF_HARDEN_IMEM_FF` 2048 and `OF_HARDEN_DMEM_FF` 512, a program of at most 2 kbyte
+linked with `sw/openframe_ffram.ld` (data and stack in the top 512 bytes of the data
+memory; the ROM and `of_logger` use 92 bytes of stack each) never reads a block:
+with every block's read data held at 0 (`+OF_DFFRAM_DEAD` of the monitor) the ROM
+loads `of_logger` from the flash and it prints. The controls fail: no flip-flops (the
+banner only), the data memory's alone ("memory: BAD SUM, stopped"), and the same
+program linked the ordinary way (silent).
 
 ### Using a block in the layout
 
