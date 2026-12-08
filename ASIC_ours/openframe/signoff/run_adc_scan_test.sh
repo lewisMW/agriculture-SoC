@@ -15,6 +15,11 @@
 # "ADC_SCAN[k]: ..."; the last line is ADC_SCAN: PASS only if every peripheral passed.
 # The chip's macros must be the configuration's, converter by converter (adc_macros.py):
 # a peripheral or a converter the bench did not find stops it.
+# Every run drives the references the build records for its converters (the map's
+# ADC_VREF_PADS: pad 15, and pad 14 for a second peripheral on a reference of its own)
+# and prints which; any "sar_macro_model: ERROR" in a run's log (a macro clocked without
+# its supplies, a sampling with neither or both enables, a lift moved near a sampling) is
+# a FAIL of that run, whatever the bench's own verdict.
 #
 # Usage: ./run_adc_scan_test.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
@@ -84,6 +89,11 @@ for (( k = 0; k < NPER; k++ )); do
         grep "^ADC_SCAN" "$D/xrun.log" | sed "s/^ADC_SCAN:/ADC_SCAN[$k]:/" | tee -a "$OUT/adc_scan.txt"
     fi
     grep -q "^ADC_SCAN: PASS$" "$D/xrun.log" || { rc=1; echo "ADC_SCAN[$k]: FAIL or not finished (see $D/xrun.log)" | tee -a "$OUT/adc_scan.txt"; }
+    if grep -a -q "^sar_macro_model: ERROR" "$D/xrun.log"; then
+        rc=1
+        grep -a "^sar_macro_model: ERROR" "$D/xrun.log" | head -4 | cut -c1-300 | sed "s/^/ADC_SCAN[$k]: /" | tee -a "$OUT/adc_scan.txt"
+        echo "ADC_SCAN[$k]: FAIL: the ADC macros' model reported an error (above)" | tee -a "$OUT/adc_scan.txt"
+    fi
 done
 [ "$NPER" -gt 1 ] && echo "ADC_SCAN: $NPER sensing peripherals, each run on its own (above)" | tee -a "$OUT/adc_scan.txt"
 if [ $rc -eq 0 ]; then echo "ADC_SCAN: PASS" | tee -a "$OUT/adc_scan.txt"; else echo "ADC_SCAN: FAIL" | tee -a "$OUT/adc_scan.txt"; fi
