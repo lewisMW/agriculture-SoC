@@ -45,7 +45,7 @@ QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div quad model macro-model macro-var powerup clean
+.PHONY: all cal div quad model macro-model macro-var powerup cal2nd cal2nd-neg cal2nd-cmneg clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -81,6 +81,29 @@ macro-var:
 	$(VVP) -n $(OBJ)/sar_macro_var_tb.vvp | grep -v '^sar_macro_model: behavioural'
 	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_var_tb -o $(OBJ)/sar_macro_var_pg_tb.vvp ./tb/sar_macro_var_tb.v ./sim/sar_macro_model.v
 	$(VVP) -n $(OBJ)/sar_macro_var_pg_tb.vvp | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_VAR:/=== SAR_MACRO_VAR[pg]:/'
+
+# The second peripheral's ADC logic (sar_adc_2nd.v, as mk_2nd.py wrote it) on the
+# macros' model: the logic's calibration on comparator_bin's trim law (sar_macro_zg2)
+# ends on the codes the macro's builders measured (ZC0-ZC3). cal2nd-neg, the control:
+# the same build with sar_macro_zg's law in those cells (+sar_macro_bin_law=1) must
+# fail ZC1. Pass: "=== SAR_ADC_2ND_CAL: <n> PASSED, 0 FAILED ===", and
+# "cal2nd-neg: ... FAILS as it must".
+CAL2_FILES = $(ADC_FILES) ./sar_adc_2nd.v ./tb/sar_adc_2nd_cal_tb.sv
+cal2nd:
+	$(call tb_run,sar_adc_2nd_cal,sar_adc_2nd_cal_tb,$(CAL2_FILES),,)
+cal2nd-neg: cal2nd
+	@$(OBJ)/obj_sar_adc_2nd_cal/Vsar_adc_2nd_cal +sar_macro_bin_law=1 > $(OBJ)/cal2nd_neg.log 2>&1; \
+	 if grep -q '^FAIL .*ZC1 converter 0' $(OBJ)/cal2nd_neg.log && ! grep -q ' 0 FAILED ===' $(OBJ)/cal2nd_neg.log; then \
+	   echo "cal2nd-neg: sar_macro_zg's trim law in sar_macro_zg2 FAILS as it must: $$(grep -m1 '^FAIL .*ZC1 converter 0' $(OBJ)/cal2nd_neg.log)"; \
+	 else echo "cal2nd-neg: the bench did not fail on ZC1 with the old law (see $(OBJ)/cal2nd_neg.log)"; false; fi
+# cal2nd-cmneg, the control of the law's common-mode dependence: the unit and the own offset
+# held at their 1.2 V figures at 0.9 V too; the lifted conversions after a calibration at 1.2 V
+# then read mid-scale, not one code high as measured in the macro: ZC4 must fail.
+cal2nd-cmneg: cal2nd
+	@$(OBJ)/obj_sar_adc_2nd_cal/Vsar_adc_2nd_cal +sar_macro_vtrim2_u09=3.957e-3 +sar_macro_vtrim2_vos09=3.68e-3 > $(OBJ)/cal2nd_cmneg.log 2>&1; \
+	 if grep -q '^FAIL .*ZC4 converter 0' $(OBJ)/cal2nd_cmneg.log && ! grep -q ' 0 FAILED ===' $(OBJ)/cal2nd_cmneg.log; then \
+	   echo "cal2nd-cmneg: the law without its common-mode dependence FAILS as it must: $$(grep -m1 '^FAIL .*ZC4 converter 0' $(OBJ)/cal2nd_cmneg.log)"; \
+	 else echo "cal2nd-cmneg: the bench did not fail on ZC4 (see $(OBJ)/cal2nd_cmneg.log)"; false; fi
 
 # Power-up and reset with every flop and latch starting X: sarlogic without its
 # initial block (stripped into the build directory; the RTL keeps it), the

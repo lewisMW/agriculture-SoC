@@ -39,10 +39,14 @@
 //      (the plates at vn + VREF/2), the same zero with lift 00 does not (the
 //      control the macro's contract names), and a lifted normal sampling near
 //      ground decides right.
-//   ZG2 sar_macro_zg2 (the revision with a binary comparator trim): with lift 00
-//      on sar_macro_z's pins the same decision as sar_macro_z at every clock of
-//      this bench (whose trims sit at 16/16 or at the ends); its trim has 32
-//      distinct levels where sar_macro_zg's has 17 (the model's trim laws).
+//   ZG2 sar_macro_zg2 (the revision on comparator_bin): with lift 00 on
+//      sar_macro_z's pins the same decision as sar_macro_z at every clock of
+//      this bench (whose inputs stay further from the thresholds than the two
+//      trim laws differ); its comparator's thresholds at the 32 complementary
+//      codes, at common modes 0.9 and 1.2 V, within 1 mV of comparator_bin's
+//      measured ones, 32 distinct and strictly monotonic, where sar_macro_zg's
+//      trim has 17 levels. Control: +sar_macro_bin_law=1 (sar_macro_zg's law in
+//      the new cell) fails ZG2-2.
 // make -C ADC macro-var (Icarus). Ends with
 //   "=== SAR_MACRO_VAR: <p> PASSED, <f> FAILED ===".
 // -----------------------------------------------------------------------------
@@ -94,8 +98,28 @@ module sar_macro_var_tb;
     wire qzg2;
     sar_macro_zg2  uzg2 (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
                          .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzg2));
-    integer nzg_cmp = 0, nzg_diff = 0, nzgl_diff = 0, nzgld_diff = 0, nzg2_diff = 0, k1, k2, nl1, nl2;
+    integer nzg_cmp = 0, nzg_diff = 0, nzgl_diff = 0, nzgld_diff = 0, nzg2_diff = 0, k1, k2, nl1, nl2, nmono;
     real    lv1 [0:31], lv2 [0:31];
+    // comparator_bin's thresholds as measured (the extracted comparator alone, tt 27 C 1.8 V, its pins at
+    // trima = a, trimb = 31 - a, a = 0..31; threshold on vp - vn in mV; analog/cadence/pv/README.md, section
+    // "comparator_bin": the rows tt 27 C at CM 0.9 V and 1.2 V of its table end on these first and last values)
+    real    th09 [0:31], th12 [0:31], th_m, err09, err12;
+    initial begin
+        th09[ 0] =  34.0698; th09[ 1] =  31.0425; th09[ 2] =  29.6753; th09[ 3] =  26.8921; th09[ 4] =  24.5972;
+        th09[ 5] =  21.8140; th09[ 6] =  20.4468; th09[ 7] =  17.7368; th09[ 8] =  15.1245; th09[ 9] =  12.3169;
+        th09[10] =  10.9985; th09[11] =   8.2886; th09[12] =   6.3110; th09[13] =   3.6011; th09[14] =   2.2827;
+        th09[15] =  -0.4517; th09[16] =  -3.5034; th09[17] =  -6.2134; th09[18] =  -7.5561; th09[19] = -10.2905;
+        th09[20] = -12.2925; th09[21] = -14.9780; th09[22] = -16.3208; th09[23] = -19.1284; th09[24] = -21.8140;
+        th09[25] = -24.5483; th09[26] = -25.9155; th09[27] = -28.7476; th09[28] = -31.0425; th09[29] = -33.8745;
+        th09[30] = -35.2417; th09[31] = -38.2690;
+        th12[ 0] =  66.0034; th12[ 1] =  60.1440; th12[ 2] =  57.6050; th12[ 3] =  52.2095; th12[ 4] =  47.8394;
+        th12[ 5] =  42.3706; th12[ 6] =  39.7827; th12[ 7] =  34.5093; th12[ 8] =  29.4311; th12[ 9] =  24.0601;
+        th12[10] =  21.4722; th12[11] =  16.2720; th12[12] =  12.4146; th12[13] =   7.1655; th12[14] =   4.6021;
+        th12[15] =  -0.6226; th12[16] =  -6.5064; th12[17] = -11.7554; th12[18] = -14.3188; th12[19] = -19.5923;
+        th12[20] = -23.4985; th12[21] = -28.6987; th12[22] = -31.2378; th12[23] = -36.7065; th12[24] = -41.8823;
+        th12[25] = -47.1558; th12[26] = -49.7925; th12[27] = -55.2612; th12[28] = -59.7534; th12[29] = -65.2222;
+        th12[30] = -67.8589; th12[31] = -73.7183;
+    end
     always @(negedge clk) if (qzg2 !== qz) nzg2_diff = nzg2_diff + 1;
     always @(negedge clk) begin
         nzg_cmp = nzg_cmp + 1;
@@ -137,6 +161,9 @@ module sar_macro_var_tb;
             else begin nf = nf + 1; $display("FAIL %0s (at %0t: qz=%b qzd=%b qh=%b ql=%b)", what, $time, qz, qzd, qh, ql); end
         end
     endtask
+    function real absr(input real x);
+        absr = (x < 0.0) ? -x : x;
+    endfunction
 
     initial begin
         #1;
@@ -329,16 +356,31 @@ module sar_macro_var_tb;
         clk = 1'b0; #40; uzgc.u_core.cm_law = 0; lzg = 2'b00; set_vos(0.0); #100;
         // ---------------------------------------------------------------- ZG2
         check(nzg2_diff == 0, "ZG2-1 sar_macro_zg2 with lift 00 decided as sar_macro_z at every clock of this bench");
-        nl1 = 0; nl2 = 0;
-        for (k1 = 0; k1 < 32; k1 = k1 + 1) begin lv1[k1] = uzg.u_core.vt(k1); lv2[k1] = uzg2.u_core.vt(k1); end
+        // ZG2-2: the trim law. The threshold on vp - vn of sar_macro_zg2's comparator at the pins' complementary
+        // codes (trima = a, trimb = 31 - a), as the model decides it, against comparator_bin's measured thresholds
+        // at common modes 0.9 and 1.2 V: within 1 mV at every code, 32 distinct, strictly monotonic
+        // (+sar_macro_bin_law=1, the law of sar_macro_zg in this cell, must fail it: the control)
+        nl1 = 0; nl2 = 0; nmono = 0; err09 = 0.0; err12 = 0.0;
+        uzg.u_core.cm_trim = 0.9;
+        for (k1 = 0; k1 < 32; k1 = k1 + 1) lv1[k1] = uzg.u_core.vt(k1);
+        for (k2 = 0; k2 < 2; k2 = k2 + 1) begin
+            uzg2.u_core.cm_trim = (k2 == 0) ? 0.9 : 1.2;
+            for (k1 = 0; k1 < 32; k1 = k1 + 1) begin
+                th_m = 1000.0 * (uzg2.u_core.vt(31 - k1) - uzg2.u_core.vt(k1) - uzg2.u_core.vos_own(uzg2.u_core.trim_law));
+                if (k2 == 0) begin lv2[k1] = th_m; if (absr(th_m - th09[k1]) > err09) err09 = absr(th_m - th09[k1]); end
+                else if (absr(th_m - th12[k1]) > err12) err12 = absr(th_m - th12[k1]);
+                if (k2 == 0 && k1 > 0 && !(lv2[k1] < lv2[k1 - 1])) nmono = nmono + 1;
+            end
+        end
         for (k1 = 0; k1 < 32; k1 = k1 + 1) begin
             k2 = 0; while (k2 < k1 && lv1[k2] != lv1[k1]) k2 = k2 + 1; if (k2 == k1) nl1 = nl1 + 1;
-            k2 = 0; while (k2 < k1 && lv2[k2] != lv2[k1]) k2 = k2 + 1; if (k2 == k1) nl2 = nl2 + 1;
+            k2 = 0; while (k2 < k1 && absr(lv2[k2] - lv2[k1]) > 0.05) k2 = k2 + 1; if (k2 == k1) nl2 = nl2 + 1;
         end
-        check(nl1 == 17 && nl2 == 32 && lv2[1] > 0.0 && lv2[31] == 31.0 * lv2[1],
-              "ZG2-2 the trim: 17 levels on sar_macro_zg (8-4-2-1-1), 32 binary levels on sar_macro_zg2 (16-8-4-2-1), each code one unit more");
-        $display("INFO ZG2 trim levels: sar_macro_zg %0d (unit %0.2f mV), sar_macro_zg2 %0d (unit %0.2f mV, ASSUMED until the trim cell's figure)",
-                 nl1, 1000.0 * (lv1[2] - lv1[0]), nl2, 1000.0 * lv2[1]);
+        check(nl1 == 17, "ZG2-2a sar_macro_zg keeps the core's trim: 17 levels (8-4-2-1-1)");
+        check(nl2 == 32 && nmono == 0 && err09 <= 1.0 && err12 <= 1.0,
+              "ZG2-2 sar_macro_zg2 trim = comparator_bin: 32 levels, monotonic, within 1 mV of the measured thresholds at CM 0.9/1.2 V");
+        $display("INFO ZG2 trim: sar_macro_zg %0d levels; sar_macro_zg2 (law %0d) %0d levels, %0d steps not falling, largest error against the measured thresholds %0.2f mV at CM 0.9 V, %0.2f mV at 1.2 V",
+                 nl1, uzg2.u_core.trim_law, nl2, nmono, err09, err12);
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end
