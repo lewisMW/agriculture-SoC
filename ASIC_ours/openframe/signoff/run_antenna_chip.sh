@@ -11,11 +11,13 @@
 #                 keep each run shorter (the connectivity below <from> is rebuilt each time)
 #   THREADS=      KLayout threads (default 4)
 #   TIMEOUT_MIN=  per run (default 90)
-#   ANTENNA_JUDGE_ARGS=  more options for antenna_chip_judge.py, e.g. "--memory-limit-factor 2"
-#                 (an item of a memory block over twice its limit fails: the criterion of the
-#                 chip with the two-block data memory and the released 512-word block; the
-#                 four-converter chip of 8 Dec has a block at 4.5 times and does not meet it)
-#                 or "--dffram512 release" to judge a layout of another build than this tree's
+#   MEMORY_LIMIT_FACTOR=  e.g. 2: a memory block's item over that many times its limit fails
+#                 (the judge's --memory-limit-factor: the criterion of the chip with the
+#                 two-block data memory and the released 512-word block; the chip of 8 Dec
+#                 has a block at 4.5 times and does not meet it). Default: none; the judge
+#                 prints each block's worst factor either way
+#   ANTENNA_JUDGE_ARGS=  more options for antenna_chip_judge.py, e.g. "--dffram512 release" to
+#                 judge a layout of another build than this tree's, or "--print-record <cell>"
 #
 # Pass (ANTENNA_CHIP_JUDGE: PASS, exit 0): no item in our own routing or in any cell other than
 # the hard blocks; in each block of this layout exactly its recorded items (the pre-built
@@ -56,5 +58,8 @@ for st in ${STAGES:-li1:met5}; do
     grep -h -E "^ANTENNA_CHECK|^ANTENNA_CHIP" "$OUT/antenna_${f}_${u}.log"
     REPORTS+=("$OUT/antenna_${f}_${u}.lyrdb"); LOGS+=(--log "$OUT/antenna_${f}_${u}.log")
 done
-python3 "$SD/antenna_chip_judge.py" ${ANTENNA_JUDGE_ARGS:-} --cells "$OUT/cells.txt" "${REPORTS[@]}" "${LOGS[@]}" | tee "$OUT/antenna_chip.txt"
+# MEMORY_LIMIT_FACTOR=2: also fail if an item of a memory block is over twice its limit (the
+# hardened chip's criterion; the judge's --memory-limit-factor). Unset: reported only.
+python3 "$SD/antenna_chip_judge.py" ${ANTENNA_JUDGE_ARGS:-} --cells "$OUT/cells.txt" "${REPORTS[@]}" "${LOGS[@]}" \
+    ${MEMORY_LIMIT_FACTOR:+--memory-limit-factor "$MEMORY_LIMIT_FACTOR"} | tee "$OUT/antenna_chip.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] && [ $rc -eq 0 ]

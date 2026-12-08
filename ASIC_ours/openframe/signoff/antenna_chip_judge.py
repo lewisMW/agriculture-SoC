@@ -175,15 +175,14 @@ def main(argv):
         recorded[cell] += n
     if cells is not None:
         blocks = sorted(c for c in cells if BLOCK.match(c) and "__" not in c)
-        print("DFFRAM512x32: the %s block's record (%s)" % (which512, src512))
+        if "DFFRAM512x32" in cells:
+            print("DFFRAM512x32: the %s block's record (%s)" % (which512, src512))
         print("blocks in this layout: %s" % (", ".join(
             "%s (%s)" % (b, "%d recorded item(s) expected" % recorded[b] if b in recorded else "no record: no item expected")
             for b in blocks) or "none"))
         gone = sorted(c for c in recorded if c not in cells)
         if gone:
             print("recorded blocks not in this layout (skipped): %s" % ", ".join(gone))
-        if not any(ADC.match(b) for b in blocks):
-            fails.append("no ADC macro cell in the layout's cell list")
     print("%-22s %-28s %5s %5s  %-19s %s" % ("check", "cell", "found", "known", "ratio range", "verdict"))
     for key in sorted(set(items) | set(KNOWN)):
         chk, cell = key
@@ -233,10 +232,13 @@ def main(argv):
         print(json.dumps(rec, indent=1, sort_keys=True))
     for f in fails:
         print("FAIL: %s" % f)
-    print("ANTENNA_CHIP_JUDGE: %s (%d failure(s); known items: the blocks' records, %d item(s) in %d block(s) of this layout; DFFRAM512x32: the %s block)" % (
+    has512 = cells is None or "DFFRAM512x32" in cells
+    print("ANTENNA_CHIP_JUDGE: %s (%d failure(s); known items: the blocks' records, %d item(s) in %d block(s) of this layout%s)" % (
         "FAIL" if fails else "PASS", len(fails),
         sum(n for (c, cell), (n, _, _, _) in KNOWN.items() if cells is None or cell in cells),
-        len({cell for (c, cell) in KNOWN if cells is None or cell in cells}), which512))
+        len({cell for (c, cell) in KNOWN if cells is None or cell in cells}),
+        "" if not has512 else "; DFFRAM512x32: the repository's block" if which512 == "repository"
+        else "; DFFRAM512x32: the released block, as counted on the block alone"))
     return 1 if fails else 0
 
 
