@@ -139,6 +139,12 @@ def main():
     ACC = holders[0]
     acc = chains[ACC]
     where = {f: k for k, f in enumerate(acc)}
+    # the same with every hierarchy separator written "_": synthesis keeps a level of the
+    # hierarchy in one build or peripheral and dissolves it in another (.../u_adc/u_logic_x
+    # or .../u_adc_u_logic_x; .../u_ctrl/state or .../u_ctrl_state)
+    flat = {}
+    for f, k in where.items():
+        flat.setdefault(f.replace("/", "_"), []).append(k)
 
     def find(suffix, required=True):
         names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
@@ -149,6 +155,9 @@ def main():
                 k = where.get(WRAP + s2)
                 if k is not None:
                     return k
+            ks = flat.get((WRAP + s).replace("/", "_"), [])
+            if len(ks) == 1:
+                return ks[0]
         if required:
             sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
         return None
