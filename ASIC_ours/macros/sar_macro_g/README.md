@@ -172,6 +172,7 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 | reference below the supply (the reviewer's runs: fs −40 °C, `vdda` 1.8 V, `lift` = 1x, both inputs near ground) | exact with `vref` 1.5, 1.4 and 1.3 V; 2 of 10 wrong with 1.2 V |
 | hold: `lift` = 1x at a half period of 1.6 µs and 3.2 µs (`adc_clkdiv` 16, 32), set `half` | ff 125 °C, 1.6 and 1.95 V: 1 of 14 and 3 of 14 conversions 1 LSB off (one input at ground, the other 0.4 V or more away); fs 125 °C and tt 85 °C: exact; at 400 ns exact at every corner; at 800 ns (`adc_clkdiv` 8) ff 125 °C 1.95 V: 14 of 14 exact |
 | 1 kΩ and 10 kΩ in series with each input and 5 pF at the pin; a sampling time of 0.8 µs | no code changes (tt; ss, fs, sf −40 °C 1.6 V) |
+| 200 Ω and 1 kΩ between an ideal reference and the `vref` pin (the lift's release draws its charge through it), `lift` = 1x, ss −40 °C 1.6 V, set `half` | 14 of 14 exact both times |
 | `lift` = 01 below its range | common mode 0.20 V: 1 LSB wrong at fs and ss −40 °C 1.6 V; `vn` at ground with `vp` high: 1 to 2 LSB low at sf (the N plate dips below ground at the release) |
 | **`lift` = 00 against `sar_macro_hv`**, mid-scale and the whole range (sets `off`, `ref`) | the same code in 294 of 294 conversions (4 of them wrong in both: full-scale negative at sf reads 2 or 3) |
 | top of the ranges against `sar_macro_hv` with its plates at the same level (`halfhi`, `quarthi`, `refhi`) | the same −1 LSB at sf and at ss −40 °C 1.95 V when the comparator's common mode is within 0.15 V of `vdda`: the comparator's, not the lift's |
@@ -187,7 +188,7 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 | Antenna (`signoff/antenna_adc.py`, the macro alone) | no net of the lift is over its limit. Over the limit are the four XI9 items of the arrays, with `sar_macro_hv`'s ratios (the script must be told the new cell names to count them as known), and the six control lines that are not gated (946.7 at met3; on `sar_macro_hv` alone all sixteen are). The ten gated lines fall from 896 to 77 |
 | Extraction (`run_pex.sh` with the finger-width pass `pex_props.il`) | 740 FETs, 718 MIM capacitors, 48.4k C, 35.0k R; every MOS netlisted at its extracted finger width (the sampling transistors at 2 × 2.5 µm) |
 | **Extracted closed loop** | the table below: the floor at four corners with its control, each range's edges, the top against `sar_macro_hv` |
-| Not simulated | noise; mismatch (Monte Carlo); the reference pin's network at the release (estimate above) |
+| Not simulated | noise; mismatch (Monte Carlo); the reference pin's inductance and the board's network (a series resistance alone was run, above) |
 
 ### Extracted closed loop
 
