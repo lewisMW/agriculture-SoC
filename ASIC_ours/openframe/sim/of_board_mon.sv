@@ -35,7 +35,11 @@
 //                                  UART2 is the program's.
 //          OF_BOARD_END_ON_STOP    the run also ends when the boot ROM prints a
 //                                  line that ends in ", stopped" (the runs
-//                                  that expect a dead memory's failure).
+//                                  that expect a dead memory's failure);
+//          OF_BOARD_SETTLE_NS=<n>  how long the chip may drive a pin the board
+//                                  drives after a change, once the frame's
+//                                  power-on reset has ended (default 1 at RTL,
+//                                  10 on a gate netlist: see below).
 // Not with OF_FLASH_PROG (the frame model's own USB chip then drives GPIO 1-4).
 // With OF_RTL_SIM it also counts the program's writes to UART2 and to the
 // stream port (wires at the top of the SoC Labs system level), to say why a
@@ -54,6 +58,22 @@ module of_board_mon;
 `endif
 `ifndef OF_BOARD_FLOAT
 `define OF_BOARD_FLOAT 1
+`endif
+// How long a pin the board drives may be driven by the chip after a change: the
+// settling of one change of a pad's output enable, drive mode and value. At RTL
+// the three move in one time step: 1 ns. On a gate netlist they reach the pad
+// through different numbers of cells: 10 ns, ten cell delays at unit delay
+// (a pad's three are one or two cells from their common source; on the
+// netlists with the second peripheral GPIO 5's change in the same nanosecond),
+// and well under the shortest clock period the chip is timed for (30 ns; the
+// board runs use 100 ns), so that a drive held by a register for one clock
+// cycle is caught.
+`ifndef OF_BOARD_SETTLE_NS
+`ifdef OF_RTL_SIM
+`define OF_BOARD_SETTLE_NS 1
+`else
+`define OF_BOARD_SETTLE_NS 10
+`endif
 `endif
 
   // ------------------------------------------------------------ the board
@@ -104,6 +124,16 @@ module of_board_mon;
   wire [43:0] oeb = `BRD_PADS.gpio_oeb, out = `BRD_PADS.gpio_out;
   wire [43:0] dm2 = `BRD_PADS.gpio_dm2, dm1 = `BRD_PADS.gpio_dm1, dm0 = `BRD_PADS.gpio_dm0;
   wire [43:0] pad_drv, pad_pull;
+  // A pin the board drives must not be driven by the chip (g_drv below). It is
+  // judged once the frame's power-on reset has ended: until then the frame's
+  // pads drive nothing, whatever the wrapper asks for (their ENABLE_H is the
+  // frame model's porb), and a gate netlist's flops are unknown until the reset
+  // has reached them. (On a chip with the second sensing peripheral GPIO 5's
+  // output enable is a constant 0, there from time 0, and its drive mode is
+  // unknown until port 1's output enable is reset: 4 ns at unit delay, which
+  // this expression takes for a drive.) With OF_VCCD_LATE_NS the frame model's
+  // checks wait for the reset press (of_chk): so does this one.
+  wire por_done = (`BRD_PADS.porb === 1'b1) && (`BRD_PADS.of_chk === 1'b1);
   genvar g;
   generate
     for (g = 0; g < 44; g = g + 1) begin : g_pad
@@ -119,18 +149,21 @@ module of_board_mon;
                  :                         FLOAT;    // nothing does
       initial force `BRD_TB.P1[g] = level;
       if (P1_BOARD[g] == HIGH) begin : g_drv
-        // Checked 1 ns after the edge: a pad with the pull-up arrangement
-        // (OF_GPIO_PU in the wrapper) gets its output enable, its drive mode
-        // and its output value from the same signal, so when that signal
-        // changes (the mode strap, first read when the frame's power-on reset
-        // ends) the three move in one time step and this expression can pass
-        // through "enabled, strong mode" for no time at all. A pad that is
-        // still driven after 1 ns is driven.
-        always @(posedge pad_drv[N]) begin
-          #1;
-          if (pad_drv[N] === 1'b1)
-            $display("[BOARD] ERROR: the chip drives GPIO %0d, which the board drives, at %0t", N, $time);
-        end
+        // Judged from the end of the frame's power-on reset (por_done, above)
+        // and OF_BOARD_SETTLE_NS after each rising edge: a pad with the pull-up
+        // arrangement (OF_GPIO_PU in the wrapper) gets its output enable, its
+        // drive mode and its output value from the same signal, so when that
+        // signal changes the three move together and this expression can pass
+        // through "enabled, strong mode" while they settle. A pad still driven
+        // after the settling time is driven.
+        realtime t_on;
+        always @(posedge pad_drv[N] or posedge por_done)
+          if (por_done && pad_drv[N] === 1'b1) begin
+            t_on = $realtime;
+            #(`OF_BOARD_SETTLE_NS);
+            if (pad_drv[N] === 1'b1)
+              $display("[BOARD] ERROR: the chip drives GPIO %0d, which the board drives, at %0t (since %0t)", N, $time, t_on);
+          end
       end
     end
     for (g = 0; g < 24; g = g + 1) begin : g_px
