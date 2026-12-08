@@ -82,7 +82,7 @@ The numbers are the parents' unless a line says "measured here".
 | 7 | `lift` static while a conversion runs; change it only while the converter is idle | g | unchanged |
 | 8 | The lift's ranges (`vref` = `vdda`): 1x: each input 0 to `vdda`/2 − 0.4 V, common mode at most `vdda`/2 − 0.5 V; 01: `vp` 0 to 0.75·`vdda` − 0.4 V, `vn` from 0.3 V, common mode 0.3 V to 0.75·`vdda` − 0.5 V. Up to 0.3 V above: at most one code high when hot | g | unchanged. In a ZERO conversion it is `vn` that must be inside the range (`vp` is not connected: any voltage from 0 to `vdda`) |
 | 9 | **No lift for inputs far above its range: stress** on the comparator's 1.8 V input gates (the plates go above `vdda`) | g | unchanged. The three added switches are 5 V devices and add no such limit |
-| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is about seven times weaker here** (measured here, schematic, 125 °C 1.95 V, `sar_macro_g`'s own points in the same run; ff / sf): at a half period of 1.6 µs `sar_macro_g` is up to 0.56 / 0.99 LSB off with 1 / 3 wrong codes of 22, at 3.2 µs 1.09 / 1.95 LSB with 3 / 9 wrong; this macro 0.08 / 0.14 LSB and 0.16 / 0.28 LSB with no wrong code of 19: a second open switch stands behind the first (at the normal 0.4 µs: `sar_macro_g` 0.14 / 0.25, this macro 0.04 / 0.02). **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects by 0.5 / 0.8 mV at `adc_clkdiv` 4, 1.8 / 3.2 mV at 16, 3.6 / 6.4 mV (0.23 / 0.42 LSB) at 32 (cold it is under 0.1 mV at the normal clock; the longer clocks were not run cold) |
+| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is about seven times weaker here** (measured here, table under "Proof"): a second open switch stands behind the first, and at 125 °C no code at a code centre is lost up to `adc_clkdiv` 32, where `sar_macro_g` loses 3 to 9 of 22. **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects, by 0.5 to 0.8 mV at `adc_clkdiv` 4 and in proportion to the conversion's length beyond (cold: under 0.1 mV at the normal clock; the longer clocks were not run cold) |
 | 11 | "Both inputs at ground" in mode 1x needs `vref` ≥ 1.5 V | g | unchanged (not simulated here) |
 | 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well |
 | 13 | The calibration sequence (`sample` held high while the trim is stepped) cannot be run with the inputs near ground: the lift does nothing while `sample` is high | g | unchanged for the SEQUENCE: run it with `zero` = 1 and the `vn` pad at 0.8 V or more, or keep the reset trim. **New here:** a zero CONVERSION with the lift set works at ground and returns the converter's offset as a code (mid-scale plus the offset in LSB, the lift's own mismatch included): firmware subtracts it. It is also the only way to see what a trim leaves at the lifted common mode: a trim found at one common mode does not hold at another (measured here with a known 28 mV comparator offset, tt: after a calibration at a pad level of 1.2 V, lifted conversions near ground read one code high on this macro and on `sar_macro_g` alike, and the zero with the lift reads that same code) |
@@ -203,6 +203,24 @@ and one more reason to keep `sample` with the control words.)
 digital pin's high level at 1.8, 1.7 and 1.62 V, and `sar_macro_g`,
 `sar_macro_z` at 1.62 V, in one run; `lift` = 1x and 00; the figures are in
 rule 14. At ff 125 °C every change is within 0.03 LSB.
+
+### The hold, with a lift (schematic)
+
+125 °C 1.95 V, `sar_macro_g`'s own set (one input at ground, the other up to
+0.88 V away; mode 01 too) on both macros in the same run; zeros with the pads
+0.5 to 0.6 V apart, each against its shorted twin at the END of the
+conversion (code and residue).
+
+| Half period (`adc_clkdiv`) | `sar_macro_g`: codes exact, largest error (ff / sf) | This macro (ff / sf) | This macro: a zero against its twin (ff / sf) |
+|---|---|---|---|
+| 0.4 µs (4) | every lifted code exact; 0.14 / 0.25 LSB | every lifted code exact; 0.02 / 0.03 LSB | 0.5 / 0.8 mV |
+| 0.8 µs (8) | 22 of 22 / 21 of 22; 0.29 / 0.51 LSB | 19 of 19 / 19 of 19; 0.04 / 0.07 LSB | 0.9 / 1.6 mV |
+| 1.6 µs (16) | 21 of 22 / 19 of 22; 0.56 / 0.99 LSB | 19 of 19 / 19 of 19; 0.08 / 0.14 LSB | 1.8 / 3.2 mV |
+| 3.2 µs (32) | 19 of 22 / 13 of 22; 1.09 / 1.95 LSB | 19 of 19 / 19 of 19; 0.16 / 0.28 LSB | 3.6 / 6.4 mV |
+
+(The first row is from the eight-corner set: 13 lifted conversions on this
+macro, 18 on `sar_macro_g`, one input at ground and the other up to 0.57 V
+away.)
 
 ### The sampling time, with a lift (schematic)
 
