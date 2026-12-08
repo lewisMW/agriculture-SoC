@@ -1227,7 +1227,7 @@ cell or generator of ours is edited. What is new:
 | Cell | What | Made by |
 |---|---|---|
 | `sar_zg` | a COPY of `sar_g:layout` whose two input wires end at the arrays (the met3 line from the left edge, its pin and six vias removed per input; the met1 stub at the array becomes the pin): the edit `sar_z` makes on the plain core. Schematic and symbol are copies of `sar_g`'s | `macro/sar_zg_core.il` |
-| `sar_macro_zg`, `sar_macro_zg_r` | `sar_zg` under the top cell of `sar_macro_z` (decoupling, met1 under the arrays, fill blocks, the three switches `XMA`, `XMN`, `XMB`) | `macro/sar_macro_zg.il` (`MACRO_VARIANT=r` the mirrored cell; `MACRO_GUARD=1` the tie strips of `sar_guard.il`, no cell made with it) |
+| `sar_macro_zg`, `sar_macro_zg_r` | `sar_zg` under the top cell of `sar_macro_z` (decoupling, met1 under the arrays, fill blocks, the three switches `XMA`, `XMN`, `XMB`) | `macro/sar_macro_zg.il` (`MACRO_VARIANT=r` the mirrored cell; `MACRO_GUARD=1` the tie strips of `sar_guard.il`: run once, LVS MATCH with Extraction Clean and DRC without a real violation; no such cell is kept) |
 
 **What had to move.** `XMN` and `XMB` stand where `sar_macro_z` has them: both
 places are empty in `sar_g` on every layer. The lift's delay row and decode
