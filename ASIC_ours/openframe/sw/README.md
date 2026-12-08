@@ -35,6 +35,45 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
 
+## sensing_adc.h: more accuracy and a lower common mode, in firmware
+
+`sensing_adc.h` (header only, beside `sensing_trim.h`) puts the converter studies' firmware recipes into functions
+(`../BOARD.md` A5, A7, T2, U2, U5): `sensing_adc_quiet` / `_resume` (polling off and back), `_select` (0x11C),
+`_convert` (one manual trigger), `_dither_mean` (U5: 2h + 1 conversions with each selected converter's trim stepped
+symmetrically about its centre through the override registers, which are put back exactly; the mean of each lane in
+1/256 code), `_offset_q8` (the offset from a dithered mean with the zero switch closed, A7: also for a converter whose
+offset is beyond the trim), `_uv` (a mean to microvolts of VINP - VINN, offset subtracted and the +1.46 % gain taken
+out, U2) and `_set_timing` (`adc_clkdiv` and `adc_samplediv` for the lowest common mode a sensor reaches, A5/T2).
+Fixed point only. Each function's comment says what it expects.
+
+    uint32_t was = sensing_adc_quiet(BASE);
+    sensing_adc_select(BASE, 0xAu);                         /* converters 1 and 3 (U1) */
+    sensing_adc_set_timing(BASE, 600u, 10000u);             /* common mode down to 0.60 V, 10 MHz: adc_clkdiv 32 */
+    /* zero switch closed (A7): */
+    sensing_adc_dither_mean(BASE, 0xAu, 8u, SENSING_ADC_CENTRE_BAL, zero);   /* 17 conversions */
+    off1 = sensing_adc_offset_q8(zero[1]);
+    /* zero switch open, the sensor connected: */
+    sensing_adc_dither_mean(BASE, 0xAu, 8u, SENSING_ADC_CENTRE_BAL, m);
+    uv1 = sensing_adc_uv(m[1], off1, 1800000u);             /* VREF in microvolts */
+    sensing_adc_resume(BASE, was);
+
+**Cost:** 656 bytes of code with every function used (`-Os`, Cortex-M0), plus the C library's unsigned division (266
+bytes) if the program does not have it already (anything that prints a decimal has). No RAM of its own; the deepest
+stack is `_dither_mean`'s, 112 bytes plus `_convert`'s 8 (gcc's stack-usage report).
+
+**Tested:** `../sim/run_adc_dither.sh <run_dir>` runs `testcodes/of_adc_dither` on the four-converter chip's RTL,
+with the macros' behavioural model in its external-input mode (`../sim/of_adc_input_mon.sv` drives the inputs by
+channel) and set as the extracted macros measured: **the core's trim law, 2.1 mV a unit, set explicitly by plusargs**
+(`+sar_macro_trim_law=1 +sar_macro_vtrim_unit=2.1e-3`; the model's default became this law on 8 Dec, before it
+was the linear 5 mV-a-code law, which this test must not use: the plusargs keep it independent of the default),
+the +1.46 % gain, and a +45 mV comparator offset on converter 3, beyond the trim. 19 checks, on 8 Dec all passed: one conversion reads the same code (128) at 0.30 and 0.55 LSB, while
+the 17-point dithered mean moves +0.23 code on every lane (7 points: +0.14); the override registers and the trims are
+restored; converter 3's calibration ends at its end stop and its offset is measured digitally as 45.3 mV; +1.000 V
+then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
+are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 650 / 630 / 600 mV and refuses 500 mV.
+`NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must. Not tested: silicon,
+where the trim unit's size and uniformity are open (`../BOARD.md` section 5).
+
 ## Writing the board's flash, and the debug-probe fallback
 
 The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
@@ -98,3 +137,75 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
 - **Not tested until there is a board:** the FT232H itself (its USB access, ACBUS0 overpowering the board's 500 ohm
   pull-down on the buffers' enable), the pass-through at 1 MHz on the real wiring, the W25Q32JV's real timings and
   status bits, the OpenOCD commands with a real probe, and the J7 path.
+
+## A chip whose memories do not work: `openocd_openframe.tcl`
+
+`../BOARD.md` (section 4, "A chip whose memories do not work") has the failure signatures and the reasoning; this is
+how to run the checks. Every procedure is in `openocd_openframe.tcl`, which also sets up the SWD target (a 3.3 V
+CMSIS-DAP probe on J10.21 SWDCK, J10.20 SWDIO, ground J10.28, 1 MHz; OpenOCD 0.12 or later). The debug port needs no
+memory: these work with all five memory blocks dead.
+
+    # the memory screen, on every chip at bring-up (it overwrites the instruction memory)
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_memscreen; shutdown"
+
+    # the four converters by register: polling off, one conversion, then calibrate the thick-oxide pair (0b1010)
+    # with each pair's inputs joined, and read the codes
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl \
+      -c "init; halt; of_adc_quiet; echo [format 0x%08x [of_adc_convert]]" \
+      -c "echo [format 0x%08x [of_adc_calibrate 0xa]]; shutdown"
+
+    # start a program without the boot ROM
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_start_romless PROGRAM.bin; shutdown"
+
+`of_memscreen` prints one line a block (`ok` or `BAD (n mismatches)`) and returns the number of bad blocks. Its test:
+March C- (write 0 up; read 0 write 1 up; read 1 write 0 up; read 0 write 1 down; read 1 write 0 down; read 0), then
+each word written with its own address and read back, then 0x55555555 and 0xAAAAAAAA. At 1 MHz with a USB probe
+expect tens of seconds for the 6 kbyte. `of_adc_override i a b` writes converter i's two trim codes (`a` to the
+trima pin, `b` to trimb; complementary codes `a = 31 - b` keep the trim's total) and enables the override;
+`of_adc_drain` returns the FIFO's samples. The memory map: instruction memory 0x20000000 (lower 2 kbyte) and
+0x20000800 (upper), data memory 0x30000000 (1 kbyte), expansion RAMs 0x80000000 and 0x90000000 (512 bytes each),
+REMAP 0x4001F000, the sensing peripheral 0x60000000.
+
+`of_start_romless` loads at 0x20000000 (the instruction memory's own address, valid whatever REMAP holds), writes 0
+to REMAP so that address 0 is the instruction memory and the image's vector table is the processor's, sets MSP and PC
+from the image's first two words and xPSR's Thumb bit, and resumes. The ROM never runs; a reset runs it again.
+
+**Tested how:** the procedures ran in plain Tcl 8.5 (OpenOCD uses Jim Tcl) against a stand-in for OpenOCD's
+`read_memory`, `write_memory`, `reg` and `load_image`: the screen passes five healthy blocks and fails exactly the
+block with a fault (a dead data memory, one stuck bit in one word of expansion RAM H, an address bit stuck in the
+instruction memory's upper block, all five dead); the converter procedures write the register sequence above to a
+stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself, a
+probe, and SWD on this layout (not simulated; the host link was, see `../BOARD.md`).
+
+### A program for a chip whose data memory does not work: `openframe_expram.ld`
+
+The boot ROM keeps its stack in the data memory, so a chip whose data memory does not work never starts a program by
+itself; a debug probe can (`of_start_romless`). The program must then keep out of the data memory: link it with
+`openframe_expram.ld` (`LINKER_SCRIPT=` in the test's make variables; `OF_LD=` for `../sim/run_gl_sim.sh` and
+`../sim/run_board_sim.sh`). Its data and bss go to expansion RAM L (0x80000000, 512 bytes), its stack to expansion
+RAM H (0x90000000, all 512 bytes), and its code, constants and initialised data must fit the instruction memory's
+lower 2 kbyte, so it also runs with the upper block dead.
+
+`testcodes/of_logger_expram` is the logger so built (`testcodes/of_logger_expram_sim` with the simulation's RTC
+prescaler). It refers to a symbol only this linker script defines, so a link with another script fails; and it
+replaces the C library's `exit()` (the logger never returns), which drops `exit` and the library's 96-byte
+reentrancy block.
+
+| Build | Instruction memory | Data memory | Expansion RAM L / H |
+|---|---|---|---|
+| `of_logger`, `openframe.ld` | 2,036 bytes (code 1,928, initialised data 108) of 4,096 | 148 bytes of data and bss, the stack above (384 kept free) | - |
+| `of_logger_expram`, `openframe_expram.ld` | 1,896 bytes (code 1,884, initialised data 12) of the lower 2,048 | none | 52 bytes / the stack, 512 |
+| the same without the `exit()` replacement | 2,036 bytes (the simulation build: 2,048, exactly the lower 2 kbyte) | none | 148 bytes / 512 |
+
+So the variant costs no code: 140 bytes less, with 152 bytes left under the 2 kbyte (140 in the simulation build,
+1,908 bytes). What it costs is RAM: 512 bytes
+of stack in place of up to 876, and no data memory at all.
+
+**Tested (RTL, the board's conditions, 8 Dec, on the tree merged with the tape-out branch):**
+`ROMLESS=1 DEADMEM="dmem imem_hi" RTL=1 ../sim/run_board_sim.sh - <dir> of_logger_expram_sim`: the data memory and
+the instruction memory's upper block read 0 from time 0 (`../sim/of_dead_mem.sv` forces their read data), REMAP is
+held at 0 so that the processor takes the image's own vectors from the instruction memory and the boot ROM never
+runs (the bench's stand-in for the probe's start: the SWD path itself is not simulated). PASS: the logger's six
+lines on UART2 in the strict format (its mode line, the converters, t=10 to t=40), no framing error, no line from
+the ROM. Control: the ordinary logger (`openframe.ld`) started the same way with nothing dead: PASS. Negative
+control: the ordinary logger with the data memory dead: not one line, FAIL as it must.

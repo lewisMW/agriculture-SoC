@@ -35,7 +35,9 @@
 #      sections dropped, ../sw/small_puts.c) and for the real memory sizes
 #      (../sw/openframe.ld: 4 kbyte and 1 kbyte, the stack at the top of the data
 #      memory), and implies TOOL_CHAIN=gcc: a program built the default way is
-#      12 kbyte and does not fit the instruction memory;
+#      12 kbyte and does not fit the instruction memory; OF_LD=<linker script>
+#      replaces ../sw/openframe.ld (../sw/openframe_expram.ld: a program for a
+#      chip whose data memory does not work);
 #      RTL=1 simulates the wrapper's RTL in the same frame model and testbench, in
 #      place of a netlist (<netlist_dir> is then not used: give -). The sources are
 #      the ones synthesis reads (make flist_genus_nanosoc, genus_flist_to_xrun.py),
@@ -312,7 +314,7 @@ esac
 [ -n "${PADLOG:-}" ] && DEFS="$DEFS +define+OF_PADLOG"
 # SMALL_SW=1: the software build's compiler flags, replaced as one make variable
 SWARGS=()
-[ -n "${SMALL_SW:-}" ] && SWARGS=(TOOL_CHAIN=gcc "GNU_CC_FLAGS=-g -mthumb -mcpu=cortex-m0 -Os --specs=nano.specs -ffunction-sections -fdata-sections -Wl,--gc-sections $SD/../sw/small_puts.c" "LINKER_SCRIPT=$SD/../sw/openframe.ld")
+[ -n "${SMALL_SW:-}" ] && SWARGS=(TOOL_CHAIN=gcc "GNU_CC_FLAGS=-g -mthumb -mcpu=cortex-m0 -Os --specs=nano.specs -ffunction-sections -fdata-sections -Wl,--gc-sections $SD/../sw/small_puts.c" "LINKER_SCRIPT=${OF_LD:-$SD/../sw/openframe.ld}")
 if [ "$MODE" = sdf ]; then
     [ -f "$NET/$TOP.sim.sdf" ] || { echo "no $TOP.sim.sdf in $NET"; exit 2; }
     DEFS="$DEFS +define+OF_SDF"

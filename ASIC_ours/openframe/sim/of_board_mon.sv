@@ -26,7 +26,10 @@
 //                                  time, counted once the program has started
 //                                  (default 30);
 //          OF_BOARD_FLOAT=<0|1>    what a floating pin reads (default 1). 0 is
-//                                  also what a pull-down on GPIO 8 would give.
+//                                  also what a pull-down on GPIO 8 would give;
+//          OF_BOARD_ROMLESS        the program was started without the boot ROM
+//                                  (of_dead_mem.sv +OF_ROMLESS): every line on
+//                                  UART2 is the program's.
 // With OF_RTL_SIM it also counts the program's writes to UART2 and to the
 // stream port (wires at the top of the SoC Labs system level), to say why a
 // program is silent.
@@ -137,7 +140,11 @@ module of_board_mon;
   wire      txd = `BRD_TB.P1[5];        // GPIO 6
   integer   fd, i;
   integer   n_chars = 0, n_frame = 0, prog_chars = 0, prog_lines = 0;
+`ifdef OF_BOARD_ROMLESS
+  reg       rom_done = 1'b1;            // no boot ROM: the program from the start
+`else
   reg       rom_done = 1'b0;            // the boot ROM has handed over to the program
+`endif
   reg [7:0] ch;
   string    line = "";
   realtime  t_last = 0, t_flash = 0;
@@ -243,7 +250,7 @@ module of_board_mon;
     end
   end
   initial begin
-    wait (rom_done);
+    wait (rom_done && bit_ns > 0.0);    // (with OF_BOARD_ROMLESS rom_done is 1 before the clock is measured)
     forever begin
       #(10.0 * bit_ns);
       if ($realtime - t_last > `OF_BOARD_SILENT_MS * 1.0e6 * scale) begin
