@@ -85,6 +85,7 @@ RELATED_POWER_PIN = {"sar_macro_g": dict([("ctlp<%d>" % i, "vdda") for i in rang
                      "sar_macro_s": dict([("ctlp<%d>" % i, "vdda") for i in range(7)] +
                                          [("ctln<%d>" % i, "vdda") for i in range(8)])}
 RELATED_POWER_PIN["sar_macro_zg"] = RELATED_POWER_PIN["sar_macro_g"]      # the same core (sar_g) behind the zero's switches
+RELATED_POWER_PIN["sar_macro_zg2"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg on the core sar_zg2: the same gates
 RELATED_GROUND = "vssa"
 SUPPLY_NAMES = [s[0] for s in SUPPLIES]
 SUPPLY_KIND = {s[0]: s[1] for s in SUPPLIES}
@@ -178,6 +179,13 @@ def areas(subs, top):
                 da[d] = da.get(d, 0.0) + num(p["ad"]) * 1e12 * mult
             if "as" in p:
                 da[s] = da.get(s, 0.0) + num(p["as"]) * 1e12 * mult
+        elif model in ("diode_pw2nd_05v5", "diode_pd2nw_05v5"):
+            # a junction diode's own diffusion is on its n+ cathode (pw2nd: anode = the substrate) or its p+ anode
+            # (pd2nw: cathode = the n-well); `area` in um2 as the netlister writes it (in m2 if given that way)
+            a = num(p["area"]) * num(p.get("m", "1"))
+            a = a * 1e12 if a < 1e-6 else a
+            n = nodes[1] if model == "diode_pw2nd_05v5" else nodes[0]
+            da[n] = da.get(n, 0.0) + a
         elif model.startswith("cap_mim"):
             c = num(p["l"]) * num(p["w"]) * 1e12 * CMIM * num(p.get("m", "1"))
             for n in nodes[:2]:
