@@ -45,8 +45,9 @@
 # PATH. About 10 minutes (the first version took 27, most of it after an
 # extraction step that could not work); 5 more with RC_SENS=1.
 #
-# Prints <run_dir>/summary.txt. Exit status: 0 the re-timing finished (the
-# summary says which steps failed, if any); 2 it did not finish.
+# Prints <run_dir>/summary.txt. Exit status: 0 the re-timing finished and every step
+# ran; 1 it finished but a step failed (the summary's "# STEP FAILED" lines: that
+# step's numbers are missing, so it proves nothing); 2 it did not finish.
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -136,5 +137,9 @@ if [ ! -f "$OUT/HOLD_WHATIF_DONE" ]; then
     echo "the re-timing did not finish: see $OUT/hold_whatif.log"
     grep -a -E "^HOLD_WHATIF_ERROR|^\*\*ERROR" "$OUT/hold_whatif.log" | grep -v TECHLIB-1204 | tail -5
     exit 2
+fi
+if grep -q "STEP FAILED" "$OUT/summary.txt" 2>/dev/null; then
+    echo "a step of the re-timing failed: $(grep -c 'STEP FAILED' "$OUT/summary.txt") of them (see the summary)"
+    exit 1
 fi
 exit 0
