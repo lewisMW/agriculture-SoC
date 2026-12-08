@@ -130,7 +130,9 @@ module sar_macro #(
         vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT;
         ramp_lo = RAMP_LO; ramp_hi = RAMP_HI; ramp_t = RAMP_T; ramp_t0 = 0.0; cpar = CPAR;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
-        csp = 8'h80; csn = 8'h7f; q = 1'b0; sup_bad = 1'b0;
+        // the latch has no reset: it starts unknown, as in silicon, until the
+        // first decision (no bench may read it before that)
+        csp = 8'h80; csn = 8'h7f; q = 1'bx; sup_bad = 1'b0;
         sample_q = 1'bx; clk_q = 1'b0; armed = 1'b0; gen = 0;
         n_samples = 0; n_decisions = 0; n_sup_err = 0;
         verbose     = $test$plusargs("sar_macro_verbose");

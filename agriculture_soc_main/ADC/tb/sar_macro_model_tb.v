@@ -5,8 +5,9 @@
 // and their mirrored sar_macro_r, sar_macro_hv_r) side by side on the same
 // inputs. An event-driven simulator is needed (X on the clock): Icarus or
 // Xcelium. Without USE_POWER_PINS:
-//   K1  latch_out takes the decision TDEC + TLATCH (2.8 ns) after the rising
-//       edge of clk, not before; 1 when the vp side wins
+//   K1  latch_out starts unknown (the latch has no reset) and takes the
+//       decision TDEC + TLATCH (2.8 ns) after the rising edge of clk, not
+//       before; 1 when the vp side wins
 //   K2  latch_out holds while clk is low, and through a later reset phase
 //   K3  the other decision: 0 when the vn side wins
 //   K4  trim sense of the core: raising trima LOWERS the threshold on vp - vn
@@ -97,9 +98,9 @@ module sar_macro_model_tb;
         check(lo === 4'b1111, "P2 vref back: decisions again");
 `else
         // K1: a decision, vp side wins (sample high: the inputs themselves)
-        check(lo === 4'b0000, "K1 latch_out low before any decision");
+        check(lo === 4'bxxxx, "K1 latch_out unknown before any decision (no reset)");
         clk = 1'b1; #2.7;
-        check(lo === 4'b0000, "K1 no change before TDEC + TLATCH");
+        check(lo === 4'bxxxx, "K1 no change before TDEC + TLATCH");
         #0.2;
         check(lo === 4'b1111, "K1 latch_out 1 at TDEC + TLATCH (vp side wins)");
         // K2: held while clk is low
