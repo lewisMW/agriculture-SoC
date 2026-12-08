@@ -72,6 +72,7 @@ a build directory, never into the tree:
                          and this RTC in place of KINDS and RTC, written into
                          <dir>: to try a choice before the tables below change
     mk_2nd.py --rtc      print RTC (for the benches)
+    mk_2nd.py --kinds    print KINDS, comma-separated (for the benches)
 """
 import re
 import os
@@ -83,15 +84,26 @@ AGRI = os.path.normpath(os.path.join(HERE, ".."))
 # The macro of each converter of the second peripheral (the cell's name),
 # converter 0 first. To give a converter another macro: change the name here,
 # run this script, and commit the two copies with it.
-KINDS = ("sar_macro_z", "sar_macro_g")
+KINDS = ("sar_macro_zg", "sar_macro_zg")
 
 # What each cell needs beyond sar_macro_hv's pins (every cell has those, with
 # the same sense; <cell>_r is its mirrored variant). The control bits of an
 # improved macro come from the second peripheral's own pll_control register
 # (0x100: 32 bits, read/write, reset 0, which otherwise drives only the
-# behavioural stand-in dummy_pll): converter 0 has its bits [1:0], converter 1
-# its bits [9:8]; they reach sar_adc_2nd as aux[1:0] and aux[3:2]. All 0 (the
-# reset value): the macro behaves as sar_macro_hv.
+# behavioural stand-in dummy_pll). All 0 (the reset value): the macro behaves
+# as sar_macro_hv. Two layouts of that register, chosen by KINDS:
+#   PAIRS (no sar_macro_zg in KINDS; the layout until 9 Dec, and with it the
+#     copies are byte for byte what they were): converter 0 has bits [1:0],
+#     converter 1 bits [9:8], which reach sar_adc_2nd as aux[1:0] and aux[3:2];
+#     a "zero" macro takes the lower bit of its pair, a "lift" macro both.
+#   TRIPLES (a sar_macro_zg in KINDS): three bits a converter, zero and
+#     lift[1:0]: converter 0 its zero in bit 0 and its lift in bits [3:2],
+#     converter 1 its lift in bits [9:8] and its zero in bit 10. Bit 0 and bits
+#     [9:8] keep the meaning they had with KINDS (sar_macro_z, sar_macro_g), so
+#     a program written for that build does the same here; the two new fields
+#     are in bits that were plain storage. They reach sar_adc_2nd as aux[5:0]:
+#     aux[3i] is converter i's zero, aux[3i+2:3i+1] its lift. A "zero" macro
+#     takes its zero bit, a "lift" macro its lift bits, sar_macro_zg both.
 # A macro must not see its control change during a conversion, and a program
 # cannot know when a polled conversion runs. So the bits are not wired to the
 # macro: each converter TAKES its bits into flops of its own on the ADC clock
@@ -112,10 +124,28 @@ KINDS = ("sar_macro_z", "sar_macro_g")
 #           the flops change only while sample is low and stays low
 #   "lift"  sar_macro_g, the common-mode lift: pins lift[1:0] = the converter's
 #           two bits as taken (two flops, reset 00)
+#   "zerolift" sar_macro_zg, the zero of sar_macro_z on the core of sar_macro_g:
+#           both of the above on one macro, each as it is (samplep, samplez and
+#           lift[1:0]; four flops), and the converter holds the start while
+#           either differs from its bits (aux_pend the OR of the two). Its
+#           README: both enables fall after sample, which the one AND after
+#           sample gives, as for sar_macro_z.
 #   sar_macro_zb is sar_macro_z with a booster on its input switches: the same
 #   pins and the same logic, so the choice between the two is the name in KINDS.
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_zb": "zero",
-         "sar_macro_g": "lift"}
+         "sar_macro_g": "lift", "sar_macro_zg": "zerolift"}
+
+
+def triples():
+    """True when the register has three control bits a converter (a sar_macro_zg in KINDS)."""
+    return any(EXTRA.get(k) == "zerolift" for k in KINDS)
+
+
+def aux_bits(i):
+    """Converter i's bits in aux: (its zero bit, the high and the low bit of its lift)."""
+    if triples():
+        return 3 * i, 3 * i + 2, 3 * i + 1
+    return 2 * i, 2 * i + 1, 2 * i
 
 # The RTC control of the second peripheral (its instance u_rtc). To change it:
 # change the name here, run this script, and commit the copies with it.
@@ -260,7 +290,7 @@ def make_sar_adc():
          "converter has an input pair of its own."],
     ]
     # an improved macro's extra pins (EXTRA above)
-    if EXTRA[k0] or EXTRA[k1]:
+    if (EXTRA[k0] or EXTRA[k1]) and not triples():
         subs.append((
             "    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1\n"
             "    input  wire [1:0] vinn      // analog inputs, - side\n"
@@ -276,6 +306,23 @@ def make_sar_adc():
                      "takes its bits into flops on sar_clk only while it waits (sWait) and does",
                      "not start, and no instance starts while a changed bit has not been taken",
                      "(aux_hold in front of the barrier);"])
+    elif EXTRA[k0] or EXTRA[k1]:
+        subs.append((
+            "    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1\n"
+            "    input  wire [1:0] vinn      // analog inputs, - side\n"
+            ");\n",
+            "    input  wire [1:0] vinp,     // analog inputs, + side: pair i is converter i's\n"
+            "    input  wire [1:0] vinn,     // analog inputs, - side\n"
+            "    input  wire [5:0] aux       // control bits of the improved macros (static levels from\n"
+            "                                // the clk domain, 0 at reset), three a converter:\n"
+            "                                // aux[3i] converter i's zero, aux[3i+2:3i+1] its lift\n"
+            ");\n", 1))
+        what.append(["an input aux[5:0]: the control bits of the improved macros, three a",
+                     "converter: aux[3i] converter i's zero, aux[3i+2:3i+1] its lift (0: as",
+                     "sar_macro_hv). A converter takes its bits into flops on sar_clk only while",
+                     "it waits (sWait) and does not start, and no instance starts while a changed",
+                     "bit has not been taken (aux_hold in front of the barrier);"])
+    if EXTRA[k0] or EXTRA[k1]:
         subs.append((
             "    assign inst_go = {NADC{en}} & inst_act &\n",
             "    // (second peripheral) aux_pend[i]: converter i has a control bit of its improved\n"
@@ -292,19 +339,20 @@ def make_sar_adc():
         if not (EXTRA[k0] or EXTRA[k1]):
             break
         # (these substitutions act on the text the list above has already made)
+        zb, lh, lb = aux_bits(i)
         if EXTRA[k] == "zero":
             t = ("// @K@: the zero on the input side. sample goes to the macro as it is; samplep\n"
                  "// closes the switch from vp to the P input, samplez the one from vn (the zero).\n"
                  "// Which of the two follows sample is held in two flops on sar_clk, sarlogic's\n"
                  "// own clock: all three nets are launched by the same edge of the same clock,\n"
-                 "// the two new ones one gate after sample. The flops take the zero bit (aux[@B@],\n"
+                 "// the two new ones one gate after sample. The flops take the zero bit (aux[@ZB@],\n"
                  "// a level from the clk domain, read on sar_clk like en and cal) only on an edge\n"
                  "// where this converter waits (sWait); aux_hold keeps it from starting on that\n"
                  "// edge while they differ from the bit. So they change only between two edges\n"
                  "// at which sample is low, and samplep and samplez are never high together, not\n"
                  "// for a gate delay either. Reset: both 0 (neither switch closes, and no start).\n"
                  "reg  afe@I@_selp, afe@I@_selz;\n"
-                 "wire afe@I@_zero = aux[@B@];\n"
+                 "wire afe@I@_zero = aux[@ZB@];\n"
                  "always @(posedge sar_clk or negedge rstn) begin\n"
                  "    if (!rstn) begin\n"
                  "        afe@I@_selp <= 1'b0;\n"
@@ -318,29 +366,70 @@ def make_sar_adc():
                  "wire afe@I@_samplep = inst_sample[@I@] & afe@I@_selp;\n"
                  "wire afe@I@_samplez = inst_sample[@I@] & afe@I@_selz;\n")
             pins = "    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
-            what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its zero" % (i, 2 * i),
+            what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its zero" % (i, zb),
                          "bit, taken into the flops afe%d_selp / afe%d_selz (samplep = sample & selp," % (i, i),
                          "samplez = sample & selz; never both);"])
         elif EXTRA[k] == "lift":
             t = ("// @K@: the common-mode lift. lift[1:0] must stand still during a conversion:\n"
-                 "// the macro gets the two bits (aux[@H@:@B@], levels from the clk domain, read on\n"
+                 "// the macro gets the two bits (aux[@LH@:@LB@], levels from the clk domain, read on\n"
                  "// sar_clk like en and cal) as this converter took them on an edge where it\n"
                  "// waited (sWait); aux_hold keeps it from starting on that edge while they\n"
                  "// differ from the bits. Reset: 00 (the macro is then sar_macro_hv).\n"
                  "reg  [1:0] afe@I@_lift;\n"
                  "always @(posedge sar_clk or negedge rstn) begin\n"
                  "    if (!rstn)              afe@I@_lift <= 2'b00;\n"
-                 "    else if (inst_wait[@I@])  afe@I@_lift <= aux[@H@:@B@];\n"
+                 "    else if (inst_wait[@I@])  afe@I@_lift <= aux[@LH@:@LB@];\n"
                  "end\n"
-                 "assign aux_pend[@I@] = inst_act[@I@] & (afe@I@_lift != aux[@H@:@B@]);\n")
+                 "assign aux_pend[@I@] = inst_act[@I@] & (afe@I@_lift != aux[@LH@:@LB@]);\n")
             pins = "    .lift      (afe@I@_lift),\n"
-            what.append(["converter %d's macro has the pins lift[1:0]: aux[%d:%d] as taken into the" % (i, 2 * i + 1, 2 * i),
+            what.append(["converter %d's macro has the pins lift[1:0]: aux[%d:%d] as taken into the" % (i, lh, lb),
+                         "flops afe%d_lift;" % i])
+        elif EXTRA[k] == "zerolift":
+            t = ("// @K@: the zero on the input side AND the common-mode lift, on one macro: the\n"
+                 "// two blocks of sar_macro_z and sar_macro_g as they are, side by side. sample goes\n"
+                 "// to the macro as it is; samplep closes the switch from vp to the P input,\n"
+                 "// samplez the one from vn (the zero); lift[1:0] lifts both top plates once the\n"
+                 "// switches are open. The zero bit (aux[@ZB@]) and the two lift bits (aux[@LH@:@LB@]),\n"
+                 "// levels from the clk domain read on sar_clk like en and cal, are taken into four\n"
+                 "// flops on sar_clk only on an edge where this converter waits (sWait); aux_hold\n"
+                 "// keeps it from starting on that edge while any of them differs from its bit.\n"
+                 "// So they change only between two edges at which sample is low: samplep and\n"
+                 "// samplez are never high together, not for a gate delay either; both fall one\n"
+                 "// gate after sample (the macro's rule: both enables after sample); lift stands\n"
+                 "// still through every sampling and conversion. Reset: selp, selz 0 (neither\n"
+                 "// switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the\n"
+                 "// macro is sar_macro_hv behind one more switch a side.\n"
+                 "reg  afe@I@_selp, afe@I@_selz;\n"
+                 "wire afe@I@_zero = aux[@ZB@];\n"
+                 "always @(posedge sar_clk or negedge rstn) begin\n"
+                 "    if (!rstn) begin\n"
+                 "        afe@I@_selp <= 1'b0;\n"
+                 "        afe@I@_selz <= 1'b0;\n"
+                 "    end else if (inst_wait[@I@]) begin\n"
+                 "        afe@I@_selp <= ~afe@I@_zero;\n"
+                 "        afe@I@_selz <=  afe@I@_zero;\n"
+                 "    end\n"
+                 "end\n"
+                 "wire afe@I@_samplep = inst_sample[@I@] & afe@I@_selp;\n"
+                 "wire afe@I@_samplez = inst_sample[@I@] & afe@I@_selz;\n"
+                 "reg  [1:0] afe@I@_lift;\n"
+                 "always @(posedge sar_clk or negedge rstn) begin\n"
+                 "    if (!rstn)              afe@I@_lift <= 2'b00;\n"
+                 "    else if (inst_wait[@I@])  afe@I@_lift <= aux[@LH@:@LB@];\n"
+                 "end\n"
+                 "assign aux_pend[@I@] = inst_act[@I@] & ((afe@I@_selz ^ afe@I@_zero) | ~(afe@I@_selp ^ afe@I@_zero)\n"
+                 "                                     | (afe@I@_lift != aux[@LH@:@LB@]));\n")
+            pins = ("    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
+                    + ind + "    .lift      (afe@I@_lift),\n")
+            what.append(["converter %d's macro has the pins samplep, samplez and lift[1:0]: aux[%d] is" % (i, zb),
+                         "its zero bit, taken into the flops afe%d_selp / afe%d_selz (samplep = sample &" % (i, i),
+                         "selp, samplez = sample & selz; never both), aux[%d:%d] its lift, taken into the" % (lh, lb),
                          "flops afe%d_lift;" % i])
         else:
             t = "assign aux_pend[@I@] = 1'b0;   // @K@: no control bit\n"
             pins = ""
         t = "".join(ind + line + "\n" for line in t.split("\n")[:-1])
-        for a, b in (("@K@", k), ("@I@", str(i)), ("@B@", str(2 * i)), ("@H@", str(2 * i + 1))):
+        for a, b in (("@K@", k), ("@I@", str(i)), ("@ZB@", str(zb)), ("@LH@", str(lh)), ("@LB@", str(lb))):
             t = t.replace(a, b); pins = pins.replace(a, b)
         subs.append((head, t + head, 1))
         if pins:
@@ -400,7 +489,29 @@ def make_wrapper():
                         "team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.",
                         "At 0x200-0x21C a program sees that RTC's registers (the adapter's header);"])
     k0, k1 = kinds_checked()
-    if EXTRA[k0] or EXTRA[k1]:
+    if (EXTRA[k0] or EXTRA[k1]) and triples():
+        subs.append(("        .vinp   (ADC_VINP),\n"
+                     "        .vinn   (ADC_VINN)\n"
+                     "    );\n",
+                     "        .vinp   (ADC_VINP),\n"
+                     "        .vinn   (ADC_VINN),\n"
+                     "        // the improved macros' control bits, three a converter (zero, lift[1:0]):\n"
+                     "        // pll_control (0x100) bit 0 (zero) and bits [3:2] (lift) for ADC instance\n"
+                     "        // 0's macro, bit 10 (zero) and bits [9:8] (lift) for instance 1's (reset 0:\n"
+                     "        // as sar_macro_hv). Bit 0 and bits [9:8] are where the build with\n"
+                     "        // sar_macro_z / sar_macro_g had that converter's zero / lift\n"
+                     "        .aux    ({pll_reg[9:8], pll_reg[10], pll_reg[3:2], pll_reg[0]})\n"
+                     "    );\n", 1))
+        subs.append(("//   0x100 pll_control   (RW)\n",
+                     "//   0x100 pll_control   (RW)\n"
+                     "//                            [this copy: the improved macros' control bits:\n"
+                     "//                            bit 0 converter 0's zero, [3:2] its lift; [9:8]\n"
+                     "//                            converter 1's lift, bit 10 its zero; reset 0]\n", 1))
+        what.insert(2, ["pll_control (0x100) holds the control bits of the improved macros of ADC",
+                        "instances 0 and 1 (%s, %s: ADC/sar_adc_2nd.v), three a converter:" % (k0, k1),
+                        "bit 0 instance 0's zero, bits [3:2] its lift; bits [9:8] instance 1's lift,",
+                        "bit 10 its zero;"])
+    elif EXTRA[k0] or EXTRA[k1]:
         subs.append(("        .vinp   (ADC_VINP),\n"
                      "        .vinn   (ADC_VINN)\n"
                      "    );\n",
@@ -509,6 +620,9 @@ def main():
         return
     if sys.argv[1:] == ["--rtc"]:
         print(RTC)
+        return
+    if sys.argv[1:] == ["--kinds"]:
+        print(",".join(KINDS))
         return
     if len(sys.argv) == 4 and sys.argv[1] == "--trial":
         # the copies with other choices, written somewhere else (never into the tree)

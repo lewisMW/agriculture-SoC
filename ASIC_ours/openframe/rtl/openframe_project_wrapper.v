@@ -54,7 +54,8 @@
 //                                         flash, so the board's USB port can program
 //                                         it: GPIO 3 (CSB) -> 39, 4 (SCK) -> 40,
 //                                         2 (SDI) -> 41, and 42 (IO1) -> 1 (SDO,
-//                                         driven only while GPIO 3 is low)
+//                                         driven only while GPIO 3 is low).
+//                                         (OF_HARDEN_ADC2ND: on GPIO 35, below)
 //   23      top     P1[12]                header pin
 //   24-35   left    P0[0..11]             header pins
 //   1-4     right   P0[12..15]            also the FTDI's SPI lines: leave as inputs
@@ -74,13 +75,22 @@
 //   22              unused: analog mode, input buffer off (ChipFoundry's setting
 //                   for an unused OpenFrame pad)
 // With OF_HARDEN_ADC2ND (a second sensing peripheral with two more converters,
-// each on an input pair of its own; see the switch below) four pads change:
+// each on an input pair of its own, and a reference pad of its own; see the
+// switch below) six pads change:
 //   22, 23  top     ADC_VINP[2], ADC_VINN[2] (analog_io): input pair 2, the second
 //                   peripheral's converter 0. P1[12] then has no pad (it reads 0).
 //   10, 11  right   ADC_VINP[3], ADC_VINN[3] (analog_io): input pair 3, the second
 //                   peripheral's converter 1. P1[6] then has no pad (it reads 0),
 //                   and the host-link mode strap P1[7] is tied high in here: FT1248 +
 //                   UART2 always, no HOSTIO4 mode.
+//   14      right   ADC_VREF2 (analog_io): the second peripheral's reference, for its
+//                   two converters only (the first peripheral's four keep pad 15).
+//                   Analog mode, input buffer off, as 15-17. Like ADC_VREF it is a
+//                   supply net, put on the pad's analog_io[14] in the power plan.
+//   35      left    FLASH_PROG, moved here from 14, the same function and the same
+//                   setting (input with the pad's pull-down). P0[11] then has no pad
+//                   (it reads 0). GPIO 35 is a header pin only, at the far end of the
+//                   header from the analog pins.
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
 // held low for 64 more edges of the clock (the frame's pads may pass no clock
@@ -94,7 +104,9 @@
 // is put on pad 15's analog_io[15] (default: the pad's ESD-protected pin, with
 // its series resistance; the four converters' reference is decoupled inside each
 // macro) or analog_noesd_io[15] port and pin in the power plan (config.tcl's
-// adc_vref_pin).
+// adc_vref_pin). With OF_HARDEN_ADC2ND the second peripheral's two macros have
+// their reference on pad 14 (analog_io[14]) instead, also in the power plan; the
+// RTL only sets the pad to analog mode.
 //-----------------------------------------------------------------------------
 `ifndef OPENFRAME_IO_PADS
 `define OPENFRAME_IO_PADS 44
@@ -545,8 +557,16 @@ assign pad_gpio_port1_i[7] = 1'b1;
 `OF_GPIO(13, 3'd0, 1'b0, , 1'b1)
 assign pad_adc_vinp[1] = analog_io[12];
 assign pad_adc_vinn[1] = analog_io[13];
+`ifdef OF_HARDEN_ADC2ND
+// GPIO 14: the second sensing peripheral's reference, ADC_VREF2, an analog pad as
+// 15-17 below. Like ADC_VREF it is a supply net to the macros' vref pins (here the
+// second peripheral's two), put on analog_io[14] in the power plan, not in RTL.
+// The programming strap that was here is GPIO 35 (left edge).
+`OF_GPIO(14, 3'd0, 1'b0, , 1'b1)
+`else
 // the programming strap: low unless driven
 `OF_GPIO(14, 3'd2, 1'b0, flash_prog, 1'b1)
+`endif
 
 // top edge. Analog pads: digital buffers off, the pad reaches the core on analog_io
 `OF_GPIO(15, 3'd0, 1'b0, , 1'b1)
@@ -589,7 +609,15 @@ assign pad_gpio_port1_i[12] = 1'b0;
 `OF_P0(32, 8)
 `OF_P0(33, 9)
 `OF_P0(34, 10)
+`ifdef OF_HARDEN_ADC2ND
+// GPIO 35: the programming strap FLASH_PROG (moved from GPIO 14, which is the second
+// peripheral's reference): low unless driven, as it was there. P0[11] has no pad and
+// reads 0; what a program writes to it reaches no pin.
+`OF_GPIO(35, 3'd2, 1'b0, flash_prog, 1'b1)
+assign pad_gpio_port0_i[11] = 1'b0;
+`else
 `OF_P0(35, 11)
+`endif
 `OF_PT_IN_HI(36, pad_gpio_port1_o[13], pad_gpio_port1_i[13], pad_gpio_port1_z[13])
 `OF_PT_IN_HI(37, pad_gpio_port1_o[14], pad_gpio_port1_i[14], pad_gpio_port1_z[14])
 
