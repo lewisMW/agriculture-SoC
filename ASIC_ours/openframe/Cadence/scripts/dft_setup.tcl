@@ -33,8 +33,11 @@ set_db hinst:openframe_project_wrapper/u_nanosoc_chip_cfg .dft_dont_scan true
 #    reset at all, by the power-on reset or the reset pin.
 # Not scanned, it works in test mode as it always does: with NRST held high it fills
 # with ones (64 clocks after NRST rises) and stays there.
+# All of them, exactly: NRST_HOLD is 64 (../../rtl/openframe_project_wrapper.v). A match
+# by name that found some and missed others would leave the rest to scan (until 8 Dec
+# only "none found" stopped the run).
 set hold_flops [get_db insts -if {.name == nrst_hold_reg* && .is_flop}]
-if {[llength $hold_flops] == 0} { error "dft_setup.tcl: no nrst_hold flops found at the top of the wrapper" }
+if {[llength $hold_flops] != 64} { error "dft_setup.tcl: [llength $hold_flops] nrst_hold flops found at the top of the wrapper, not the 64 of NRST_HOLD" }
 puts "dft_setup.tcl: [llength $hold_flops] nrst_hold flops kept out of scan"
 set_db $hold_flops .dft_dont_scan true
 define_test_signal -name TEST  -active high -shared_input -hookup_pin u_nanosoc_chip/test_i -function test_mode -index 0 $TEST
