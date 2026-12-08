@@ -307,12 +307,12 @@ module nanosoc_chip_pads (
   initial begin
     wait (u_flash.reads >= 1 && P1[8] === 1'b1);
 `ifdef OF_IMEM_LO_FLOPS
-    // flops in a netlist: no enable pin to watch. The memory's registered address
-    // returns to 0 when the ROM writes word 0 last of all, and stays there for
-    // the read of the program's stack pointer that follows: this fires at the
-    // write, a few hundred cycles before the read.
-    wait (of_aq_OF_IMEM_LO !== 0);
-    wait (of_aq_OF_IMEM_LO === 0);
+    // flops in a netlist: no enable pin to watch. Once the flash is deselected the
+    // ROM leaves the instruction memory alone until it starts the program: it then
+    // reads the two vector words and the processor fetches from the memory without
+    // a pause. Eight changes of the memory's registered address are that start (one
+    // change, a write the bus bridge still held back, is not).
+    repeat (8) @(of_aq_OF_IMEM_LO);
 `elsif OF_MEM_DFFRAM
     wait (`OF_IMEM_LO .EN0 === 1'b1 && `OF_IMEM_LO .WE0 === 4'b0 && `OF_IMEM_LO .A0 === 0);
 `else
@@ -672,7 +672,11 @@ module nanosoc_chip_pads (
     of_word = 32'h00000000;
 `endif
 `ifdef OF_DMEM_FLOPS
+`ifdef OF_FF_CONTROL          // (a control, +define+OF_FF_CONTROL: one bit of the word goes in wrong;
+    of_dep_OF_DMEM(0, of_word ^ 32'h00000001);      //  the read-back below and the ROM must both see it)
+`else
     of_dep_OF_DMEM(0, of_word);
+`endif
 `elsif OF_MEM_GATES
 `ifdef OF_DMEM_LO
     of_dep_OF_DMEM_LO(0, of_word);
