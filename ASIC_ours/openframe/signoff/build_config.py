@@ -18,6 +18,10 @@ The records (each written by the build, none by the sign-off):
                                         _EXPRAM_FF (a tree from before a switch has none: 0)
   <outputs>/of_adc_macros.txt           the macro of each converter, as config.tcl resolved
                                         it (adc_macros.py reads it: OF_BUILD_OUTPUTS)
+  <outputs>/../../rtl/openframe_project_wrapper.v   the build tree's wrapper: the flash read
+                                        block's one switch, "localparam OF_HARDEN_XIP = 0|1;"
+                                        (a tree from before the feature has no such line: 0)
+  <outputs>/of_mem_config.vh            `define OF_HARDEN_ADC2ND: the second sensing peripheral
 
   build_config.py dffram512 --db <db> [--outputs <dir>] [--other-build]
       the 512-word block's hardening, from the database; exit 1 if the build's synthesis
@@ -251,6 +255,24 @@ def memories(outputs, say=print):
     return plan
 
 
+# ---- the features ---------------------------------------------------------------------
+XIP_FLOPS = 160         # the flash read block's flops in the RTL (159 in g_xip.u_xip_flash, 1 g_xip.dph_xip)
+
+
+def features(outputs):
+    """{'xip': 0|1, 'adc2nd': bool, 'src': [...]}: the round's switches as the build's tree has them"""
+    wr = os.path.normpath(os.path.join(outputs, "..", "..", "rtl", "openframe_project_wrapper.v"))
+    if not os.path.exists(wr):
+        raise Bad("no %s: the build tree's wrapper cannot be read (the outputs directory must be the build tree's own Cadence/outputs)" % wr)
+    m = re.search(r"^localparam OF_HARDEN_XIP\s*=\s*([01]);", open(wr, errors="replace").read(), re.M)
+    xip = int(m.group(1)) if m else 0
+    vh = os.path.join(outputs, "of_mem_config.vh")
+    second = os.path.exists(vh) and "OF_HARDEN_ADC2ND" in defines(vh, numeric=False)
+    return {"xip": xip, "adc2nd": second,
+            "src": ["flash read block %s (%s)" % ("ON" if xip else "off", "localparam OF_HARDEN_XIP = %d in %s" % (xip, wr) if m else "no OF_HARDEN_XIP line in %s" % wr),
+                    "second sensing peripheral %s (%s`define OF_HARDEN_ADC2ND in %s)" % ("ON" if second else "off", "" if second else "no ", vh)]}
+
+
 # ---- the macros -----------------------------------------------------------------------
 def macros(outputs, other_build, say=print):
     f = os.path.join(outputs, "of_adc_macros.txt")
@@ -302,6 +324,8 @@ def main(argv):
             kind = dffram512(a["db"], outs, a["other"])
             macros(outs, a["other"])
             memories(outs)
+            for s in features(outs)["src"]:
+                print("feature: %s" % s)
             if "env" in a:
                 with open(a["env"], "w") as fh:
                     if kind:

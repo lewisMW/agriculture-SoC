@@ -24,6 +24,10 @@ Counts the instances of every memory block (DFFRAM<w>x<b>, RAM<n>) and ADC macro
     its other arrangement fails. The outputs directory is --records <dir>, else
     OF_BUILD_OUTPUTS (run_chain.sh sets it), else ../Cadence/outputs. --no-records: not
     judged against records (a netlist that is no build's, e.g. a stand-in);
+  - the round's two switched blocks of logic to be there exactly when the build's tree
+    switches them on: flops named g_xip.* (the flash read block: "localparam
+    OF_HARDEN_XIP = 1;" in the build tree's wrapper) and flops named g_adc2nd.* (the
+    second sensing peripheral: `define OF_HARDEN_ADC2ND in of_mem_config.vh);
   - every <cell>=<n> given as well: exactly n instances of that cell (n = 0: none);
   - the sensing peripherals found to hold the converters the configuration gives each
     (adc_macros.py groups: four in the first; with six converters two in the second).
@@ -177,6 +181,27 @@ def main(argv):
             if stray:
                 fails.append("memory block(s) outside the four memory regions: %s" % "; ".join(stray))
             print("  in all: %s" % " ".join("%s=%d" % kv for kv in build_config.totals(plan).items()))
+        # the round's two switched blocks of logic, as the build's tree has their switches
+        try:
+            ft = build_config.features(outs)
+        except build_config.Bad as e:
+            ft = None
+            fails.append("the build's feature switches: %s" % e)
+        if ft is not None:
+            nx = feat.get("flash read block (g_xip.*)", 0)
+            n2 = feat.get("second sensing peripheral (g_adc2nd.*)", 0)
+            okx = (nx > 0) if ft["xip"] else (nx == 0)
+            ok2 = (n2 > 0) if ft["adc2nd"] else (n2 == 0)
+            print("features expected, from the build's records: %s" % "; ".join(ft["src"]))
+            print("  flash read block: %s; %d flops named g_xip.* in the netlist%s: %s" % (
+                "expected" if ft["xip"] else "not expected", nx,
+                (" (the RTL has %d)" % build_config.XIP_FLOPS) if ft["xip"] and nx != build_config.XIP_FLOPS else "", "ok" if okx else "FAIL"))
+            print("  second sensing peripheral: %s; %d flops named g_adc2nd.* in the netlist: %s" % (
+                "expected" if ft["adc2nd"] else "not expected", n2, "ok" if ok2 else "FAIL"))
+            if not okx:
+                fails.append("the flash read block: %d flops named g_xip.*, the build's switch OF_HARDEN_XIP is %d" % (nx, ft["xip"]))
+            if not ok2:
+                fails.append("the second sensing peripheral: %d flops named g_adc2nd.*, the build's of_mem_config.vh %s OF_HARDEN_ADC2ND" % (n2, "defines" if ft["adc2nd"] else "does not define"))
     for f in fails:
         print("FAIL: %s" % f)
     print("CENSUS: %s (%d ADC macro(s), %d memory block(s), %d failure(s))" % (
