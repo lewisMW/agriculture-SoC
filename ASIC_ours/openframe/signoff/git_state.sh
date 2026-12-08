@@ -35,6 +35,20 @@
 #   Cadence/scripts/ir_drop_analog.tcl
 #   sim/, cf/                         simulation, the ChipFoundry project files
 #   ASIC_ours/Cadence/signoff/        the stream-out, DRC and LVS scripts
+#   sw/testcodes/                     the firmware tests: programs the simulation runners
+#                                     load (the boot ROM, sw/bootrom/, and the headers and
+#                                     linker scripts beside it ARE inputs: the ROM image is
+#                                     synthesised)
+#   agriculture_soc_main/Wrapper/:    the peripheral wrapper's BENCHES and their scripts,
+#     Makefile, *_tb.v, *_tb.sv,      not its sources: the file lists name
+#     *.sh, equiv/                    adc_apb_wrapper_*.v and sens_apb_split.v, and those,
+#                                     with the generator mk_2nd.py, stay inputs (8 Dec,
+#                                     build 10's 01_synth.log reads two of them and no
+#                                     bench)
+#   analog/cadence/pv/                the analog cells' physical verification, extraction
+#                                     and macro export scripts: they MAKE the macros' views
+#                                     (ASIC_ours/macros/, which are inputs); no stage of the
+#                                     flow reads them
 #   agriculture_soc_main/ADC/sim/,    the peripheral's simulation models and
 #   agriculture_soc_main/ADC/tb/,     benches, its verification and its AMS set-up:
 #   agriculture_soc_main/verif/,      no ASIC file list names them (ADC/sim is in
@@ -64,6 +78,11 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/signoff/antenna_chip_known*.json' ':(exclude)ASIC_ours/openframe/signoff/atpg'
          ':(exclude)ASIC_ours/openframe/sim' ':(exclude)ASIC_ours/openframe/cf'
          ':(exclude)ASIC_ours/Cadence/signoff'
+         ':(exclude)ASIC_ours/openframe/sw/testcodes'
+         ':(exclude)agriculture_soc_main/Wrapper/Makefile' ':(exclude)agriculture_soc_main/Wrapper/*.sh'
+         ':(exclude)agriculture_soc_main/Wrapper/*_tb.v' ':(exclude)agriculture_soc_main/Wrapper/*_tb.sv'
+         ':(exclude)agriculture_soc_main/Wrapper/equiv'
+         ':(exclude)analog/cadence/pv'
          ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
          ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS' )
 
