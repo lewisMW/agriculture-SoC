@@ -19,7 +19,7 @@ matches no capture, or lines were printed and the run has no capture to check th
 import re
 import sys
 
-ADCV = re.compile(r'^\[ADCV\] (\d+) adc(\d) vd (-?[0-9.]+) ideal (-?[0-9.]+)')
+ADCV = re.compile(r'^\[ADCV\] (\d+)(?: ns)? adc(\d) vd (-?[0-9.]+) ideal (-?[0-9.]+)')
 REP = re.compile(r'sar_macro_model: (\d+)(?: ns)? (.*?) +conversion \d+ code 0x([0-9a-fA-F]{2})')
 PROG = re.compile(r'^\[BOARD\] UART2 prog: t=(\d+) adc((?: \d+h?=\d+)+)\s*$')
 VAL = re.compile(r' (\d+)(h?)=(\d+)')

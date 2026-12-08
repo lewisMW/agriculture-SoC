@@ -8,7 +8,8 @@
 // makes its own input. This module sets each model to its dc mode (vp - vn =
 // vdc) and gives converter i its own voltage: base_i at the start, then after
 // each sample (the model's sample input falls: the switches open and the input
-// is held) base_i + k * step_i for the k-th, folded back into +-FOLD. At each
+// is held) base_i + k * step_i for the k-th, folded back into +-FOLD (1.25 V:
+// codes 39 to 217). At each
 // sample it prints
 //   [ADCV] <time> adc<i> vd <vp - vn held, V> ideal <the ideal code, x.xx>
 // where the ideal code is 128 + 128 x (vd + the comparator's offset + the trim
@@ -26,13 +27,16 @@
 
 module of_adc_value_mon;
 `define AV_F nanosoc_tb.u_nanosoc_chip_pads
-  localparam real FOLD = 1.2;           // |vd| stays below this: codes 43 to 213
+  localparam real FOLD = 1.25;          // |vd| stays below this: codes 39 to 217
   real base [0:3], step [0:3], v;
   integer k [0:3];
   initial begin
-    // four different voltages and steps: no two converters ever read alike
-    base[0] = -0.62; base[1] = -0.21; base[2] = 0.33; base[3] = 0.71;
-    step[0] =  0.11; step[1] = -0.07; step[2] = 0.05; step[3] = -0.13;
+    // four different voltages and steps: no two converters ever read alike, and every
+    // converter's codes cross all four quarters of the range within a few samples (a
+    // trigger converts twice and the FIFO keeps the first: the printed samples are every
+    // other one, 2 x step apart), so that every DAC bit is decided both ways
+    base[0] = -1.05; base[1] = -0.45; base[2] = 0.15; base[3] = 0.95;
+    step[0] =  0.31; step[1] =  0.29; step[2] = 0.33; step[3] = 0.27;
     if ($value$plusargs("of_adcv_base0=%f", v)) base[0] = v;
     if ($value$plusargs("of_adcv_base1=%f", v)) base[1] = v;
     if ($value$plusargs("of_adcv_base2=%f", v)) base[2] = v;
