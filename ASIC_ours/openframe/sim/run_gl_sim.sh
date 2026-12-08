@@ -182,6 +182,16 @@ else
     PAIRS=("OF_IMEM:$SRAM:region_imem_0" "OF_DMEM:$SRAM:region_dmem_0" "OF_EXPRAM_L:$SRAM:region_expram_l" "OF_EXPRAM_H:$SRAM:region_expram_h")
 fi
 [ -f "$MEMMODEL" ] || { echo "no memory model $MEMMODEL"; exit 2; }
+# The second sensing peripheral (two converters of its own on pads 22/23 and
+# 10/11; the switch OF_HARDEN_ADC2ND): a netlist has it or not; an RTL run takes
+# it from config.tcl's adc_2nd, or from OF_ADC2ND=0|1 for this run.
+if [ -n "${RTL:-}" ]; then
+    A2ND="${OF_ADC2ND:-$(sed -n 's/^set adc_2nd \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl" | head -1)}"
+else
+    [ -n "${OF_ADC2ND:-}" ] && { echo "OF_ADC2ND needs RTL=1 (a netlist has the peripherals it was built with)"; exit 2; }
+    A2ND=0; grep -q -E "^ *sar_macro[a-z_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
+fi
+[ "$A2ND" = 1 ] || A2ND=0
 
 # the corner of a timing-annotated run: which of the SDF's three values, and
 # which of ChipFoundry's SDF files for the memory blocks
@@ -226,9 +236,12 @@ fi
       [ -n "$name" ] || { echo "no $cell instance matching $pat in the netlist" >&2; exit 2; }
       printf '`define %s u_openframe.%s \n' "$def" "$name"
   done
-  # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv
-  # and the mirrored cells are wrappers around it, as u_core): the frame model
-  # gives each converter its own input, and adc_lane_check.py reads their codes
+  # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv,
+  # the improved macros and the mirrored cells are wrappers around it, as u_core):
+  # the frame model gives each converter its own input, and adc_lane_check.py reads
+  # their codes. Converters 0-3 are the first sensing peripheral's (sensor_wrapper);
+  # 4 and 5 are the second peripheral's two (g_adc2nd.sensor2_wrapper), when the
+  # design has it (A2ND, above).
   if [ -n "${RTL:-}" ]; then
       A=u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.u_adc
       NA=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
@@ -237,9 +250,21 @@ fi
           [ $((i % 2)) = 1 ] && n="$n.u_core"      # odd converters: sar_macro_hv (unmirrored)
           printf '`define OF_ADC_MODEL_%s %s \n' $i "$n"
       done
+      if [ "$A2ND" = 1 ]; then
+          # (both of its macros are wrapper cells: sar_macro_hv, or an improved macro)
+          A2=u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.g_adc2nd.sensor2_wrapper.u_adc
+          printf '`define OF_ADC_MODEL_4 %s \n' "$A2.u_afe.u_core"
+          printf '`define OF_ADC_MODEL_5 %s \n' "$A2.\\g_adc[1] .u_afe.u_core"
+      fi
   else
-      for i in 0 1 2 3; do
-          if [ $i = 0 ]; then pat='u_adc/u_afe'; else pat="u_adc/g_adc\\[$i\\]\\.u_afe"; fi
+      for i in 0 1 2 3 4 5; do
+          # (sensor2_wrapper does not contain sensor_wrapper: each pattern finds its own peripheral)
+          case $i in
+              0) pat='sensor_wrapper[^ ]*u_adc/u_afe';;
+              4) pat='sensor2_wrapper[^ ]*u_adc/u_afe';;
+              5) pat='sensor2_wrapper[^ ]*u_adc/g_adc\[1\]\.u_afe';;
+              *) pat="sensor_wrapper[^ ]*u_adc/g_adc\\[$i\\]\\.u_afe";;
+          esac
           line="$(grep -o -E "^ *sar_macro[a-z_]* +\\\\[^ ]*${pat} " "$OPENFRAME_GL_NETLIST" | head -1)"
           [ -n "$line" ] || continue
           cell="$(echo $line | awk '{print $1}')"; n="$(echo $line | awk '{print $2}')"
@@ -291,6 +316,8 @@ if [ -n "${RTL:-}" ]; then
     NADC=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
     [ -n "$NADC" ] || { echo "no adc_instances in Cadence/scripts/config.tcl"; exit 2; }
     printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n`define OF_ADC_INSTANCES %s\n' "$NADC" > "$OPENFRAME_GL_RUN/of_mem_config.vh"
+    # (as config.tcl writes it for the flow when adc_2nd is 1)
+    [ "$A2ND" = 1 ] && echo '`define OF_HARDEN_ADC2ND' >> "$OPENFRAME_GL_RUN/of_mem_config.vh"
     ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all
     { make -C "$SD/../sw/bootrom" OUT="$B" $ROMT &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \
@@ -305,6 +332,8 @@ if [ -n "${RTL:-}" ]; then
     grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
+# the frame model is told of the second peripheral (pads 22, 23, 10, 11 are then analog)
+[ "$A2ND" = 1 ] && DEFS="$DEFS +define+OF_FRAME_ADC2ND"
 # FLASH: what the flash holds, whether the program is preloaded, and the line the boot ROM must print
 MON=
 case "${FLASH:-}" in
