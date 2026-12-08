@@ -17,6 +17,13 @@
 // At the end one summary block per macro, lines starting "GLITCH_MON:";
 // run_gl_sim.sh adds the counts up and fails the run on any runt, X/Z, change
 // while clk is high or data glitch.
+// A macro with the on-chip zero (sar_macro_z, sar_macro_z_r) has two more inputs,
+// samplep and samplez, on the cell around the core: adc_glitch_mon_z below is
+// bound into those cells and watches the two the same way (X/Z, a change while
+// clk is high, a change back within RUNT_NS), with the same summary lines under
+// the names samplep and samplez, so adc_glitch_check.py adds them to its sums;
+// and it counts every time the two are high together ("HIGH TOGETHER"), which
+// the logic must never do (samplep = sample & ~zero, samplez = sample & zero).
 module adc_glitch_mon (
   input wire       clk,
   input wire       sample,
@@ -250,6 +257,104 @@ module adc_glitch_mon (
   final report(0);
 endmodule
 
+// The two enables of a macro with the on-chip zero (see the header).
+module adc_glitch_mon_z (
+  input wire clk,
+  input wire sample,
+  input wire samplep,
+  input wire samplez
+);
+  string  me;
+  integer inst;
+  real    runt_ns;
+  integer maxprint;
+  initial begin
+    string s;
+    s = $sformatf("%m");
+    inst = 0;
+    for (int k = 0; k + 8 < s.len(); k++)
+      if (s.substr(k, k + 6) == "g_adc[1") inst = 1;
+      else if (s.substr(k, k + 6) == "g_adc[2") inst = 2;
+      else if (s.substr(k, k + 6) == "g_adc[3") inst = 3;
+    for (int k = 0; k + 14 < s.len(); k++)
+      if (s.substr(k, k + 14) == "sensor2_wrapper") begin inst = inst + 4; break; end
+    me = $sformatf("adc%0d", inst);
+    runt_ns = 5.0;
+    maxprint = 12;
+    if ($value$plusargs("glitch_runt_ns=%f", runt_ns)) ;
+    if ($value$plusargs("glitch_maxprint=%d", maxprint)) ;
+    $display("GLITCH_MON: %s monitoring the enables samplep and samplez of %s", me, s);
+  end
+
+  localparam int NZ = 2;
+  string   zname [NZ] = '{"samplep", "samplez"};
+  wire [NZ-1:0] zvec = {samplez, samplep};
+  reg  [NZ-1:0] zprev = 2'bxx;
+  reg      armed = 1'b0;
+  realtime t_known = -1.0, t_rise = -1.0;
+  integer  n_xz = 0, n_both = 0;
+  integer  n_chg [NZ], n_hi_chg [NZ], n_dg [NZ];
+  realtime zlast [NZ], dg_min [NZ], dg_min_at [NZ], hi_after_rise_min [NZ];
+  initial for (int g = 0; g < NZ; g++) begin
+    n_chg[g] = 0; n_hi_chg[g] = 0; n_dg[g] = 0; zlast[g] = -1.0;
+    dg_min[g] = 1.0e18; dg_min_at[g] = 0; hi_after_rise_min[g] = 1.0e18;
+  end
+  wire anyx = $isunknown({clk, sample, samplep, samplez});
+  always @(posedge clk) t_rise = $realtime;
+  always @(anyx or zvec) begin : zproc
+    realtime now;
+    now = $realtime;
+    if (!armed) begin
+      if (!anyx && now > 0) begin
+        armed = 1'b1; t_known = now;
+      end
+    end else if ($isunknown(zvec) && !$isunknown(zprev)) begin
+      n_xz++;
+      if (n_xz <= maxprint)
+        $display("GLITCH_MON: %s X/Z ON AN INPUT at %0.3f ns: samplep=%b samplez=%b (clk=%b sample=%b)", me, now, samplep, samplez, clk, sample);
+    end
+    for (int g = 0; g < NZ; g++) if (zvec[g] !== zprev[g]) begin
+      // a change between two known levels (the first value out of X is not one)
+      if (armed && !$isunknown(zvec[g]) && !$isunknown(zprev[g])) begin
+        n_chg[g]++;
+        if (clk === 1'b1) begin
+          n_hi_chg[g]++;
+          if (now - t_rise < hi_after_rise_min[g]) hi_after_rise_min[g] = now - t_rise;
+          if (n_hi_chg[g] <= maxprint)
+            $display("GLITCH_MON: %s %s CHANGED WHILE clk HIGH at %0.3f ns, %.3f ns after clk rose", me, zname[g], now, now - t_rise);
+        end
+        if (zlast[g] >= 0 && now - zlast[g] < runt_ns) begin
+          n_dg[g]++;
+          if (now - zlast[g] < dg_min[g]) begin dg_min[g] = now - zlast[g]; dg_min_at[g] = now; end
+          if (n_dg[g] <= maxprint)
+            $display("GLITCH_MON: %s DATA GLITCH on %s bit 0: %.3f ns pulse ending at %0.3f ns (clk=%b)", me, zname[g], now - zlast[g], now, clk);
+        end
+      end
+      zlast[g] = now;
+    end
+    if (armed && zvec === 2'b11 && zprev !== 2'b11) begin
+      n_both++;
+      if (n_both <= maxprint)
+        $display("GLITCH_MON: %s samplep and samplez HIGH TOGETHER at %0.3f ns (sample=%b clk=%b): the two pads joined", me, now, sample, clk);
+    end
+    zprev = zvec;
+  end
+
+  function automatic string ns(input realtime t);
+    return (t > 1.0e17 || t < 0) ? "-" : $sformatf("%.3f", t);
+  endfunction
+  final begin
+    $display("GLITCH_MON: %s inputs known from %s ns (the two enables); X/Z after that: %0d", me, ns(t_known), n_xz);
+    for (int g = 0; g < NZ; g++)
+      $display("GLITCH_MON: %s %-7s changes %0d; while clk HIGH %0d (soonest %s ns after clk rose)",
+               me, zname[g], n_chg[g], n_hi_chg[g], ns(hi_after_rise_min[g]));
+    for (int g = 0; g < NZ; g++)
+      $display("GLITCH_MON: %s %-7s data glitches (a bit back within %.1f ns): %0d, narrowest %s ns (at %s ns)",
+               me, zname[g], runt_ns, n_dg[g], ns(dg_min[g]), ns(dg_min_at[g]));
+    $display("GLITCH_MON: %s samplep and samplez high together: %0d", me, n_both);
+  end
+endmodule
+
 // The bind: every sar_macro (and so the u_core of every sar_macro_hv).
 module adc_glitch_bind;
 `ifdef USE_POWER_PINS
@@ -259,4 +364,7 @@ module adc_glitch_bind;
   bind sar_macro adc_glitch_mon u_glitch_mon (.clk(clk), .sample(sample), .ctlp(ctlp), .ctln(ctln),
       .trima(trima), .trimb(trimb), .latch_out(latch_out), .vdda(1'b1), .vref(1'b1), .vssa(1'b0));
 `endif
+  // the cells with the on-chip zero: their two enables (a bind to a module no design holds is ignored)
+  bind sar_macro_z   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_z_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
 endmodule
