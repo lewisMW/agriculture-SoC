@@ -1,0 +1,195 @@
+/*
+ * sensing_adc.h -- more accuracy and a lower input common mode from the chip's four SAR converters, in firmware:
+ * the "easy wins" of the 8 Dec 2026 ADC studies (../BOARD.md, rules A5, A7, T2, U2, U5). Header only, fixed point,
+ * no floating point and no 64-bit arithmetic; needs <stdint.h> and ./sensing_trim.h (the trim registers).
+ *
+ *   sensing_adc_quiet()        polling off, ADC idle, FIFO cleared: the state every function below expects
+ *   sensing_adc_select()       which converters convert (0x11C), written only while idle (BOARD.md T4)
+ *   sensing_adc_convert()      one manual trigger, the sample word (all lanes)
+ *   sensing_adc_dither_mean()  dithered average (U5): N conversions with each selected converter's comparator trim
+ *                              stepped symmetrically about its centre through the override registers (0x138-0x140),
+ *                              the mean code of each lane in 1/256 code (Q8); the override registers are restored
+ *   sensing_adc_offset_q8()    the offset of a converter from a dithered mean taken with the board's zero switch
+ *                              closed (A7), in Q8 codes; works beyond the trim's +-34 mV range
+ *   sensing_adc_uv()           a Q8 code (offset subtracted) to microvolts of VINP - VINN, with the converters' gain
+ *                              (U2: 1 + 0.0146) taken out
+ *   sensing_adc_set_timing()   adc_clkdiv / adc_samplediv for the lowest common mode a sensor reaches (A5, T2)
+ *
+ * The dither (the accuracy study's recipe): the trim's two pins carry a and b units (a code c carries
+ * (c >> 1) + (c & 1) units; the calibration's complementary codes sum to 16 units); conversion k uses
+ * a = a0 + u/2 and b = b0 - u/2 with u = -2h, -2h + 2, ..., +2h (2h + 1 conversions), so the threshold moves by
+ * u units (about 2.1 mV each on the extracted macros) and the total stays at 16. h = 3 gives 7 conversions
+ * (about 3.1 mV worst static error), h = 8 gives 17 (about 1.9 mV), against 8.5 mV for one conversion.
+ * Centre: the calibrated codes (SENSING_ADC_CENTRE_CAL), or the balance, 8 units a side
+ * (SENSING_ADC_CENTRE_BAL, the study's advice for 17 points, with the offset measured digitally).
+ *
+ * Every function takes the peripheral's base address (SENSING_IP_REGS_BASE, 0x60000000, in the project's sensing
+ * header). Costs, and the test that runs it: ./README.md ("sensing_adc.h").
+ */
+#ifndef SENSING_ADC_H
+#define SENSING_ADC_H
+
+#include <stdint.h>
+#include "sensing_trim.h"
+
+/* register offsets used here (the register map: agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v) */
+#define SENSING_ADC_R_STATUS     0x004u   /* [1:0] FIFO (0 empty), [3:2] ADC (0 idle) */
+#define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
+#define SENSING_ADC_R_TRIGGER    0x108u
+#define SENSING_ADC_R_CLKDIV     0x110u
+#define SENSING_ADC_R_SAMPLEDIV  0x114u
+#define SENSING_ADC_R_INST_EN    0x11Cu
+#define SENSING_ADC_R_INST_NUM   0x120u
+#define SENSING_ADC_R_FIFO_CLEAR 0x220u
+#define SENSING_ADC_R_RTC_CTRL   0x228u   /* bit 0: autonomous polling */
+
+#define SENSING_ADC_CENTRE_CAL   0        /* dither about the trims the converter has now */
+#define SENSING_ADC_CENTRE_BAL   1        /* dither about 8 units a side */
+#define SENSING_ADC_GAIN_E4      146      /* the converters' gain error, in units of 0.01 % (U2: +1.46 %) */
+#define SENSING_ADC_ZERO_Q8      (128 * 256 - 128)   /* the mean code of a zero input, Q8 (127.5) */
+#define SENSING_ADC_TIMEOUT      400000u  /* polls of the status register before a conversion is given up */
+
+#define SENSING_ADC_REG(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))
+
+/* Polling off, the ADC idle, the FIFO empty. Returns the polling bit to give back to
+ * sensing_adc_resume(). */
+static inline uint32_t sensing_adc_quiet(uintptr_t base)
+{
+    uint32_t was = SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) & 1u, n = 0;
+    SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) = 0u;
+    while ((SENSING_ADC_REG(base, SENSING_ADC_R_STATUS) & 0x0Cu) && ++n < SENSING_ADC_TIMEOUT) ;
+    SENSING_ADC_REG(base, SENSING_ADC_R_FIFO_CLEAR) = 1u;
+    return was;
+}
+
+static inline void sensing_adc_resume(uintptr_t base, uint32_t was)
+{
+    SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) = was;
+}
+
+static inline int sensing_adc_wait_idle(uintptr_t base)
+{
+    uint32_t n = 0;
+    while (SENSING_ADC_REG(base, SENSING_ADC_R_STATUS) & 0x0Cu)
+        if (++n >= SENSING_ADC_TIMEOUT) return -1;
+    return 0;
+}
+
+/* Which converters convert: bit i for converter i (0b1010: the thick-oxide ones, BOARD.md U1). Call after
+ * sensing_adc_quiet(). */
+static inline void sensing_adc_select(uintptr_t base, uint32_t mask)
+{
+    (void)sensing_adc_wait_idle(base);
+    SENSING_ADC_REG(base, SENSING_ADC_R_INST_EN) = mask;
+}
+
+/* One manual trigger; *sample gets the word (every lane). 0 on success, -1 on a time-out. The function returns
+ * with the ADC idle again (each trigger converts twice), so the trims may be changed right after it. */
+static int sensing_adc_convert(uintptr_t base, uint32_t *sample)
+{
+    uint32_t n = 0;
+    SENSING_ADC_REG(base, SENSING_ADC_R_TRIGGER) = 1u;
+    while ((SENSING_ADC_REG(base, SENSING_ADC_R_STATUS) & 0x03u) == 0u)
+        if (++n >= SENSING_ADC_TIMEOUT) return -1;
+    *sample = SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLE);
+    return sensing_adc_wait_idle(base);
+}
+
+static inline uint32_t sensing_adc_units(uint32_t code)   /* trim units a pin code carries */
+{
+    return (code >> 1) + (code & 1u);
+}
+
+static inline uint32_t sensing_adc_code(int32_t units)    /* the pin code for 0..16 units */
+{
+    return units >= 16 ? 31u : (uint32_t)(2 * units);
+}
+
+/* Dithered average (BOARD.md U5) of the converters in mask: 2h + 1 conversions, the trims of each converter in
+ * mask stepped by u = -2h .. +2h units (step 2) about the centre; mean_q8[i] gets lane i's mean code x 256
+ * (lanes not in mask: 0). The override registers are put back exactly as they were. Returns the number of
+ * conversions in which a trim had to be clipped at 0 or 16 units (0: the dither was symmetric), or -1 on a
+ * time-out. Call after sensing_adc_quiet(). h at most 8. */
+static int sensing_adc_dither_mean(uintptr_t base, uint32_t mask, uint32_t h, int centre, int32_t mean_q8[4])
+{
+    uint32_t sa = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET);
+    uint32_t sb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OVR_OFFSET);
+    uint32_t se = SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
+    uint32_t ra = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);   /* the codes the macros have now */
+    uint32_t rb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
+    uint32_t sum[4] = {0u, 0u, 0u, 0u}, n = 2u * h + 1u, k, i, sample;
+    int32_t a0[4], b0[4], u;
+    int clipped = 0, bad = 0;
+
+    for (i = 0; i < 4u; i++) {
+        a0[i] = centre == SENSING_ADC_CENTRE_BAL ? 8 : (int32_t)sensing_adc_units(SENSING_ADC_TRIM_LANE(ra, i));
+        b0[i] = centre == SENSING_ADC_CENTRE_BAL ? 8 : (int32_t)sensing_adc_units(SENSING_ADC_TRIM_LANE(rb, i));
+    }
+    for (k = 0; k < n && !bad; k++) {
+        uint32_t va = sa, vb = sb;
+        int clip = 0;
+        u = 2 * (int32_t)k - 2 * (int32_t)h;
+        for (i = 0; i < 4u; i++) {
+            int32_t a = a0[i] + u / 2, b = b0[i] - u / 2;
+            if (!(mask & (1u << i))) continue;
+            if (a < 0) { a = 0; clip = 1; }
+            if (a > 16) { a = 16; clip = 1; }
+            if (b < 0) { b = 0; clip = 1; }
+            if (b > 16) { b = 16; clip = 1; }
+            va = (va & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(sensing_adc_code(a), i);
+            vb = (vb & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(sensing_adc_code(b), i);
+        }
+        clipped += clip;
+        SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET) = va;
+        SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OVR_OFFSET) = vb;
+        SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET) = se | mask;
+        if (sensing_adc_convert(base, &sample)) bad = 1;
+        for (i = 0; i < 4u; i++) sum[i] += (sample >> (8u * i)) & 0xFFu;
+    }
+    SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET) = sa;     /* put everything back */
+    SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OVR_OFFSET) = sb;
+    SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET) = se;
+    for (i = 0; i < 4u; i++)
+        mean_q8[i] = (mask & (1u << i)) ? (int32_t)((sum[i] * 256u + n / 2u) / n) : 0;
+    return bad ? -1 : clipped;
+}
+
+/* The offset of a lane in Q8 codes, from a dithered mean taken with the zero switch closed: subtract it from
+ * later means of the same converter (sensing_adc_uv). */
+static inline int32_t sensing_adc_offset_q8(int32_t zero_mean_q8)
+{
+    return zero_mean_q8 - SENSING_ADC_ZERO_Q8;
+}
+
+/* VINP - VINN in microvolts from a mean code in Q8 (or code << 8 for a single conversion), with the lane's
+ * offset (Q8) subtracted and the gain (U2) taken out: (code + 0.5 - 128) x 2 VREF / 256 / (1 + g).
+ * vref_uv: the reference in microvolts (1800000). */
+static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_uv)
+{
+    int32_t x = mean_q8 - offset_q8 - SENSING_ADC_ZERO_Q8;               /* Q8 codes from zero, +-32768 */
+    int32_t k = (int32_t)((vref_uv * 512u / 65536u) * 10000u / (10000u + SENSING_ADC_GAIN_E4)); /* uV/256 per Q8 */
+    return (x * k) / 256;                                                /* |x * k| < 2^31 for vref <= 1.8 V */
+}
+
+/* adc_clkdiv and adc_samplediv for a sensor whose common mode (VINP + VINN) / 2 falls as low as cm_min_mv, at a
+ * system clock of pclk_khz (BOARD.md A5, T2: half period 400 ns down to 0.67 V, 0.8 us to 0.64 V, 1.6 us to
+ * 0.62 V, 3.2 us to 0.59 V, the worst corner; never longer than 3.2 us, for the hold on warm silicon; sampling at
+ * least 400 ns). Returns the adc_clkdiv written, or -1 if cm_min_mv is below 590 (it then writes the 3.2 us
+ * setting: outside the rule). Call after sensing_adc_quiet(). */
+static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t pclk_khz)
+{
+    uint32_t half_ns = cm_min_mv >= 670u ? 400u : cm_min_mv >= 640u ? 800u : cm_min_mv >= 620u ? 1600u : 3200u;
+    uint32_t clkdiv = (half_ns * pclk_khz + 999999u) / 1000000u;      /* system clocks per half period */
+    uint32_t sdmin = (200u * pclk_khz + 999999u) / 1000000u;          /* 2 x samplediv clocks >= 400 ns */
+    uint32_t sd = SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) & 0xFFu;
+    if (clkdiv < 1u) clkdiv = 1u;
+    if (clkdiv > 255u) clkdiv = 255u;
+    if (clkdiv == 1u) sdmin = 2u * sdmin;                             /* samplediv + 1 cycles at clkdiv 1 */
+    if (sd == 0u || sd < sdmin) sd = sdmin < 1u ? 1u : sdmin;
+    (void)sensing_adc_wait_idle(base);
+    SENSING_ADC_REG(base, SENSING_ADC_R_CLKDIV) = clkdiv;
+    SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) = sd;
+    return cm_min_mv >= 590u ? (int)clkdiv : -1;
+}
+
+#endif /* SENSING_ADC_H */

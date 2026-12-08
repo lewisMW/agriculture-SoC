@@ -34,6 +34,45 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
 
+## sensing_adc.h: more accuracy and a lower common mode, in firmware
+
+`sensing_adc.h` (header only, beside `sensing_trim.h`) puts the converter studies' firmware recipes into functions
+(`../BOARD.md` A5, A7, T2, U2, U5): `sensing_adc_quiet` / `_resume` (polling off and back), `_select` (0x11C),
+`_convert` (one manual trigger), `_dither_mean` (U5: 2h + 1 conversions with each selected converter's trim stepped
+symmetrically about its centre through the override registers, which are put back exactly; the mean of each lane in
+1/256 code), `_offset_q8` (the offset from a dithered mean with the zero switch closed, A7: also for a converter whose
+offset is beyond the trim), `_uv` (a mean to microvolts of VINP - VINN, offset subtracted and the +1.46 % gain taken
+out, U2) and `_set_timing` (`adc_clkdiv` and `adc_samplediv` for the lowest common mode a sensor reaches, A5/T2).
+Fixed point only. Each function's comment says what it expects.
+
+    uint32_t was = sensing_adc_quiet(BASE);
+    sensing_adc_select(BASE, 0xAu);                         /* converters 1 and 3 (U1) */
+    sensing_adc_set_timing(BASE, 600u, 10000u);             /* common mode down to 0.60 V, 10 MHz: adc_clkdiv 32 */
+    /* zero switch closed (A7): */
+    sensing_adc_dither_mean(BASE, 0xAu, 8u, SENSING_ADC_CENTRE_BAL, zero);   /* 17 conversions */
+    off1 = sensing_adc_offset_q8(zero[1]);
+    /* zero switch open, the sensor connected: */
+    sensing_adc_dither_mean(BASE, 0xAu, 8u, SENSING_ADC_CENTRE_BAL, m);
+    uv1 = sensing_adc_uv(m[1], off1, 1800000u);             /* VREF in microvolts */
+    sensing_adc_resume(BASE, was);
+
+**Cost:** 656 bytes of code with every function used (`-Os`, Cortex-M0), plus the C library's unsigned division (266
+bytes) if the program does not have it already (anything that prints a decimal has). No RAM of its own; the deepest
+stack is `_dither_mean`'s, 112 bytes plus `_convert`'s 8 (gcc's stack-usage report).
+
+**Tested:** `../sim/run_adc_dither.sh <run_dir>` runs `testcodes/of_adc_dither` on the four-converter chip's RTL,
+with the macros' behavioural model in its external-input mode (`../sim/of_adc_input_mon.sv` drives the inputs by
+channel) and set as the extracted macros measured: **the core's trim law, 2.1 mV a unit, set explicitly by plusargs**
+(`+sar_macro_trim_law=1 +sar_macro_vtrim_unit=2.1e-3`: the model's default in this tree is still the linear
+5 mV-a-code law, which this test must not use), the +1.46 % gain, and a +45 mV comparator offset on converter 3,
+beyond the trim. 19 checks, on 8 Dec all passed: one conversion reads the same code (128) at 0.30 and 0.55 LSB, while
+the 17-point dithered mean moves +0.23 code on every lane (7 points: +0.14); the override registers and the trims are
+restored; converter 3's calibration ends at its end stop and its offset is measured digitally as 45.3 mV; +1.000 V
+then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
+are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 650 / 630 / 600 mV and refuses 500 mV.
+`NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must. Not tested: silicon,
+where the trim unit's size and uniformity are open (`../BOARD.md` section 5).
+
 ## Writing the board's flash, and the debug-probe fallback
 
 The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
