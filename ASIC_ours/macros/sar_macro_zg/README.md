@@ -21,7 +21,7 @@ in the models, collection by neighbours is not); the reference pin's network;
 place and route with these views and everything at chip level (routes to the
 four new pins, antenna on them, the order of the three sampling edges at the
 pins, chip LVS, filled-chip DRC over the lift's gates); the tie-strip variant
-(a generator switch only, no cell made); silicon. The lists under "Proof" say
+(a generator switch, run once: LVS and DRC only); silicon. The lists under "Proof" say
 which corners were simulated and which were not.
 
 | Cell | Analog inputs | Digital pins |
@@ -74,8 +74,8 @@ The numbers are the parents' unless a line says "measured here".
 | # | Rule | From | In this macro |
 |---|---|---|---|
 | 1 | `samplep` and `samplez` never high together; one of them high with every `sample`; `zero` changes only while the converter is idle | z | unchanged |
-| 2 | The FALLING edges of `sample`, `samplep`, `samplez` within 5 ns of each other at the pins; both enables on the same side of `sample`, best after it | z | **for this macro: both enables AFTER `sample`** (0 to 10 ns simulated with a lift, see "Proof"). The lift is timed inside the macro from `sample` alone (its first driver moves 6.5 to 19.5 ns after the pin at the corners simulated; the five switches are off within 0.3 to 1.3 ns of their own edges), and an enable that falls after the lift has started changes nothing: the array's own switch has isolated the plate. "Before" costs up to 1.3 mV of offset, as in `sar_macro_z`, and with a lift up to 0.7 mV between a zero and the conversions it corrects |
-| 3 | Sampling phase at least 0.8 µs with a low-impedance source (`adc_samplediv` ≥ 4 at 10 MHz); the reset value 8 (1.6 µs) with 15 kΩ in the source | z | see "Proof" for the measurement with a lift |
+| 2 | The FALLING edges of `sample`, `samplep`, `samplez` within 5 ns of each other at the pins; both enables on the same side of `sample`, best after it | z | **for this macro: both enables AFTER `sample`** (0 to 10 ns simulated with a lift, see "Proof"). The lift is timed inside the macro from `sample` alone (its first driver moves 6.5 to 19.5 ns after the pin at the corners simulated; the five switches are off within 0.3 to 1.3 ns of their own edges), and an enable that falls after the lift has started changes nothing: the array's own switch has isolated the plate. "Before" costs up to 1.3 mV of input-dependent offset, as in `sar_macro_z`; a zero still equals the conversions it corrects |
+| 3 | Sampling phase at least 0.8 µs with a low-impedance source (`adc_samplediv` ≥ 4 at 10 MHz); the reset value 8 (1.6 µs) with 15 kΩ in the source | z | unchanged with a lift (measured here at ss 125 °C 1.6 V, "Proof"): stiff source, 0.8 µs: equal to 1.6 µs within 0.002 LSB; 15 kΩ and 2 pF, 0.8 µs: 1.3 to 2.0 LSB off (`sar_macro_g` 1.0 to 1.4), so the reset value is needed, for both |
 | 4 | The zero needs on the `vn` pad what a conversion needs: 15 kΩ or less, or a capacitor at the pin | z | unchanged |
 | 5 | The zero is a conversion of `vn` against `vn`: `vn` must be where a conversion works | z | **widened by the lift**: with `lift` = 1x a zero works with `vn` AT GROUND (it must then be inside mode 1x's range, rule 8); with `lift` = 00 as `sar_macro_z` (about 0.7 V and up) |
 | 6 | A long sampling on hot silicon (the team's switch): an input that still moves is followed for 350 µs at 85 °C and 80 µs at 125 °C | hv, z | unchanged (the same cell five times) |
@@ -188,7 +188,14 @@ twin; ff −40 °C 1.95 V (the lift's smallest margin: its first driver moves
 |---|---|---|---|
 | 5 ns after `sample` | all exact, none changed | +0.32 to +0.56 mV (ff), +0.20 to +0.36 mV (fs), the same for zeros and normal conversions | within 0.04 mV |
 | 10 ns after (the switch opens AFTER the lift has started) | the same | the same to 0.001 mV: a step, not a slope | within 0.04 mV |
-| 5 ns before | all exact, none changed | −0.28 to −1.27 mV (ff), −0.34 to −0.95 mV (fs), dependent on the input | within 0.05 mV at the first decision; one zero with a lift (ff, `vp` 0.575 V, `vn` at ground) 0.70 mV off in code and residue |
+| 5 ns before | all exact, none changed | −0.28 to −1.27 mV (ff), −0.34 to −0.95 mV (fs), dependent on the input | within 0.05 mV |
+
+(In this bench "before" is made by delaying `sample` itself against the
+control words. At the start of a sampling the plates then float for those
+5 ns while the words reset, and peak at 2.60 V with a 1.95 V supply against
+2.15 V: `sar_macro_g` and `sar_macro_z` do exactly the same with the same
+late `sample`, so it is the core's behaviour, in every macro of the family,
+and one more reason to keep `sample` with the control words.)
 
 ### The digital pins' level under `vref` (schematic)
 
@@ -196,6 +203,21 @@ twin; ff −40 °C 1.95 V (the lift's smallest margin: its first driver moves
 digital pin's high level at 1.8, 1.7 and 1.62 V, and `sar_macro_g`,
 `sar_macro_z` at 1.62 V, in one run; `lift` = 1x and 00; the figures are in
 rule 14. At ff 125 °C every change is within 0.03 LSB.
+
+### The sampling time, with a lift (schematic)
+
+ss 125 °C 1.6 V, this macro and `sar_macro_g` in one run; each group of
+conversions at a sampling of 1.6, 0.8 and 0.4 µs, each compared with its twin
+at 1.6 µs (code and residue); steps of 0.4 to 0.8 V between consecutive
+inputs; the zeros follow a far-away conversion.
+
+| Source | Sampling | `sar_macro_g`, `lift` 1x / 01 | This macro, 1x / 01 | This macro: a zero's plates |
+|---|---|---|---|---|
+| stiff | 0.8 µs | 0.000 / 0.000 LSB | 0.000 / 0.002 LSB | as at 1.6 µs |
+| stiff | 0.4 µs | 0.001 / 0.002 | 0.016 / 0.071 | moved by 0.06 mV |
+| 15 kΩ, 2 pF | 0.8 µs | 0.95 / 1.43 | 1.27 / 1.96 | within 0.09 mV |
+| 15 kΩ, 2 pF | 0.4 µs | 7.9 / 11.3 | 9.1 / 13.1 | within 0.37 mV |
+| 15 kΩ, 2 pF | 1.6 µs | 0.011 LSB off the ideal | 0.039 LSB off the ideal | |
 
 ### Extracted runs
 
@@ -216,7 +238,7 @@ ss −40 °C 1.6 V and tt; zeros with a lift at ff 125 °C, sf −40 °C and
 ss −40 °C; mode 01.
 
 Still to be added to this file when they are in (runs queued at the time of
-this commit): the hold at sf 125 °C; the sampling time with a lift;
+this commit): the hold at sf 125 °C; the sampling time at ss −40 °C;
 the calibration sequence with the zero and a lift; the corner table (the
 parents' 45 combinations); the rest of the extracted runs.
 
@@ -245,7 +267,9 @@ AFE_NAME=sar_macro_zg SCH=runs/sar_macro_zg.sch.scs macro/export_macro.sh --cell
 ```
 
 Generator switches: `MACRO_VARIANT=r`; `MACRO_GUARD=1` (the substrate tie
-strips of `sar_guard.il`, cell name + "s": the switch is there because it
-costs nothing, no cell has been made or checked with it). The booster of
+strips of `sar_guard.il`, cell name + "s", off by default: run once, the
+cell `sar_macro_zgs` gave LVS MATCH with "Extraction Clean" and a DRC without
+a real violation; no mirrored cell, no views and no simulation were made,
+and no such cell is delivered). The booster of
 `sar_macro_zb` is not a switch here: it needs its own copy of the array cell
 in this core and its own corner runs with the lift.
