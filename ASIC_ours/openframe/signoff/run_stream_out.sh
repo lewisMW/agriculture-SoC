@@ -133,7 +133,16 @@ echo "run_stream_out.sh: standard cells and pads from PDK_ROOT=$PDK_ROOT_ARG ($(
 # ChipFoundry's pre-hardened blocks (../fetch_dffram.sh; DFFRAM_ROOT overrides) or
 # the DFFRAM compiler's products (DFFRAM_COMPILER_ROOT overrides).
 case "${OF_MEM:-prebuilt}" in
-  prebuilt)   MEMGDS="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}/layout/gds" ;;
+  prebuilt)   MEMGDS="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}/layout/gds"
+              # the 512-word block: its own directory FIRST when the build has the
+              # released block (config.tcl's of_dffram512; dffram512.sh). The first
+              # directory that holds <master>.gds is the one taken (stream_out.tcl).
+              D512="$("$SD/dffram512.sh" dir)" || exit 2
+              if [ "$D512/layout/gds" != "$MEMGDS" ]; then
+                  [ -s "$D512/layout/gds/DFFRAM512x32.gds" ] || { echo "no $D512/layout/gds/DFFRAM512x32.gds (../fetch_dffram.sh; DFFRAM512_ROOT)"; exit 2; }
+                  MEMGDS="$D512/layout/gds $MEMGDS"
+              fi
+              echo "run_stream_out.sh: DFFRAM512x32 is the $("$SD/dffram512.sh" which) block, from $D512/layout/gds" ;;
   compiler_*) MEMROOT="${DFFRAM_COMPILER_ROOT:-$SD/../ip/DFFRAM_${OF_MEM#compiler_}}"
               MEMGDS="$MEMROOT/RAM1024/gds $MEMROOT/RAM512/gds" ;;
   *) echo "OF_MEM is '${OF_MEM}'"; exit 2 ;;
