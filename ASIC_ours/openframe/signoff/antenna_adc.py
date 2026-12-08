@@ -31,7 +31,13 @@
 #   (diffusion, poly, licon, li1, mcon, met1, via1, ..., L; the MIM top plate capm from
 #   met4 on, capm2 from met5 on, as they are joined by via3 / via4), each net's
 #       ratio = (perimeter of its L shapes * thickness of L) / (gate area on the net)
-#   gate = poly over diffusion. Limit without diffusion on the net: 75 (li1), 400
+#   gate = poly over diffusion. A net with thin-oxide gates AND thick-oxide ones (poly
+#   over diffusion under hvi, GDS 75/20) is judged by its THIN-OXIDE gate area alone:
+#   Magic's model counts every gate alike, which on such a net understates the ratio the
+#   thin gates see (sar_macro_g's `sample` pin: 1.0 of its 2.7455 um2 is one thick-oxide
+#   gate, the first delay stage: counted whole, its ratio is 1.57 times too low). The
+#   area left out is listed at the end. A net with thick-oxide gates only is judged on
+#   those, by the same limits. Limit without diffusion on the net: 75 (li1), 400
 #   (met1-met5); with diffusion (a source/drain, a tap or a diode) of area A um^2:
 #   450 A (li1), 2200 + 400 A (met1-met5), as the tech file's "antenna li sidewall
 #   75 0 450" and "antenna m1,m2,m3 sidewall 400 2200 400" lines. Thicknesses: li1
@@ -106,7 +112,8 @@ KNOWN = [
          # switches on the input side and, for g, the lift on the control lines; nothing
          # added on the arrays' termination, so the same item with the same numbers)
          kinds={"sar_macro": _XI9, "sar_macro_hv": _XI9, "sar_macro_r": _XI9, "sar_macro_hv_r": _XI9,
-                "sar_macro_z": _XI9, "sar_macro_z_r": _XI9, "sar_macro_g": _XI9, "sar_macro_g_r": _XI9},
+                "sar_macro_z": _XI9, "sar_macro_z_r": _XI9, "sar_macro_g": _XI9, "sar_macro_g_r": _XI9,
+                "sar_macro_zb": _XI9, "sar_macro_zb_r": _XI9},      # (zb: sar_macro_z with a boosted comparator clock)
          circuits=("", "__sar"),                 # <kind> or <kind>__sar
          ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
@@ -125,7 +132,7 @@ def known_item(kind, circuit, stage, ratio, gate, diff):
 # (gds layer, datatype)
 L = dict(diff=(65, 20), tap=(65, 44), poly=(66, 20), licon=(66, 44), li1=(67, 20), mcon=(67, 44),
          met1=(68, 20), via1=(68, 44), met2=(69, 20), via2=(69, 44), met3=(70, 20), via3=(70, 44),
-         met4=(71, 20), via4=(71, 44), met5=(72, 20), capm=(89, 44), capm2=(97, 44))
+         met4=(71, 20), via4=(71, 44), met5=(72, 20), capm=(89, 44), capm2=(97, 44), hvi=(75, 20))
 TEXTS = dict(met1=[(68, 5), (68, 16)], met2=[(69, 5), (69, 16)], met3=[(70, 5), (70, 16)],
              met4=[(71, 5), (71, 16)], met5=[(72, 5), (72, 16)], li1=[(67, 5), (67, 16)])
 STAGES = ["li1", "met1", "met2", "met3", "met4", "met5"]
@@ -156,7 +163,7 @@ def extract(ly, top, stage):
     def mk(name):
         li = ly.find_layer(*L[name])
         lay[name] = l2n.make_layer(li, name) if li is not None else l2n.make_layer(name)
-    for n in ("diff", "tap", "poly", "licon", "li1"):
+    for n in ("diff", "tap", "poly", "licon", "li1", "hvi"):
         mk(n)
     upto = STAGES.index(stage)
     for s in STAGES[1:upto + 1]:
@@ -167,8 +174,9 @@ def extract(ly, top, stage):
         mk("capm2")
     gate = lay["diff"] & lay["poly"]
     sd = lay["diff"] - lay["poly"]
-    l2n.register(gate, "gate"); l2n.register(sd, "sd")
-    lay["gate"], lay["sd"] = gate, sd
+    gthick = gate & lay["hvi"]                  # the thick-oxide gates, a part of "gate"
+    l2n.register(gate, "gate"); l2n.register(sd, "sd"); l2n.register(gthick, "gate_thick")
+    lay["gate"], lay["sd"], lay["gate_thick"] = gate, sd, gthick
     # texts name the nets (the macros' pins)
     for s in STAGES[:upto + 1]:
         for k, (gl, gd) in enumerate(TEXTS.get(s, [])):
@@ -179,6 +187,7 @@ def extract(ly, top, stage):
     for n in ("poly", "gate", "sd", "tap", "li1"):
         l2n.connect(lay[n])
     l2n.connect(lay["poly"], lay["gate"])
+    l2n.connect(lay["gate"], lay["gate_thick"])     # (each thick gate lies on its own gate: no net is joined by this)
     l2n.connect(lay["licon"], lay["poly"]); l2n.connect(lay["licon"], lay["sd"]); l2n.connect(lay["licon"], lay["tap"])
     l2n.connect(lay["licon"], lay["li1"])
     for s in STAGES[1:upto + 1]:
@@ -201,12 +210,20 @@ def extract(ly, top, stage):
     return l2n, lay
 
 
+MIXED = {}      # (circuit, net) -> (thin-oxide gate um2, thick-oxide gate um2 left out)
+
+
 def measure(l2n, lay, net, stage, dbu):
-    """(ratio, gate um2, diode um2, side um2, limit) of a net at <stage>"""
+    """(ratio, gate um2, diode um2, side um2, limit) of a net at <stage>; the gate area is the
+    thin-oxide gates' when the net has both kinds (the thick-oxide area is noted in MIXED)"""
     g = l2n.shapes_of_net(net, lay["gate"], True).merged()
     ga = g.area() * dbu * dbu
     if ga <= 0:
         return None
+    gt = l2n.shapes_of_net(net, lay["gate_thick"], True).merged().area() * dbu * dbu
+    if gt > 1e-6 and ga - gt > 1e-6:
+        MIXED[(net.circuit().name, net.expanded_name())] = (ga - gt, gt)
+        ga -= gt
     m = l2n.shapes_of_net(net, lay[stage], True).merged()
     side = m.perimeter() * dbu * THICK[stage]
     if side <= 0:
@@ -466,6 +483,10 @@ def main():
         say("  %s: %d net-layer pairs measured, %d over the limit, %d of them known" % (owner, len(rows), over + nk, nk))
         for (q, stage, name, r, lim, ga, da), tg in list(zip(rows, tags))[:8]:
             say("    %-4s ratio %9.1f limit %7.0f gate %8.3f diff %7.3f  %s%s" % (stage, r, lim, ga, da, name, tg))
+    if MIXED:
+        say("")
+        say("thick-oxide gates left out: %d net(s) have thin-oxide and thick-oxide gates and are judged by the thin ones alone (net: thin um2 + thick um2 left out): %s%s" % (
+            len(MIXED), "; ".join("%s/%s: %.4f + %.4f" % (c, n, a, b) for (c, n), (a, b) in sorted(MIXED.items())[:12]), " ..." if len(MIXED) > 12 else ""))
     for i, k in enumerate(KNOWN):
         seen = known_seen.get(i, [])
         if seen:

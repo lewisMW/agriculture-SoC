@@ -39,7 +39,12 @@ originals is therefore this list and nothing else:
     - its RTC control: RTC below;
   rtc_control_2nd
     - the module name (RTC/rtc_control_2.v and RTC/rtc_control_v1core.v both
-      declare rtc_control_2: the first peripheral keeps the first of them).
+      declare rtc_control_2: the first peripheral keeps the first of them);
+    - a passthrough read is re-run at most three times (the source re-runs it
+      until its two samples agree), so that a tick faster than its rule cannot
+      hold the bus for ever; within the rule nothing changes;
+  and in all three, comments that describe the first peripheral where the copy
+  differs get a line marked "[this copy: ...]".
 
 Usage (from anywhere):
     mk_2nd.py            write the copies
@@ -125,8 +130,9 @@ EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_ma
 #                 licensed block in the second peripheral then. What a program
 #                 sees differently at 0x200 and up is in the adapter's header
 #                 (the match register read-only, a time load taking effect on
-#                 the second tick, the alarm flags lingering a tick, four wait
-#                 states an access).
+#                 the second tick, a second load within six ticks held back,
+#                 the alarm flags lingering a tick, four wait states an access).
+#                 Its tick is the first peripheral's: rtc_prescale >= 16.
 # RTC/rtc_control_2nd.v is written, checked and listed for synthesis whichever
 # is chosen, so that the choice is this one line.
 RTC = "first_team"
@@ -220,6 +226,29 @@ def make_sar_adc():
          "`endif\n"
          "                .vp        (vinp[1]),            // pair 1: a pair of its own\n"
          "                .vn        (vinn[1]),\n" % (k1, k1), 1),
+    ]
+    # the comments that describe the first peripheral's pairs and macros, where
+    # they stand (comments only; each new line is marked "[this copy: ...]")
+    subs += [
+        ("// vinp[1:0]/vinn[1:0]: instance i takes pair i/2 (instances 0 and 1 pair 0,\n",
+         "// vinp[1:0]/vinn[1:0] [this copy: instance i takes pair i, a pair of its own;\n"
+         "// what follows is the first peripheral's]: instance i takes pair i/2 (instances 0 and 1 pair 0,\n", 1),
+        ("// Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V\n",
+         "// [this copy: converter 0 is %s, converter 1 %s; what follows is the first\n"
+         "// peripheral's.]\n"
+         "// Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V\n" % (k0, k1), 1),
+        ("//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros' vp/vn\n",
+         "//   vinp[k]/vinn[k] (pair k = instance / 2) [this copy: pair k is instance k's]\n"
+         "//   go straight to the macros' vp/vn\n", 1),
+        ("    // Instance 0's macro: sar_macro (pair 0), or mirrored with SAR_ADC_MIRROR_0\n",
+         "    // Instance 0's macro: [this copy: %s] (pair 0), or mirrored with\n"
+         "    // [this copy: SAR_ADC_2ND_MIRROR_0]\n" % k0, 1),
+        ("    // the netlist names the macro g_adc[i].u_afe (header). Odd instances are\n"
+         "    // sar_macro_hv, even ones sar_macro; SAR_ADC_MIRROR_<i> picks the mirrored\n"
+         "    // cell. Instance i takes input pair i/2. Trims crossed as for instance 0.\n",
+         "    // the netlist names the macro g_adc[i].u_afe (header). [this copy: only\n"
+         "    // instance 1 is built: %s on input pair 1; SAR_ADC_2ND_MIRROR_1 picks\n"
+         "    // the mirrored cell.] Trims crossed as for instance 0.\n" % k1, 1),
     ]
     what = [
         ["the module name; one or two converters (the blocks of converters 2 and 3",
@@ -350,8 +379,23 @@ def make_wrapper():
     ]
     if RTC not in RTC_MODULE:
         sys.exit("mk_2nd.py: RTC is %r (known: %s)" % (RTC, ", ".join(sorted(RTC_MODULE))))
+    # the second peripheral's tick is the first's (accelerator_subsystem.v leaves
+    # this copy's RTC_PRESCALE open): said at the register (comment only)
+    subs.append(("//                            from PCLK outside this block, from RTC_PRESCALE.\n",
+                 "//                            from PCLK outside this block, from RTC_PRESCALE.\n"
+                 "//                            [this copy: on the chip RTC_PRESCALE drives nothing;\n"
+                 "//                            the tick is the first peripheral's, whose\n"
+                 "//                            rtc_prescale must stay at 16 or more]\n", 1))
     if RTC == "first_team":
         subs.append(("    rtc_control_2 #(\n", "    rtc_control_2nd #(\n", 1))
+        subs.append(("//   - rtc_control_2  : autonomous PL031-based RTC. Arms a periodic alarm (period\n",
+                     "//   - rtc_control_2  : autonomous PL031-based RTC [this copy: rtc_control_2nd, the\n"
+                     "//                    first team's RTC, no PL031]. Arms a periodic alarm (period\n", 1))
+        subs.append(("//   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)\n",
+                     "//   0x200-0x21C RTC     (RW) PL031 regs via passthrough (address-translated)\n"
+                     "//                            [this copy: the first team's RTC, at the PL031's\n"
+                     "//                            offsets and names, with the differences listed in\n"
+                     "//                            RTC/rtc_control_2nd.v's header]\n", 1))
         what.insert(2, ["its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first",
                         "team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.",
                         "At 0x200-0x21C a program sees that RTC's registers (the adapter's header);"])
@@ -375,13 +419,50 @@ def make_wrapper():
 
 def make_rtc():
     src = "RTC/rtc_control_v1core.v"
-    subs = [("module rtc_control_2 #(\n", "module rtc_control_2nd #(\n", 1)]
+    subs = [
+        ("module rtc_control_2 #(\n", "module rtc_control_2nd #(\n", 1),
+        # A passthrough read is re-run while its two samples differ. With a tick
+        # faster than the rule (the first peripheral's rtc_prescale 0 or 1: the
+        # time changes every two PCLK) they may never agree, and the bus bridge has
+        # no time-out: the processor would wait for ever (review of 8 Dec, finding
+        # 1). So the re-runs are counted and bounded. Within the rule (a tick of at
+        # least 32 PCLK, rtc_prescale >= 16) the time changes at most once in 32
+        # PCLK and two runs of a read are at most about 12 PCLK apart, so no read is
+        # ever re-run twice and the bound is never reached: nothing changes there.
+        ("//      are re-run when the READ and RESP cycle values differ).\n",
+         "//      are re-run when the READ and RESP cycle values differ; at most three\n"
+         "//      times in this copy, see fw_ok).\n", 1),
+        ("reg         icr_evt;            // firmware wrote 1 to RTCICR\n",
+         "reg         icr_evt;            // firmware wrote 1 to RTCICR\n"
+         "reg  [1:0]  rr_n;               // re-runs of the passthrough read under way\n", 1),
+        ("assign fw_ok        = cb_done & cb_fw & (core_pwrite | cb_defer | (rd_a == rd_b));\n",
+         "// A read is re-run at most three times: the fourth run completes with the\n"
+         "// sample of the core's RESP cycle (rd_b, the time as it stood a few PCLK\n"
+         "// earlier) even if its two samples differ. Within the rule above (a tick of\n"
+         "// at least 32 PCLK) no read is re-run twice, so the bound is never reached;\n"
+         "// with a faster tick (rtc_prescale 0 or 1 makes the time change every two\n"
+         "// PCLK) the samples may never agree, and the bus must not wait for ever.\n"
+         "assign fw_ok        = cb_done & cb_fw & (core_pwrite | cb_defer | (rd_a == rd_b) | (rr_n == 2'd3));\n", 1),
+        ("        icr_evt      <= 1'b0;\n"
+         "    end else begin\n",
+         "        icr_evt      <= 1'b0;\n"
+         "        rr_n         <= 2'd0;\n"
+         "    end else begin\n", 1),
+        ("                fw_taken <= 1'b0;   // done, or re-run a read whose two samples differ\n",
+         "                fw_taken <= 1'b0;   // done, or re-run a read whose two samples differ\n"
+         "                rr_n     <= fw_ok ? 2'd0 : rr_n + 2'd1;\n", 1),
+    ]
     what = [
         ["the module name: rtc_control_2nd. (RTC/rtc_control_2.v, the first peripheral's",
          "RTC control, declares rtc_control_2 as well; this one is the second",
          "peripheral's when mk_2nd.py's RTC is \"first_team\", and is not instantiated",
          "otherwise.) The core it drives, rtc_control of RTC/rtc_control.v, is the first",
          "team's file as it is."],
+        ["a passthrough read whose two samples differ is re-run at most three times",
+         "(rr_n; the fourth run completes with its last sample), so that a tick faster",
+         "than the rule (rtc_prescale 0 or 1) cannot hold the bus for ever. Within the",
+         "rule no read is re-run twice and the copy behaves as the source, cycle for",
+         "cycle."],
     ]
     with open(os.path.join(AGRI, src)) as f:
         text = f.read()

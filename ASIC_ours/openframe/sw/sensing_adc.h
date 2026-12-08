@@ -28,7 +28,9 @@
  *
  * The second sensing peripheral (a chip built with OF_HARDEN_ADC2ND): the same register map at
  * SENSING_ADC_2ND_BASE, so every function here and in sensing_trim.h works on it with that base. What differs:
- *   - two converters, each on an input pair of its own (converter 0: pads 22/23, converter 1: pads 10/11);
+ *   - two converters, each on an input pair of its own (converter 0: pads 22 (VINP) / 23 (VINN), converter 1:
+ *     pads 10 (VINP) / 11 (VINN)). Those pads cost port 1 bits 6 and 12 (no pad: they read 0) and the host link's
+ *     HOSTIO4 mode (the mode strap is tied high inside the chip: FT1248 + UART2 only);
  *     adc_inst_num (0x120) reads 2, a sample has two lanes (bits 15:0), masks are 0x1, 0x2, 0x3;
  *   - adc_inst_en (0x11C) resets to 0: nothing converts until sensing_adc_select(SENSING_ADC_2ND_BASE, mask).
  *     Its polling resets on like the first's, so until then each poll ends in the conversion time-out
@@ -36,11 +38,18 @@
  *   - its rtc_prescale register (0x22C) has no effect: the RTC tick of both peripherals is the first's;
  *   - its RTC (0x200-0x21C) is the first team's RTC control, at the first peripheral's offsets and names. What
  *     differs for firmware: a time load (RTCLR, 0x208) lands on the SECOND tick after the write (the fourth,
- *     just after power-on); RTCMR (0x204) is read-only and shows the armed match, time + period - 1; RTCRIS
- *     and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is served or RTCICR (0x21C) is
- *     written, and RTCICR drops a held alarm; each access there takes about 4 wait states. The alarm period
- *     (0x224) and the polling switch (0x228) work as the first's. Keep the FIRST peripheral's rtc_prescale
- *     at 16 or more (a tick of at least 32 clock cycles) while this RTC is in use;
+ *     just after power-on); a second RTCLR write within six ticks of the previous one is held back and passed
+ *     on at the sixth tick after it (it lands two ticks later; of several such writes the last is kept), and
+ *     RTCLR reads the previous value until then; RTCMR (0x204) is read-only and shows the armed match,
+ *     time + period - 1; RTCRIS and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is
+ *     served or RTCICR (0x21C) is written, and RTCICR drops a held alarm; each access there takes about 4 wait
+ *     states (at most 21 seen in simulation). The alarm period (0x224) and the polling switch (0x228) work as
+ *     the first's.
+ *     NEVER SET THE FIRST PERIPHERAL'S rtc_prescale BELOW 16 (SENSING_ADC_R_RTC_PRESCALE at
+ *     SENSING_IP_REGS_BASE, SENSING_ADC_PRESCALE_MIN; a tick of at least 32 clock cycles). On build 10, at 0 or 1
+ *     a read of this RTC's time register (RTCDR, 0x60001200) does not return until reset: the processor waits
+ *     on the bus. A chip built from this tree completes that read within about 50 clock cycles, but the time
+ *     it returns is then not reliable; on both, this RTC's alarm stops at 0 or 1;
  *   - its interrupt is interrupt 12 at the processor (the first's is 11);
  *   - register 0x100 (SENSING_ADC_R_AUX; reset 0) holds the control bits of its improved macros, where a
  *     build has them (SENSING_ADC_AUX_* below). A converter takes its bits only while it waits, and no
@@ -64,6 +73,12 @@
 #define SENSING_ADC_R_INST_NUM   0x120u
 #define SENSING_ADC_R_FIFO_CLEAR 0x220u
 #define SENSING_ADC_R_RTC_CTRL   0x228u   /* bit 0: autonomous polling */
+/* rtc_prescale: clock cycles per half period of the RTC's 1 Hz tick (reset 5,000,000 at 10 MHz). The FIRST
+ * peripheral's (0x6000022C) sets the tick of both peripherals; the second's has no effect. Never below
+ * SENSING_ADC_PRESCALE_MIN: at 0 or 1 a read of the second peripheral's time register (0x60001200) does not
+ * return until reset on build 10 (and is bounded but not reliable on a later chip); see the comment above. */
+#define SENSING_ADC_R_RTC_PRESCALE 0x22Cu
+#define SENSING_ADC_PRESCALE_MIN 16u
 
 #define SENSING_ADC_CENTRE_CAL   0        /* dither about the trims the converter has now */
 #define SENSING_ADC_CENTRE_BAL   1        /* dither about 8 units a side */
@@ -233,7 +248,8 @@ static inline int32_t sensing_adc_offset_q8(int32_t zero_mean_q8)
 
 /* VINP - VINN in microvolts from a mean code in Q8 (or code << 8 for a single conversion), with the lane's
  * offset (Q8) subtracted and the gain (U2) taken out: (code + 0.5 - 128) x 2 VREF / 256 / (1 + g).
- * vref_uv: the reference in microvolts (1800000). */
+ * vref_uv: the reference in microvolts (1800000). The reference is never above the logic supply vccd1 at the
+ * chip, best 50 mV or more under it (../BOARD.md A3). */
 static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_uv)
 {
     int32_t x = mean_q8 - offset_q8 - SENSING_ADC_ZERO_Q8;               /* Q8 codes from zero, +-32768 */

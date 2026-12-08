@@ -14,11 +14,16 @@ between chains by place and route. --only CHAIN=PATTERN also requires every flop
 of that chain to have PATTERN in its name (e.g. chain_ACCEL=u_ss_accelerator).
 --order <file> also writes every chain's flops in shift order with the polarity of
 each relative to the chain's head (for a bench that loads chosen flops).
---off-chain PATTERN[,PATTERN...]: the scan flops that are on NO chain of the report must
-all have one of the patterns in their name (e.g. u_nanosoc_chip_cfg/: the mode-capture
-block's self-looped cells, the only ones on this chip); any other scan flop left off the
-chains fails (synthesis mapped it to a scan cell and stitched it nowhere: no pattern can
-load or observe it). Without the option they are counted and not judged.
+--off-chain ITEM[,ITEM...]: the scan flops that are on NO chain of the report must each be
+of exactly one item, and each item must hold exactly its count. An item is PATTERN=N (N
+cells whose name contains PATTERN), re:REGEX=N (N cells whose name matches), or a bare
+PATTERN (any number, the older form). E.g. u_nanosoc_chip_cfg/=16 (the mode-capture
+block's self-looped cells) and, on a chip with a flip-flop memory kept off the chains,
+its address register by name and width (build_config.py offchain writes the items from
+the build's records; run_scan_check.sh passes them). Any other scan flop left off the
+chains fails by name (synthesis mapped it to a scan cell and stitched it nowhere: no
+pattern can load or observe it), and so does an item with another count than its own.
+Without the option they are counted and not judged.
 The summary line states the chip's scan flops, those on the report's chains and those off.
 Prints one line per chain and SCAN_MEMBERSHIP: PASS or FAIL; exit 0 only on PASS.
 """
@@ -215,12 +220,29 @@ def main():
     if offchain is None:
         print(line + " (not judged: no --off-chain)")
     else:
-        stray = [f for f in off if not any(p in f for p in offchain)]
-        if stray:
+        items = []                                  # (text, test, wanted count or None)
+        for it in offchain:
+            pat, _, cnt = it.rpartition("=") if re.search(r"=\d+$", it) else (it, "", "")
+            want = int(cnt) if cnt else None
+            if pat.startswith("re:"):
+                rx = re.compile(pat[3:])
+                items.append((it, (lambda f, rx=rx: bool(rx.search(f))), want))
+            else:
+                items.append((it, (lambda f, pat=pat: pat in f), want))
+        counts, stray = [0] * len(items), []
+        for f in off:
+            hit = [k for k, (_, test, _) in enumerate(items) if test(f)]
+            if len(hit) == 1:
+                counts[hit[0]] += 1
+            else:
+                stray.append(f)
+        wrong = ["%s holds %d" % (it, n) for (it, _, want), n in zip(items, counts) if want is not None and n != want]
+        if stray or wrong:
             fails += 1
-            print("%s: FAIL, %d of them outside %s (e.g. %s)" % (line, len(stray), " ".join(offchain), stray[:3]))
+            print("%s: FAIL%s%s" % (line, (", %d of them in no item of the build's list (%s)" % (len(stray), ", ".join(stray[:4]))) if stray else "",
+                                    (", " + "; ".join(wrong)) if wrong else ""))
         else:
-            print("%s: PASS, all of those in %s" % (line, " ".join(offchain)))
+            print("%s: PASS, exactly the build's list: %s" % (line, "; ".join("%s (%d)" % (it, n) for (it, _, _), n in zip(items, counts))))
     print("SCAN_MEMBERSHIP: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
     return 0 if fails == 0 else 1
 

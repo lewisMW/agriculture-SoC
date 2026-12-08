@@ -130,6 +130,11 @@ look at the layout itself, not at the LEFs: `antenna_adc.py` in and round the AD
 macros, and `run_antenna_chip.sh` over the whole chip, the memory blocks' insides
 included (Magic's whole-chip check does not finish on this chip, misses violations
 when hierarchical and counts a diode as a gate).
+- **Thick-oxide gates**: `antenna_adc.py` judges a net that has thin-oxide and
+  thick-oxide gates by its thin-oxide gate area alone, and lists what it left out
+  (the model it follows counts every gate alike, which understates the ratio the thin
+  gates see: on `sar_macro_g`'s `sample` pin, 1.0 of 2.7455 um2 is one thick-oxide
+  gate).
 - **The ADC macros' known item**: the arrays' termination-capacitor driver (`XI9`
   in each `cdac_8b`, a 0.15 um2 gate tied to a ground-plane fragment of met2 before
   met4 joins it to `vssa`), 35,973 at met2 against 3,748. A damaged oxide there costs
@@ -202,9 +207,10 @@ pads and the boot are those of build 7.
 | The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on; built in build 8 (not signed off as this is written); superseded on the branch's tip by the all-flip-flop data memory (next row) |
 | A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged; the data memory all flip-flops (`OF_HARDEN_DMEM_FF` 1024: no data-memory block, its flops kept off the scan chains), the other two at 0 |
 | The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
-| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row; six macros, six comparator clock gates, two ADC clock dividers |
-| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
-| Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row (on this branch `sar_macro_z` and `sar_macro_g`, next row); six macros, six comparator clock gates, two ADC clock dividers. The four pads cost the host link's HOSTIO4 mode (the strap is tied high inside: FT1248 + UART2 only) and port 1 bits 6 and 12 (they read 0): "Pad map" |
+| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `localparam OF_HARDEN_XIP` in `rtl/openframe_project_wrapper.v` (the boot ROM's variant follows it) | no | merged, on: the flash read block (`g_xip.*`, 160 flops on the scan chains) at 0x70000000, its hand-over register at 0x78000000, the ROM with the fallback (`sw/bootrom/of_bootrom_xip.ref`); the flash pads' round trip is bounded in the constraints (30 ns each way) and judged in the pin timing against the board's period; in build 10 (not signed off as this is written) |
+| The second peripheral's RTC from the first team's own source instead of a second copy of the licensed block | the second peripheral's source (`RTC/rtc_control_2nd.v`) | no | merged; 39 flops on the 1 Hz tick, brought onto a scan chain by the flow's scan set-up; five register differences at 0x200 and up against the first peripheral (`sw/README.md`); in build 10. On this branch a read of its time is bounded: a tick faster than its rule (the first peripheral's `rtc_prescale` below 16) cannot hold the bus (`BOARD.md` T5) |
+| Improved converter macros for the two added converters: `sar_macro_z` (an on-chip zero for the offset) and `sar_macro_g` (a sensor near ground) | the macro cells named in the second peripheral's source | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_z`, `sar_macro_g`) and the sign-off knows both kinds; instantiated on this branch: the second peripheral's converter 0 is `sar_macro_z` and converter 1 `sar_macro_g` (`KINDS` in `agriculture_soc_main/Wrapper/mk_2nd.py`); build 10 has `sar_macro_hv` for both |
 
 ## What is here
 
@@ -238,18 +244,25 @@ and 43 to the LED. GPIO 0, 7-35, 36 and 37 reach header pins only (the flash's
 write-protect and hold inputs have pull-ups of their own on the board, not these
 pads). `BOARD.md` section 2 has the header pins.
 
+**With `OF_HARDEN_ADC2ND`** (`adc_2nd 1` in `Cadence/scripts/config.tcl`; build 10 has
+it) four pads change, and the table says so row by row: pads 22/23 and 10/11 are the
+second sensing peripheral's converter inputs (VINP, VINN of its converter 0 and of its
+converter 1), port 1 bits 6 and 12 have no pad (they read 0), and the host-link mode
+strap is tied high inside the chip: the host link is FT1248 + UART2 only, with no
+HOSTIO4 mode.
+
 | GPIO | Edge | Function | On the board |
 | --- | --- | --- | --- |
 | 38 | bottom | CLK | the clock generator, 10 MHz |
 | 5, 6 | right | P1[4], P1[5]: UART2 RXD, TXD when P1[7] is high (HOSTIO4 data 1, 2 when low). GPIO 5 has the pad's pull-up while it is UART2 RXD and the chip does not drive it; with the strap low it is a host-link data line with no pull, and UART2's receiver then sees port 1's own output bit 4, as in the SoC Labs chip | the FTDI's UART, so program output can arrive over USB |
 | 0 | right | P1[0]: FT1248 MISO, an input that is low when the host has data, or HOSTIO4 req1, an output. The pad has its pull-up while the chip does not drive it. In scan mode: the scan output of `chain_ACCEL`, driven strongly | header pin, for the host adapter |
-| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3). GPIO 8 (FT1248 data, HOSTIO4 acknowledge) has the pad's pull-up while the chip does not drive it: with no host it reads 1 and the stream port takes nothing. In scan mode GPIO 7, 8 and 9 are the scan outputs of `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3`, driven strongly | header pins, for the host adapter |
-| 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it | header pin |
+| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3). GPIO 8 (FT1248 data, HOSTIO4 acknowledge) has the pad's pull-up while the chip does not drive it: with no host it reads 1 and the stream port takes nothing. In scan mode GPIO 7, 8 and 9 are the scan outputs of `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3`, driven strongly. **With `OF_HARDEN_ADC2ND` GPIO 10 is an ADC input (row 10, 11 below) and P1[6] reads 0** | header pins, for the host adapter |
+| 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it. **With `OF_HARDEN_ADC2ND` GPIO 11 is an ADC input with no pull-up (row 10, 11 below) and the strap is tied high inside the chip: FT1248 + UART2 always** | header pin |
 | 39, 40, 41, 42 | bottom | P1[8], P1[9], P1[10], P1[11]. The CSB pad has its pull-up while nothing drives it | the flash's CSB, CLK, IO0 (to the flash), IO1 (from it) |
 | 36, 37 | left | P1[13], P1[14] | header pins J10.5, J10.4 (not the flash: its IO2/IO3 are pulled up on the board) |
 | 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash | header pin: tie high to program the flash |
 | 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash. GPIO 3 (the USB chip's CSB) has the pad's pull-up while the chip does not drive it, always with FLASH_PROG high, and GPIO 1 then drives the flash's IO1 back only while GPIO 3 is low | the FTDI's SPI lines: leave them inputs while the FTDI drives |
-| 23 | top | P1[12] | header pin |
+| 23 | top | P1[12]. **With `OF_HARDEN_ADC2ND` an ADC input (row 22, 23 below) and P1[12] reads 0** | header pin |
 | 24-27 | left | P0[0..3]. In scan mode: inputs, the scan inputs of `chain_ACCEL`, `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3` | header pins |
 | 28-35 | left | P0[4..11] | header pins |
 | 43 | bottom | P1[15] | the LED |
@@ -257,12 +270,15 @@ pads). `BOARD.md` section 2 has the header pins.
 | 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up. In scan mode SWD is off and GPIO 20 is the test clock of `chain_TOP_1` (the 107 flops clocked by SWDCK) | header pins, for a debug probe |
 | 15, 16, 17 | top | ADC_VREF, ADC_VINP[0], ADC_VINN[0] (`analog_io`): input pair 0, ADC instances 0 and 1 | header pins |
 | 12, 13 | right | ADC_VINP[1], ADC_VINN[1] (`analog_io`): input pair 1, ADC instances 2 and 3 | header pins |
-| 22 | top | unused: analog mode, input buffer off | header pin |
+| 22 | top | unused: analog mode, input buffer off. **With `OF_HARDEN_ADC2ND` an ADC input (next row)** | header pin |
+| 22, 23 (`OF_HARDEN_ADC2ND`) | top | ADC_VINP[2], ADC_VINN[2] (`analog_io`), analog mode, input buffer off: input pair 2, the second sensing peripheral's converter 0 (`sar_macro_z` on this branch; `sar_macro_hv` in build 10) | header pins J10.19, J10.18 |
+| 10, 11 (`OF_HARDEN_ADC2ND`) | right | ADC_VINP[3], ADC_VINN[3] (`analog_io`), analog mode, input buffer off: input pair 3, the second sensing peripheral's converter 1 (`sar_macro_g` on this branch; `sar_macro_hv` in build 10) | header pins J11.5, J11.4 |
 
 Why this way:
 
 - **Nothing the chip needs at a fixed level can float.** TEST, SE, SWDCK and
-  FLASH_PROG have the pad's pull-down; the mode strap has its pull-up, and so
+  FLASH_PROG have the pad's pull-down; the mode strap has its pull-up (without
+  `OF_HARDEN_ADC2ND`; with it the strap is a constant 1 inside), and so
   has the host link's "host has data" input whenever the chip is not driving that
   pin. A board with nothing on the header pins therefore starts in FT1248 +
   UART2 mode, with a host link that sees no data. The flash's select (GPIO 39)
@@ -286,7 +302,8 @@ Why this way:
   FLASH_PROG high the wrapper connects the FTDI's four SPI pads to the flash's
   pads directly (four multiplexers at the pads), and holds the chip in reset.
 - **The host link is on header pins**, because it needs an adapter the board does
-  not have: HOSTIO4 is seven wires, and in FT1248 mode the chip drives the clock
+  not have: HOSTIO4 is seven wires (not on a chip with `OF_HARDEN_ADC2ND`, which has
+  FT1248 only), and in FT1248 mode the chip drives the clock
   and select, as the board's FTDI does on its SPI lines. Only the two UART pins
   line up with something on the board, and they are placed on it.
 - **The pads next to the three analog ones** (14 on one side, 18-21 on the
@@ -441,7 +458,7 @@ signoff/run_scan_check.sh $R/scan                      # scan chains, gate-level
 python3 signoff/reset_struct_check.py $R/scan/net/openframe_project_wrapper.sim.v   # reset and test-mode capture path, structure
 signoff/run_sta.sh $R/sta                              # timing in every view; slow-cold set-up at 100 ns; the comparator gates; ~8 min
 signoff/run_lec.sh $R/lec both                         # equivalence: RTL to synthesis, synthesis to routed, ~8 min
-NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, patterns simulated with SDF, ~1 h (most of it the ADC part's serial patterns)
+NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, every test simulated with SDF at two corners, about 8 min of tool time
 NET_DIR=$R/scan/net signoff/run_adc_scan_test.sh $R/adcconv   # ADC: 16 conversions, 6 calibrations through scan, ~5 min
 signoff/run_ir_drop_analog.sh $R/irdrop_analog          # the ADC's rails and reference at the measured currents, one CPU, ~14 min
 signoff/run_signal_reff.sh $R/signal_reff               # the ADC inputs' route resistance, pad pin to macro pin
@@ -479,19 +496,39 @@ and, with `adc_2nd 1` and a tree whose RTL has it, the second peripheral's two),
 they are spread over the peripherals (`groups`: 4, or 4 2), and the pads of each
 converter's inputs (`pads`).
 
+The configuration is the BUILD's, not that of the tree the scripts are run from. Every
+`run_chain.sh` begins with `signoff/build_config.py`, which reads what the build under
+check is made of from the build's own records and stops the lane if they contradict
+each other: the 512-word block's hardening from the database's own
+`libs/lef/DFFRAM512x32.lef` (its SIZE line, the test `config.tcl` applies), cross-checked
+with the synthesis log's echo of `of_dffram512` and with the tree; the macro of each
+converter from `outputs/of_adc_macros.txt`; the memory arrangement from
+`outputs/of_mem_config.vh` and the switches of the build tree's `rtl/sl_sram_dffram.v`;
+the flash read block from the wrapper's `localparam OF_HARDEN_XIP` and the second
+peripheral from `OF_HARDEN_ADC2ND`. The steps then take the block's views
+(`OF_DFFRAM512`), the macro list and the expectations (`OF_BUILD_OUTPUTS`) from those
+records. So a chain run with a newer tree's scripts on an earlier build's database
+(`CHAIN_DB=<database>`; the outputs and the flow directory follow it) judges that build
+as it was built. Only the stream-out stays with the build's own tree: it refuses a
+database whose build inputs are not its checkout's.
+
 | Step (`<out>/<step>.out`) | What it expects | A difference it now catches |
 | --- | --- | --- |
-| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the configuration's, converter by converter and peripheral by peripheral; the memory blocks are listed, and compared with `CENSUS_EXPECT="<cell>=<n> ..."` when given; the round's features are named as the netlist shows them | a build whose switch fell back, or a stream-out of another build |
+| `config` (`build_config.py`, the head of every lane) | the build's records agree with each other and, for the tree's own build, with the tree; the released block's views are where `DFFRAM512_ROOT` says | a database checked against another build's configuration; LVS taking a block's pins from the other hardening's LEF |
+| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the build's, converter by converter and peripheral by peripheral; each memory region holds exactly the blocks, or the flip-flops (32 a word), its records give; the flash read block and the second peripheral are there exactly when the build's switches say so; every flop that is not a scan cell is the reset hold register's (64), the configuration block's (6) or a flip-flop memory array's; `CENSUS_EXPECT="<cell>=<n> ..."` adds more | a memory that fell back to another arrangement; logic the scan set-up did not bring onto a chain (the scan check follows scan cells only) |
 | `lvs` (`check_macro_supplies.py`), `lvsfull` (`lvs_isolate_macros.py`) | as many placements of each macro kind as configured; each supply pin on its rail; the substrate marker over every macro | a macro left without the marker; a kind too many |
 | `antenna` (`antenna_adc.py`), `macrogds` (`adc_macro_gds_check.py`) | the placements per kind; the known item per macro kind (a kind without an entry has none: every net of it over a limit fails) | a macro the check did not find, and so did not check |
-| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening `config.tcl` names); a block without a record: none; nothing in our routing | a new block or macro kind with items nobody judged |
-| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; every scan flop on no chain is in the mode-capture block (16 cells) | a scan cell stitched nowhere |
+| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening the database holds); a block without a record: none; nothing in our routing; no item of a memory block over twice its limit (`MEMORY_LIMIT_FACTOR`, default 2; `none` judges by the records alone and does not pass the verdict) | a new block or macro kind with items nobody judged; a memory block that does not meet the hardened chip's criterion |
+| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; the scan cells on no chain are exactly the build's list (`build_config.py offchain`): the mode-capture block's 16 and, for each flip-flop memory kept off the chains, its address register by name and width (8 cells for 256 words: synthesis uses their scan multiplexer as the register's enable) | a scan cell stitched nowhere, by name |
 | `rom` (`run_romcheck.sh`) | the image's sha256 is the recorded one; every word of the synthesised ROM (as many as its address width gives) equals the image | a ROM that changed without its record |
 | `adcscan` (`adc_scan_map.py`, `tb_adc_scan.v`) | the macros are the configuration's; one run per sensing peripheral, each with its converters enabled | a peripheral that was never exercised |
 | `sta` (`run_sta.sh`) | one comparator clock gate per converter, each with its check lines; one ADC clock divider per sensing peripheral; every expected view | a gate or a divider that was not timed |
+| `io`, `iojudge` (`io_timing_summary.py`) | a table, and on a chip with the flash read block one judged line: clock to `gpio_out[40]`, the output pad (15 ns into 90 pF), the flash's clock to output (7 ns), the board (1 ns), the input pad (2.1 ns) and the set-up of `gpio_in[42]` within the board's 100 ns period; the same sum against the 50 ns constraint clock and the system clock it allows | a read from the flash that cannot close on the board |
+| `sampleedges` (`run_adc_sample_edges.sh`) | at each macro with the zero on the input side (`sar_macro_z` kinds) the falling edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every view, and the order they come in (the measurement script comes with the first build that has such a macro); `NONE`, with no run made, on a build without one | the two enables ending the sampling apart from the core's own switch |
 | `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
 | `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
-| `atpg` (`atpg_cutpoints.py`) | one stand-in per configured converter; one block per sensing peripheral | a converter whose decision ATPG saw as unknown |
+| `fillmacros` (`fill_in_macros.py`, run by `fill`) | on the filled layout, in every ADC macro's box: no fill shape under a fill block of its own layer, and no fill poly over drawn diffusion or drawn poly over fill diffusion (reported: the fill under no block by layer; the met5 fill where a macro blocks met4 and not met5) | a fill block that was not read; a device made by fill, which the LVS, run before fill, would not see |
+| `atpg` (`atpg_cutpoints.py`, `atpg_ffmem.py`) | one stand-in per configured converter; one block per sensing peripheral; a flip-flop memory's cells set apart from the fault model exactly as its size predicts; every generated test simulated | a converter whose decision ATPG saw as unknown; logic hidden in the memory's exclusion |
 | the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
 
 `signoff/chain_verdict.sh <out>` reads the result: one line per step, from the status
@@ -502,31 +539,50 @@ without judging does not pass), then `CHAIN: PASS`, `FAIL` or `INCOMPLETE`.
 The steps need not run one after another. With `CHAIN_JOIN=1` several `run_chain.sh`
 share one output directory, each with its own steps; `wait:<step>` holds a lane until
 a step of another lane has passed; `CHAIN_LOCK_INNOVUS=innovus2` and
-`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. Three lanes and
-two long runs beside them (`$T` the build tree, `$O` a new directory per build):
+`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. No step holds
+one tool's lock while it waits for another's: a step with one tool runs under that
+tool's lock, and the steps with two (`scan`: Innovus for the netlist, then the
+simulator; `lec`: Conformal, Innovus, Conformal; `atpg`) take each lock for that
+tool's run only, so that a slot is free again before the next is waited for. The lanes
+(`$T` the build tree, `$O` a new directory per build; `DRC_MIN_FREE_GB=12` in the
+environment so that neither DRC waits for 20 GB):
 
 ```
-CHAIN_JOIN=1 CHAIN_DRC_ARGS="--min-free-gb 12" signoff/run_chain.sh $T $O stream lvs drc lvsfull fill   # A: layout, Pegasus
-CHAIN_JOIN=1 CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
-    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff io lec                                   # B: database
-CHAIN_JOIN=1 signoff/run_chain.sh $T $O wait:stream antenna antchip                                    # C: KLayout
-CHAIN_JOIN=1 ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg                               # ATPG, hours
+export CHAIN_JOIN=1 DRC_MIN_FREE_GB=12
+signoff/run_chain.sh $T $O stream lvs drc lvsfull fill                 # P: the stream-out, then Pegasus (one lock)
+signoff/run_chain.sh $T $O scan rom reset adcscan sta io holdwhatif    # A: the Innovus lock
+CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
+    signoff/run_chain.sh $T $O reff lec                                # B: the second Innovus lock
+signoff/run_chain.sh $T $O wait:stream antenna                         # K1: KLayout
+ANTENNA_JOBS=4 signoff/run_chain.sh $T $O wait:stream antchip          # K2: four KLayout runs, about 3 GB each
+ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg            # ATPG (atpgfull and atpgadc: its halves, for two lanes)
 PRECHECK_PDK_FROM=<an existing project's dependencies> \
-    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>                      # the shuttle's precheck
+    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>   # the shuttle's precheck
 signoff/chain_verdict.sh $O
 ```
 
-On the four-converter chip of 8 Dec the three lanes take about 33, 35 and 23 minutes
-by the steps' own times (stream 1, lvs 2, drc 6, lvsfull 2, fill 22; scan 3, sta 9.5,
-the input and rail checks 6 to 17, the pin timing table 2, lec 4; antenna 4 to 12,
-antchip 17.5) against 90
-minutes one after another; the lanes have not yet been run side by side on a build
-(the figure is the sum of measured steps). Memory: lvs 10 GB, fill 9, drc 8, lec 6,
-antenna 4.3 to 5.3 (measured; not the 3 the header had), sta and the rail check 5,
-the precheck up to 10. The DRC, the fill's DRC and the precheck each wait for free
-memory before they start, so on a 32 GB machine the lanes fall back to one after
-another under pressure instead of failing. One chain run leaves 4.7 GB (the fill 2.0,
-lvs 1.0, the stream-out 0.7).
+The short verdicts can be run again on an earlier run's outputs with a newer tree's
+judges (`census`, `antjudge`, `iojudge`, `drcclass`, `fillclass`, with `CHAIN_JOIN=1`,
+`CHAIN_DB=<that build's database>` and that run's `$O`): the earlier output file is
+moved aside, the new status line is the one the verdict reads.
+
+One after another the chain took 110 minutes on build 7 (8 Dec, a loaded machine:
+stream 1, lvs 2, lvsfull 2, antenna 4, antchip 17.5, scan 2.7, adcscan 0.4, lec 4,
+sta 9.5, the input check 1, the rail check 17, drc 6 and fill 25, of which 18 were
+waiting for 20 GB to be free, the hold what-if 19). By those step times the lanes are:
+P about 18 minutes (lvs 10 GB, lvsfull up to 12, fill 9; 8 Pegasus threads a run),
+A about 34 (the hold what-if last; 6 GB), B about 22 (5 GB), K1 4 (5.3 GB), K2 not
+yet timed on the chip (one run of every stage: 17.5 minutes, 2.9 GB; in four groups it
+gave the same counts and records on a macro's layout). The bound is Innovus: 56 minutes
+of it on two locks. About 45 GB if every lane peaked together; the lanes have not yet
+been run side by side on a build, so 35 minutes is a sum of measured steps, not a
+measurement. More Pegasus threads buy little: the chip DRC of build 7's layout took
+1 min 52 s with 8 threads, 1 min 25 s with 16 and 2 min 4 s with 32 on the loaded
+machine, with identical results; the runners keep 8 (`CHAIN_DRC_ARGS`, `CHAIN_LVS_ARGS`,
+`CHAIN_FILL_ARGS` take `--dp <n>`). The DRC, the fill's DRC and the precheck each wait
+for free memory before they start, so under pressure the lanes fall back to one after
+another instead of failing. One chain run leaves 4.7 GB (the fill 2.0, lvs 1.0, the
+stream-out 0.7).
 
 What must have passed before anything is sent: the stream-out with its census, the
 black-box LVS with the macro supplies and the port ties, both antenna checks, the scan
@@ -546,6 +602,55 @@ clocks with its comparators mocked; and the timing verdict covers shift and capt
 set-up and hold, at three corners. ATPG adds the stuck-at coverage figure (floors
 95 % for the chip, 99 % for an ADC block) and the patterns simulated with the slow
 and the fast-cold delays. No function of the chip depends on it.
+
+How the ATPG step runs since 8 Dec (`signoff/run_atpg.sh`). It took about an hour, and
+nearly all of that was two simulations of the ADC block's tests with every bit shifted
+through the scan pins, one SDF corner after the other (27 of 33 minutes on build 6; the
+tool itself generates the whole chip's 500 tests in under a minute). Now every test is
+simulated with parallel scan load (the flops loaded and unloaded directly, so a test
+costs its capture cycles: the ADC block's 74 tests are 898 cycles, under a minute), and
+the first tests are also simulated serially, every bit through the scan pins (three for
+an ADC block: the scan chain test, which shifts both transitions through every flop of
+every chain, and two logic tests with their load, capture and unload hand-overs: 8601
+cycles, three to five minutes on a loaded machine). Both sets run at both corners, the
+corners side by side, each simulation under the first simulator licence slot it gets.
+The verdict is as strict as it was: the coverage floors, every generated test simulated
+(the count is compared), no miscompare, no corner left out. On build 7's routed netlist the whole step passes in 17
+minutes on a loaded machine, about 7 of them the tools' own time and the rest waiting
+for a simulator slot: the chip 518 tests at 98.82 %, 4904 cycles a corner; the ADC block
+74 tests at 99.98 %, 898 cycles a corner, and its first three tests serially; no
+miscompare anywhere. The same tests simulated on a copy of the netlist with one gate of
+the ADC block changed fail in the parallel set (13 failed tests, 41 miscompares at each
+corner). A simulation takes the simulator lock its lane has (`CHAIN_LOCK_XCELIUM`); two
+corners run side by side only when `ATPG_XCELIUM_LOCKS` names two locks.
+
+A memory built from flip-flops is off the scan chains, and scan can neither load nor
+observe it: left in the whole-chip ATPG, the 256-word data memory is 110,000 faults no
+scan test can reach, and the coverage stops near 67 %. `signoff/atpg_ffmem.py` gives it
+the treatment a memory block has always had, openly: the storage flops, their clock
+gates and the read multiplexer (found by the wiring: the cells between the storage
+flops and the 32 read-data nets) are set apart from the fault model by a fault rule,
+counted, and checked against the memory's size so that nothing else can hide in the
+exclusion (the storage flops must be exactly the records' 32 a word; every cell of the
+read multiplexer and of the write paths is verified after the search; an ordinary cell
+put into either set fails; the tool must have taken out exactly the rule's instances and
+the predicted faults, 2 a connected pin). The write paths into the array, the address
+register with its decode and the pins that take the read data stay in the fault model
+and their coverage is printed apart. The floor of 95 % is judged on the tool's own
+test-mode figure, as for a chip with memory blocks, whose write-side logic the tool
+holds inactive in the same way; the figure with the write paths counted in is printed
+beside it and has no floor. The tool generates on a copy of the netlist in which the
+storage flops are black boxes (on the netlist as it is the generation does not end in
+15 minutes); every test is simulated on the true netlist, the first two serially as
+well. On the synthesis netlist of build 10 (Modus only, no routed netlist yet): 14,688
+cells and 109,888 faults set apart, to the fault as predicted; 98.58 % by the tool's
+figure, 95.92 % with the write paths (7,786 faults, none testable by scan) counted in;
+the address decode 15.5 % tested. What tests the array, its write paths, the rest of
+the decode and the read data is what tests the memory blocks: the boot ROM's read-back
+sum of the program it loads (the instruction memory), the firmware memory test and the
+gate-level runs: a functional test, not a scan test. (Putting the array on the scan
+chains instead, which would test those faults by scan, is being tried behind a switch of
+its own and is not merged as this is written.)
 
 `run_stream_out.sh` has no default for `PDK_ROOT=` and stops without it: it merges
 the standard cells' GDS from that PDK copy. For the ChipFoundry run it is
@@ -1084,6 +1189,89 @@ ADC macros (200 um from the macros' edges, one box per row: the ADC section's
 Trial figures for that chip (a stand-in, 122,624 array cells): it places, with the
 early global route overflow of the chips that route clean (0.14 % H, 0.18 % V).
 
+### The flip-flop memories (8 Dec 2026)
+
+`rtl/sl_sram_dffram.v` can build each memory, or the part of one that a boot needs,
+from flip-flops in place of a pre-built block (`sl_sram_ff`). The switches
+`OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF` and `OF_HARDEN_EXPRAM_FF` (bytes from
+flip-flops) and their values are in that file's header, the one place where they are
+set. As merged, the 1 kbyte data memory is all flip-flops (`g_1k.u_ff`, 256 words)
+and the other memories are blocks.
+
+**What it is.** One 32-bit register per word, without a reset. The address is
+registered when the memory is selected and a multiplexer reads the addressed word, so
+the read data comes as a block's does, in the cycle after the access. Each byte lane
+of each word has a clock gate (`sky130_fd_sc_hd__dlclkp_1`, instantiated in the RTL)
+with plain flops behind it (`OF_HARDEN_FF_CG` 1; 0 gives flops with a write enable on
+the one clock: larger, and eight times the clock loads). Every path into the array is
+checked at the rising edge: a memory built this way has none of the blocks'
+half-cycle address and enable paths. The flops are kept off the scan chains
+(`Cadence/scripts/dft_setup.tcl`, before the rule check; it stops if the switches ask
+for an array and the netlist has none). The address register is the exception in
+kind, not in function: Genus builds a register with an enable that is off the chains
+from a scan cell, with the cell's multiplexer as the enable, so a netlist has eight
+`sdfxtp_1` per array on no chain.
+
+**The same at the pins.** `sim/run_sram_harden.sh <run_dir> <case>` runs the wrapper
+with a setting beside the wrapper with every switch 0, cycle by cycle (20,399 to
+23,087 random cycles a case, the blocks as ChipFoundry's gate netlists): no
+difference in the cycle after an access for any case, flip-flops with clock gates or
+with enables; a fourth argument `NEG` changes one side and must fail. Two things
+differ from what a reader of the benches' block model might expect, and neither is
+the flip-flops': after a cycle without an access the 128-word block returns 0 where
+the larger blocks hold their last word (the flip-flop expansion memory copies that;
+the bus bridge takes read data only in the cycle after a read, shown at chip level
+with `sim/of_mem_harden_mon.sv` and `+OF_IDLE_X +OF_WRITE_X`, which make the read data
+unknown in every other cycle), and after a write the gate netlists and the flip-flop
+memory both show the word as written, where `sim/dffram_pg_models.v` shows the old
+one. `sim/run_ffram_gl_unit.sh <run_dir> <netlist.v> <AW>` repeats the check on a
+mapped netlist of the wrapper (1 kbyte: 6,775 checks, 512 byte: 6,391, 4 kbyte:
+9,079; none failed; with one bit deposited wrong, its fourth argument, the run
+fails: shown for 1 kbyte and 512 byte).
+
+**What it costs** (Genus, slow corner, 50 ns clock; flops, clock gates, cell area
+with the read multiplexer): 512 byte 0.114 mm2; 1 kbyte 8,200 flops, 1,024 gates,
+0.231 mm2 (0.265 mm2 and 8,200 clock loads in place of 1,032 with enable flops);
+4 kbyte 32,787 flops, 4,096 gates, 67,787 cells, 0.923 mm2.
+
+**In a layout.** The first routed layout with the 1 kbyte array (commit ea2510e, no
+placement guide): the placer puts its 9,224 flops and gates (0.182 mm2) into
+0.81 mm2 where the data memory's blocks stood; the clock tree (14,449 sinks, the
+array's 1,024 clock gates in it) meets its skew target (0.349 ns against 0.362); the
+router ends with 0 DRC violations. On the routed database the array has +22.14 ns of
+set-up slack at its clock gates' enables, +30.04 ns at its data pins and +23.85 ns on
+the way out to the processor; hold +0.916, +0.427 and +0.175 ns (the chip's worst:
+set-up +0.103 ns at an instruction-memory block's address pin, hold +0.074 ns). The
+4 kbyte array is another matter: in a trial without a guide the placer spread its
+36,882 cells over 3.3 mm2 as far as the rows under the converters, a congestion
+hotspot stayed after placement and the clock tree as built (37,871 sinks, 4,096
+gates) missed the skew target (0.488 ns). It needs the guide of
+`Cadence/scripts/floorplan.tcl` (`OF_FF_GUIDES`) before a build takes it.
+
+**Simulating it.** At RTL, `HARDEN="DMEM_FF=0"` or
+`HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"` on `sim/run_gl_sim.sh` (with
+`RTL=1`) sets the switches for one run. In a gate netlist a flip-flop memory has no
+instance to load: the runner finds its flops by name (`...RAM_reg[word][bit]`) and
+`sim/ffram_gl_preload.py` writes a back door that puts each word on its flops 16 clock
+cycles in and reads it back 4 cycles later: "n words put into flip-flop memories by
+the back door are in their flops at ...". That is how the host's skip word, and a
+program for an instruction memory of flip-flops, get into a netlist. Its control is
+`XRUN_OPTS=+define+OF_FF_CONTROL` (one bit wrong: the read-back says so and the ROM
+does not skip). Run at unit delay on the synthesis, placed, clock-tree and routed
+netlists of that layout: hello under the host link, the control (fails as it must),
+hello loaded from the flash, `of_mem_test`. Not run to its end as this is written:
+the same with the netlist's delays (a chip with the second peripheral prints its
+ROM's lines on UART2 first: 150,000 clock cycles, hours of simulation with delays).
+
+**A chip whose blocks are all dead** (RTL only; no build has this setting). With
+`OF_HARDEN_IMEM_FF` 2048 and `OF_HARDEN_DMEM_FF` 512, a program of at most 2 kbyte
+linked with `sw/openframe_ffram.ld` (data and stack in the top 512 bytes of the data
+memory; the ROM and `of_logger` use 92 bytes of stack each) never reads a block:
+with every block's read data held at 0 (`+OF_DFFRAM_DEAD` of the monitor) the ROM
+loads `of_logger` from the flash and it prints. The controls fail: no flip-flops (the
+banner only), the data memory's alone ("memory: BAD SUM, stopped"), and the same
+program linked the ordinary way (silent).
+
 ### Using a block in the layout
 
 - The LEFs declare no symmetry: Innovus places the blocks unrotated only
@@ -1354,7 +1542,7 @@ be needed.
 | --- | --- | --- | --- |
 | `adc_clkdiv` | 0x110 | 4 | system-clock cycles per half period of the ADC clock (8 bits; 0 also means 4). Was the parameter `ADC_CLK_DIV`. |
 | `adc_samplediv` | 0x114 | 0 (8 since 19 Nov) | the same, but only while the ADC is in its sampling state; 0 means "as `adc_clkdiv`". Lengthens the time the sampling switch is closed without slowing the bit decisions. |
-| `rtc_prescale` | 0x22C | 5,000,000 | system-clock cycles per half period of the RTC's 1 Hz tick: half the clock frequency in Hz. Was `localparam CLK1HZ_DIV = 50`. The reset value is for the development board's 10 MHz clock since 18 Nov (16,666,667, for 33.33 MHz, in the build described here). |
+| `rtc_prescale` | 0x22C | 5,000,000 | system-clock cycles per half period of the RTC's 1 Hz tick: half the clock frequency in Hz. Was `localparam CLK1HZ_DIV = 50`. The reset value is for the development board's 10 MHz clock since 18 Nov (16,666,667, for 33.33 MHz, in the build described here). **Never below 16** (since 8 Dec): with `OF_HARDEN_ADC2ND` the tick is also the second peripheral's, and at 0 or 1 a read of the second peripheral's time register (0x60001200) never completes in build 10, so the processor waits on the bus until a reset; a build from this branch bounds that read (about 50 cycles at most), but the floor stays: below it the time read is not reliable and the second's alarm stops (`BOARD.md` T5, `sw/README.md`) |
 
 - `sar_adc` has two new ports for the first two; its divider compares with `>=`
   and reads `sample` back from `sarlogic`, which is unchanged. With both ports at
