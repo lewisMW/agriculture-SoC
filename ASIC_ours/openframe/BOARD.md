@@ -35,8 +35,8 @@ each reference pin; its capacitors and its evidence put right), T3 (`adc_sampled
 peripheral: wrong; both converters of the second peripheral named), T4 (`adc_inst_rst`; the time-out) and T5 (build
 7) changed; section 1 has "Handling the analog pins" and "The kick at the start of every sampling"; section 2 and
 the bring-up steps say that FLASH_PROG's J10.6 is revision B's pin and treat J10.27 as the second reference on a
-chip from this tree; section 4 has "Comparing the two switch kinds on silicon"; section 5 has more in item 8 and a
-new item 9. Each says where it was checked. **The same rules, for build 7 itself, are in build 7's tree (the
+chip from this tree, and has a row for pads 36/37; section 3 two more lines (no sensor from a GPIO; a duty-cycled
+sensor); section 4 has "Comparing the two switch kinds on silicon"; section 5 has more in item 8 and a new item 9. Each says where it was checked. **The same rules, for build 7 itself, are in build 7's tree (the
 pull request's branch).**
 
 **Nothing here has been measured on silicon.** Every number comes from simulation of the macros' transistor-level
@@ -239,6 +239,7 @@ each reach only their header pin and the connector to the chip's carrier, no oth
 | UART2 (38,400 8N1) | 5 (RX), 6 (TX) | the USB chip's serial port; TX also on J4.3 | the board's UART buffers are on unless J2 is fitted or ACBUS0 is high |
 | LED | 43 | D3, on J11.20 | active low; firmware drives it |
 | flash | 39-42 | J7 (1 CS#, 2 SO, 5 SCK, 6 SI) | J7 reaches the flash directly (programming fallback, chip held in reset); S9 after a scan session; F6 for firmware that writes it |
+| P1[13], P1[14] | 36, 37 | J10.5, J10.4 | header pins only (the flash's write-protect and hold inputs have pull-ups of their own on the board). The boot ROM drives both high while it reads the flash (a 4 kbyte image takes 0.175 s at 10 MHz), and on a chip with the flash read block pad 36 is driven high while a program runs from the flash: nothing on these pins may pull them low then (new, 9 Dec) |
 
 **The host link on a chip with the second peripheral.** Pads 10 and 11 are converter inputs there, so the host link has **no HOSTIO4 mode**: its mode strap (port 1 bit 7) is tied high inside the chip, which is the FT1248 + UART2 mode that an open pad 11 gives any other chip; there is no strap to fit and nothing to leave open on J11.4 for it. What stays: the FT1248 host link on pads 0, 7, 8 and 9 (J11.15, J11.8, J11.7, J11.6) and UART2 on pads 5 and 6, as on every chip with the strap high. **Port 1 bits 6 and 12 have no pad**: read as inputs they are 0, and what a program writes to them reaches no pin. A host adapter for this chip speaks FT1248 only.
 
@@ -269,6 +270,13 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
   times R x 100 nF.
 - **Zero switch (new, A7):** a low-leakage analog switch (Ron about 50 ohm or less) from VINP to the pair's VINN node,
   driven by a spare GPIO: closed for calibration (C1) and for the digital offset (U5), open otherwise.
+- **Not from a GPIO (new, 9 Dec):** do not power a sensor from a GPIO: its high is 3.3 V (2.97 V at the pad, T1),
+  not ratiometric to the reference and above A1's 1.8 V. Power a resistive sensor from the reference node (above),
+  or switch the board's 1.8 V with a load switch that a GPIO drives. (Review round 3, sensors-8.)
+- **A duty-cycled sensor (new, 9 Dec):** the peripheral's own polling (U4) converts on its own schedule and cannot
+  power a sensor first. Turn polling off (F1), power the sensor from firmware, wait for its settling and for A2's
+  spacing, then trigger (0x108; 0x60001108 for the second peripheral) and read the sample as F7 says. (Review
+  round 3, sensors-7.)
 
 ## 4. Bringing the chip up, step by step
 
