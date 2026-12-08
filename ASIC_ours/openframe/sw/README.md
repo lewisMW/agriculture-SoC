@@ -41,8 +41,12 @@ A chip built with `OF_HARDEN_ADC2ND` has a second sensing peripheral at `SENSING
 defined in `sensing_adc.h`): the first one's register map again, 0x1000 above it. Every helper in `sensing_trim.h`
 and `sensing_adc.h` takes a base address and works on either. What differs:
 
-- it has two converters, each on an input pair of its own (converter 0: pads 22 and 23; converter 1: pads 10 and
-  11): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance masks are 0x1 to 0x3;
+- **such a chip has no HOSTIO4 host link, and port 1 bits 6 and 12 read 0.** Its converters' inputs take pads 22/23
+  and 10/11 (`../BOARD.md` section 2), so the host-link mode strap is tied high inside the chip (FT1248 + UART2
+  always), and port 1 bits 6 and 12 have no pad: as inputs they read 0, and writes to them reach no pin;
+- it has two converters, each on an input pair of its own (converter 0: pads 22 (VINP) and 23 (VINN); converter 1:
+  pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
+  masks are 0x1 to 0x3;
 - converter 0's macro is `sar_macro_z`: `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
   conversions convert the vn input against itself, so lane 0 of the word is the converter's own offset about
   mid-scale (127.5) whatever the sensor does: read it to know the offset, or run the calibration with the bit set
@@ -99,8 +103,14 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   - RTCMR (0x204) is read-only: it shows the armed match, time + period - 1; a write is ignored;
   - RTCRIS and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is served or RTCICR (0x21C)
     is written; RTCICR also drops a held alarm;
-  - each access to 0x200-0x21C takes about 4 wait states (under 20);
-  - keep the FIRST peripheral's `rtc_prescale` at 16 or more (a tick of at least 32 clock cycles);
+  - a second time load (RTCLR) within six ticks of the previous one is held back and passed to the RTC at the sixth
+    tick after the previous one (it then lands on the second tick after that; of several such writes the last is
+    kept); until it is passed on, RTCLR reads the previous value;
+  - each access to 0x200-0x21C takes about 4 wait states (at most 21 seen in simulation);
+  - **never set the FIRST peripheral's `rtc_prescale` (0x6000022C) below 16** (a tick of at least 32 clock cycles;
+    it resets to 5,000,000): **at 0 or 1 a read of this RTC's time register (RTCDR, 0x60001200) does not return
+    until a reset**: the processor waits on the bus for ever, and this RTC's alarm stops. Between 2 and 15 this RTC
+    is outside its design rule (at 2 one alarm came a tick late in simulation). `../BOARD.md` T5;
 - its interrupt is the subsystem's second line: interrupt 12 at the processor (the first peripheral's is 11);
 - on a chip without it the whole window reads 0: `sensing_adc_2nd_present()` tells.
 
