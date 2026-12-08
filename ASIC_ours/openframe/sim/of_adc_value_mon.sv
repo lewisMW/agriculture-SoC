@@ -73,28 +73,54 @@ module of_adc_value_mon;
     end
   endfunction
 
-  // one converter: at each sample, report the held input and its ideal code, then the next voltage
-`define AV_WATCH(I, M) \
-  always @(negedge `AV_F.M.sample) begin : g_w``I \
-    real vd, shift, ideal; \
-    #1; \
-    vd = `AV_F.M.vsp - `AV_F.M.vsn; \
-    shift = `AV_F.M.vos + `AV_F.M.vt(`AV_F.M.trima) - `AV_F.M.vt(`AV_F.M.trimb); \
-    ideal = 128.0 + 128.0 * (vd + shift) * (1.0 + `AV_F.M.cpar) / `AV_F.M.vref_v; \
-    $display("[ADCV] %0t adc%0d vd %.5f ideal %.2f", $time, I, vd, ideal); \
-    k[I] = k[I] + 1; \
-    `AV_F.M.vdc = fold(base[I] + k[I] * step[I]); \
-  end
+  // one converter: at each sample, report the held input and its ideal code; returns the next voltage.
+  // (Each converter's block below names its model's path directly: a path of a gate netlist is an
+  // escaped identifier, which does not pass through a macro's argument.)
+  task take (input integer i, input real vsp, input real vsn, input real shift, input real cpar,
+             input real vref, output real next);
+    real vd, ideal;
+    begin
+      vd = vsp - vsn;
+      ideal = 128.0 + 128.0 * (vd + shift) * (1.0 + cpar) / vref;
+      $display("[ADCV] %0t adc%0d vd %.5f ideal %.2f", $time, i, vd, ideal);
+      k[i] = k[i] + 1;
+      next = fold(base[i] + k[i] * step[i]);
+    end
+  endtask
 `ifdef OF_ADC_MODEL_0
-  `AV_WATCH(0, `OF_ADC_MODEL_0)
+  always @(negedge `AV_F.`OF_ADC_MODEL_0.sample) begin : g_w0
+    real nx;
+    #1;
+    take(0, `AV_F.`OF_ADC_MODEL_0.vsp, `AV_F.`OF_ADC_MODEL_0.vsn, `AV_F.`OF_ADC_MODEL_0.vos + `AV_F.`OF_ADC_MODEL_0.vt(`AV_F.`OF_ADC_MODEL_0.trima) - `AV_F.`OF_ADC_MODEL_0.vt(`AV_F.`OF_ADC_MODEL_0.trimb),
+         `AV_F.`OF_ADC_MODEL_0.cpar, `AV_F.`OF_ADC_MODEL_0.vref_v, nx);
+    `AV_F.`OF_ADC_MODEL_0.vdc = nx;
+  end
 `endif
 `ifdef OF_ADC_MODEL_1
-  `AV_WATCH(1, `OF_ADC_MODEL_1)
+  always @(negedge `AV_F.`OF_ADC_MODEL_1.sample) begin : g_w1
+    real nx;
+    #1;
+    take(1, `AV_F.`OF_ADC_MODEL_1.vsp, `AV_F.`OF_ADC_MODEL_1.vsn, `AV_F.`OF_ADC_MODEL_1.vos + `AV_F.`OF_ADC_MODEL_1.vt(`AV_F.`OF_ADC_MODEL_1.trima) - `AV_F.`OF_ADC_MODEL_1.vt(`AV_F.`OF_ADC_MODEL_1.trimb),
+         `AV_F.`OF_ADC_MODEL_1.cpar, `AV_F.`OF_ADC_MODEL_1.vref_v, nx);
+    `AV_F.`OF_ADC_MODEL_1.vdc = nx;
+  end
 `endif
 `ifdef OF_ADC_MODEL_2
-  `AV_WATCH(2, `OF_ADC_MODEL_2)
+  always @(negedge `AV_F.`OF_ADC_MODEL_2.sample) begin : g_w2
+    real nx;
+    #1;
+    take(2, `AV_F.`OF_ADC_MODEL_2.vsp, `AV_F.`OF_ADC_MODEL_2.vsn, `AV_F.`OF_ADC_MODEL_2.vos + `AV_F.`OF_ADC_MODEL_2.vt(`AV_F.`OF_ADC_MODEL_2.trima) - `AV_F.`OF_ADC_MODEL_2.vt(`AV_F.`OF_ADC_MODEL_2.trimb),
+         `AV_F.`OF_ADC_MODEL_2.cpar, `AV_F.`OF_ADC_MODEL_2.vref_v, nx);
+    `AV_F.`OF_ADC_MODEL_2.vdc = nx;
+  end
 `endif
 `ifdef OF_ADC_MODEL_3
-  `AV_WATCH(3, `OF_ADC_MODEL_3)
+  always @(negedge `AV_F.`OF_ADC_MODEL_3.sample) begin : g_w3
+    real nx;
+    #1;
+    take(3, `AV_F.`OF_ADC_MODEL_3.vsp, `AV_F.`OF_ADC_MODEL_3.vsn, `AV_F.`OF_ADC_MODEL_3.vos + `AV_F.`OF_ADC_MODEL_3.vt(`AV_F.`OF_ADC_MODEL_3.trima) - `AV_F.`OF_ADC_MODEL_3.vt(`AV_F.`OF_ADC_MODEL_3.trimb),
+         `AV_F.`OF_ADC_MODEL_3.cpar, `AV_F.`OF_ADC_MODEL_3.vref_v, nx);
+    `AV_F.`OF_ADC_MODEL_3.vdc = nx;
+  end
 `endif
 endmodule
