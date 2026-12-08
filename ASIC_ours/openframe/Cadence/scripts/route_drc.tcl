@@ -1,7 +1,8 @@
 #------------------------------------------------------------------------------------
 # The sign-off stage (run_flow.sh stage 5): post-route DRC check and repair on the
 # routed and filled design, then timing with the sign-off settings, repaired if it
-# does not hold, then the final checks and reports.
+# does not hold, then an antenna repair of the routing as it is left, then the final
+# checks and reports.
 #
 # 4_pnr_route.tcl repairs DRCs twice, but before its last opt_design passes and the
 # fillers, and nothing checked the database that is handed on: the 23 Sep chip went
@@ -220,6 +221,94 @@ if {[dict get $trans ALL] > 0} {
         puts "route_drc.tcl: after the buffers: pins over max_transition $trans"
     }
 }
+
+# ---- antenna repair on the final routing -----------------------------------------
+# 4_pnr_route.tcl ends with opt_design -post_route -hold, whose ECO route repairs
+# antennas only as far as it gets, and nothing above reroutes for antennas (the passes
+# here reroute for DRC). Build 4 ended that ECO with one net over the rule (pad 1's
+# input, gpio_in[1], into a hold buffer that pass had added: met2 4384 against 3998)
+# and failed below; build 6 closed the same way by chance (9, 1, 0). So, after the last
+# step that changes the routing (the optimisation passes and the block-net buffers
+# above), the nets over the rule are rerouted, twice at most: the filler and decap
+# cells within 10 um of each of their loads are taken out (the rows are full and a
+# diode needs a site), the nets' routes deleted and routed again in ECO mode with
+# route_setup.tcl's antenna repair and diode insertion (saved in the database; set
+# again here if not), the gaps filled. A pass that leaves DRC violations has them
+# rerouted as after an optimisation pass. Then the wires are extracted and timed again
+# and the final checks below judge the result: DRC, connectivity, antennas, setup,
+# hold and max_transition, as for any other change. (Tried 8 Dec: this stage on a copy of
+# build 4's route database: gpio_in[1] rerouted in one pass, 82 filler/decap cells taken
+# out round its load, no diode needed; DRC unchanged (the 6 frame-pin markers); setup
+# +0.138 and hold +0.101 ns as before; SIGNOFF PASS where build 4 had failed.)
+# check_process_antenna's report: the number of nets it found over the rule (0 for "No
+# Violations Found", -1 when it says neither) and their names (each violation block
+# starts with "<net> (<n>)" at the start of a line)
+proc ant_report {rpt} {
+    if {![file exists $rpt]} { return [list -1 {}] }
+    set fh [open $rpt r]; set t [read $fh]; close $fh
+    set nets {}
+    foreach l [split $t \n] { if {[regexp {^(\S+) \(\d+\)$} $l -> nn]} { lappend nets $nn } }
+    set nets [lsort -unique $nets]
+    if {[regexp {No Violations Found} $t]} { return [list 0 {}] }
+    if {[regexp {Number of nets violated:\s+(\d+)} $t -> nn]} { return [list $nn $nets] }
+    return [list -1 $nets]
+}
+foreach {_a _v} {route_design_detail_fix_antenna true route_design_antenna_diode_insertion true
+                 route_design_antenna_cell_name sky130_fd_sc_hd__diode_2 route_design_diode_insertion_for_clock_nets true} {
+    if {[get_db $_a] ne $_v} { puts "route_drc.tcl: $_a was '[get_db $_a]', set to $_v as in route_setup.tcl"; set_db $_a $_v }
+}
+set_db route_with_eco true
+set n_ant_repaired 0
+for {set _ap 1} {$_ap <= 2} {incr _ap} {
+    file delete -force $REPORT_DIR/antenna_06_repair$_ap.rpt
+    check_process_antenna -out_file $REPORT_DIR/antenna_06_repair$_ap.rpt
+    lassign [ant_report $REPORT_DIR/antenna_06_repair$_ap.rpt] _an _anets
+    puts "route_drc.tcl: antenna repair pass $_ap: $_an net(s) over the rule: $_anets"
+    if {$_an == 0 || ![llength $_anets]} { break }
+    # the nets by their exact names (a bus bit such as gpio_in[1] is a pattern to get_db)
+    set _all [get_db nets]; set _allnames [get_db $_all .name]; set _ao {}
+    foreach _nn $_anets { set _i [lsearch -exact $_allnames $_nn]; if {$_i >= 0} { lappend _ao [lindex $_all $_i] } }
+    unset _all _allnames
+    set _gone 0
+    foreach _on $_ao {
+        foreach _p [get_db $_on .loads] {
+            if {[catch {set _xy [get_db $_p .location]}] || $_xy eq ""} { continue }
+            if {[llength $_xy] == 1} { set _xy [lindex $_xy 0] }
+            lassign $_xy _x _y
+            foreach _o [get_obj_in_area -areas [list [expr {$_x - 10}] [expr {$_y - 10}] [expr {$_x + 10}] [expr {$_y + 10}]] -obj_type inst] {
+                set _c [get_db $_o .base_cell.name]
+                if {[string match sky130_fd_sc_hd__fill_* $_c] || [string match sky130_fd_sc_hd__decap_* $_c] || [string match sky130_ef_sc_hd__decap_* $_c]} {
+                    delete_inst -inst [get_db $_o .name]; incr _gone
+                }
+            }
+        }
+    }
+    set _d0 [llength [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}]]
+    delete_routes -net $_ao
+    route_design -global_detail
+    add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
+        -prefix FILLANT$_ap -fill_gap -power_domain PD_TOP
+    set _d1 [llength [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}]]
+    incr n_ant_repaired [llength $_ao]
+    puts "route_drc.tcl: antenna repair pass $_ap: [llength $_ao] net(s) rerouted, $_gone filler/decap cells taken out round their loads, diodes $_d0 -> $_d1"
+    set _n [drc_count $REPORT_DIR/drc_06_antenna$_ap.rpt]
+    if {$_n > 0} {
+        puts "route_drc.tcl: antenna repair pass $_ap left $_n DRC violations: rerouting them"
+        delete_routes -regular_wire_with_drc
+        route_design -global_detail
+        add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
+            -prefix FILLANTD$_ap -fill_gap -power_domain PD_TOP
+    }
+}
+if {$n_ant_repaired > 0} {
+    set signoff_effort [of_extract]
+    set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+    set trans [of_max_transition $REPORT_DIR/max_transition_06_antenna.rpt]
+    puts "route_drc.tcl: after the antenna repair: setup [slack_line $setup_slacks]"
+    puts "route_drc.tcl: after the antenna repair: hold  [slack_line $hold_slacks]"
+    puts "route_drc.tcl: after the antenna repair: pins over max_transition $trans"
+}
+
 # free sites left in the rows (the report lists them; none is expected between cells)
 check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt
 
@@ -254,16 +343,15 @@ if {[catch {check_process_antenna -out_file $REPORT_DIR/antenna_06_signoff.rpt} 
     puts "route_drc.tcl: check_process_antenna wrote no report"
     lappend signoff_fail "check_process_antenna wrote no report"
 } else {
-    set fh [open $REPORT_DIR/antenna_06_signoff.rpt r]; set _txt [read $fh]; close $fh
-    if {[regexp {No Violations Found} $_txt]} {
-        set n_ant 0
-    } else {
-        set n_ant [regexp -all -line {^\s*Net\s} $_txt]
-        if {$n_ant < 1} { set n_ant 1 }
+    # (the count from the report's "Number of nets violated: N"; until 8 Dec it was read
+    # from lines the 22.1 report never writes, so a failing stamp said antenna=1 whatever
+    # the number)
+    lassign [ant_report $REPORT_DIR/antenna_06_signoff.rpt] n_ant _anets
+    if {$n_ant != 0} {
         lappend signoff_fail "process antenna violations (reports/antenna_06_signoff.rpt)"
     }
 }
-puts "route_drc.tcl: process antenna violations: [expr {$n_ant < 0 ? "not checked" : $n_ant == 0 ? "none" : "about $n_ant"}] (antenna rules: [expr {[info exists of_antenna_rules] ? $of_antenna_rules : "?"}], config.tcl OF_ANTENNA_RULES)"
+puts "route_drc.tcl: process antenna violations: [expr {$n_ant == 0 ? "none" : $n_ant < 0 ? "not counted" : "$n_ant net(s)"}] (antenna rules: [expr {[info exists of_antenna_rules] ? $of_antenna_rules : "?"}], config.tcl OF_ANTENNA_RULES; nets rerouted by the repair above: $n_ant_repaired)"
 
 # ---- timing, as it is left -----------------------------------------------------
 # The flow's own end-of-step reports (timing_06_signoff_late/early.rep, power, qor;
