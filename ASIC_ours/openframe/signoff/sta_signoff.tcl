@@ -15,7 +15,10 @@
 #     full-cycle, 25 ns half-cycle) at 100 ns, when both its clocks are the board's
 #     clock or divided from it and that separation is the path's whole allowance (a
 #     path constrained otherwise gains nothing here). The 50 ns figures are printed as
-#     information.
+#     information;
+#   - scan capture hold at the three corners the flow does not time (ss 100 C, ss -40 C,
+#     tt; review round 4, dft-2): views of the scan-capture mode made here at those
+#     delay corners, judged like the others.
 #
 #   innovus -stylus -no_gui -batch -execute "set DB <db>; set OUT <dir>" -files sta_signoff.tcl
 #   optional: set BOARD_NS (default 100), set GATE_HOLD_FLOOR (ns, default 0.3)
@@ -166,6 +169,24 @@ if {$SC eq "" || $SL eq ""} {
     }
 } e]} {
     puts $fh "slowcold: ERROR $e"
+}
+
+# ---- scan capture hold at the three corners the flow does not time ------------------
+set cap {}
+foreach {n dc} {signoff_capture_hold_slow default_delay_corner_max signoff_capture_hold_slowcold slowcold_delay_corner_max signoff_capture_hold_typical typical_delay_corner} {
+    if {[llength [get_db delay_corners $dc]] && [llength [get_db constraint_modes scan_capture_mode]]} {
+        if {[catch { create_analysis_view -name $n -constraint_mode scan_capture_mode -delay_corner $dc } e]} {
+            puts $fh "hold   $n WNS none failing endpoints 0 (view not made: $e)"
+        } else { lappend cap $n }
+    }
+}
+if {[llength $cap]} {
+    if {[catch {
+        set_analysis_view -setup [get_db [get_db analysis_views -if {.is_setup}] .name] -hold [concat $HOLD_VIEWS $cap]
+        foreach v $cap { check $fh $v early }
+    } e]} { puts $fh "hold   capture-corners WNS none failing endpoints 0 (ERROR $e)" }
+} else {
+    puts $fh "capture: no scan-capture mode in this design: capture hold not checked"
 }
 close $fh
 set fh [open $OUT/STA_DONE w]; puts $fh $DB; close $fh
