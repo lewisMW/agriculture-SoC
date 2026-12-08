@@ -117,7 +117,7 @@ register map from there). Nothing of the first peripheral changes.
 * **Its sources are copies.** `Wrapper/mk_2nd.py` writes `ADC/sar_adc_2nd.v` (module `sar_adc_2nd`) from
   `sar_adc.v` and `Wrapper/adc_apb_wrapper_2nd.v` (module `adc_apb_wrapper_2nd`) from
   `Wrapper/adc_apb_wrapper_rev1.v`, by a short list of substitutions that is all that differs: the module names;
-  the macro of each converter (converter 0 `sar_macro_z`, converter 1 `sar_macro_g`; a table in the script); converter 1 on input pair 1 of its
+  the macro of each converter (from 9 Dec `sar_macro_zg` on both; before, converter 0 `sar_macro_z` and converter 1 `sar_macro_g`; a table in the script); converter 1 on input pair 1 of its
   module and not on pair 0, so each converter has a pair of its own; and a parameter for the reset value of
   `adc_inst_en`. Why not parameters of the one module: converter 0's macro is an instance at module level
   (`u_afe`), and Verilog can make its cell follow a parameter only inside a generate block, whose name becomes
@@ -140,7 +140,9 @@ register map from there). Nothing of the first peripheral changes.
   `EXP_IRQ[1]`.
 * **An improved macro** for one of its converters goes in by its cell name in the script's table. Its extra
   control inputs come from the second peripheral's own `pll_control` register (0x100, which otherwise drives
-  only a behavioural stand-in): bits [1:0] for converter 0's macro, bits [9:8] for converter 1's. `sar_macro_z`
+  only a behavioural stand-in): bits [1:0] for converter 0's macro, bits [9:8] for converter 1's (with a
+  `sar_macro_zg` in the table, three bits a converter: bit 0 converter 0's zero and bits [3:2] its lift, bits
+  [9:8] converter 1's lift and bit 10 its zero; `sar_macro_zg` takes both controls below, each as written). `sar_macro_z`
   (the zero on the input side) takes bit 0 of its pair: `samplep` follows `sample` while it is 0, `samplez`
   while it is 1, and `sample` itself is not gated; `sar_macro_g` (the common-mode lift) takes both as
   `lift[1:0]`. The register bits are not wired to the macro. A macro must not see its control move during a

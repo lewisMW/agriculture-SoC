@@ -51,11 +51,27 @@ names, the macro of each converter, converter 1's own input pair, a parameter fo
 enables) and why copies are needed (a macro's cell cannot follow a parameter without renaming the instance
 the constraints and the physical flow know).
 
-**Its macros.** Converter 0 is `sar_macro_z`, the thick-oxide macro with a zero on the input side
+**Its macros (from 9 Dec): both converters are `sar_macro_zg`** (`ASIC_ours/macros/sar_macro_zg/README.md`):
+the zero of `sar_macro_z` and the lift of `sar_macro_g`, described below, in one macro, so each converter has
+both, set by three bits of the second peripheral's register 0x100 (reset 0 = `sar_macro_hv` behind one more
+switch a side): **bit 0 converter 0's zero, bits [3:2] its lift; bits [9:8] converter 1's lift, bit 10 its
+zero.** Bit 0 and bits [9:8] are where the earlier build (below) had converter 0's zero and converter 1's lift,
+so a program written for it does the same here; bits 2, 3 and 10 were plain storage there. In the logic each
+converter has both blocks below side by side (the selection flops and the lift flops, all taken only while the
+converter waits, the start held while any of them differs from its bit), and the macro gets `.samplep`,
+`.samplez` and `.lift` (`Wrapper/mk_2nd.py`, kind "zerolift"; the script writes the earlier kinds as before).
+Everything asked below by `sar_macro_z` and by `sar_macro_g` is asked by `sar_macro_zg` on each converter; and
+with both set at once a zero works with the vn pad at ground (inside the lift's range), giving the offset at the
+lifted common mode: a calibration at the lifted level needs that zero, taken with the same lift (`sw/README.md`).
+**Its reference (from 9 Dec) is pad 14**, its own; the first peripheral's four converters keep pad 15. In RTL
+nothing changes for that (the reference is a supply net, connected in the power plan); the chip's wrapper sets
+pad 14 to analog mode and moves the FLASH_PROG strap to pad 35 with the same switch, `OF_HARDEN_ADC2ND`.
+
+**Its macros until 9 Dec.** Converter 0 was `sar_macro_z`, the thick-oxide macro with a zero on the input side
 (`ASIC_ours/macros/sar_macro_z/README.md`): with bit 0 of the second peripheral's register 0x100 set, its
 sampling takes the vn pad on both sides (the macro's pin `samplez` follows `sample` in place of `samplep`;
 `sample` itself is not gated), so a conversion reads the converter's own offset about mid-scale and a
-calibration trims against a true zero, with no switch on the board. Converter 1 is `sar_macro_g`, the first
+calibration trims against a true zero, with no switch on the board. Converter 1 was `sar_macro_g`, the first
 peripheral's thick-oxide macro with a common-mode lift for a sensor whose outputs sit near ground
 (`ASIC_ours/macros/sar_macro_g/README.md`): its pins `lift[1:0]` are bits [9:8] of the same register; 00, the
 reset value, is `sar_macro_hv` exactly. Each converter takes its bits only while it waits
@@ -118,9 +134,9 @@ resets are described in the header of `RTC/rtc_control_v1core.v`.
 | `make -C Wrapper second-neg` | the same bench on seven changed designs (`Wrapper/second_neg.sh`): each must fail |
 | `make -C Wrapper multi2nd` | the multi-converter bench as it is, on the second peripheral's modules, with 1 and 2 converters: the same counts as `make -C Wrapper multi` |
 | `make -C Wrapper equiv2nd` | the first peripheral's wrapper and the second's side by side on the same inputs (the benches of `make -C Wrapper equiv`), with 1 and 2 converters: every output and 21 registers twice a cycle |
-| `make -C Wrapper aux2nd` | the control bits of the improved macros (`Wrapper/sens_2nd_aux_tb.sv`, AUX-1..7): the second peripheral as `mk_2nd.py` writes it with `sar_macro_z` and `sar_macro_g`, whatever its table says today, on cells of the bench's own. In every time step: `samplep` and `samplez` never high together, exactly one of them with `sample`, moving only when `sample` moves; a converter's selection and lift change only while it waits. A zero bit written and a trigger at once gives a zero conversion; written during a sampling it leaves that conversion alone; random writes under polling; a converter in reset does not hold the other up; a reset during a zero sampling |
-| `make -C Wrapper aux2nd-neg` | the same bench on six changed designs (`Wrapper/aux_neg.sh`): each must fail |
-| `make -C Wrapper aux2nd-model` | the same bench with the macros' own cells, on their models in `ADC/sim/sar_macro_model.v` (`Wrapper/aux_model.sh`): a zero conversion's code is read through the peripheral (mid-scale whatever the input), a calibration in place with the zero bit set cancels an offset put into the comparator's model (and runs to an end stop with the bit clear), the model reports no sampling with both enables or with neither and no lift moved inside its sampling window; then with the model's zero pin dead, where the bench must fail |
+| `make -C Wrapper aux2nd` | the control bits of the improved macros (`Wrapper/sens_2nd_aux_tb.sv`, AUX-1..7, and AUX-9 with `sar_macro_zg`): the second peripheral as `mk_2nd.py` writes it with `sar_macro_zg` on both converters when its table has that kind (`AUX_ZG=1`, the default then; three bits each: the third bit of each converter, each field moving its own pins only, zero and lift together), or with `sar_macro_z` and `sar_macro_g` (`AUX_ZG=0`), on cells of the bench's own. In every time step: `samplep` and `samplez` never high together, exactly one of them with `sample`, moving only when `sample` moves; a converter's selection and lift change only while it waits. A zero bit written and a trigger at once gives a zero conversion; written during a sampling it leaves that conversion alone; random writes under polling; a converter in reset does not hold the other up; a reset during a zero sampling |
+| `make -C Wrapper aux2nd-neg` | the same bench on six changed designs (`Wrapper/aux_neg.sh`), eleven with `sar_macro_zg` (five more on the third bit: converter 0's lift wired, taken on any edge, or not holding the start; converter 1's zero taken on any edge, or from a lift bit): each must fail |
+| `make -C Wrapper aux2nd-model` | the same bench with the macros' own cells, on their models in `ADC/sim/sar_macro_model.v` (`Wrapper/aux_model.sh`): a zero conversion's code is read through the peripheral (mid-scale whatever the input), a calibration in place with the zero bit set cancels an offset put into the comparator's model (and runs to an end stop with the bit clear), the model reports no sampling with both enables or with neither and no lift moved inside its sampling window; then with the model's zero pin dead, where the bench must fail. With `sar_macro_zg` also AUX-10 on the models' common-mode law: a zero with lift 1x and the vn pad at ground reads mid-scale with no decision of the conversion missed, a lifted conversion near ground reads its ideal code, the same zero without the lift misses decisions; and with the model's lift pins dead (`+sar_macro_lift_dead`) the bench must fail |
 | `make -C Wrapper aux2nd-model-neg` | a control for the lift on the macros' own models (`Wrapper/aux_model_neg.sh`): the lift pins wired to the register bits: the model of `sar_macro_g` must report a lift moved inside its sampling window, and `aux2nd-model` must fail |
 | `make -C Wrapper acc2nd` | the peripheral's acceptance regression (`verif/acceptance`) on the second peripheral's modules (its wrapper under the first's module name, its ADC logic, its RTC control): the verdicts of the regression's `open` configuration, which has the same RTC, its four known differences included |
 | `make -C Wrapper lec2nd LEC=<Conformal lec>` | Conformal (`Wrapper/lec_2nd.sh`): the second's wrapper, as the script writes it with the first peripheral's macros and RTC, equivalent to the first's at its default parameters (its converters off at reset: the enable flops and nothing else differ); the RTC control's copy equivalent to `RTC/rtc_control_v1core.v`; the second's ADC logic equivalent to the first's with both input pairs on the same nets, and with separate pairs different in converter 1's macro alone; with `SUB_GOLDEN` and `SUB_GENDEF` set, the subsystem without the second peripheral equivalent to the subsystem before it existed, and with it different only in what the bridge reads back and in the second's interrupt output (every input of the first peripheral unchanged) |

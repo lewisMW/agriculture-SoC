@@ -47,7 +47,31 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
 - it has two converters, each on an input pair of its own (converter 0: pads 22 (VINP) and 23 (VINN); converter 1:
   pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
   masks are 0x1 to 0x3;
-- converter 0's macro is `sar_macro_z`: `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
+- **on a chip from this tree it has a reference of its own: pad 14 (J10.27)**, for its two converters; pad 15
+  (J10.26) stays the first peripheral's four's. **FLASH_PROG is then pad 35 (J10.6)**, and port 0 bit 11 has no pad
+  (it reads 0; writes reach no pin). Build 10 and the builds before this tree have one reference pin, pad 15, for all
+  six converters, and FLASH_PROG on pad 14. `../BOARD.md` section 2 and rules A3, T6;
+- **on a chip from this tree both converters are `sar_macro_zg`**: the zero AND the lift on one macro, three control
+  bits a converter in register 0x100 (`SENSING_ADC_R_AUX`, reset 0 = the plain converter): bit 0
+  `SENSING_ADC_AUX_ZERO0` and bits [3:2] `SENSING_ADC_AUX_LIFT0(n)` for converter 0, bits [9:8]
+  `SENSING_ADC_AUX_LIFT1(n)` and bit 10 `SENSING_ADC_AUX_ZERO1` for converter 1 (`SENSING_ADC_AUX_ZERO(c)`,
+  `SENSING_ADC_AUX_LIFT(c, n)` by number). Bit 0 and bits [9:8] mean what they meant on the build with
+  `sar_macro_z` on converter 0 and `sar_macro_g` on converter 1, so a program written for that build does the same
+  here. The items below for "converter 0's zero" hold for each converter's zero, those for "converter 1's lift"
+  for each one's lift (`ASIC_ours/macros/sar_macro_zg/README.md`), and with both on one converter:
+  - **a zero with a lift**: with its zero bit and a lift set together a converter converts its vn pad against
+    itself at the lifted level. With the half lift that works with vn AT GROUND (vn inside that lift's range),
+    which neither macro alone can do: the code is mid-scale plus the converter's offset at the lifted common mode
+    (the lift's own mismatch included);
+  - **a calibration at the lifted level needs the zero taken WITH the lift**: a trim found at one common mode does
+    not hold at another (after a calibration at 1.2 V, lifted conversions near ground read a code high, on the
+    macro's own runs), and the calibration sequence keeps the sampling switch closed, where the lift does nothing.
+    So calibrate (zero bit set) with the vn pad at 0.8 V or more, or keep the reset trim, and then take a zero
+    WITH the same lift and subtract its code (`sensing_adc_offset_q8()` on a dithered mean taken with
+    `SENSING_ADC_AUX_ZERO(c) | SENSING_ADC_AUX_LIFT(c, n)` set); take that zero at the normal clock
+    (`adc_clkdiv` 4);
+- converter 0's zero (`sar_macro_z` on the earlier build; `sar_macro_zg` here, with converter 1's zero the same
+  through `SENSING_ADC_AUX_ZERO1`): `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
   conversions convert the vn input against itself, so lane 0 of the word is the converter's own offset about
   mid-scale (127.5) whatever the sensor does: read it to know the offset, or run the calibration with the bit set
   to trim against a true zero, with no switch on the board. The vn pad must be where a normal conversion works
@@ -63,7 +87,8 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   stay closed 80 us at 125 C (350 us at 85 C): a conversion's sampling is 2 x `adc_samplediv` clock cycles (51 us
   at most at 10 MHz; under about 6 MHz with the register near 255 it would pass 80 us), a calibration's is
   82 x `adc_samplediv` (65.6 us at reset);
-- converter 1's macro is `sar_macro_g`, for a sensor whose outputs sit near ground: `SENSING_ADC_AUX_LIFT1(n)` in
+- converter 1's lift (`sar_macro_g` on the earlier build; `sar_macro_zg` here, with converter 0's lift the same
+  through `SENSING_ADC_AUX_LIFT0(n)`), for a sensor whose outputs sit near ground: `SENSING_ADC_AUX_LIFT1(n)` in
   register 0x100 lifts both top plates after the sampling, by a quarter of vref (n = 1) or by half of it (n = 2
   or 3), so that the comparator can decide with inputs down to ground; 0, the reset value, is the plain
   converter. The converter takes the bits only while it waits, and no conversion starts before it has: write,
@@ -121,10 +146,14 @@ second peripheral: its reset values, registers apart from the first's, six sampl
 trigger (printed as `sample 0x...` and `sample2 0x...` for `../sim/adc_lane_check.py`), both interrupt lines
 pending at the processor, each peripheral sampling on its own RTC's alarm (the second's samples 8 ticks of
 its own time apart), and conversions with the improved macros' control bits set, which the runner judges by
-the macros of the build (a zero on `sar_macro_z` must read mid-scale, through `samplez`; the lift pins of
-`sar_macro_g` must go to 11 and back while its converter waits). `NEG=1` runs it on the chip without the second
-peripheral, where it must fail; `AUXNEG=zero` gives the macro `samplep` whatever the bit says and `AUXNEG=lift`
-holds the lift pins at 00: each must fail too. Such a chip
+the macros of the build (a zero must read mid-scale, through `samplez`: converter 0's with bit 0, and on
+`sar_macro_zg` converter 1's with bit 10, printed as `zl2`; the lift pins must go to 11 and back on converter 1,
+and on `sar_macro_zg` to 10 and back on converter 0, while the converter waits). `NEG=1` runs it on the chip
+without the second peripheral, where it must fail; `AUXNEG=zero` (`zero1`) gives converter 0's (1's) macro
+`samplep` whatever the bit says and `AUXNEG=lift` (`lift0`) holds converter 1's (0's) lift pins at 00: each must
+fail too. In an RTL run the frame model also stands in for the power plan's reference connections: a converter
+clocked while its peripheral's reference pad is undriven (`OF_NO_ADC_VREF`: pad 15, `OF_NO_ADC_VREF2`: pad 14) is
+an error. Such a chip
 has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
 `BOARD=1`.
 
@@ -174,10 +203,13 @@ the image). Three ways to get a program in; `../BOARD.md` has the pins and the r
 
 ### 1. Through the chip, from the board's USB port: `flashprog.py`
 
-With FLASH_PROG (pad 14, J10.27) high the chip holds itself in reset and passes the board's FT232H's SPI lines
-straight to the flash. `flashprog.py` drives the FT232H (pyftdi) and writes the image.
+With FLASH_PROG high the chip holds itself in reset and passes the board's FT232H's SPI lines straight to the flash.
+`flashprog.py` drives the FT232H (pyftdi) and writes the image. **FLASH_PROG's pin depends on the chip: pad 35,
+J10.6, on a chip whose second sensing peripheral has its own reference (built from this tree); pad 14, J10.27, on
+build 10 and every chip before.**
 
-1. Wire J12.2 (the FT232H's ADBUS5) to J10.27 (FLASH_PROG), so that the tool drives FLASH_PROG cleanly. Never
+1. Wire J12.2 (the FT232H's ADBUS5) to FLASH_PROG's pin (J10.6, or J10.27 on an earlier chip), so that the tool
+   drives FLASH_PROG cleanly. On a chip from this tree J10.27 is the second reference: never wire the tool to it. Never
    J12.1: it is the serial port's DTR#, which would hold the chip in reset whenever a terminal is open. Without the
    wire: `--prog-pin none`, and FLASH_PROG high by hand from a clean source (BOARD.md, S5).
 2. Close any terminal on the board's serial port: the FT232H has one channel, serial port or SPI.
