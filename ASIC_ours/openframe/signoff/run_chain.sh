@@ -28,6 +28,7 @@
 #   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
+#   fillmacros  fill_in_macros.py on the FILLED layout (run by fill; KLayout)   1 min / 1 GB    FILL_IN_MACROS: PASS (in every ADC macro's box no fill under a fill block of its layer, and no new device: no fill poly over drawn diffusion, no drawn poly over fill diffusion)
 #   holdwhatif  run_hold_whatif.sh: the database re-timed with the sign-off margins   19 min / 5 GB   exit 0 (no step of the re-timing failed; the ADC macros' control pins counted per macro)
 #   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
 #   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
@@ -193,8 +194,10 @@ for s in $STEPS; do case $s in
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   drcclass) judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc ${CHAIN_FILL_ARGS:-}
-           judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+           judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt
+           run fillmacros $(lk layout) klayout -b -r signoff/fill_in_macros.py -rd gds=$O/fill/openframe_project_wrapper.filled.gds -rd out=$O/fill_in_macros.txt ;;
   fillclass) judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+  fillmacros) run fillmacros $(lk layout) klayout -b -r signoff/fill_in_macros.py -rd gds=$O/fill/openframe_project_wrapper.filled.gds -rd out=$O/fill_in_macros.txt ;;
   holdwhatif) run holdwhatif $(lk innovus) signoff/run_hold_whatif.sh $O/hold_whatif $DB ;;
   atpg)    NET_DIR=$O/scan/net run atpg signoff/run_atpg.sh $O/atpg $DB ;;
   atpgfull) NET_DIR=$O/scan/net PARTS=full run atpgfull signoff/run_atpg.sh $O/atpg_full $DB ;;

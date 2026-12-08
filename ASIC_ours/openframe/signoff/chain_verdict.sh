@@ -20,6 +20,9 @@
 # read block the same two pins are port pins and the line is there all the same).
 # sampleedges is the end of sampling at the macros with the zero on the input side: PASS,
 # or NONE on a build that has no such macro.
+# fillmacros (the fill inside the ADC macros' boxes, run by the fill step of a tree that has
+# fill_in_macros.py) COUNTS WHEN IT RAN: its line must be FILL_IN_MACROS: PASS; a chain whose
+# own scripts are older has no such step and is not incomplete for it.
 # atpg and cfprj are reported and not required. --before-submission requires only the steps without which nothing
 # may be sent (not: antchip's last stages if still running, fill/fillclass, lvsfull,
 # atpg), and names the others as owed: see ../README.md, "The chain in lanes".
@@ -81,6 +84,17 @@ done <<< "$MARKS"
 # the scan step's second verdict
 if grep -q "^STEP scan rc=0" "$O/status" && ! grep -q "^SCAN_MEMBERSHIP: PASS" "$O/scan.out" 2>/dev/null; then
     bad=$((bad+1)); echo "  scan: FAIL (no SCAN_MEMBERSHIP: PASS)"; fi
+# the fill inside the ADC macros' boxes: counts when the step ran
+line=$(grep -E "^STEP fillmacros rc=" "$O/status" | tail -1)
+if [ -n "$line" ]; then
+    if [[ "$line" == *"rc=0 "* ]] && grep -a -q "^FILL_IN_MACROS: PASS" "$O/fillmacros.out" 2>/dev/null; then
+        echo "  fillmacros: pass  $(grep -a "^FILL_IN_MACROS" "$O/fillmacros.out" | tail -1 | cut -c1-150)"
+    else
+        bad=$((bad+1)); echo "  fillmacros: FAIL  $(grep -a -E "^FILL_IN_MACROS|FAIL" "$O/fillmacros.out" 2>/dev/null | tail -1 | cut -c1-150)"
+    fi
+else
+    echo "  (fillmacros: not run: the fill step of this chain's scripts has no fill_in_macros.py, or fill has not ended)"
+fi
 for s in drc fill holdwhatif atpg atpgfull atpgadc cfprj; do
     line=$(grep -E "^STEP $s rc=" "$O/status" | tail -1)
     echo "  ($s: ${line:-not run}; not part of the verdict$( [ $s = drc ] && echo ': see drcclass'; [ $s = fill ] && echo ': see fillclass'))"
