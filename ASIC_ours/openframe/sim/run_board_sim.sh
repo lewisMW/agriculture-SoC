@@ -180,6 +180,13 @@ else
         [ -z "${EXPECT_DEAD:-}" ] && export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}";;
     esac
 fi
+# XIP_IO3=nodrive is a control that must end like a damaged flash program does not: the flash is held, so the
+# ROM cannot even read the second program's header: no "flash: in place", its usual stop line, no program line
+XIP_HELD=; [ "${XIP_IO3:-}" = nodrive ] && [ -n "$INPLACE" ] && XIP_HELD=1
+if [ -n "$XIP_HELD" ]; then
+    if [ -n "${XIP:-}" ]; then ROM_LINES="nanosoc OpenFrame boot|flash: no image|flash: no image, memory: no program, stopped"
+    else                       ROM_LINES="nanosoc OpenFrame boot|memory: BAD SUM|memory: BAD SUM, stopped"; fi
+fi
 if [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ]; then
     # the flash program is damaged: the ROM must say so and stop as it does without one
     if [ -n "${XIP:-}" ]; then ROM_LINES="nanosoc OpenFrame boot|flash: no image|flash: BAD SUM at 0x2000|flash: no image, memory: no program, stopped"
@@ -234,8 +241,8 @@ if [ -n "$SILENT" ] && [ -n "${ROMLESS:-}" ]; then
     fail "the program printed nothing on UART2: started without the boot ROM, with DEADMEM=\"${DEADMEM-dmem}\" (a program that needs a dead block stops before its first line)"
 elif [ -n "$SILENT" ]; then
     fail "the program printed nothing on UART2. A program that prints through UartStdOutInit() and UartPutc(), as the test programs do, is a host-link program: with no host no character ever leaves the stream port and the program waits there for ever. On the board, print through sw/board_uart.h"
-elif [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ]; then
-    [ "$NPL" = 0 ] || fail "$NPL lines came from a program, and the flash program is damaged"
+elif [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}${XIP_HELD:-}" ]; then
+    [ "$NPL" = 0 ] || fail "$NPL lines came from a program, and the flash program is damaged or the flash held"
 elif [ "$NPL" -lt "$NEED" ]; then
     fail "the program printed $NPL lines, $NEED wanted"
 elif [ "$NOK" -lt "$NPL" ]; then
@@ -295,11 +302,13 @@ else
     if [ -n "$INPLACE" ]; then
         rom "REMAP->IMEM0" && fail "the boot ROM started the instruction memory's program"
         [ -n "${XIP_BAD:-}" ] && rom "flash: in place" && fail "the boot ROM started the damaged flash program"
+        [ -n "$XIP_HELD" ] && rom "flash: in place" && fail "the boot ROM started a program from a flash that was held: the control did not hold it"
+        [ -n "$XIP_HELD" ] && ! grep -a -q "^\[XIPBOARD\] at the end: the flash was clocked [1-9]" "$RL" && fail "the flash was never clocked while held: the control did not hold it"
     fi
 fi
 grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration check did not pass"
 # (a run in which the ROM must stop ends on the time limit: that one line is not an error then)
-ENDS=; [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ] && ENDS="no end of test"
+ENDS=; [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}${XIP_HELD:-}" ] && ENDS="no end of test"
 grep -a "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" | grep -v -e "${ENDS:-^\$}" | grep -q . && fail "errors (above)"
 
 if [ -n "${EXPECT_FAIL:-}" ]; then
