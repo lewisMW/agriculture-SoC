@@ -22,24 +22,35 @@ at ground at the normal clock.
 | `lift[1:0]` | Both top plates rise by | Inputs it is for |
 |---|---|---|
 | `00` (reset) | nothing: the macro is `sar_macro_hv` | as `sar_macro_hv` |
-| `01` | 64/256 of `vref` (0.45 V) | `vp` from 0 V; `vn` from 0.3 V; common mode 0.3 V to 0.75·`vdda` − 0.35 V; each input at most 0.75·`vdda` − 0.1 V |
-| `10` or `11` | 127/256 of `vref` (0.89 V) | both inputs from 0 V (both at ground included) to `vdda`/2 − 0.1 V; common mode at most `vdda`/2 − 0.35 V |
+| `01` | 64/256 of `vref` (0.45 V) | `vp` from 0 V; `vn` from 0.3 V; common mode 0.3 V to 0.75·`vdda` − 0.5 V; each input at most 0.75·`vdda` − 0.4 V |
+| `10` or `11` | 127/256 of `vref` (0.89 V) | both inputs from 0 V (both at ground included) to `vdda`/2 − 0.4 V; common mode at most `vdda`/2 − 0.5 V |
 
 The table is for `vref` = `vdda`. In volts:
 
 | `lift` | | `vdda` 1.60 V | 1.80 V | 1.95 V |
 |---|---|---|---|---|
-| `1x` | each input | 0 to 0.70 V | 0 to 0.80 V | 0 to 0.875 V |
-| `1x` | common mode | 0 to 0.45 V | 0 to 0.55 V | 0 to 0.625 V |
-| `01` | `vp` | 0 to 1.10 V | 0 to 1.25 V | 0 to 1.36 V |
-| `01` | `vn` | 0.3 to 1.10 V | 0.3 to 1.25 V | 0.3 to 1.36 V |
-| `01` | common mode | 0.3 to 0.85 V | 0.3 to 1.00 V | 0.3 to 1.11 V |
+| `1x` | each input | 0 to 0.40 V | 0 to 0.50 V | 0 to 0.575 V |
+| `1x` | common mode | 0 to 0.30 V | 0 to 0.40 V | 0 to 0.475 V |
+| `01` | `vp` | 0 to 0.80 V | 0 to 0.95 V | 0 to 1.06 V |
+| `01` | `vn` | 0.3 to 0.80 V | 0.3 to 0.95 V | 0.3 to 1.06 V |
+| `01` | common mode | 0.3 to 0.70 V | 0.3 to 0.85 V | 0.3 to 0.96 V |
+
+**The bottom of these ranges is the lift's; the top is the comparator's.** After
+the lift the plates stand at the input plus the step, and the comparator is
+exact only while their common mode stays 0.5 V below `vdda` and each plate
+0.4 V below it: on the extracted macro at the hot sf corner (125 °C, 1.95 V) it
+reads **one code high** nearer to `vdda` than that. `sar_macro_hv` does the
+same with its inputs at that level (measured, see the proof), so this is not
+an error the lift adds. Up to 0.3 V above the limits of the table (each input
+to `vdda`/2 − 0.1 V in mode `1x`) the code is right on cold silicon and, hot,
+at 1.6 V; hot at 1.95 V it is one code high. Beyond that the plates pass `vdda`
+(stress, see below).
 
 **With a reference below the supply** the step shrinks with `vref` (127/256 or
 64/256 of it), while the limits are distances from ground and from `vdda`:
 after the lift the top plates' common mode must lie between 0.75 V (the
-comparator's floor, with room) and `vdda` − 0.35 V, and each plate at most at
-`vdda` − 0.1 V. So "both inputs at ground" in mode `1x` needs
+comparator's floor, with room) and `vdda` − 0.5 V, and each plate at most at
+`vdda` − 0.4 V. So "both inputs at ground" in mode `1x` needs
 0.496·`vref` ≥ 0.75 V: **`vref` of 1.5 V or more**; with a 1.3 to 1.4 V
 reference the lifted plates sit at the comparator's floor.
 
@@ -53,9 +64,9 @@ reference the lifted plates sit at the comparator's floor.
 - **The code does not change:** code = 128 + 128·(vp − vn)/vref as for the
   other macros. A lifted conversion and a plain one of the same inputs give the
   same code wherever both work.
-- **Do not set a lift for inputs above its range: that is stress, not only a
-  wrong code.** The top plates then go above `vdda` while the comparator
-  decides (inputs at 1.8 V with `lift` = 1x put 2.7 V on its 1.8 V input gates
+- **Do not set a lift for inputs far above its range: that is stress, not only
+  a wrong code.** From `vdda`/2 (mode `1x`) or 0.75·`vdda` (mode `01`) upwards
+  the top plates go above `vdda` while the comparator decides (inputs at 1.8 V with `lift` = 1x put 2.7 V on its 1.8 V input gates
   in every conversion). Use a lift only on a channel whose sensor cannot exceed
   the range. Every other mistake with these pins costs a wrong code only.
 - **With a lift keep the normal ADC clock (`adc_clkdiv` 4).** The slow clocks
@@ -123,7 +134,7 @@ The fill blocks, the decoupling and the met1 under the arrays are
 | | |
 |---|---|
 | Gain, codes | none: no capacitor added; `lift` = 00 gives `sar_macro_hv`'s code |
-| Input range | the lift takes from the top what it gives at the bottom: inputs up to `vdda`/2 − 0.1 V (`1x`) or 0.75·`vdda` − 0.1 V (`01`) |
+| Input range | the lift takes from the top what it gives at the bottom: inputs up to `vdda`/2 − 0.4 V (`1x`) or 0.75·`vdda` − 0.4 V (`01`) with every code right; 0.3 V more with at most one code high when hot |
 | Comparator offset, trim | the comparator works where it always did (common mode about 0.9 V), so its offset and its trim range are those found by a calibration at that common mode |
 | Lift mismatch | both plates rise by the same step within 0.23 mV (0.016 LSB) at every corner simulated: an offset, not a gain error |
 | Noise | not simulated; nothing is added to the top plates |
@@ -156,8 +167,8 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 |---|---|
 | **`lift` = 1x, schematic**, both inputs between 0 V and `vdda`/2 − 0.09 V, both at ground included (set `half`) | exact in 294 of 294 conversions over the 21 combinations |
 | the same points with `lift` = 00 at fs −40 °C (the control) | 63 or 192: the comparator does not decide |
-| `lift` = 1x at the top of its range (set `hspec`) | 251 of 252; the one wrong (−1 LSB at sf 125 °C 1.95 V) is at a common mode of `vdda`/2 − 0.2 V; at `vdda`/2 − 0.25 V exact everywhere. The stated limit, `vdda`/2 − 0.35 V, leaves 0.1 V more |
-| `lift` = 01 up to a common mode of 0.75·`vdda` − 0.2 V (set `qspec`) | exact in 294 of 294; the stated limit leaves 0.15 V |
+| `lift` = 1x at the top of its range (set `hspec`) | 251 of 252; the one wrong (−1 LSB at sf 125 °C 1.95 V) is at a common mode of `vdda`/2 − 0.2 V; at `vdda`/2 − 0.25 V exact everywhere. The stated limit is lower: it comes from the extraction (below) |
+| `lift` = 01 up to a common mode of 0.75·`vdda` − 0.2 V (set `qspec`) | exact in 294 of 294; the stated limit is lower (the extraction, below) |
 | reference below the supply (the reviewer's runs: fs −40 °C, `vdda` 1.8 V, `lift` = 1x, both inputs near ground) | exact with `vref` 1.5, 1.4 and 1.3 V; 2 of 10 wrong with 1.2 V |
 | hold: `lift` = 1x at a half period of 1.6 µs and 3.2 µs (`adc_clkdiv` 16, 32), set `half` | ff 125 °C, 1.6 and 1.95 V: 1 of 14 and 3 of 14 conversions 1 LSB off (one input at ground, the other 0.4 V or more away); fs 125 °C and tt 85 °C: exact; at 400 ns exact at every corner |
 | 1 kΩ and 10 kΩ in series with each input and 5 pF at the pin; a sampling time of 0.8 µs | no code changes (tt; ss, fs, sf −40 °C 1.6 V) |
@@ -175,8 +186,35 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 | LEF against `sar_macro_hv`'s | the same size; all 34 pins identical (direction, layer, rectangles); `lift[0]`, `lift[1]` added |
 | Antenna (`signoff/antenna_adc.py`, the macro alone) | no net of the lift is over its limit. Over the limit are the four XI9 items of the arrays, with `sar_macro_hv`'s ratios (the script must be told the new cell names to count them as known), and the six control lines that are not gated (946.7 at met3; on `sar_macro_hv` alone all sixteen are). The ten gated lines fall from 896 to 77 |
 | Extraction (`run_pex.sh` with the finger-width pass `pex_props.il`) | 740 FETs, 718 MIM capacitors, 48.4k C, 35.0k R; every MOS netlisted at its extracted finger width (the sampling transistors at 2 × 2.5 µm) |
-| **Extracted closed loop** (the whole macro's extraction with the sampling transistors at their drawn 2 × 2.5 µm; post-layout solver; expected code from the extraction's own transfer, gain 1.0157 as `sar_macro_hv`'s) | fs −40 °C 1.6 V (the lifted plates at 0.79 V), `lift` = 1x, inputs (6 mV, 0), (0, 6 mV), (44 mV, 0), (0, 44 mV): 128, 127, 131, 124: 4 of 4 as expected. The control in the same run set, `lift` = 00: the first two inputs read 224 and 31 (the comparator does not decide), and at a common mode of 0.8 V the same macro reads 128 and 127. Runs made before the extraction flow had its finger-width pass (`pex_props.il`) used sampling transistors of 2 × 1.0 µm and are withdrawn. Further corners (ss and sf −40 °C, ff 125 °C), a 1.5 V reference, the ranges' limits and mid-scale against the extracted `sar_macro_hv`: in the round's status file |
+| **Extracted closed loop** | the table below: the floor at four corners with its control, each range's edges, the top against `sar_macro_hv` |
 | Not simulated | noise; mismatch (Monte Carlo); the reference pin's network at the release (estimate above) |
+
+### Extracted closed loop
+
+The whole macro's extraction, made with the finger-width pass (`pex_props.il`:
+every MOS at its extracted finger width, the sampling transistors 2 × 2.5 µm);
+post-layout solver; 400 ns half period; trim at its reset value; every input
+pair in the middle of a code of the extraction's own transfer (gain 1.0157, as
+`sar_macro_hv`'s), so that half a code of error changes the code read. Runs
+made before the finger-width pass existed are withdrawn.
+
+| Corner | `lift` | Inputs (vp, vn) | Codes read | |
+|---|---|---|---|---|
+| fs −40 °C 1.6 V | 1x | (6 mV, 0), (0, 6 mV), (44 mV, 0), (0, 44 mV) | 128, 127, 131, 124 | 4 of 4 |
+| ss −40 °C 1.6 V | 1x | the same | 128, 127, 131, 124 | 4 of 4 |
+| sf −40 °C 1.6 V | 1x | the same | 128, 127, 131, 124 | 4 of 4 |
+| ff 125 °C 1.95 V | 1x | (8 mV, 0), (0, 8 mV), (53 mV, 0), (0, 53 mV) | 128, 127, 131, 124 | 4 of 4 |
+| fs −40 °C 1.6 V | 00, the control | (6 mV, 0), (0, 6 mV); then a common mode of 0.8 V | 224, 31; then 128, 127 | wrong at ground, as it must be; right at 0.8 V |
+| fs −40 °C 1.6 V | 1x, the range's edges | (0.695 V, 0), (0, 0.695 V); common mode 0.30 V | 184, 71; 128, 127 | 4 of 4 |
+| sf 125 °C 1.95 V | 1x, one input at ground | (0.61 V, 0), (0.40 V, 0), (0.20 V, 0), (0, 0.61 V) | 168, 154, 141, 87 | 4 of 4; `lift` = 00 with the inputs at those plate levels: the same four codes |
+| sf 125 °C 1.95 V | 1x | common mode 0.20, 0.30, 0.40, 0.50 V | 128 each | 4 of 4 |
+| sf 125 °C 1.95 V | 1x, above the limit | common mode 0.625 V (both sides of the middle), 0.725 V; (0.877 V, 0) | 129 and 128 for 128 and 127; 129 for 128; 187 for 186 | one code high |
+| sf 125 °C 1.95 V | 00, and `sar_macro_hv` | both inputs at 1.27, 1.37, 1.47, 1.59 V: the plates' levels of the two rows above | 128, 128, 128, 129 on both macros | right to 1.47 V and one code high at 1.59 V with or without the lift: the comparator's limit |
+| fs −40 °C 1.6 V | 01 | common mode 0.305 V (both sides of the middle); (0.589 V, 0.300 V); common mode 0.70 V | 128, 127; 151; 128 | 4 of 4 |
+| sf 125 °C 1.95 V | 01 | common mode 0.9625 V (both sides); (1.057 V, 0.300 V) | 128, 127; 178 | 3 of 3; above the limit, common mode 1.11 V: 129, one code high |
+| sf 125 °C 1.6 V | 1x, the top at the low supply | common mode 0.30 V, 0.45 V; (0.40 V, 0), (0.695 V, 0) | 128, 128; 160, 184 | 4 of 4: at 1.6 V the comparator's limit is not reached even 0.3 V above the stated range |
+| ss −40 °C 1.8 V | 00, and `sar_macro_hv` | common mode 0.9 V; differential +7 mV, −7 mV, +450 mV, −436 mV | 128, 127, 160, 96 on both macros | 4 of 4 the same, all right |
+| fs −40 °C 1.8 V, `vref` 1.5 V | 1x | (6 mV, 0), (0, 6 mV), (0, 41 mV), (41 mV, 0) | 128, 127, 124, 131 | 4 of 4 (lifted plates at 0.74 V) |
 
 ## Files
 
