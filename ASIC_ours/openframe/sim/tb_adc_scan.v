@@ -19,10 +19,15 @@
 // converter's enable (adc_inst_en: a second peripheral resets it to 0); the
 // control FSM enables the ADC, waits for valid and pushes the result into the 16-entry
 // FIFO. The codes are 00 FF, "Hello world!" in UTF-8, 00 FF: sixteen, the FIFO's depth.
+// Each converter gets its OWN code: converter a converts the code XOR LANE_X[a] (00, 5A,
+// A5, FF), so that no two lanes of an entry hold the same value and a lane taken from
+// the wrong converter, or two converters' comparators crossed, shows (with one code
+// for all four, converters in lock step give equal lanes whatever is crossed).
 // After the last, one unload: the FIFO's sixteen entries, read from the scan-out
-// stream of chain_ACCEL, must be those codes in order.
+// stream of chain_ACCEL, must be those codes in order, each lane its converter's.
 // Calibrations: after a new scan entry, one trigger per target with the wrapper's
-// cal flop set; trim_val, read from the scan-out stream, must equal the target.
+// cal flop set; trim_val, read from the scan-out stream, must equal the target, which
+// is also different for each converter (the target XOR TRIM_X[a]: 00, 05, 0A, 1F).
 //
 // Probes (adc_scan_map.vh) read every scan flop's Q. They are used to keep the other
 // flops of a chain as they are when a load changes some of them (what rotating the
@@ -250,14 +255,23 @@ module tb_adc_scan;
   reg [7:0] code;
   reg [4:0] trim_target;
   reg [3:0] calmask;
+  // each converter's own code and trim target (header)
+  localparam [31:0] LANE_X = 32'hFFA55A00;          // converter a: bits 8a+7:8a
+  localparam [19:0] TRIM_X = 20'b11111_01010_00101_00000; // converter a: bits 5a+4:5a
+  wire [7:0] code_0 = code ^ LANE_X[7:0],   code_1 = code ^ LANE_X[15:8];
+  wire [7:0] code_2 = code ^ LANE_X[23:16], code_3 = code ^ LANE_X[31:24];
+  wire [4:0] tt_0 = trim_target ^ TRIM_X[4:0],   tt_1 = trim_target ^ TRIM_X[9:5];
+  wire [4:0] tt_2 = trim_target ^ TRIM_X[14:10], tt_3 = trim_target ^ TRIM_X[19:15];
+  function [7:0] code_of(input [7:0] cd, input integer inst); code_of = cd ^ LANE_X[8*inst +: 8]; endfunction
+  function [4:0] tt_of(input [4:0] tg, input integer inst);   tt_of = tg ^ TRIM_X[5*inst +: 5]; endfunction
   wire [7:0] afe_ctlp_0 = `ADC_AFE_0 .ctlp;  wire [4:0] afe_trim_0 = `ADC_AFE_0 .trimb;
   wire [7:0] afe_ctlp_1 = `ADC_AFE_1 .ctlp;  wire [4:0] afe_trim_1 = `ADC_AFE_1 .trimb;
   wire [7:0] afe_ctlp_2 = `ADC_AFE_2 .ctlp;  wire [4:0] afe_trim_2 = `ADC_AFE_2 .trimb;
   wire [7:0] afe_ctlp_3 = `ADC_AFE_3 .ctlp;  wire [4:0] afe_trim_3 = `ADC_AFE_3 .trimb;
-  wire mock_0 = calmask[0] ? (afe_trim_0 <= trim_target) : (code >= afe_ctlp_0);
-  wire mock_1 = calmask[1] ? (afe_trim_1 <= trim_target) : (code >= afe_ctlp_1);
-  wire mock_2 = calmask[2] ? (afe_trim_2 <= trim_target) : (code >= afe_ctlp_2);
-  wire mock_3 = calmask[3] ? (afe_trim_3 <= trim_target) : (code >= afe_ctlp_3);
+  wire mock_0 = calmask[0] ? (afe_trim_0 <= tt_0) : (code_0 >= afe_ctlp_0);
+  wire mock_1 = calmask[1] ? (afe_trim_1 <= tt_1) : (code_1 >= afe_ctlp_1);
+  wire mock_2 = calmask[2] ? (afe_trim_2 <= tt_2) : (code_2 >= afe_ctlp_2);
+  wire mock_3 = calmask[3] ? (afe_trim_3 <= tt_3) : (code_3 >= afe_ctlp_3);
   initial begin
     force `ADC_COMP_0 = mock_0;
     if (NADC > 1) force `ADC_COMP_1 = mock_1;
@@ -439,13 +453,13 @@ module tb_adc_scan;
       //    1, 2, ... 16 in the messages above). Sixteen codes is exactly its depth.
       //    Entry e, bit b sits at chain position P_FIFO[FIFO_W*e + b] (from
       //    adc_scan_map.vh); so_acc() picks that bit out of the unload's stream.
-      //    With several ADC instances an entry has a lane of 8 bits per instance; every
-      //    instance converted the same code (each has its own mock on its own macro),
-      //    so every lane must hold it.
+      //    With several ADC instances an entry has a lane of 8 bits per instance; each
+      //    instance converted its own code (its own mock on its own macro, header), so
+      //    lane a must hold code_of(code, a).
       for (a = 0; a < NADC; a = a + 1) begin
         got = lane_so(e, a);
         if (a == 0) $write(" %02h", got); else $write("/%02h", got);
-        if (got !== codes[e]) nbad = nbad + 1;
+        if (got !== code_of(codes[e], a)) nbad = nbad + 1;
       end
     end
     $display("");
@@ -453,7 +467,7 @@ module tb_adc_scan;
       fails = fails + 1;
       $display("ADC_SCAN: conversions: FAIL, %0d of %0d FIFO lanes differ from the codes", nbad, ncodes * NADC);
     end else
-      $display("ADC_SCAN: conversions: PASS, the FIFO holds the %0d codes in order, in all %0d lanes", ncodes, NADC);
+      $display("ADC_SCAN: conversions: PASS, the FIFO holds the %0d codes in order, in all %0d lanes, each its own converter's", ncodes, NADC);
 
     // ---- calibrations -------------------------------------------------------------
     scan_entry;
@@ -467,7 +481,7 @@ module tb_adc_scan;
       $write("ADC_SCAN: calibration %0d, target %02h: trim_val", c, trim_target);
       for (a = 0; a < NADC; a = a + 1) begin
         $write(" %02h", trim_so(a));
-        if (trim_so(a) !== trim_target) nbad = nbad + 1;
+        if (trim_so(a) !== tt_of(trim_target, a)) nbad = nbad + 1;
       end
       if (nbad) begin
         fails = fails + 1;
@@ -502,12 +516,12 @@ module tb_adc_scan;
         for (a = 0; a < NADC; a = a + 1) begin
           got = lane_so(c, a);
           $write(" %02h", got);
-          if (got !== (calmask[a] ? 8'h00 : code)) nbad = nbad + 1;
+          if (got !== (calmask[a] ? 8'h00 : code_of(code, a))) nbad = nbad + 1;
         end
         $write(", trims");
         for (a = 0; a < NADC; a = a + 1) begin
           $write(" %02h", trim_so(a));
-          if (trim_so(a) !== (calmask[a] ? trim_target : trim_before[a])) nbad = nbad + 1;
+          if (trim_so(a) !== (calmask[a] ? tt_of(trim_target, a) : trim_before[a])) nbad = nbad + 1;
         end
         if (nbad) begin
           fails = fails + 1;
