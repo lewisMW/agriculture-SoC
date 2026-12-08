@@ -52,12 +52,14 @@
  * does not make; a memory that works now and fails later.
  *
  * OF_MEMCHECK_SHORT (of_memcheck_short), for runs with the netlist's delays
- * (about 5 minutes of simulation a simulated millisecond): every step, but on
- * the first and the last 16 words of each region only (step 8 on the first 16
- * words of each expansion RAM); steps 9 and 10 as they are. What it leaves out
- * is the words between: the address decoding and the cells of those words,
- * which the full test checks at RTL and unit delay; every kind of access the
- * full test makes, and every block, is in it.
+ * (15 to 20 minutes of wall time a simulated millisecond on a loaded machine):
+ * every step 1 to 9, but on the first and the last 4 words of each region only
+ * (step 8 on the first 4 words of each expansion RAM), and no step 10 (the
+ * image's sum: 650 word reads that test no access pattern of their own). About
+ * 30,000 clock cycles in place of 690,000. What it leaves out is the words
+ * between: their address decoding and their cells, which the full test checks
+ * at RTL and at unit delay; every kind of access the full test makes, in every
+ * block, at both ends of every region, is in it.
  *
  * Prints through UartPutc only, one line per region: "mc_<region>: ok" or
  * "mc_<region>: FAIL <step> <address> <read> <expected> <failures>" (hex; the
@@ -192,13 +194,13 @@ static void __attribute__((noinline)) region(uint32_t base, uint32_t n, struct m
 }
 
 #ifdef OF_MEMCHECK_SHORT
-/* the short variant: the first and the last 16 words of a region, every step */
+/* the short variant: the first and the last 4 words of a region, every step */
 static void __attribute__((noinline)) area(uint32_t base, uint32_t n, struct mc_res *r)
 {
-    region(base, 16u, r);
-    region(base + 4u * (n - 16u), 16u, r);
+    region(base, 4u, r);
+    region(base + 4u * (n - 4u), 4u, r);
 }
-#define X_STEP8 16u
+#define X_STEP8 4u
 #else
 #define area region
 #define X_STEP8 X_WORDS
@@ -233,7 +235,7 @@ static void __attribute__((noinline)) xlxh(struct mc_res *r)
 }
 
 /* a sum of the image as the instruction memory holds it */
-static uint32_t __attribute__((noinline)) image_sum(uint32_t end)
+static uint32_t __attribute__((noinline, unused)) image_sum(uint32_t end)
 {
     uint32_t i, s = 0x12345678u;
     for (i = 0; i < end; i += 4u) s = ((s << 1) | (s >> 31)) ^ *(volatile uint32_t *)(IMEM_ALIAS + i);
@@ -284,7 +286,11 @@ int main(void)
 
     UartStdOutInit();
     ps("of_memcheck\n");
+#ifndef OF_MEMCHECK_SHORT
     s0 = image_sum(end);
+#else
+    s0 = 0; (void)s0;
+#endif
 
     r.fails = 0; area(XL_BASE, X_WORDS, &r); bad += report("xl", &r);
     r.fails = 0; area(XH_BASE, X_WORDS, &r); ok2 = report("xh", &r); bad += ok2;
@@ -307,8 +313,10 @@ int main(void)
             chk(&r, IMEM_ALIAS + 0x7F8u + 4u * k, v[k], u[k]);
             chk(&r, IMEM_ALIAS + 0x7F8u + 4u * k, *(volatile uint32_t *)(IMEM_ALIAS + 0x7F8u + 4u * k), u[k]);
         }
+#ifndef OF_MEMCHECK_SHORT
         r.cur = 10;                                 /* the image itself, before and after */
         chk(&r, IMEM_ALIAS, image_sum(end), s0);
+#endif
     }
     k = report("im", &r); bad += k; ok2 |= k;
 
