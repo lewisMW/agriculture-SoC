@@ -73,7 +73,15 @@ EOF
 case "${OF_MEM:-prebuilt}" in
   prebuilt)   # (the 512-word block's LEF from its own directory when the build has the
               # released block: config.tcl's of_dffram512, dffram512.sh)
+              # Which one: the stream-out's record of the block it merged (dffram512.txt,
+              # from the database), so that the pins are those of the layout's block
+              if [ -s "$ST/dffram512.txt" ]; then
+                  R512="$(cat "$ST/dffram512.txt")"
+                  [ -z "${OF_DFFRAM512:-}" ] || [ "$OF_DFFRAM512" = "$R512" ] || { echo "run_lvs.sh: OF_DFFRAM512=$OF_DFFRAM512, the stream-out merged the $R512 DFFRAM512x32 ($ST/dffram512.txt)"; exit 2; }
+                  export OF_DFFRAM512="$R512"
+              fi
               D512="$("$SD/dffram512.sh" dir)" || exit 2
+              echo "run_lvs.sh: DFFRAM512x32's pins from the $("$SD/dffram512.sh" which) block's LEF ($D512/layout/lef)"
               [ -f "$D512/layout/lef/DFFRAM512x32.lef" ] || { echo "no $D512/layout/lef/DFFRAM512x32.lef (../fetch_dffram.sh; DFFRAM512_ROOT)"; exit 2; }
               MEMLEF="$(ls "${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"/layout/lef/*.lef 2>/dev/null \
                         | sed "s|^.*/DFFRAM512x32\.lef\$|$D512/layout/lef/DFFRAM512x32.lef|" | paste -s -d:)" ;;

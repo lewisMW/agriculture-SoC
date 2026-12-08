@@ -10,6 +10,10 @@
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
 #   VAR=value       RC_SENS=1    also time with wire resistance at 0.8 and 1.2 times
 #                   CPUS=8
+#                   ADC_COUNT=<n>  the ADC macros expected (default: the configuration's,
+#                                adc_macros.py count): the step that sets the 15 ns limit
+#                                to every macro's 27 control pins fails on another number
+#                   ADC_STEP_ONLY=1  only that step and its per-macro report (minutes)
 #                   "COLD_LIBS=<files>" "SLOWCOLD_LIBS=<files>"   the library files of
 #                                the ff -40 C and ss -40 C views, for a database that
 #                                has no such views and was not built with the
@@ -96,10 +100,14 @@ small () {   # small <block> <ss|tt|ff> <min|nom|max>: the block's file for a co
 }
 # the 512-word block: the repository's has one library per corner by the corner's name;
 # the shuttle's released one (config.tcl's of_dffram512 release; dffram512.sh says which
-# and where) has the two kinds the small blocks have. A tree from before that choice, or
-# without the helper, has the repository's block.
-W512="$("$SD/dffram512.sh" which 2> /dev/null)" || W512=repository
-D512="$("$SD/dffram512.sh" dir 2> /dev/null)" || D512="$MEM"
+# and where) has the two kinds the small blocks have. Which one: what the DATABASE was
+# built with (build_config.py reads the database's own LEF), not what this tree's
+# config.tcl says; no fall-back if its views are not found.
+K512="$(python3 "$SD/build_config.py" dffram512 --db "$DB" --other-build)" || { echo "$K512"; exit 2; }
+[ "$K512" = none ] || export OF_DFFRAM512="$K512"
+W512="$("$SD/dffram512.sh" which)" || exit 2
+D512="$("$SD/dffram512.sh" dir)" || exit 2
+echo "DFFRAM512x32: the $W512 block's libraries, from $D512"
 big () {   # big <the repository block's corner name> <ss|tt|ff> <min|nom|max>
     if [ "$W512" != release ]; then echo "$MEM/timing/lib/$1/DFFRAM512x32__$1.lib"
     elif [ "$USE_ETM" = 1 ]; then echo "$D512/timing/pt-etm/DFFRAM512x32/$2/DFFRAM512x32.$3.lib"
@@ -138,6 +146,8 @@ if [ "${HOLD_WHATIF_DRY:-0}" = 1 ]; then
 fi
 mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
 rm -f "$OUT/HOLD_WHATIF_DONE"
+# the ADC macros the configuration has, for the control pins' step (ADC_COUNT=<n> as an argument overrides)
+case "$EXEC" in *"set ADC_COUNT {"*) ;; *) EXEC="$EXEC; set ADC_COUNT {$(ADC_MACROS="${ADC_MACROS:-}" python3 "$SD/adc_macros.py" count)}" ;; esac
 EXEC="set DB {$DB}; set OUT {$OUT}; set SIGNOFF_DIR {$SD}$EXEC"
 echo "=== re-timing $DB -> $OUT  ($(date '+%F %T'))"
 cd "$OUT/work" || exit 2

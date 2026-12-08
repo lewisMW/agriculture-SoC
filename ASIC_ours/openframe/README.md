@@ -163,7 +163,8 @@ RAMs); 5003 scan flops, 4987 of them on the four chains and 16 in the mode-captu
 block; no second peripheral, no flash read block, no flip-flop memory.
 
 - The flow's own sign-off: DRC 0, antenna 0, set-up +0.157 ns, hold +0.073 ns.
-- The chain (8 Dec, 13:36 to 15:08, one step after another): stream-out; LVS with the
+- The chain (8 Dec, 13:36 to 15:08, one step after another, the scripts of 28d137d;
+  every step passed, the DRC and the fill with the known results of build 6): stream-out; LVS with the
   macros as black boxes and at transistor level (MATCH; macro supplies and port ties
   pass); the macro antenna check (the known item 8 times of 8) and the whole-chip one
   (179 items, each a hard block's recorded one, none in our routing; the worst memory
@@ -175,11 +176,21 @@ block; no second peripheral, no flash read block, no flip-flop memory.
   reference 4.3 to 5.8 ohm and the supplies 3.5 to 5.0 ohm to each macro; the DRC (only
   the known classes); the fill (every windowed density rule passes after it; the
   whole-chip met1 32.1 % and met3 30.3 % of 33 % stay short, as on every layout).
+- The re-timing with the sign-off margins (`signoff/run_hold_whatif.sh`, after the
+  chain, to 15:27): no failing endpoint in any view; worst hold +0.073 ns (the cold
+  view), worst set-up +0.157 ns. One of its steps stopped on a stale expectation, not on
+  timing: it set the 15 ns limit to "the ADC macro's 27 control pins" and found 108 (four
+  macros). That step now takes the macros from the configuration and reports each macro
+  on its own; run alone on build 7's database: 108 of 108 pins timed, the worst slack
+  against the limit +8.70 ns, a macro's 27 arrivals within 3.47 ns of each other. (The
+  limit is each macro's own: the digital part of the half ADC clock period in which
+  that macro's DAC settles, 5 % of the 300 ns the macros need; it does not change with
+  the number of macros.)
 - Judged again with this round's verdicts on the same outputs (the census, the DRC
   classes before and after the fill, each converter's pads, the macro count of the rail
   analysis, the scan flops off the chains): all pass.
 - Not done on build 7 as this is written: the shuttle's precheck (build 6's passed 14 of
-  14) and ATPG.
+  14), ATPG, and the wire-resistance sensitivity of the re-timing (running).
 
 ### The features and their switches
 
@@ -188,10 +199,10 @@ pads and the boot are those of build 7.
 
 | Feature | Switch, and where | In the newest signed-off build | On the integration branch (as merged; not signed off until a build says so) |
 | --- | --- | --- | --- |
-| The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on |
-| A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged, all at 0 |
+| The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on; built in build 8 (not signed off as this is written); superseded on the branch's tip by the all-flip-flop data memory (next row) |
+| A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged; the data memory all flip-flops (`OF_HARDEN_DMEM_FF` 1024: no data-memory block, its flops kept off the scan chains), the other two at 0 |
 | The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
-| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | the flow for six macros (a second row, `adc_2nd` at 1) and the pass-through of the inputs; the peripheral's RTL is not merged, and without it a build has four converters whatever the switch says |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row; six macros, six comparator clock gates, two ADC clock dividers |
 | A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
 | Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
 
