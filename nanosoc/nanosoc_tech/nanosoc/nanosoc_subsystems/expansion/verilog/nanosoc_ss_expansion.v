@@ -120,8 +120,10 @@ module nanosoc_ss_expansion #(
     
 `ifdef ACCELERATOR_SUBSYSTEM
     // agriculture-SoC: SAR ADC analog inputs, pad -> accelerator (analog nets)
-    input  wire [1:0]             ADC_VINP,
-    input  wire [1:0]             ADC_VINN,
+    output wire [3:0] XIP_DO,
+    input  wire       XIP_DI,
+    input  wire [3:0]             ADC_VINP,
+    input  wire [3:0]             ADC_VINN,
 `endif
 
     // Interrupt and DMAC Connections
@@ -202,6 +204,8 @@ module nanosoc_ss_expansion #(
 `endif 
 
 `ifdef ACCELERATOR_SUBSYSTEM
+        .XIP_DO(XIP_DO),
+        .XIP_DI(XIP_DI),
         .ADC_VINP(ADC_VINP),    // agriculture-SoC: SAR ADC analog inputs
         .ADC_VINN(ADC_VINN),
 `endif
