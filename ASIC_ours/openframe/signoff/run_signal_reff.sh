@@ -2,7 +2,8 @@
 # =====================================================================
 # run_signal_reff.sh -- effective resistance of the ADC's analog inputs, from the
 # wrapper's pins (input pair 0: analog_io[16]/[17], ADC 0-1; pair 1: analog_io[12]/[13],
-# ADC 2-3) to the ADC macros' analog input pins (vp/vn; vinp/vinn on the earlier sar_afe), in the routed wiring (signal_reff.tcl extracts it; the resistor network is
+# ADC 2-3; with six converters ADC 4 on analog_io[22]/[23] and ADC 5 on analog_io[10]/[11],
+# the second peripheral's two) to the ADC macros' analog input pins (vp/vn; vinp/vinn on the earlier sar_afe), in the routed wiring (signal_reff.tcl extracts it; the resistor network is
 # solved here).
 #
 # Usage: ./run_signal_reff.sh <out_dir> [<routed_db_dir>]
@@ -10,7 +11,13 @@
 # Prints and writes <out_dir>/signal_reff_summary.txt: per input the resistance
 # from pin to pin, the total capacitance of the net, wire length per layer and the
 # vias. Not in it: the frame's pad and its 150 ohm from the pad to each analog_io pin.
-# Exit 0 when both inputs were solved; it judges nothing.
+# Expected (adc_macros.py, from ../Cadence/scripts/config.tcl's adc_macros): one row per
+# converter, as many as the configuration names, each with both inputs solved, and each
+# input on the analog_io pad the board's contract gives that converter (adc_macros.py
+# pads: 16/17 for converters 0-1, 12/13 for 2-3, and a pad pair each for converters 4
+# and 5 where the chip has them). The resistances themselves are reported, not judged.
+#   SIGREFF_JUDGE_ONLY=1  solve and judge an earlier run's <out_dir> again (no tool run)
+# Exit 0 when every expected converter was solved on its expected pads.
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,16 +25,21 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"
+NADC="$(python3 "$SD/adc_macros.py" count)" && PADS="$(python3 "$SD/adc_macros.py" pads)" || { echo "adc_macros.py failed"; exit 2; }
+OUT="${OUT%/}"
+if [ "${SIGREFF_JUDGE_ONLY:-0}" != 1 ]; then
 # an earlier output directory is moved aside (<out>.prev-<time>), never removed
-OUT="${OUT%/}"; [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+[ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
 # OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
 source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 cd "$OUT/work" || exit 2
 innovus -stylus -no_gui -batch -execute "set DB {$DB}; set OUT {$OUT}" -files "$SD/signal_reff.tcl" \
     -log "$OUT/signal_reff" < /dev/null > /dev/null 2>&1
+fi
 [ -f "$OUT/SIGNAL_REFF_DONE" ] || { echo "the extraction did not finish: see $OUT/signal_reff.log"; grep -a "SIGNAL_REFF" "$OUT/signal_reff.log"; exit 2; }
-python3 - "$OUT" <<'EOF'
+OUT="$(cd "$OUT" && pwd)"
+python3 - "$OUT" "$NADC" "$PADS" <<'EOF'
 import os, re, sys
 out = sys.argv[1]
 info = open(os.path.join(out, "nets.txt")).read()
@@ -133,14 +145,34 @@ for pp, pin in groups:
         res_by[(int(adc), pin)] = solve(len(nodes), g, nodes[ports[0]], nodes[cand[0]])
         pair_of.setdefault(int(adc), (pp, {}))[1][pin] = port
 adcs = sorted({a for (a, _) in res_by})
+# what the configuration expects: the converters, and the pads of each one's inputs
+nadc = int(sys.argv[2])
+pads = [tuple(int(x) for x in e.split(",")) for e in sys.argv[3].split()]
+rows.append("expected: %d converter(s) (adc_macros.py: config.tcl's adc_macros), inputs on analog_io pads %s (plus/minus, converter 0 first)"
+            % (nadc, " ".join("%d/%d" % p for p in pads)))
+afes = re.findall(r"^AFE (\d+) (\S+) CELL (\S+)$", info, re.M)
+if afes:
+    rows.append("the converters found (numbered through the peripheral instances, the first peripheral's first):")
+    for k, name, cell in afes:
+        rows.append("  ADC %s = %s  %s" % (k, cell, re.sub(r"^.*u_region_exp_", "", name)))
 rows.append("per ADC, from the wrapper's pin of its input pair to its own macro's pin (each solved on its own):")
-for a in adcs:
+for a in sorted(set(adcs) | set(range(nadc))):
     rp, rn = res_by.get((a, PLUS)), res_by.get((a, MINUS))
+    if a >= nadc:
+        rows.append("  ADC %d: FAIL, a converter the configuration does not have (%d expected)" % (a, nadc)); bad = 1; continue
     if rp is None or rn is None:
-        rows.append("  ADC %d: incomplete" % a); bad = 1; continue
+        rows.append("  ADC %d: FAIL, incomplete or not found (no macro of this converter with both inputs solved)" % a); bad = 1; continue
     pp, pt = pair_of[a]
-    rows.append("  ADC %d (pair %d: %s / %s)  %s %8.3f ohm   %s %8.3f ohm   difference %6.3f ohm (%.1f %%)"
-                % (a, pp, pt.get(PLUS, "?"), pt.get(MINUS, "?"), PLUS, rp, MINUS, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn)))
+    want = ("analog_io[%d]" % pads[a][0], "analog_io[%d]" % pads[a][1])
+    got = (pt.get(PLUS, "?"), pt.get(MINUS, "?"))
+    padok = got == want
+    bad = bad or not padok
+    rows.append("  ADC %d (pair %d: %s / %s)  %s %8.3f ohm   %s %8.3f ohm   difference %6.3f ohm (%.1f %%)%s"
+                % (a, pp, got[0], got[1], PLUS, rp, MINUS, rn, rp - rn, 100.0 * abs(rp - rn) / max(rp, rn),
+                   "" if padok else "   FAIL: expected on %s / %s" % want))
+npairs = len({pair_of[a][0] for a in adcs if a in pair_of})
+rows.append("SIGNAL_REFF: %s (%d of %d converter(s) solved, %d input pair(s), %d expected by the pads above)"
+            % ("FAIL" if bad else "PASS", len([a for a in adcs if a < nadc]), nadc, npairs, len(set(pads))))
 hdr = ["ADC analog inputs: effective resistance from the wrapper's pin to the macro's pin, routed wiring only",
        "(extraction as the flow's: the LEF's sheet and via resistances unless OF_QRC_TECH; the frame's pad and",
        " its 150 ohm between each analog_io pad and its pin are NOT included)"]

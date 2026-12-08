@@ -32,6 +32,10 @@
 #   SUPPLY_REFF_LIMIT= ohm, the same pin-to-pin limit for vdda and vss to each macro
 #              (default 10: the peaks are delivered by each macro's own 245 pF, which 10 ohm
 #              refills in 2.5 ns, within what the vdda benches simulated)
+#   IR_JUDGE_ONLY=1  judge an earlier run's <out_dir> again (no tool run)
+# The macros analysed must be as many as the configuration names (config.tcl's
+# adc_macros, adc_macros.py count: 4 on the four-converter chip, 6 with six): the rail
+# script finds them by their pins, and a macro it did not find draws no current here.
 # An empty analysis cannot pass: on each of the three nets every voltage source must be
 # placed, the current taps and instances matched must equal the number of macros, the
 # drop must be above 0 with drop / current between 0.1 and 20 ohm, and no per-macro
@@ -59,8 +63,14 @@ DB="$SD/../Cadence/scripts/openframe_project_wrapper_signoff"
 if [ $# -ge 1 ] && [[ "$1" != *=* ]]; then DB="$1"; shift; fi
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"
+NADC="$(python3 "$SD/adc_macros.py" count)" || { echo "adc_macros.py failed"; exit 2; }
+OUT="${OUT%/}"
+if [ "${IR_JUDGE_ONLY:-0}" = 1 ]; then
+    [ -f "$OUT/IR_ANALOG_DONE" ] || { echo "IR_JUDGE_ONLY: no finished run in $OUT"; exit 2; }
+else
 # an earlier output directory is moved aside (<out>.prev-<time>), never removed
-OUT="${OUT%/}"; [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+[ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
+fi
 mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
 # OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
 source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
@@ -79,6 +89,7 @@ for kv in "$@"; do
 done
 for k in ${DEF[@]+"${!DEF[@]}"}; do SETS="$SETS; set $k {${DEF[$k]}}"; done
 cd "$OUT/work" || exit 2
+[ "${IR_JUDGE_ONLY:-0}" = 1 ] || \
 innovus -stylus -no_gui -batch -execute "$SETS" -files "$SD/ir_drop_analog_reff.tcl" \
     -log "$OUT/ir_analog" < /dev/null > /dev/null 2>&1
 [ -f "$OUT/IR_ANALOG_DONE" ] || { echo "the analysis did not finish: see $OUT/ir_analog.log"; grep -a "IR_ANALOG" "$OUT/ir_analog.log"; exit 2; }
@@ -91,9 +102,10 @@ if grep -a -q -E "VOLTUS-1055|PRL-387|PRL-404" "$OUT/ir_analog.log"; then
     echo "         (PRL-404 is the reference net's name tripping a report task run in parallel: run with CPUS=1.)"
     echo "         The figures below are what it wrote before that; do not rely on them without reading the log."
 fi
-python3 - "$OUT" "$VREF_REFF_LIMIT" "$R_PAD_OHM" "$SUPPLY_REFF_LIMIT" "$STATIC_TOTAL_MV" <<'EOF'
+python3 - "$OUT" "$VREF_REFF_LIMIT" "$R_PAD_OHM" "$SUPPLY_REFF_LIMIT" "$STATIC_TOTAL_MV" "$NADC" <<'EOF'
 import glob, json, os, re, sys
 out, reff_lim, r_pad, sup_lim, tot_lim = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5])
+want_mac = int(sys.argv[6])
 log = open(os.path.join(out, "ir_analog.log"), errors="replace").read()
 m = re.search(r"^IR_ANALOG: (\S+): vdda on (\S+), vref on (\S+), vss on (\S+); currents ([\d.]+) mA \(vdda\), ([\d.]+) mA \(vref\)", log, re.M)
 if not m:
@@ -152,6 +164,10 @@ for net, kind, cur in ((nvdda, "vdda", ivdda), (nvref, "vref", ivref), (nvss, "v
     rows.append("%-14s %-13s %9.5f mA  worst %s %8.4f mV  drop/I %6.3f ohm  Reff %s ohm  %s"
                 % (net, kind, cur, "drop  " if nom > 0 else "bounce", drop, drop / cur if cur else 0.0,
                    "%.3f-%.3f" % (rb, rw) if rb is not None else "n/a", "OVER LIMIT" if drop > lim else "ok"))
+if nmac != want_mac:
+    rows.append("MACROS: FAIL, the analysis found %d ADC macro(s), the configuration names %d (adc_macros.py count)" % (nmac, want_mac)); bad += 1
+else:
+    rows.append("MACROS: %d analysed, %d expected (adc_macros.py count): ok" % (nmac, want_mac))
 hdr = ["%d ADC macro(s) (first %s), each with the given currents; limit %.2f mV per net; state %s" % (nmac, inst, lim, st),
        "Reff: effective resistance from the wrapper's pins to the macro's best and worst pin;",
        "drop/I: the same with the current spread over the macro's pins, as drawn"]
@@ -194,6 +210,8 @@ if vref_rows < nmac:
 else:
     rows.append("  VREF_REFF: %s, every macro's reference within %.1f ohm of the pad's pin"
                 % ("PASS" if all(float(r) <= reff_lim for _, k, _, r in per if k == "vref" and r != "D/C") and all(r != "D/C" for _, k, _, r in per if k == "vref") else "FAIL", reff_lim))
+rows.append("IR_ANALOG: %s (%d macro(s); limits %.1f mV per net, %.1f mV with the pad, reference %.1f ohm, supplies %.1f ohm)"
+            % ("FAIL, %d item(s)" % bad if bad else "PASS", nmac, lim, tot_lim, reff_lim, sup_lim))
 open(os.path.join(out, "ir_analog_summary.txt"), "w").write("\n".join(hdr + rows) + "\n")
 print("\n".join(hdr + rows))
 sys.exit(1 if bad else 0)
