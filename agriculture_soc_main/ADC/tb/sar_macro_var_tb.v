@@ -22,6 +22,9 @@
 //      counts after them; the trim stepped during a held zero sampling (what
 //      the calibration with the zero does); an enable pulsing while sample is
 //      low.
+//   ZB sar_macro_zb and sar_macro_zb_r (the zero macro with a booster: the same
+//      model under their own names) on sar_macro_z's pins: the same decision at
+//      every clock of the bench, the same samplings counted.
 //   G  when the lift pins act: a change during a conversion is ignored until
 //      the next sampling; a change while sample is high or within 30 ns of
 //      its falling edge is counted, reported, and spoils that conversion (X).
@@ -46,6 +49,18 @@ module sar_macro_var_tb;
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qz));
     sar_macro_z #(.ZERO_DEAD(1)) uzd (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzd));
+    // sar_macro_zb and its mirrored cell: the same model as sar_macro_z under their own names, on
+    // the same pins and given the same settings: every decision must be sar_macro_z's
+    wire qzb, qzbr;
+    sar_macro_zb   uzb  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .clk(clk),
+                      .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzb));
+    sar_macro_zb_r uzbr (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .clk(clk),
+                      .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzbr));
+    integer nzb_cmp = 0, nzb_diff = 0;
+    always @(negedge clk) begin          // (a decision is out 2.8 ns after clk rises; clk is high 10 ns or more)
+        nzb_cmp = nzb_cmp + 1;
+        if (qzb !== qz || qzbr !== qz) nzb_diff = nzb_diff + 1;
+    end
     sar_macro_hv uh  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qh));
     sar_macro_g  ul  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .lift(lift), .clk(clk),
@@ -54,11 +69,12 @@ module sar_macro_var_tb;
     task set_in(input real p, input real n);
         begin
             uz.u_core.vext_p = p;  uz.u_core.vext_n = n;  uzd.u_core.vext_p = p; uzd.u_core.vext_n = n;
+            uzb.u_core.vext_p = p; uzb.u_core.vext_n = n; uzbr.u_core.vext_p = p; uzbr.u_core.vext_n = n;
             uh.u_core.vext_p = p;  uh.u_core.vext_n = n;  ul.u_core.vext_p = p;  ul.u_core.vext_n = n;
         end
     endtask
     task set_vos(input real v);
-        begin uz.u_core.vos = v; uzd.u_core.vos = v; uh.u_core.vos = v; ul.u_core.vos = v; end
+        begin uz.u_core.vos = v; uzd.u_core.vos = v; uh.u_core.vos = v; ul.u_core.vos = v; uzb.u_core.vos = v; uzbr.u_core.vos = v; end
     endtask
     task take_sample;                      // a normal sampling: sample and samplep together
         begin sample = 1'b1; samplep = 1'b1; #50; sample = 1'b0; samplep = 1'b0; #50; end
@@ -75,7 +91,7 @@ module sar_macro_var_tb;
 
     initial begin
         #1;
-        uz.u_core.mode = 3; uzd.u_core.mode = 3; uh.u_core.mode = 3; ul.u_core.mode = 3;
+        uz.u_core.mode = 3; uzd.u_core.mode = 3; uh.u_core.mode = 3; ul.u_core.mode = 3; uzb.u_core.mode = 3; uzbr.u_core.mode = 3;
         set_vos(-0.005);
         // ---------------------------------------------------------------- Z
         set_in(1.05, 0.75); take_sample;                       // +0.3 V held on every cell
@@ -97,10 +113,10 @@ module sar_macro_var_tb;
         check(uz.u_core.n_zero == 1 && uzd.u_core.n_zero == 0 && uh.u_core.n_zero == 0, "Z3 one zero taken by sar_macro_z, none by the others");
         check(uz.u_core.z_err_none === 1'b0 && uz.u_core.z_err_both === 1'b0 && uzd.u_core.z_err_none === 1'b0,
               "Z3 no ERROR so far (the cell with the dead pin prints none: its bench must find it)");
-        uz.u_core.vz_res = 0.020;                               // what the zero's switches leave: +20 mV
+        uz.u_core.vz_res = 0.020; uzb.u_core.vz_res = 0.020; uzbr.u_core.vz_res = 0.020;                               // what the zero's switches leave: +20 mV
         take_zero; clk = 1'b1; #10;
         check(qz === 1'b1, "Z5 VZ_RES +20 mV on the zero beats the -5 mV offset: the residue is in the held zero");
-        clk = 1'b0; #40; uz.u_core.vz_res = 0.0;
+        clk = 1'b0; #40; uz.u_core.vz_res = 0.0; uzb.u_core.vz_res = 0.0; uzbr.u_core.vz_res = 0.0;
         set_in(0.75, 1.05); take_sample;                        // a normal sample after a zero: -0.3 V
         clk = 1'b1; #10;
         check(qz === 1'b0 && qzd === 1'b0 && qh === 1'b0, "Z6 a normal sample after the zero: -0.3 V, the vn side wins on every cell");
@@ -125,13 +141,13 @@ module sar_macro_var_tb;
         check(uzd.n_norm == 4 && uzd.n_zero == 0 && uzd.n_neither == 3 && uzd.n_mixed == 0 && uzd.n_both == 0,
               "Z9n the cell with the dead pin: no zero; the two zeros count as samplings with neither pin, the one with both as normal");
         // the zero and the common-mode law: while a zero is sampled the comparator sees the vn pad on both sides
-        uz.u_core.cm_law = 1; uh.u_core.cm_law = 1;
+        uz.u_core.cm_law = 1; uh.u_core.cm_law = 1; uzb.u_core.cm_law = 1; uzbr.u_core.cm_law = 1;
         set_in(0.10, 0.90); g_miss = uh.u_core.n_cm_miss;       // vn at 0.90 V, vp near ground: their mean is 0.50 V
         sample = 1'b1; samplez = 1'b1; #50; clk = 1'b1; #400; clk = 1'b0; #40;
         check(uz.u_core.n_cm_miss == 0, "Z10 a decision while a zero is sampled goes by vn's common mode (0.90 V): made in time");
         check(uh.u_core.n_cm_miss == g_miss + 1, "Z10n the plain cell on the same pads sees their mean (0.50 V): no decision in 400 ns");
         sample = 1'b0; samplez = 1'b0; #50;
-        uz.u_core.cm_law = 0; uh.u_core.cm_law = 0; uh.u_core.n_cm_miss = 0;
+        uz.u_core.cm_law = 0; uh.u_core.cm_law = 0; uh.u_core.n_cm_miss = 0; uzb.u_core.cm_law = 0; uzbr.u_core.cm_law = 0;
         // ---------------------------------------------------------------- L
         set_vos(0.0);
         uh.u_core.cm_law = 1; ul.u_core.cm_law = 1;
@@ -235,6 +251,10 @@ module sar_macro_var_tb;
               "E1 samplep or samplez pulsing while sample is low: no sampling, nothing counted, the held zero stays");
         clk = 1'b0; #40;
         set_vos(0.0);
+        // ---------------------------------------------------------------- ZB
+        check(nzb_cmp >= 30 && nzb_diff == 0, "ZB1 sar_macro_zb and sar_macro_zb_r decided as sar_macro_z at every clock of this bench (30 or more)");
+        check(uzb.n_norm == uz.n_norm && uzb.n_zero == uz.n_zero && uzb.n_neither == uz.n_neither && uzb.n_mixed == uz.n_mixed
+              && uzbr.n_zero == uz.n_zero && uzbr.n_norm == uz.n_norm, "ZB2 and counted the same samplings by kind");
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end
