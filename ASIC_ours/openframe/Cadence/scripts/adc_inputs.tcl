@@ -50,10 +50,23 @@
 # under every overlap and not counted in the matching (each array is a fraction of
 # an ohm, the same arrays on both inputs).
 #
+#
+# Six converters (8 Dec): instances 4 and 5 have a pair each (pads 22/23 on the top
+# edge, pads 10/11 on the right edge) and stand under instances 1 and 0
+# (floorplan.tcl's ADC_BELOW). The trunk of a pair whose macros stand under others
+# is not above the top row but in the gap between the two rows: the free met5 band
+# there that is 20 um from the rings above and below (band 84, y 3438.43-3458.43).
+# Everything else is as for the top row, and drawn by the same code: a top pad's
+# met4 drop runs on down to that band (pads 22/23: bands 4 and 10, left of every
+# macro and above the instruction memory), a right pad's leg and riser reach it from
+# beside the lower macro (pad 11 stands at the gap's own height), the stems run from
+# it down the lower macro's own band. The two pairs share the band: they are 580 um
+# apart along it, and every rectangle is checked against the other's.
+#
 # Every rectangle is checked before it is drawn: no special wire or special via of
 # another net may be in its way (the signal routing comes later and goes round).
 # =====================================================================
-set ADC_IN_TRUNK_BANDS {105 106} ;# met5 band of each pair's trunk; 105: y 4278.43-4298.43
+set ADC_IN_TRUNK_BANDS {105 106} ;# met5 band of each pair's trunk (the top row's pairs); 105: y 4278.43-4298.43
 set ADC_IN_TRUNK_W    8.0     ;# the two trunk wires, 4 um apart in the 20 um band
 set ADC_IN_DROP_W     10.0    ;# the pads' met4 drops and risers (risers: at most)
 set ADC_IN_STEM_W     7.0     ;# the stems (the wider of a macro's two), two in one 20 um band
@@ -181,7 +194,33 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     set _ai_pair($_k) $_pp
 }
 set _npairs [llength $_ai_keys]
-if {$_npairs > [llength $ADC_IN_TRUNK_BANDS]} { error "adc_inputs.tcl: $_npairs input pairs, but ADC_IN_TRUNK_BANDS has [llength $ADC_IN_TRUNK_BANDS] trunk bands" }
+# Each pair's trunk band. A pair of the top row takes the next of ADC_IN_TRUNK_BANDS.
+# A pair whose macros stand under others (adc_above, floorplan.tcl) takes the highest
+# free met5 band of the grid that lies 20 um or more above its macros' rings and
+# 20 um or more below the rings of the macros above them.
+if {![array exists adc_above]} { array set adc_above {} }
+set _ai_next 0
+for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
+    set _low {}
+    foreach _k $_ai_mac($_pp) { lappend _low [info exists adc_above($_k)] }
+    if {[llength [lsort -unique $_low]] != 1} { error "adc_inputs.tcl: input pair $_pp feeds macros of both rows ($_ai_mac($_pp)); one trunk cannot serve them" }
+    if {[lindex $_low 0]} {
+        set _ylo -1e9; set _yhi 1e9
+        foreach _k $_ai_mac($_pp) {
+            set _ylo [expr {max($_ylo, [lindex $adc_ringbox($_k) 3])}]
+            set _yhi [expr {min($_yhi, [lindex $adc_ringbox($adc_above($_k)) 1])}]
+        }
+        lassign [grid_band met5 0] _m0 _m0e
+        set _kb [expr {int(floor(($_yhi - 20.0 - $_m0e) / 40.0))}]
+        lassign [grid_band met5 $_kb] _t1 _t2
+        if {$_t1 < $_ylo + 20.0} { error "adc_inputs.tcl: input pair $_pp (macros $_ai_mac($_pp), under others): no free met5 band 20 um from the rings below (to y $_ylo) and above (from y $_yhi)" }
+        set AIN(p$_pp,band) $_kb
+    } else {
+        if {$_ai_next >= [llength $ADC_IN_TRUNK_BANDS]} { error "adc_inputs.tcl: more input pairs in the top row than ADC_IN_TRUNK_BANDS has trunk bands ($ADC_IN_TRUNK_BANDS)" }
+        set AIN(p$_pp,band) [lindex $ADC_IN_TRUNK_BANDS $_ai_next]
+        incr _ai_next
+    }
+}
 for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
     set _sides {}
     foreach _pin $_ain_pins {
@@ -207,7 +246,6 @@ for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
         lappend _sides $_side
     }
     if {[lindex $_sides 0] ne [lindex $_sides 1]} { error "adc_inputs.tcl: pair $_pp's pads are on two edges ($_sides)" }
-    set AIN(p$_pp,band) [lindex $ADC_IN_TRUNK_BANDS $_pp]
     puts "adc_inputs.tcl: input pair $_pp: $AIN(p$_pp,vinp,net) / $AIN(p$_pp,vinn,net), $AIN(p$_pp,side) edge, ADC macros $_ai_mac($_pp), trunk in met5 band $AIN(p$_pp,band)"
 }
 
@@ -224,6 +262,9 @@ set _ain_ref {72}
 if {[info exists ADC_VREF_FEEDERS] && [info exists _vk]} { set _ain_ref {}; foreach _o $ADC_VREF_FEEDERS { lappend _ain_ref [expr {$_vk + $_o}] } }
 set _stem_band {}
 set _used {}
+# (and the vccd2/vssd2 risers of power_plan.tcl, which run the whole height: the left
+# margin's bands 0 to 2 and the pair between two macros)
+if {[info exists _vssd2_riser_bands] && [info exists _vssd2_mid_risers]} { set _used [concat 0 1 $_vssd2_riser_bands $_vssd2_mid_risers] }
 for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     set _inst [lindex $adc_insts $_k]
     lassign [lindex [get_db $_inst .bbox] 0] _kx1 _ky1 _kx2 _ky2
@@ -265,7 +306,10 @@ for {set _pp 0} {$_pp < $_npairs} {incr _pp} {
     set AIN(p$_pp,$_hi,ty1) [expr {$_t2 - $ADC_IN_TRUNK_W}];  set AIN(p$_pp,$_hi,ty2) $_t2
     if {$AIN(p$_pp,$_lo,ty2) + 1.6 > $AIN(p$_pp,$_hi,ty1)} { error "adc_inputs.tcl: the trunk's two wires do not fit band $AIN(p$_pp,band)" }
     foreach _pin $_ain_pins { set AIN(p$_pp,$_pin,tyc) [expr {($AIN(p$_pp,$_pin,ty1) + $AIN(p$_pp,$_pin,ty2)) / 2.0}] }
-    if {$_t1 < 4200.92 + 20.0} { error "adc_inputs.tcl: the trunk band $AIN(p$_pp,band) (y $_t1) comes within 20 um of the rings' tops" }
+    foreach _q [array names adc_ringbox] {
+        lassign $adc_ringbox($_q) _r1 _s1 _r2 _s2
+        if {$_t1 < $_s2 + 20.0 && $_t2 > $_s1 - 20.0} { error "adc_inputs.tcl: the trunk band $AIN(p$_pp,band) (y $_t1-$_t2) comes within 20 um of ADC macro $_q's rings (y $_s1-$_s2)" }
+    }
     set AIN(p$_pp,lo) $_lo; set AIN(p$_pp,hi) $_hi
 }
 

@@ -54,9 +54,12 @@ set io_min_libs [list \
 #                    in Typical and Fastest the clock-to-output delays are the
 #                    slow corner's. Used only when (a) is missing.
 #                    OF_DFFRAM_ETM (environment): auto (default: (a) if present),
-#                    1 (insist on (a)), 0 ((b)). The 512-word block always uses
-#                    its timing/lib files: the pt-etm ones for it predate its
-#                    final layout. Every stage log lists the file each block is
+#                    1 (insist on (a)), 0 ((b)). The repository's 512-word block
+#                    always uses its timing/lib files: the pt-etm ones for it
+#                    predate its final layout. They are the RELEASED block's
+#                    (config.tcl's of_dffram512 release: tag DFFRAM512x32-v1.0.1),
+#                    which has the same two sets as the small blocks and is timed
+#                    as they are. Every stage log lists the file each block is
 #                    timed with in each view (below).
 #   ADC macros       (config.tcl's adc_macros: sar_macro, sar_macro_hv) ss_100C_1v60,
 #                    tt (25 and 100 C), ff_100C_1v95. No -40 C file: MISSING. Their
@@ -96,18 +99,19 @@ if {[info exists ::env(OF_DFFRAM_ETM)]} { set of_dffram_etm $::env(OF_DFFRAM_ETM
 if {[lsearch -exact {auto 0 1} $of_dffram_etm] < 0} { error "openframe_project_wrapper.mmmc: OF_DFFRAM_ETM is '$of_dffram_etm'; use auto, 0 or 1" }
 proc of_dffram_lib {macro role} {
     global dffram_dir of_mem of_dffram_etm
-    # the extracted models of the two small prebuilt blocks
-    if {$of_mem eq "prebuilt" && $of_dffram_etm ne "0" && [lsearch -exact {DFFRAM256x32 DFFRAM128x32} $macro] >= 0} {
+    # the extracted models of the two small prebuilt blocks (and of the released
+    # 512-word block: every prebuilt block without libraries named by corner)
+    if {$of_mem eq "prebuilt" && $of_dffram_etm ne "0" && ![dffram_corner_libs $macro]} {
         lassign [dict get {slow {ss max} typical {tt nom} fast {ff min} cold {ff max}} $role] corner wires
-        set f $dffram_dir/timing/pt-etm/$macro/$corner/$macro.$wires.lib
+        set f [dffram_dir_of $macro]/timing/pt-etm/$macro/$corner/$macro.$wires.lib
         if {[file exists $f]} { return $f }
         if {$of_dffram_etm eq "1"} { error "openframe_project_wrapper.mmmc: OF_DFFRAM_ETM=1 and no extracted model $f (run ASIC_ours/openframe/fetch_dffram.sh again)" }
     }
     if {$role ne "cold"} { return [dffram_lib $macro $role] }
     set d max_ff_n40C_1v95
     if {$of_mem ne "prebuilt"}      { return $dffram_dir/$macro/lib/$d/${macro}__$d.lib }
-    if {$macro eq "DFFRAM512x32"}   { return $dffram_dir/timing/lib/$d/${macro}__$d.lib }
-    return $dffram_dir/timing/lib/max/$macro.Fastest.lib
+    if {[dffram_corner_libs $macro]} { return [dffram_dir_of $macro]/timing/lib/$d/${macro}__$d.lib }
+    return [dffram_dir_of $macro]/timing/lib/max/$macro.Fastest.lib
 }
 foreach _r {slow typical fast cold} {
     set _l {}
@@ -120,7 +124,7 @@ foreach {_v _r} {default_analysis_view_setup slow slow_analysis_view_hold slow s
                  typical_analysis_view typical default_analysis_view_hold fast cold_analysis_view_hold cold} {
     foreach _m $dffram_macros {
         set _f [of_dffram_lib $_m $_r]
-        puts "openframe_project_wrapper.mmmc: $_v: $_m timed with [expr {[string match */pt-etm/* $_f] ? {the extracted model} : {the timing/lib file}}] [string range $_f [string length $dffram_dir] end]"
+        puts "openframe_project_wrapper.mmmc: $_v: $_m timed with [expr {[string match */pt-etm/* $_f] ? {the extracted model} : {the timing/lib file}}] [string range $_f [string length [dffram_dir_of $_m]] end]"
     }
 }
 
