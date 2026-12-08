@@ -41,14 +41,13 @@
 //                        hierarchically)
 //   +sar_macro_cpar=<x>  top-plate parasitic / CDAC capacitance (0; the
 //                        coupled extraction of the core gives about 0.015)
-//   +sar_macro_trim_law=<n>  0 (default, TRIM_LAW): linear, VTRIM_LSB a code
-//                        on each side; 1: the core's law, ceil(code/2) trim
-//                        units on each side, VTRIM_UNIT (2.5 mV) a unit:
-//                        codes 2k-1 and 2k give the same threshold, and the
-//                        complementary codes sarlogic drives span about
-//                        +/-40 mV (the extraction of the core measured
-//                        +/-43.5 mV with 1.25 fF units, about +/-32 mV
-//                        expected with the real 1.0 fF units)
+//   +sar_macro_trim_law=<n>  1 (default, TRIM_LAW): the core's law,
+//                        ceil(code/2) trim units on each side, VTRIM_UNIT
+//                        (2.1 mV, the extraction of the final macros at tt) a
+//                        unit: codes 2k-1 and 2k give the same threshold, and
+//                        the complementary codes sarlogic drives span about
+//                        +/-34 mV; 0: linear, VTRIM_LSB (5 mV) a code on each
+//                        side, +/-155 mV (the default until 8 Dec)
 //   +sar_macro_vtrim_unit=<v>  VTRIM_UNIT
 //   +sar_macro_verbose   print every decision
 //   +sar_macro_report    print each conversion's code: the first eight
@@ -82,8 +81,8 @@ module sar_macro #(
     parameter real    VDC       = 0.0,
     parameter real    VOS       = 0.0,
     parameter real    VTRIM_LSB = 5.0e-3,
-    parameter integer TRIM_LAW  = 0,       // 0 linear (VTRIM_LSB), 1 the core's (VTRIM_UNIT)
-    parameter real    VTRIM_UNIT = 2.5e-3,
+    parameter integer TRIM_LAW  = 1,       // 1 the core's (VTRIM_UNIT), 0 linear (VTRIM_LSB)
+    parameter real    VTRIM_UNIT = 2.1e-3,  // the extracted final macros: about 2.1 mV a unit
     parameter real    RAMP_LO   = -1.8,
     parameter real    RAMP_HI   = 1.8,
     parameter real    RAMP_T    = 1.0e-3,

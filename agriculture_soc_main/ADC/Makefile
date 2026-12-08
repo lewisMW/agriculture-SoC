@@ -15,8 +15,9 @@
 #                                    against offsets, the two kinds of a pair
 #                                    compared over a sweep, inst_rst, trim
 #                                    read-back and override (Q1-Q7); run twice,
-#                                    on the model's linear trim law and on the
-#                                    core's (+sar_macro_trim_law=1)
+#                                    on the model's default trim law (the
+#                                    core's) and on the linear one
+#                                    (+sar_macro_trim_law=0)
 #   make macro-model sar_macro_model_tb the model of the macros on the core
 #                                    (sar_macro, sar_macro_hv and the mirrored
 #                                    cells side by side, Icarus): decision and
@@ -55,7 +56,7 @@ div:
 
 quad:
 	$(call tb_run,sar_adc_quad,sar_adc_quad_tb,$(QUAD_FILES),$(QUAD_DEFS),)
-	$(OBJ)/obj_sar_adc_quad/Vsar_adc_quad +sar_macro_trim_law=1
+	$(OBJ)/obj_sar_adc_quad/Vsar_adc_quad +sar_macro_trim_law=0
 
 model:
 	@mkdir -p $(OBJ)
@@ -68,6 +69,7 @@ macro-model:
 	$(VVP) -n $(OBJ)/sar_macro_model_tb.vvp | grep -v '^sar_macro_model: behavioural'
 	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_model_tb -o $(OBJ)/sar_macro_model_pg_tb.vvp ./tb/sar_macro_model_tb.v ./sim/sar_macro_model.v
 	$(VVP) -n $(OBJ)/sar_macro_model_pg_tb.vvp +sar_macro_supply_nofatal | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_MODEL:/=== SAR_MACRO_MODEL[pg]:/'
+
 
 clean:
 	rm -rf $(OBJ)/obj_sar_adc* $(OBJ)/sar_afe_model_tb.vvp $(OBJ)/sar_macro_model*_tb.vvp obj_dir build*.log *.vcd
