@@ -21,7 +21,7 @@
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS
 #   lec      run_lec.sh both                                       10 min / 6 GB   lec1 and lec2 PASS (read the unmapped counts)
 #   sta      run_sta.sh                                            8 min / 5 GB    every view, the comparator gates, slow-cold set-up at the board's 100 ns
-#   reff     run_signal_reff.sh, run_ir_drop_analog.sh (1 CPU)     17 min / 5 GB   inputs reported per converter; rails within 3.5 mV, reference within 15 ohm of each macro
+#   reff     run_signal_reff.sh, run_ir_drop_analog.sh (1 CPU)     17 min / 5 GB   inputs reported per converter; rails within 3.5 mV (7 with the pad), every supply within 10 ohm of each macro
 #   drc      run_chip_drc.sh on the stream GDS                     2 min / 8 GB    REAL rules only in the known classes (exit 1 is normal: read the classes)
 #   fill     run_fill.sh, the drc run as --before                  10 min / 9 GB   windowed density rules after fill
 #   atpg     run_atpg.sh on scan's netlist                         ~1 h / 6 GB     ATPG: PASS
