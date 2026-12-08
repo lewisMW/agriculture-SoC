@@ -66,9 +66,24 @@ What the candidate is:
   against 10 ohm (`signoff/run_ir_drop_analog.sh`; the decision's 15 ohm is the
   route to the worst node with all four drawing, about twice this pin-to-pin
   figure). Simulated on the routed network
-  with all four converting, ss 100 C: the error at a decision is 0.015 LSB with
-  the resistor at 150 ohm, about 0.1 LSB at 300 ohm with a 400 ns half period of
-  the ADC clock; the route matters far less (the same with it scaled to 11.4 ohm).
+  with all four converting on one clock, ss 100 C (the figures are the reference's
+  own error at a bit decision in units of Vref/256 = 7.03 mV; a converter at full
+  scale reads half of that in codes, one at mid-scale almost none): 0.015 with
+  the resistor at 150 ohm and a 300 ns half period of the ADC clock, under 0.001
+  at 400 ns; about 0.1 at 300 ohm and 400 ns; the route matters far less (the
+  same with it scaled to 11.4 ohm).
+  **On a chip with the second peripheral (six converters, two ADC clock dividers)
+  this holds only while the two peripherals' ADC clocks are in phase** (simulated
+  9 Dec, six cores at schematic level on the routed six-macro network): six on
+  one clock 0.018 at 150 ohm and 0.62 at 300 ohm; the two peripherals in phase at
+  most 0.18 at 150 ohm in the slowest corner (0.09 code). But a decision of one
+  peripheral that falls 10 to 100 ns after the other's arrays switch moves by up
+  to 3 codes at 150 ohm and 4 at 300 ohm: the macros' own decoupling shares the
+  charge within nanoseconds and the resistor then takes some 100 to 300 ns to
+  bring the reference back, so no value of the resistor, no longer half period
+  and no larger board capacitor cures it. On the pad's direct pin
+  (`adc_vref_pin noesd`) the same case is 0.06 code. The firmware rule that
+  follows for the builds to date, which use the ESD pin: `BOARD.md`, T6.
   **The ADC clock's half period must be at least 400 ns** (`adc_clkdiv` at least 4
   at 10 MHz, the reset value; `BOARD.md`, T2).
 - **Timing: signed off at the board's 100 ns clock (10 MHz) at every corner.** The

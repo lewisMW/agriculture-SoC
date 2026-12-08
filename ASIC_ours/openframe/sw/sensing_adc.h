@@ -54,6 +54,12 @@
  *   - register 0x100 (SENSING_ADC_R_AUX; reset 0) holds the control bits of its improved macros, where a
  *     build has them (SENSING_ADC_AUX_* below). A converter takes its bits only while it waits, and no
  *     conversion starts before it has: write them, then convert; a conversion under way is not disturbed;
+ *   - the two peripherals SHARE THE REFERENCE PIN (BOARD.md, T6): they may convert at the same time only while
+ *     both still have the reset values of adc_clkdiv (4) and adc_samplediv (8). Once either register of either
+ *     peripheral has been written (sensing_adc_set_timing()), never let the two sample or convert at the same
+ *     time until the next reset: switch one's polling off and wait for it to be idle before the other converts,
+ *     a calibration's zero conversion included. A decision that falls 10 to 100 ns after the other
+ *     peripheral's arrays switch is up to 3 codes wrong; writing the old values back does not restore the phase;
  *   - a chip without it reads 0 everywhere in its window (adc_inst_num 0): sensing_adc_2nd_present().
  */
 #ifndef SENSING_ADC_H
