@@ -6,14 +6,21 @@
 # take them while the converter waits. "make aux2nd-model" on that text must
 # FAIL, and the model of sar_macro_g must have printed its ERROR for a lift
 # moved inside its sampling window. Writes only into <work dir>/mneg.
-MAKE_CMD="$1"; W="$2"
+# Third argument 1 (sar_macro_zg on both converters, three bits each): converter
+# 1's lift bits are aux[5:4], and converter 0's lift pins are wired as well.
+MAKE_CMD="$1"; W="$2"; ZG="${3:-0}"
 set -u
 mkdir -p "$W/mneg"
-sed 's/\.lift      (afe1_lift),/.lift      (aux[3:2]),/' "$W/src/sar_adc_2nd.v" > "$W/mneg/sar_adc_2nd.v"
+if [ "$ZG" = 1 ]; then
+    sed 's/\.lift      (afe1_lift),/.lift      (aux[5:4]),/;s/\.lift      (afe0_lift),/.lift      (aux[2:1]),/' \
+        "$W/src/sar_adc_2nd.v" > "$W/mneg/sar_adc_2nd.v"
+else
+    sed 's/\.lift      (afe1_lift),/.lift      (aux[3:2]),/' "$W/src/sar_adc_2nd.v" > "$W/mneg/sar_adc_2nd.v"
+fi
 if cmp -s "$W/mneg/sar_adc_2nd.v" "$W/src/sar_adc_2nd.v"; then
     echo "aux2nd-model-neg: the sed changed nothing (the line moved?)"; exit 1
 fi
-if $MAKE_CMD --no-print-directory aux2nd-model AUX_MODEL_ADC="$W/mneg/sar_adc_2nd.v" AUX_MODEL_TAG=wrap_aux2nd_model_neg \
+if $MAKE_CMD --no-print-directory aux2nd-model AUX_ZG="$ZG" AUX_MODEL_ADC="$W/mneg/sar_adc_2nd.v" AUX_MODEL_TAG=wrap_aux2nd_model_neg$ZG \
        > "$W/mneg/run.log" 2>&1; then
     echo "aux2nd-model-neg: NOT DETECTED: with the lift pins wired to the register bits aux2nd-model still passes"; exit 1
 fi

@@ -28,6 +28,21 @@
 //   G  when the lift pins act: a change during a conversion is ignored until
 //      the next sampling; a change while sample is high or within 30 ns of
 //      its falling edge is counted, reported, and spoils that conversion (X).
+//   ZG sar_macro_zg and sar_macro_zg_r (the zero and the lift on one cell):
+//      with lift 00 on sar_macro_z's pins the same decision as sar_macro_z at
+//      every clock of the bench (section O included) and the same samplings
+//      counted; with samplep = sample, samplez = 0 and the lift on
+//      sar_macro_g's pins the same decision as sar_macro_g at every clock
+//      (sections L and G included, X for X) and the same lift faults counted;
+//      the cell with LIFT_DEAD = 1 must differ there (control). Then, with the
+//      common-mode law: a zero with lift 1x and vn at ground decides in time
+//      (the plates at vn + VREF/2), the same zero with lift 00 does not (the
+//      control the macro's contract names), and a lifted normal sampling near
+//      ground decides right.
+//   ZG2 sar_macro_zg2 (the revision with a binary comparator trim): with lift 00
+//      on sar_macro_z's pins the same decision as sar_macro_z at every clock of
+//      this bench (whose trims sit at 16/16 or at the ends); its trim has 32
+//      distinct levels where sar_macro_zg's has 17 (the model's trim laws).
 // make -C ADC macro-var (Icarus). Ends with
 //   "=== SAR_MACRO_VAR: <p> PASSED, <f> FAILED ===".
 // -----------------------------------------------------------------------------
@@ -61,6 +76,36 @@ module sar_macro_var_tb;
         nzb_cmp = nzb_cmp + 1;
         if (qzb !== qz || qzbr !== qz) nzb_diff = nzb_diff + 1;
     end
+    // sar_macro_zg: on sar_macro_z's pins with lift 00 (uzg, uzgr), on sar_macro_g's pins with
+    // samplep = sample and samplez = 0 (uzgl, and uzgld with its lift pins dead), and one of its own
+    // for section ZG (uzgc: sar_macro_z's pins, its own lift lzg, 00 until then)
+    reg  [1:0] lzg = 2'b00;
+    wire qzg, qzgr, qzgl, qzgld, qzgc;
+    sar_macro_zg   uzg  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzg));
+    sar_macro_zg_r uzgr (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzgr));
+    sar_macro_zg   uzgl (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(sample), .samplez(1'b0), .lift(lift),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzgl));
+    sar_macro_zg #(.LIFT_DEAD(1)) uzgld (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(sample), .samplez(1'b0), .lift(lift),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzgld));
+    sar_macro_zg   uzgc (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(lzg),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzgc));
+    wire qzg2;
+    sar_macro_zg2  uzg2 (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
+                         .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzg2));
+    integer nzg_cmp = 0, nzg_diff = 0, nzgl_diff = 0, nzgld_diff = 0, nzg2_diff = 0, k1, k2, nl1, nl2;
+    real    lv1 [0:31], lv2 [0:31];
+    always @(negedge clk) if (qzg2 !== qz) nzg2_diff = nzg2_diff + 1;
+    always @(negedge clk) begin
+        nzg_cmp = nzg_cmp + 1;
+        if (qzg !== qz || qzgr !== qz) nzg_diff = nzg_diff + 1;
+        if (qzgl !== ql) nzgl_diff = nzgl_diff + 1;
+        if (qzgld !== ql) nzgld_diff = nzgld_diff + 1;
+    end
+    // the common-mode law as the bench sets it on sar_macro_z and on sar_macro_g
+    always @(uz.u_core.cm_law) begin uzg.u_core.cm_law = uz.u_core.cm_law; uzgr.u_core.cm_law = uz.u_core.cm_law; uzg2.u_core.cm_law = uz.u_core.cm_law; end
+    always @(ul.u_core.cm_law) begin uzgl.u_core.cm_law = ul.u_core.cm_law; uzgld.u_core.cm_law = ul.u_core.cm_law; end
     sar_macro_hv uh  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qh));
     sar_macro_g  ul  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .lift(lift), .clk(clk),
@@ -71,10 +116,14 @@ module sar_macro_var_tb;
             uz.u_core.vext_p = p;  uz.u_core.vext_n = n;  uzd.u_core.vext_p = p; uzd.u_core.vext_n = n;
             uzb.u_core.vext_p = p; uzb.u_core.vext_n = n; uzbr.u_core.vext_p = p; uzbr.u_core.vext_n = n;
             uh.u_core.vext_p = p;  uh.u_core.vext_n = n;  ul.u_core.vext_p = p;  ul.u_core.vext_n = n;
+            uzg.u_core.vext_p = p; uzg.u_core.vext_n = n; uzgr.u_core.vext_p = p; uzgr.u_core.vext_n = n;
+            uzgl.u_core.vext_p = p; uzgl.u_core.vext_n = n; uzgld.u_core.vext_p = p; uzgld.u_core.vext_n = n;
+            uzgc.u_core.vext_p = p; uzgc.u_core.vext_n = n; uzg2.u_core.vext_p = p; uzg2.u_core.vext_n = n;
         end
     endtask
     task set_vos(input real v);
-        begin uz.u_core.vos = v; uzd.u_core.vos = v; uh.u_core.vos = v; ul.u_core.vos = v; uzb.u_core.vos = v; uzbr.u_core.vos = v; end
+        begin uz.u_core.vos = v; uzd.u_core.vos = v; uh.u_core.vos = v; ul.u_core.vos = v; uzb.u_core.vos = v; uzbr.u_core.vos = v;
+              uzg.u_core.vos = v; uzgr.u_core.vos = v; uzgl.u_core.vos = v; uzgld.u_core.vos = v; uzgc.u_core.vos = v; uzg2.u_core.vos = v; end
     endtask
     task take_sample;                      // a normal sampling: sample and samplep together
         begin sample = 1'b1; samplep = 1'b1; #50; sample = 1'b0; samplep = 1'b0; #50; end
@@ -92,6 +141,7 @@ module sar_macro_var_tb;
     initial begin
         #1;
         uz.u_core.mode = 3; uzd.u_core.mode = 3; uh.u_core.mode = 3; ul.u_core.mode = 3; uzb.u_core.mode = 3; uzbr.u_core.mode = 3;
+        uzg.u_core.mode = 3; uzgr.u_core.mode = 3; uzgl.u_core.mode = 3; uzgld.u_core.mode = 3; uzgc.u_core.mode = 3; uzg2.u_core.mode = 3;
         set_vos(-0.005);
         // ---------------------------------------------------------------- Z
         set_in(1.05, 0.75); take_sample;                       // +0.3 V held on every cell
@@ -114,9 +164,10 @@ module sar_macro_var_tb;
         check(uz.u_core.z_err_none === 1'b0 && uz.u_core.z_err_both === 1'b0 && uzd.u_core.z_err_none === 1'b0,
               "Z3 no ERROR so far (the cell with the dead pin prints none: its bench must find it)");
         uz.u_core.vz_res = 0.020; uzb.u_core.vz_res = 0.020; uzbr.u_core.vz_res = 0.020;                               // what the zero's switches leave: +20 mV
+        uzg.u_core.vz_res = 0.020; uzgr.u_core.vz_res = 0.020; uzg2.u_core.vz_res = 0.020;
         take_zero; clk = 1'b1; #10;
         check(qz === 1'b1, "Z5 VZ_RES +20 mV on the zero beats the -5 mV offset: the residue is in the held zero");
-        clk = 1'b0; #40; uz.u_core.vz_res = 0.0; uzb.u_core.vz_res = 0.0; uzbr.u_core.vz_res = 0.0;
+        clk = 1'b0; #40; uz.u_core.vz_res = 0.0; uzb.u_core.vz_res = 0.0; uzbr.u_core.vz_res = 0.0; uzg.u_core.vz_res = 0.0; uzgr.u_core.vz_res = 0.0; uzg2.u_core.vz_res = 0.0;
         set_in(0.75, 1.05); take_sample;                        // a normal sample after a zero: -0.3 V
         clk = 1'b1; #10;
         check(qz === 1'b0 && qzd === 1'b0 && qh === 1'b0, "Z6 a normal sample after the zero: -0.3 V, the vn side wins on every cell");
@@ -255,6 +306,39 @@ module sar_macro_var_tb;
         check(nzb_cmp >= 30 && nzb_diff == 0, "ZB1 sar_macro_zb and sar_macro_zb_r decided as sar_macro_z at every clock of this bench (30 or more)");
         check(uzb.n_norm == uz.n_norm && uzb.n_zero == uz.n_zero && uzb.n_neither == uz.n_neither && uzb.n_mixed == uz.n_mixed
               && uzbr.n_zero == uz.n_zero && uzbr.n_norm == uz.n_norm, "ZB2 and counted the same samplings by kind");
+        // ---------------------------------------------------------------- ZG
+        check(nzg_cmp >= 30 && nzg_diff == 0,
+              "ZG1 sar_macro_zg and sar_macro_zg_r with lift 00 decided as sar_macro_z at every clock of this bench (30 or more)");
+        check(uzg.n_norm == uz.n_norm && uzg.n_zero == uz.n_zero && uzg.n_neither == uz.n_neither && uzg.n_mixed == uz.n_mixed
+              && uzg.n_both == uz.n_both && uzgr.n_zero == uz.n_zero && uzgr.n_norm == uz.n_norm, "ZG2 and counted the same samplings by kind");
+        check(nzgl_diff == 0 && uzgl.n_lift_bad == ul.n_lift_bad && uzgl.n_lift_bad == 2,
+              "ZG3 with samplep = sample, samplez = 0 and the lift on sar_macro_g's pins: decided as sar_macro_g at every clock (X for X), the same 2 lift faults counted");
+        check(nzgld_diff > 0, "ZG3n the cell with its lift pins dead does not decide as sar_macro_g (it differs in section L or G)");
+        // a zero with a lift, the common-mode law on: vp 0.5 V, vn AT GROUND, the -5 mV offset
+        set_vos(-0.005); set_in(0.50, 0.00); uzgc.u_core.cm_law = 1; #100;
+        lzg = 2'b10; #10; g_miss = uzgc.u_core.n_cm_miss;
+        take_zero; clk = 1'b1; #10;
+        check(qzgc === 1'b0 && uzgc.u_core.n_cm_miss == g_miss,
+              "ZG4 a zero with lift 1x and vn at ground: the plates at vn + VREF/2, the -5 mV offset decides in time (vn side), not the +0.5 V input");
+        clk = 1'b0; #40;
+        lzg = 2'b00; #10; take_zero; clk = 1'b1; #400; clk = 1'b0; #40;
+        check(uzgc.u_core.n_cm_miss == g_miss + 1, "ZG5n the same zero with lift 00: the plates at 0 V, no decision in 400 ns");
+        lzg = 2'b10; #10; take_sample; clk = 1'b1; #10;
+        check(qzgc === 1'b1 && uzgc.u_core.n_cm_miss == g_miss + 1,
+              "ZG6 a normal sampling of +0.5 V with vn at ground and lift 1x: decides in time, and right (vp side)");
+        clk = 1'b0; #40; uzgc.u_core.cm_law = 0; lzg = 2'b00; set_vos(0.0); #100;
+        // ---------------------------------------------------------------- ZG2
+        check(nzg2_diff == 0, "ZG2-1 sar_macro_zg2 with lift 00 decided as sar_macro_z at every clock of this bench");
+        nl1 = 0; nl2 = 0;
+        for (k1 = 0; k1 < 32; k1 = k1 + 1) begin lv1[k1] = uzg.u_core.vt(k1); lv2[k1] = uzg2.u_core.vt(k1); end
+        for (k1 = 0; k1 < 32; k1 = k1 + 1) begin
+            k2 = 0; while (k2 < k1 && lv1[k2] != lv1[k1]) k2 = k2 + 1; if (k2 == k1) nl1 = nl1 + 1;
+            k2 = 0; while (k2 < k1 && lv2[k2] != lv2[k1]) k2 = k2 + 1; if (k2 == k1) nl2 = nl2 + 1;
+        end
+        check(nl1 == 17 && nl2 == 32 && lv2[1] > 0.0 && lv2[31] == 31.0 * lv2[1],
+              "ZG2-2 the trim: 17 levels on sar_macro_zg (8-4-2-1-1), 32 binary levels on sar_macro_zg2 (16-8-4-2-1), each code one unit more");
+        $display("INFO ZG2 trim levels: sar_macro_zg %0d (unit %0.2f mV), sar_macro_zg2 %0d (unit %0.2f mV, ASSUMED until the trim cell's figure)",
+                 nl1, 1000.0 * (lv1[2] - lv1[0]), nl2, 1000.0 * lv2[1]);
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end

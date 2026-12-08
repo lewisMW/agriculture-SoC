@@ -85,7 +85,8 @@ module of_board_mon;
   //   GPIO 5        from the USB chip's serial output, through a buffer: high
   //                 while nothing is typed (UART2's RXD)
   //   GPIO 1-4      the USB chip's own lines: the chip must leave them inputs
-  //                 unless FLASH_PROG (GPIO 14) is high. In UART mode the USB
+  //                 unless FLASH_PROG (GPIO 14; GPIO 35 on a chip with the second
+  //                 sensing peripheral) is high. In UART mode the USB
   //                 chip drives GPIO 4 (its TXD, idle high) and GPIO 1 (its
   //                 RTS#, deasserted: high); GPIO 2 carries U2's copy of UART2's
   //                 TXD (GPIO 6) to the USB chip; GPIO 3 is the USB chip's CTS#
@@ -97,7 +98,9 @@ module of_board_mon;
   //                 on the board. A pin the chip does not drive is at the level
   //                 of the pad's own pull where the pad map gives it one (up:
   //                 0, 3, 11, 39; down: 14, 18, 19, 20) and floats where it has
-  //                 none. That includes GPIO 8, the host link's data line
+  //                 none. That includes GPIO 8, the host link's data line. (On a
+  //                 chip with the second sensing peripheral 14 is its reference and
+  //                 FLASH_PROG, with the pull-down, is 35: P0[11] reaches no pad)
   // Modelled here: every port pin but the flash's data and clock, P0[15:0] and
   // P1[15:0]. (SWDIO, SWDCK, TEST and SE stay as the testbench has them.)
   localparam real  BOARD_CLK_NS = 100.0;
@@ -183,8 +186,13 @@ module of_board_mon;
       end
     end
   endgenerate
+`ifdef OF_HARDEN_ADC2ND
+  localparam integer FLASH_PROG_GPIO = 35;
+`else
+  localparam integer FLASH_PROG_GPIO = 14;
+`endif
   always @(pad_drv[4:1])
-    if (`BRD_TB.NRST === 1'b1 && `BRD_PADS.gpio_in[14] !== 1'b1 && pad_drv[4:1] !== 4'b0)
+    if (`BRD_TB.NRST === 1'b1 && `BRD_PADS.gpio_in[FLASH_PROG_GPIO] !== 1'b1 && pad_drv[4:1] !== 4'b0)
       $display("[BOARD] ERROR: the chip drives the USB chip's lines (GPIO 4-1: %b) at %0t", pad_drv[4:1], $time);
 
   // the testbench's clock against the board's: a simulation at another period

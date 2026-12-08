@@ -84,6 +84,21 @@ What the candidate is:
   and no larger board capacitor cures it. On the pad's direct pin
   (`adc_vref_pin noesd`) the same case is 0.06 code. The firmware rule that
   follows for the builds to date, which use the ESD pin: `BOARD.md`, T6.
+  **From this tree on (9 Dec) the second peripheral has a reference pad of its
+  own: pad 14's ESD-protected pin, `analog_io[14]`**, on its two macros' `vref`
+  pins (the power plan's connection; in RTL the wrapper only sets pad 14 to analog
+  mode, as pad 15). The first peripheral's four macros stay on pad 15 as above.
+  The two peripherals then share no reference pin and no reference route, so the
+  figures of the paragraph above (and `BOARD.md` T6's discipline) are for the
+  one-pin chips (the builds up to the trial build of 8 December). Simulated
+  (9 Dec, schematic level, ss 100 C, 150 ohm on each ESD pin): each pin from its
+  own source, 0.0001 code between the peripherals in or out of phase; both pins
+  from ONE 100 ohm source with 100 nF + 1 uF at each pin, 0.03 code at worst and
+  no code wrong; the same source WITHOUT the capacitors, 2.2 codes (so each pin
+  has its own, `BOARD.md` A3); the capacitors at the header rather than at the
+  pin change nothing behind the 150 ohm. Not simulated: the six macros' shared
+  ground return (`vssa` on `vssd2`), extracted netlists, clock skew between the
+  peripherals. The FLASH_PROG strap that was on pad 14 is on pad 35 then.
   **The ADC clock's half period must be at least 400 ns** (`adc_clkdiv` at least 4
   at 10 MHz, the reset value; `BOARD.md`, T2).
 - **Timing: signed off at the board's 100 ns clock (10 MHz) at every corner.** The
@@ -222,10 +237,10 @@ pads and the boot are those of build 7.
 | The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on; built in build 8 (not signed off as this is written); superseded on the branch's tip by the all-flip-flop data memory (next row) |
 | A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged; the data memory all flip-flops (`OF_HARDEN_DMEM_FF` 1024: no data-memory block, its flops kept off the scan chains), the other two at 0 |
 | The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
-| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row (on this branch `sar_macro_z` and `sar_macro_g`, next row); six macros, six comparator clock gates, two ADC clock dividers. The four pads cost the host link's HOSTIO4 mode (the strap is tied high inside: FT1248 + UART2 only) and port 1 bits 6 and 12 (they read 0): "Pad map" |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row (on this branch two `sar_macro_zg`, next row); six macros, six comparator clock gates, two ADC clock dividers. The four pads cost the host link's HOSTIO4 mode (the strap is tied high inside: FT1248 + UART2 only) and port 1 bits 6 and 12 (they read 0). On this branch the peripheral also has its own reference on pad 14, and FLASH_PROG moves to pad 35 (port 0 bit 11 then reads 0): "Pad map" |
 | A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `localparam OF_HARDEN_XIP` in `rtl/openframe_project_wrapper.v` (the boot ROM's variant follows it) | no | merged, on: the flash read block (`g_xip.*`, 160 flops on the scan chains) at 0x70000000, its hand-over register at 0x78000000, the ROM with the fallback (`sw/bootrom/of_bootrom_xip.ref`); the flash pads' round trip is bounded in the constraints (30 ns each way) and judged in the pin timing against the board's period; in build 10 (not signed off as this is written) |
 | The second peripheral's RTC from the first team's own source instead of a second copy of the licensed block | the second peripheral's source (`RTC/rtc_control_2nd.v`) | no | merged; 39 flops on the 1 Hz tick, brought onto a scan chain by the flow's scan set-up; five register differences at 0x200 and up against the first peripheral (`sw/README.md`); in build 10 (its counter's crossing: below). On this branch a read of its time is bounded: a tick faster than its rule (the first peripheral's `rtc_prescale` below 16) cannot hold the bus (`BOARD.md` T5) |
-| Improved converter macros for the two added converters: `sar_macro_z` (an on-chip zero for the offset) and `sar_macro_g` (a sensor near ground) | the macro cells named in the second peripheral's source | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_z`, `sar_macro_g`) and the sign-off knows both kinds; instantiated on this branch: the second peripheral's converter 0 is `sar_macro_z` and converter 1 `sar_macro_g` (`KINDS` in `agriculture_soc_main/Wrapper/mk_2nd.py`); build 10 has `sar_macro_hv` for both |
+| Improved converter macros for the two added converters: `sar_macro_zg` on both, the zero of `sar_macro_z` (an on-chip zero for the offset) and the lift of `sar_macro_g` (a sensor near ground) in one macro | the macro cells named in the second peripheral's source (`KINDS` in `agriculture_soc_main/Wrapper/mk_2nd.py`, which still writes the earlier kinds) | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_zg`, and `sar_macro_z`, `sar_macro_g`); instantiated on this branch: both converters of the second peripheral are `sar_macro_zg`, neither mirrored, with three control bits each in that peripheral's register 0x100 (bit 0 converter 0's zero, [3:2] its lift, [9:8] converter 1's lift, bit 10 its zero; reset 0). Before this branch: `sar_macro_z` and `sar_macro_g` (bits 0 and [9:8], which keep their meaning); build 10 has `sar_macro_hv` for both |
 
 **What no constraint times: the second RTC's 32-bit count read on the system clock.**
 The counter runs on the 1 Hz tick and its 32 bits are read on the system clock; the two
@@ -280,7 +295,9 @@ it) four pads change, and the table says so row by row: pads 22/23 and 10/11 are
 second sensing peripheral's converter inputs (VINP, VINN of its converter 0 and of its
 converter 1), port 1 bits 6 and 12 have no pad (they read 0), and the host-link mode
 strap is tied high inside the chip: the host link is FT1248 + UART2 only, with no
-HOSTIO4 mode.
+HOSTIO4 mode. **On this branch two more change with it** (not in build 10): pad 14 is
+the second peripheral's reference (analog), and FLASH_PROG is pad 35 (port 0 bit 11
+has no pad and reads 0).
 
 | GPIO | Edge | Function | On the board |
 | --- | --- | --- | --- |
@@ -291,19 +308,20 @@ HOSTIO4 mode.
 | 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it. **With `OF_HARDEN_ADC2ND` GPIO 11 is an ADC input with no pull-up (row 10, 11 below) and the strap is tied high inside the chip: FT1248 + UART2 always** | header pin |
 | 39, 40, 41, 42 | bottom | P1[8], P1[9], P1[10], P1[11]. The CSB pad has its pull-up while nothing drives it | the flash's CSB, CLK, IO0 (to the flash), IO1 (from it) |
 | 36, 37 | left | P1[13], P1[14] | header pins J10.5, J10.4 (not the flash: its IO2/IO3 are pulled up on the board) |
-| 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash | header pin: tie high to program the flash |
+| 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash. **With `OF_HARDEN_ADC2ND` on this branch: ADC_VREF2 (next to last rows), and FLASH_PROG is pad 35** | header pin J10.27: tie high to program the flash |
 | 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash. GPIO 3 (the USB chip's CSB) has the pad's pull-up while the chip does not drive it, always with FLASH_PROG high, and GPIO 1 then drives the flash's IO1 back only while GPIO 3 is low | the FTDI's SPI lines: leave them inputs while the FTDI drives |
 | 23 | top | P1[12]. **With `OF_HARDEN_ADC2ND` an ADC input (row 22, 23 below) and P1[12] reads 0** | header pin |
 | 24-27 | left | P0[0..3]. In scan mode: inputs, the scan inputs of `chain_ACCEL`, `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3` | header pins |
-| 28-35 | left | P0[4..11] | header pins |
+| 28-35 | left | P0[4..11]. **With `OF_HARDEN_ADC2ND` on this branch pad 35 is FLASH_PROG** (input with the pad's pull-down, the function above), and P0[11] has no pad: it reads 0 | header pins (35: J10.6) |
 | 43 | bottom | P1[15] | the LED |
 | 18, 19 | top | TEST, SE: inputs with the pad's pull-down, low unless driven. **TEST must be low at every release of reset or of FLASH_PROG in normal use**: held high through a release it puts the chip in scan mode (see "Scan chains"). SE is the scan enable in scan mode and is ignored in every other mode | header pins: leave open or tie low |
 | 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up. In scan mode SWD is off and GPIO 20 is the test clock of `chain_TOP_1` (the 107 flops clocked by SWDCK) | header pins, for a debug probe |
-| 15, 16, 17 | top | ADC_VREF, ADC_VINP[0], ADC_VINN[0] (`analog_io`): input pair 0, ADC instances 0 and 1 | header pins |
+| 15, 16, 17 | top | ADC_VREF, ADC_VINP[0], ADC_VINN[0] (`analog_io`): input pair 0, ADC instances 0 and 1. ADC_VREF is the reference of all the converters, except, with `OF_HARDEN_ADC2ND` on this branch, the second peripheral's two (pad 14) | header pins |
 | 12, 13 | right | ADC_VINP[1], ADC_VINN[1] (`analog_io`): input pair 1, ADC instances 2 and 3 | header pins |
 | 22 | top | unused: analog mode, input buffer off. **With `OF_HARDEN_ADC2ND` an ADC input (next row)** | header pin |
-| 22, 23 (`OF_HARDEN_ADC2ND`) | top | ADC_VINP[2], ADC_VINN[2] (`analog_io`), analog mode, input buffer off: input pair 2, the second sensing peripheral's converter 0 (`sar_macro_z` on this branch; `sar_macro_hv` in build 10) | header pins J10.19, J10.18 |
-| 10, 11 (`OF_HARDEN_ADC2ND`) | right | ADC_VINP[3], ADC_VINN[3] (`analog_io`), analog mode, input buffer off: input pair 3, the second sensing peripheral's converter 1 (`sar_macro_g` on this branch; `sar_macro_hv` in build 10) | header pins J11.5, J11.4 |
+| 22, 23 (`OF_HARDEN_ADC2ND`) | top | ADC_VINP[2], ADC_VINN[2] (`analog_io`), analog mode, input buffer off: input pair 2, the second sensing peripheral's converter 0 (`sar_macro_zg` on this branch; `sar_macro_hv` in build 10) | header pins J10.19, J10.18 |
+| 14 (`OF_HARDEN_ADC2ND`, this branch) | right | ADC_VREF2 (`analog_io[14]`), analog mode, input buffer off: the second sensing peripheral's reference, on its two macros' `vref` (a supply net, connected in the power plan) | header pin J10.27 |
+| 10, 11 (`OF_HARDEN_ADC2ND`) | right | ADC_VINP[3], ADC_VINN[3] (`analog_io`), analog mode, input buffer off: input pair 3, the second sensing peripheral's converter 1 (`sar_macro_zg` on this branch; `sar_macro_hv` in build 10) | header pins J11.5, J11.4 |
 
 Why this way:
 
@@ -1704,7 +1722,7 @@ alone.
 
 ### Writing the flash
 
-With FLASH_PROG (GPIO 14) high the chip is in reset and the wrapper passes four
+With FLASH_PROG (GPIO 14; GPIO 35 with `OF_HARDEN_ADC2ND` from 9 Dec) high the chip is in reset and the wrapper passes four
 pads straight through: the FTDI's CSB (GPIO 3), SCK (4) and SDI (2) to the
 flash's CSB (39), CLK (40) and IO0 (41), and the flash's IO1 (42) back to the
 FTDI's SDO (1). The flash is then an ordinary SPI flash on the FTDI's SPI port.
@@ -2400,7 +2418,7 @@ flops in all: the four converters' logic):
 From `nanosoc_chip_cfg.v` and the wrapper's reset hold; `sim/tb_scan_gl.v` does
 the same:
 
-1. CLK running on GPIO 38; FLASH_PROG (GPIO 14) low or open; SE (GPIO 19) low;
+1. CLK running on GPIO 38; FLASH_PROG (GPIO 14; 35 with the second peripheral from 9 Dec) low or open; SE (GPIO 19) low;
    TEST (GPIO 18) high.
 2. Hold the frame's reset low (or power up), then release it.
 3. Keep TEST high until at least the 72nd rising edge of CLK after the release.

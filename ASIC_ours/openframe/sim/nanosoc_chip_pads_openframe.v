@@ -55,7 +55,8 @@
 //          runs in) in place of an erased flash;
 //          OF_NO_IMEM_PRELOAD leaves the instruction memory as it powers up:
 //          the program then has to come from the flash;
-//          OF_FLASH_PROG starts with the FLASH_PROG strap (GPIO 14) high and
+//          OF_FLASH_PROG starts with the FLASH_PROG strap (GPIO 14; GPIO 35 with
+//          OF_HARDEN_ADC2ND, where pad 14 is the second reference) high and
 //          writes flash.hex's bytes to an erased flash the way the board's
 //          USB chip would, over GPIO 1-4 through the chip, reads them back,
 //          then lets the strap go (the chip starts);
@@ -71,7 +72,8 @@
 //          OF_PADLOG writes every change on the P1[7:0] pads (the host link) and
 //          their output enables to padlog.txt, for comparing two runs.
 //          OF_NO_VCCD2, OF_NO_ADC_VREF leave the ADC macros' supply or reference
-//          out (below; run_supply_missing.sh);
+//          out (below; run_supply_missing.sh); OF_NO_ADC_VREF2 the second
+//          sensing peripheral's reference (pad 14, with OF_HARDEN_ADC2ND);
 //          OF_VCCD_LATE_NS=<n> brings the 1.8 V rails up n ns after the 3.3 V,
 //          after the frame's power-on reset has released, so that no reset
 //          reaches the wrapper; OF_RESET_PRESS_NS=<t> then presses RESET for
@@ -172,6 +174,51 @@ module nanosoc_chip_pads (
   // 150 ohm); the other is not connected inside the wrapper
   assign analog_io[15] = 1'b1;
   assign analog_noesd_io[15] = 1'b1;
+`endif
+`ifdef OF_HARDEN_ADC2ND
+`ifndef OF_NO_ADC_VREF2
+  // the second sensing peripheral's reference, pad 14 (its own, for its two macros;
+  // the power plan puts them on analog_io[14]): both pins, as for pad 15
+  assign analog_io[14] = 1'b1;
+  assign analog_noesd_io[14] = 1'b1;
+`endif
+`endif
+`ifdef OF_RTL_SIM
+  // In an RTL run the macros' models have no supply pins (the supplies are connected in
+  // the power plan, not in RTL), so a missing reference cannot show there. This stands
+  // in for the power plan's connection: each converter needs its peripheral's reference
+  // pad driven (the first peripheral's four pad 15, the second's two pad 14) whenever
+  // its macro is clocked; the first clock edge without it is reported once a converter,
+  // as the model reports a missing supply at gate level. A netlist (no OF_RTL_SIM) has
+  // the real connection, and the models check it themselves.
+`ifdef OF_HARDEN_ADC2ND
+  wire of_vref2_ok = (analog_io[14] === 1'b1) || (analog_noesd_io[14] === 1'b1);
+`endif
+  wire of_vref1_ok = (analog_io[15] === 1'b1) || (analog_noesd_io[15] === 1'b1);
+  `define OF_VREF_WATCH(K, MODEL, OK, PAD, REP) \
+    reg REP = 1'b0; \
+    always @(posedge MODEL.clk) if (!(OK) && !REP) begin \
+      REP = 1'b1; \
+      $display("[OPENFRAME] ERROR: ADC macro %0d clocked at %0t with its reference pad %0d not driven", K, $time, PAD); \
+    end
+`ifdef OF_ADC_MODEL_0
+  `OF_VREF_WATCH(0, `OF_ADC_MODEL_0, of_vref1_ok, 15, of_vref_rep0)
+`endif
+`ifdef OF_ADC_MODEL_1
+  `OF_VREF_WATCH(1, `OF_ADC_MODEL_1, of_vref1_ok, 15, of_vref_rep1)
+`endif
+`ifdef OF_ADC_MODEL_2
+  `OF_VREF_WATCH(2, `OF_ADC_MODEL_2, of_vref1_ok, 15, of_vref_rep2)
+`endif
+`ifdef OF_ADC_MODEL_3
+  `OF_VREF_WATCH(3, `OF_ADC_MODEL_3, of_vref1_ok, 15, of_vref_rep3)
+`endif
+`ifdef OF_HARDEN_ADC2ND
+`ifdef OF_ADC_MODEL_4
+  `OF_VREF_WATCH(4, `OF_ADC_MODEL_4, of_vref2_ok, 14, of_vref_rep4)
+  `OF_VREF_WATCH(5, `OF_ADC_MODEL_5, of_vref2_ok, 14, of_vref_rep5)
+`endif
+`endif
 `endif
 
   // power-on reset of the frame: released well before the testbench's NRST.
@@ -333,7 +380,10 @@ module nanosoc_chip_pads (
 
   `OF_PAD(u_pad24, 24, P0[ 0])  `OF_PAD(u_pad25, 25, P0[ 1])  `OF_PAD(u_pad26, 26, P0[ 2])  `OF_PAD(u_pad27, 27, P0[ 3])
   `OF_PAD(u_pad28, 28, P0[ 4])  `OF_PAD(u_pad29, 29, P0[ 5])  `OF_PAD(u_pad30, 30, P0[ 6])  `OF_PAD(u_pad31, 31, P0[ 7])
-  `OF_PAD(u_pad32, 32, P0[ 8])  `OF_PAD(u_pad33, 33, P0[ 9])  `OF_PAD(u_pad34, 34, P0[10])  `OF_PAD(u_pad35, 35, P0[11])
+  `OF_PAD(u_pad32, 32, P0[ 8])  `OF_PAD(u_pad33, 33, P0[ 9])  `OF_PAD(u_pad34, 34, P0[10])
+`ifndef OF_HARDEN_ADC2ND
+  `OF_PAD(u_pad35, 35, P0[11])
+`endif
   `OF_PAD(u_pad1, 1, P0[12])    `OF_PAD(u_pad2, 2, P0[13])    `OF_PAD(u_pad3, 3, P0[14])    `OF_PAD(u_pad4, 4, P0[15])
 
   `OF_PAD(u_pad21, 21, SWDIO)
@@ -344,9 +394,23 @@ module nanosoc_chip_pads (
   `OF_PAD_IN(19, of_se)
 
   // analog pads (15 reference, 16/17 ADC inputs), unused pads (12, 13, 22) and the
-  // programming strap FLASH_PROG (14: the pad's pull-down unless driven below)
+  // programming strap FLASH_PROG (14: the pad's pull-down unless driven below).
+  // With OF_HARDEN_ADC2ND pad 14 is the second reference (analog) and the strap is
+  // pad 35, which is then no port pin: the testbench's P0[11] reaches no pad.
   `OF_PAD(u_pad15, 15, pad[15])  `OF_PAD(u_pad16, 16, pad[16])  `OF_PAD(u_pad17, 17, pad[17])
   `OF_PAD(u_pad12, 12, pad[12])  `OF_PAD(u_pad13, 13, pad[13])  `OF_PAD(u_pad22, 22, pad[22])  `OF_PAD(u_pad14, 14, pad[14])
+`ifdef OF_HARDEN_ADC2ND
+  `OF_PAD(u_pad35, 35, pad[35])
+`ifdef OF_FP_NEG_PAD14
+  // a negative control: the programming strap driven on the OLD pad (14, analog on this
+  // chip): the chip is not held and passes nothing through, the programming must fail
+`define OF_FP_PAD pad[14]
+`else
+`define OF_FP_PAD pad[35]
+`endif
+`else
+`define OF_FP_PAD pad[14]
+`endif
 
   // ------------------------------------------------------- the board's flash
 `ifdef OF_FLASH
@@ -370,7 +434,7 @@ module nanosoc_chip_pads (
 `endif
   reg        of_prog = 1'b1, of_prog_drv = 1'b1;
   reg        ft_drv = 1'b0, ft_csb = 1'b1, ft_sck = 1'b0, ft_sdi = 1'b0;
-  assign pad[14] = of_prog_drv ? of_prog : 1'bz;
+  assign `OF_FP_PAD = of_prog_drv ? of_prog : 1'bz;
   assign P0[13]  = ft_drv ? ft_sdi : 1'bz;
   assign P0[14]  = ft_drv ? ft_csb : 1'bz;
   assign P0[15]  = ft_drv ? ft_sck : 1'bz;
@@ -862,13 +926,16 @@ module nanosoc_chip_pads (
     for (p = 0; p < 44; p = p + 1) begin : chk
       integer kind;
       if (p == 38)                                           kind = 1;
-      else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
 `ifdef OF_HARDEN_ADC2ND
-      // the second sensing peripheral's inputs: pads 22/23 and 10/11 are analog; the
-      // mode strap (pad 11) is then tied high inside the chip, so GPIO 5 is as it is
-      // with the strap high
-      else if (p == 10 || p == 11 || p == 22 || p == 23)     kind = 2;
+      // the second sensing peripheral: its inputs, pads 22/23 and 10/11, and its
+      // reference, pad 14, are analog; the programming strap is pad 35; the mode
+      // strap (pad 11) is tied high inside the chip, so GPIO 5 is as it is with the
+      // strap high
+      else if ((p >= 18 && p <= 20) || p == 35)              kind = 3;
+      else if (p == 10 || p == 11 || p == 22 || p == 23 || p == 14) kind = 2;
       else if (p == 5)                                       kind = 5;
+`else
+      else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
 `endif
       else if (p == 11)                                      kind = 4;
       else if (p == 0 || p == 3 || p == 8 || p == 39)        kind = 5;

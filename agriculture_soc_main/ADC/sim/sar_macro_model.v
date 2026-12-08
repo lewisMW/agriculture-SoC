@@ -49,6 +49,8 @@
 //                        +/-34 mV; 0: linear, VTRIM_LSB (5 mV) a code on each
 //                        side, +/-155 mV (the default until 8 Dec)
 //   +sar_macro_vtrim_unit=<v>  VTRIM_UNIT
+//   (TRIM_LAW 2, the binary trim of sar_macro_zg2: code c is c units of
+//   VTRIM_UNIT2 on its side, 32 levels; +sar_macro_vtrim_unit2=<v>)
 //   +sar_macro_verbose   print every decision
 //   +sar_macro_report    print each conversion's code: the first eight
 //                        decisions after sample falls, MSB first (sarlogic
@@ -111,6 +113,19 @@
 //     LIFT_HOLD of its falling edge breaks that rule: the model prints
 //     "sar_macro_model: ERROR" (once), counts it (the cell's n_lift_bad) and
 //     decides X for that conversion (in silicon: one wrong code at most).
+//   sar_macro_zg (and sar_macro_zg_r): both of the above on one core, pins of both
+//     (lift[1:0], samplep, samplez), each rule as it is: the sampling by samplep /
+//     samplez, then the lift on whatever the plates took (a zero with a lift is
+//     both plates at vn + the lift). LIFT_DEAD / +sar_macro_lift_dead: the lift
+//     pins ignored (stuck at 00), a bench's control; ZERO_DEAD as sar_macro_z's.
+//   sar_macro_zg2 (and sar_macro_zg2_r): the revision of sar_macro_zg with the same
+//     pins and the same rules; in the model the one difference is the comparator
+//     trim: BINARY weights 16-8-4-2-1 (TRIM_LAW 2: code c moves its side by c x
+//     VTRIM_UNIT2, 32 levels) where sar_macro_zg has 8-4-2-1-1 (17 levels). Its unit
+//     is NOT KNOWN yet (the trim cell is being designed): VTRIM_UNIT2 defaults to
+//     1.05 mV, half of today's unit, which keeps today's full range (an assumption;
+//     +sar_macro_vtrim_unit2 to change it). The stronger top-bit drivers are not
+//     modelled (they change settling, which the model does not have).
 // The comparator and the common mode (CM_LAW, +sar_macro_cm_law=1; default 0 =
 // off, as the model was until this round): the core's comparator takes longer to
 // decide the lower the common mode of its inputs (study adc-cm: 13 ns at 0.70 V,
@@ -141,6 +156,7 @@ module sar_macro #(
     parameter real    VTRIM_LSB = 5.0e-3,
     parameter integer TRIM_LAW  = 1,       // 1 the core's (VTRIM_UNIT), 0 linear (VTRIM_LSB)
     parameter real    VTRIM_UNIT = 2.1e-3,  // the extracted final macros: about 2.1 mV a unit
+    parameter real    VTRIM_UNIT2 = 1.05e-3, // TRIM_LAW 2 (sar_macro_zg2's binary trim): a unit, ASSUMED (see the header)
     parameter real    RAMP_LO   = -1.8,
     parameter real    RAMP_HI   = 1.8,
     parameter real    RAMP_T    = 1.0e-3,
@@ -181,7 +197,7 @@ module sar_macro #(
     reg [7:0] conv_code;         // decisions of the conversion under way
     integer   conv_bits, n_conv;
     integer   mode, n_samples, n_decisions, n_sup_err, gen, trim_law;
-    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit;
+    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit, vtrim_unit2;
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
@@ -204,7 +220,7 @@ module sar_macro #(
 
     initial begin
         mode = MODE; vref_v = VREF; vcm = VCM; vamp = VAMP; fin_hz = FIN_HZ;
-        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT;
+        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT; vtrim_unit2 = VTRIM_UNIT2;
         ramp_lo = RAMP_LO; ramp_hi = RAMP_HI; ramp_t = RAMP_T; ramp_t0 = 0.0; cpar = CPAR;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
         // the latch has no reset: it starts unknown, as in silicon, until the
@@ -228,6 +244,7 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_cpar=%f",    cpar))    ;
         if ($value$plusargs("sar_macro_trim_law=%d", trim_law))   ;
         if ($value$plusargs("sar_macro_vtrim_unit=%f", vtrim_unit)) ;
+        if ($value$plusargs("sar_macro_vtrim_unit2=%f", vtrim_unit2)) ;
         sp_seen = 1'b0; sz_seen = 1'b0; p_bad = 1'b0; z_err_none = 1'b0; z_err_both = 1'b0;
         n_cm_miss = 0; n_zero = 0; ideal_code = 0;
         n_znorm = 0; n_zneither = 0; n_zmixed = 0; n_zboth = 0;
@@ -243,7 +260,7 @@ module sar_macro #(
     // the threshold shift a trim code gives its side
     function real vt;
         input [4:0] c;
-        vt = (trim_law == 1) ? ((c + 1) / 2) * vtrim_unit : c * vtrim_lsb;
+        vt = (trim_law == 2) ? c * vtrim_unit2 : (trim_law == 1) ? ((c + 1) / 2) * vtrim_unit : c * vtrim_lsb;
     endfunction
 
     function real vdiff_at;            // vp - vn at time t (s)
@@ -742,6 +759,191 @@ module sar_macro_g_r (
     always @(lift) u_core.lift_c = lift;
     // the times lift moved where it must not (see the header), for a bench at the cell
     wire [31:0] n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+// sar_macro_zg (and sar_macro_zg_r): the zero of sar_macro_z on the core of sar_macro_g, in one
+// cell (ASIC_ours/macros/sar_macro_zg/README.md). Pins: sar_macro_hv's, plus samplep and samplez
+// (sar_macro_z's) and lift[1:0] (sar_macro_g's); sample NOT gated. In the model both variants'
+// rules act on the one core, each as it is in its parent's module:
+//   - the sampling is sar_macro_z's: when sample falls the N plate takes vn, the P plate vp if
+//     samplep was high during the sampling, the vn pad (+ VZ_RES) if samplez was; neither or both
+//     is an ERROR, as there;
+//   - the lift is sar_macro_g's, applied after the sampling to whatever the plates took: taken at
+//     the sampling (LIFT_HOLD), a change while sample is high or within LIFT_HOLD of its fall an
+//     ERROR and X for that conversion, as there;
+//   - together: a zero with a lift is both plates at vn + the lift. With CM_LAW on, a zero with
+//     lift 1x and vn at ground decides at a common mode of VREF/2 and reads mid-scale; the same
+//     with lift 00 decides at a common mode of 0 V and misses its decisions (the bench's control).
+// Parameters ZERO_DEAD (or +sar_macro_zero_dead): samplez ignored, as in sar_macro_z; LIFT_DEAD
+// (or +sar_macro_lift_dead): the lift pins ignored, as if stuck at 00 (a bench's control that the
+// lift reaches the cell; no ERROR line is printed for either). The counters of both parents.
+module sar_macro_zg #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+module sar_macro_zg_r #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+// sar_macro_zg2 / sar_macro_zg2_r: sar_macro_zg's text with the binary trim (TRIM_LAW 2; see the header)
+module sar_macro_zg2 #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro #(.TRIM_LAW(2)) u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+module sar_macro_zg2_r #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro #(.TRIM_LAW(2)) u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
 endmodule
 
 `endif

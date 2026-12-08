@@ -20,9 +20,11 @@
  *     judged), and the first has stored samples of its own meanwhile (one is printed as "sample 0x...").
  *  6. the control bits of the improved macros (register 0x100 of the second peripheral): a conversion with
  *     converter 0's zero bit set is printed as "zero2 0x...", one with converter 1's lift at 11 (after one
- *     discarded) as "lift2 0x...", one with all bits 0 again as "plain2 0x...". Judged here: they arrive, no
- *     lane 1 at a rail. What the words must be depends on the macros of the build: sim/run_adc2nd.sh judges
- *     that (a zero reads mid-scale on sar_macro_z).
+ *     discarded) as "lift2 0x...", one with converter 1's zero (bit 10) and converter 0's lift at 10 (bits
+ *     [3:2]) as "zl2 0x..." (the third bit of each converter on sar_macro_zg; plain storage on other builds),
+ *     one with all bits 0 again as "plain2 0x...". Judged here: they arrive, no lane 1 at a rail where it is
+ *     not a zero. What the words must be depends on the macros of the build: sim/run_adc2nd.sh judges that (a
+ *     zero reads mid-scale on sar_macro_z and sar_macro_zg).
  * Ends with "** TEST PASSED **" or "** TEST FAILED **". (The check texts are short: the program must fit
  * 4 kbyte.)
  *
@@ -207,10 +209,13 @@ int main(void)
     if (sensing_adc_convert(BASE2, &s2) != 0) bad++;            /* one discarded after a change of the lift */
     if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 2u)) bad++;
     sp_str_hex_nl("lift2 ", s2);
+    R(BASE2, SENSING_ADC_R_AUX) = SENSING_ADC_AUX_ZERO1 | SENSING_ADC_AUX_LIFT0(2u);
+    if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 1u)) bad++;
+    sp_str_hex_nl("zl2 ", s2);
     R(BASE2, SENSING_ADC_R_AUX) = 0u;
     if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 2u)) bad++;
     sp_str_hex_nl("plain2 ", s2);
-    SC_CHECK(bad == 0u, "aux bits: 4 conversions");
+    SC_CHECK(bad == 0u, "aux bits: 5 conversions");
 
     /* as found: the second's converters off again, polling as it was */
     sensing_adc_select(BASE2, 0u);

@@ -27,7 +27,13 @@ Options (defaults in brackets; paths default relative to this script)
                       as many placements as it names it: adc_macros.py]
   --expect PIN=NET    a supply pin and the top-level net it must be on; repeat for
                       every supply pin. Giving any replaces the whole default:
-                      [vdda=vccd2 vssa=vssd2 vref=<pad 15's pin, from config.tcl's adc_vref_pin>]
+                      [vdda=vccd2 vssa=vssd2 vref=<per converter: pad 15's pin, from
+                      config.tcl's adc_vref_pin; with config.tcl's adc_vref2 pad 14's for
+                      the second sensing peripheral's converters (adc_macros.py vref)>]
+                      With the default, a placement's vref is judged against ITS
+                      converter's reference: the converter is found by the net of the
+                      placement's plus input (vp, vinp): the pad it is on names the
+                      converter(s) (adc_macros.py pads), and they must share one reference.
   --top NAME          top cell of the layout netlist [openframe_project_wrapper]
   --instances N       placements expected in the layout, with one --macro only
                       [as many as config.tcl's adc_macros names the macro]
@@ -92,12 +98,36 @@ def vref_pin():
     return adc_macros.vref_net()
 
 
+PER_CONVERTER = "per converter"   # the default expectation of vref: each placement its converter's
+
+
+def placement_vref(m, describe, macro):
+    """(the reference net this placement's vref must be on, how it was found) or (None, why):
+    the converter(s) whose plus input is on the pad its plus input's net is (adc_macros.py pads),
+    and their reference (adc_macros.py vref)"""
+    plus = adc_macros.signal_pins(macro)["inputs"][0]
+    if plus not in m:
+        return None, "the placement has no %s pin, so its converter is not known" % plus
+    name, is_port = describe(m[plus])
+    mm = re.match(r"^analog_io\[(\d+)\]$", name)
+    if not (is_port and mm):
+        return None, "its %s is on %s, not on a pad's analog_io port, so its converter is not known" % (plus, name)
+    pad = int(mm.group(1))
+    convs = [c for c, (pp, _) in enumerate(adc_macros.input_pads()) if pp == pad]
+    if not convs:
+        return None, "its %s is on pad %d, which is no converter's plus input (adc_macros.py pads)" % (plus, pad)
+    nets = sorted(set(adc_macros.vref_nets()[c] for c in convs))
+    if len(nets) != 1:
+        return None, "converters %s (plus input on pad %d) have references %s" % (convs, pad, nets)
+    return nets[0], "converter%s %s by its %s on pad %d" % ("s" if len(convs) > 1 else "", ",".join(map(str, convs)), plus, pad)
+
+
 def config_instances(macro):
     """how many ADC instances use <macro>: ../Cadence/scripts/config.tcl's adc_macros"""
     return adc_macros.instances().count(macro)
 
 
-DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=" + vref_pin()]
+DEFAULT_EXPECT = ["vdda=vccd2", "vssa=vssd2", "vref=" + PER_CONVERTER]
 TIE_MASTER = re.compile(r"conb", re.I)
 TIE_PINS = {"HI", "LO"}
 
@@ -397,7 +427,13 @@ def check_views(a, expect):
 
     if a.cvc_power:
         d = cvc_power(a.cvc_power)
+        items = []
         for p, net in expect.items():
+            if net == PER_CONVERTER:
+                items += [(p, v) for v in sorted(set(adc_macros.vref_nets()))]
+            else:
+                items.append((p, net))
+        for p, net in items:
             if p not in volt:
                 continue
             v = cvc_volts(d, net)
@@ -533,7 +569,7 @@ def check_layout(a, path, expect, lef_all, lef_sup):
             if p in m:
                 scope, local = m[p]
                 interest[scope_def[scope]][local].add(m[p])
-    for net in set(expect.values()):
+    for net in set(n for v in expect.values() for n in (sorted(set(adc_macros.vref_nets())) if v == PER_CONVERTER else [v])):
         for p in subs[top]:
             if norm(p) == net:
                 interest[top][p].add(((), p))
@@ -604,6 +640,12 @@ def check_layout(a, path, expect, lef_all, lef_sup):
             ties = {k: n for k, n in u.items() if TIE_MASTER.search(k[0]) and k[1] in TIE_PINS}
             want = expect.get(p)
             line = "%-5s -> %-16s %s" % (p, name, "top-level port" if is_port else "NOT a top-level port")
+            if want == PER_CONVERTER:
+                want, how = placement_vref(m, describe, macro)
+                if want is None:
+                    fail("layout", "%s; its expected reference is not known: %s" % (line, how))
+                    continue
+                line += " (%s: %s)" % (how, want)
             if want is None:
                 fail("layout", "%s; no expected rail for this pin (with it: %s)" % (line, summary(u)))
             elif name != want:
