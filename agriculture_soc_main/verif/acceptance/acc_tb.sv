@@ -192,14 +192,18 @@ module acc_tb #(
 
     // Analog input of the macro's behavioural model: a DC difference that
     // converts to code c with the trims now on the macro's pins (mid-code).
-    // The macro's decision: vp side wins when vp - vn + vos + (trima - trimb)*lsb
-    // > 0 at its pins (the core's trim sense).
+    // The macro's decision: vp side wins when vp - vn + vos + vt(trima) - vt(trimb)
+    // > 0 at its pins (the core's trim sense), vt the model's trim law (the
+    // core's, ceil(code/2) units, by default; or linear).
     real vref_now;
+    function automatic real acc_vt(input int c);
+        return (`ACC_AFE.trim_law == 1) ? ((c + 1) / 2) * `ACC_AFE.vtrim_unit : c * `ACC_AFE.vtrim_lsb;
+    endfunction
     task automatic set_code(input int c);
         real vd;
         vref_now = `ACC_AFE.vref_v;
         vd = (real'(c) + 0.5 - 128.0) * vref_now / 128.0
-             - (real'(`ACC_AFE.trima) - real'(`ACC_AFE.trimb)) * `ACC_AFE.vtrim_lsb;
+             - (acc_vt(`ACC_AFE.trima) - acc_vt(`ACC_AFE.trimb));
         `ACC_AFE.mode = 2;
         `ACC_AFE.vdc  = vd;
     endtask

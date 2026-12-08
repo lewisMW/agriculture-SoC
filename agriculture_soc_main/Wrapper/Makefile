@@ -34,7 +34,7 @@
 #                 random run (equiv/equiv_long_tb.sv; EQ_SEEDS, EQ_OPS), also
 #                 with 2 and 4 ADC instances (EQ_SEEDS16)
 #
-#   STUB_RTC=1    PL031 stand-in (no ARM IP; NOT sign-off)
+#   (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 # Explicit file lists - never glob (rev0 and both files of module
 # adc_apb_wrapper_rev2 and other benches live here).
 # One core / BUILD_ROOT: see ../verif/block_tb.mk.
@@ -187,8 +187,9 @@ lec:
 	      echo "set mapping method -unreach"; echo "set system mode lec"; echo "report unmapped points"; \
 	      echo "add compared points -all"; echo "compare"; echo "report compare data -summary"; \
 	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$c.do; \
+	    : > $(EQ_DIR)/lec/lec_$$c.log; \
 	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$c.do > lec_$$c.out 2>&1 ); \
-	    if [ $(EQ_DIR)/lec/lec_$$c.log -nt $(EQ_DIR)/lec/lec_$$c.do ]; then \
+	    if [ -s $(EQ_DIR)/lec/lec_$$c.log ]; then \
 	        cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log; \
 	    else \
 	        echo "$$c: Conformal wrote no log for this run (licence? see $(EQ_DIR)/lec/lec_$$c.out)"; \

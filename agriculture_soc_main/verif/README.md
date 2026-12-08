@@ -57,9 +57,11 @@ python3 verif/signoff.py --only gap,clo   # a subset
 ```
 
 Most steps need the licensed ARM IP (Cortex-M0, CMSDK, PL031), found through
-`ARM_IP_LIBRARY_PATH`. With `STUB_RTC=1` the RTC steps run against a
-behavioural PL031 stand-in instead; that verdict is marked STUB and does not
-count for sign-off. `BUILD_ROOT=<dir>` puts build directories on a local disk.
+`ARM_IP_LIBRARY_PATH`. There is no PL031 stand-in in the repository (the
+`STUB_RTC=1` option that named one is refused); without the licensed RTC block,
+`SENS_CFG=open` builds the first team's RTC control, which needs no PL031 (the
+acceptance regression's `--config open`). `BUILD_ROOT=<dir>` puts build
+directories on a local disk.
 Builds are single-core by design (`verif/verilator_1core.mk`).
 
 Each run writes `verif/cov/SIGNOFF_REPORT.txt` and

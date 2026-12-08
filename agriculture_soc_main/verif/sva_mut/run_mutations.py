@@ -12,8 +12,8 @@ fired ("Assertion failed in ...<name>").
 
     python3 verif/sva_mut/run_mutations.py            all mutations
     python3 verif/sva_mut/run_mutations.py fifo_ptr   only some (by id)
-    STUB_RTC=1 / BUILD_ROOT=dir as for the other targets (BUILD_ROOT defaults
-    to /tmp/sens_build).
+    BUILD_ROOT=dir as for the other targets (defaults to /tmp/sens_build).
+    (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open.)
     SENS_CFG=present (default) / ref2026 as verif/sens_rtl.mk: the state
     machine and the wrapper mutated and built are the present chip's
     (FSM/wrapper_control.v, Wrapper/adc_apb_wrapper_rev1.v) or the 2026 files
@@ -44,7 +44,7 @@ def P(*a):
 SARLOGIC = os.path.join(REPO, "analog/cadence/sar_adc/sarlogic/functional/verilog.v")
 ADC = [P("ADC/sar_adc.v"), SARLOGIC, P("ADC/sim/sar_macro_model.v")]
 if STUB:
-    RTC_IP, RTC_DEF = [P("verif/stubs/pl031_stub.v")], ["-DPL031_STUB"]
+    sys.exit("run_mutations: STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open")
 else:
     arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
     ipdir = os.path.join(arm, "PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source")

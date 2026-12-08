@@ -43,32 +43,45 @@
 //   0x100 pll_control   (RW)
 //   0x104 amux          (RW) [1:0] input select
 //   0x108 adc_trigger   (WO) bit0=1 -> manual one-shot sample
-//   0x10C adc_cal       (RW) [NUM_ADC_INSTANCES-1:0] bit i = 1 -> instance i's next
-//                            conversion runs the calibration path (one instance:
-//                            bit0, as before)
+//   0x10C adc_cal       (RW) [NUM_ADC_INSTANCES-1:0] a level, not a one-shot: while
+//                            bit i = 1, every conversion instance i starts is a
+//                            calibration (its lane reads 0x00; a trigger runs
+//                            two), so clear the bit after the calibration (one
+//                            instance: bit0, as before)
 //   0x110 adc_clkdiv    (RW) [7:0] PCLK cycles per half period of the ADC clock
 //                            (reset ADC_CLK_DIV; 0 selects ADC_CLK_DIV as well)
-//   0x114 adc_samplediv (RW) [7:0] the same while the ADC is sampling: sets the
-//                            length of the sampling phase only; 0 = as adc_clkdiv
-//                            (reset ADC_SAMPLE_DIV: 8, a sampling phase of 16
-//                            PCLK cycles. With 8 cycles at 33 MHz, 240 ns, the
-//                            extracted ADC carries 1.4 % of the previous sample
-//                            over; from 400 ns up it does not)
+//   0x114 adc_samplediv (RW) [7:0] the same while the ADC is sampling: the
+//                            sampling phase is 2 x adc_samplediv PCLK cycles
+//                            (adc_samplediv + 1 when adc_clkdiv is 1); 0 = as
+//                            adc_clkdiv (reset ADC_SAMPLE_DIV: 8, 16 cycles).
+//                            While one instance calibrates, it also sets the
+//                            others' half period. Board rule: the sampling
+//                            phase and every half period at least 400 ns (at
+//                            10 MHz adc_clkdiv >= 4 and adc_samplediv 0 or
+//                            >= 4; the reset values hold up to 10 MHz only)
 //   0x118 irq_enable    (RW) [0] interrupt while the FIFO holds a sample
 //                            [1] interrupt while the FIFO is full (reset 0)
 //   0x11C adc_inst_en   (RW) [NUM_ADC_INSTANCES-1:0] ADC instance enables (reset
-//                            all 1); the other bits read 0
+//                            all 1); the other bits read 0. An instance enabled
+//                            during a capture joins the others' next conversion:
+//                            its lane never holds a result from before
 //   0x120 adc_inst_num  (RO) NUM_ADC_INSTANCES
 //   0x124 adc_inst_rst  (RW) [NUM_ADC_INSTANCES-1:0] bit i = 1 holds ADC instance i
 //                            in reset (its state, result and calibration trim);
-//                            meanwhile it takes no part in captures, lane 0
-//                            (reset 0)
+//                            meanwhile it takes no part in captures, lane 0,
+//                            and its trim read-back is 31 (0x130) and 0 (0x134),
+//                            which is not a calibration end stop; 15 and 16
+//                            after the release until it calibrates (reset 0)
 //   0x130 adc_trima     (RO) instance i in [8i+4:8i]: the code on ADC instance i's
-//                            trima pin, in the macro's sense: sarlogic's trimb, or
-//                            the override below
+//                            trima pin, in the macro's sense: sarlogic's trimb,
+//                            or, while its adc_trim_ovr bit is set, the override
+//                            (the calibration's own code cannot be read then)
 //   0x134 adc_trimb     (RO) the same for trimb: sarlogic's trima, the code its
-//                            calibration found (16 after reset; 0 or 31: the
-//                            calibration ran to an end stop), or the override
+//                            calibration found (16 after reset; 0 or 31 after a
+//                            calibration: it ran to an end stop), or the
+//                            override. Read both with the instance idle: during
+//                            a calibration they change on the ADC clock, and a
+//                            read can be torn
 //   0x138 adc_trima_ovr (RW) instance i in [8i+4:8i]: the trima code instance i's
 //                            macro takes while its adc_trim_ovr bit is set (reset 0)
 //   0x13C adc_trimb_ovr (RW) the same for trimb (reset 0)
@@ -83,8 +96,10 @@
 //                            i.e. half the PCLK frequency in Hz (reset
 //                            RTC_PRESCALE_RESET). The tick itself is divided
 //                            from PCLK outside this block, from RTC_PRESCALE.
-// Change adc_clkdiv, adc_samplediv, adc_inst_en and the trim override (0x138-0x140)
-// only while the ADC is idle.
+// Change adc_clkdiv, adc_samplediv and the trim override (0x138-0x140) only while
+// the ADC is idle (autonomous polling off, rtc_ctrl bit0 = 0, and then
+// status[3:2] = 0: otherwise a trigger can start a capture between the two).
+// adc_inst_en and adc_inst_rst may change at any time (lane 0 while inactive).
 //
 // NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;
 // agriculture_soc_main/ADC/extra_adc_instances.md); a FIFO entry holds all

@@ -11,14 +11,13 @@
 #   make <bench>       one functional run   (bench names: see BENCHES below)
 #   make code_<bench>  one code-coverage run
 #   make free          fifo fsm adc adccal + report             (no ARM IP)
-#   make all           every bench + soak + report              (ARM IP or STUB_RTC=1)
+#   make all           every bench + soak + report              (ARM IP)
 #   make code          every code-coverage run + code_holes.py --gate
 #   make report        merge coverage_*.dat (+ the two UVM runs if present),
 #                      holes.py with waivers.txt: HIT / WAIVED / HOLE
 #   make gate          report, non-zero exit on any unwaived hole or viol_ hit
 #   make soak SEEDS=n  WRP-6 soak, one coverage file per seed
-#   STUB_RTC=1         verif/stubs/pl031_stub.v instead of the ARM PL031
-#                      (no ARM IP needed; re-run with the real PL031 for sign-off)
+#   (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 #   BUILD_ROOT=<dir>   build directories on another disk (verilator_1core.mk)
 #
 # Benches (name = top module + its sources + the coverage models bound in):
@@ -39,12 +38,10 @@ ROOT = ../..
 OBJ  = $(if $(BUILD_ROOT),$(BUILD_ROOT)/cov,.)
 
 ifeq ($(STUB_RTC),1)
-  RTC_FILES = ../stubs/pl031_stub.v
-  RTC_INC   = -DPL031_STUB
-else
-  RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
-  RTC_INC   = -I$(RTC_IP)
+  $(error STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 endif
+RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
+RTC_INC   = -I$(RTC_IP)
 
 # The SAR ADC: synthesisable sar_adc + sarlogic, plus the sim-only behavioural
 # model of the macros on the core (the comparator's latch is inside them).

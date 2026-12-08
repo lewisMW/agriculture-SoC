@@ -15,10 +15,15 @@
  *
  *   0x130 trima      (RO) the code on instance i's macro pin trima, in the
  *                         macro's sense: the complement of the calibration's
- *                         code, or the override.
+ *                         code, or the override while it is on (the
+ *                         calibration's own code cannot be read then).
  *   0x134 trimb      (RO) the code on the macro pin trimb: the code the
  *                         calibration found (16 after reset), or the override.
  *                         0 or 31 after a calibration: it ran to an end stop.
+ *                         An instance held in adc_inst_rst (0x124) reads 31
+ *                         (0x130) and 0 (0x134): that is not an end stop.
+ *                         Read with the converter idle: during a calibration
+ *                         a read can be torn.
  *   0x138 trima_ovr  (RW) the trima code the macro takes while overridden.
  *   0x13C trimb_ovr  (RW) the trimb code the macro takes while overridden.
  *                         (both: byte lanes, a write changes only the lanes it
@@ -48,7 +53,8 @@
 #define SENSING_ADC_TRIM_LANE(v, i)      (((uint32_t)(v) >> (8u * (uint32_t)(i))) & SENSING_ADC_TRIM_MASK)
 /* a register value with code c in instance i's lane */
 #define SENSING_ADC_TRIM_TO_LANE(c, i)   (((uint32_t)(c) & SENSING_ADC_TRIM_MASK) << (8u * (uint32_t)(i)))
-/* 1 when a calibration code sits at an end stop */
+/* 1 when a calibration code sits at an end stop (meaningful after a calibration,
+ * with the override off and the instance not held in adc_inst_rst) */
 #define SENSING_ADC_TRIM_AT_END(c)       ((((c) & SENSING_ADC_TRIM_MASK) == SENSING_ADC_TRIM_END_LO) || \
                                           (((c) & SENSING_ADC_TRIM_MASK) == SENSING_ADC_TRIM_END_HI))
 

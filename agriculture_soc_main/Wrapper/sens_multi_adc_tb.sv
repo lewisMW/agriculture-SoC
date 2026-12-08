@@ -30,6 +30,13 @@
 //         (it returns to sWait with its calibration trim at the reset value
 //         and samples in step with the others); and (N > 1) put in reset in
 //         the middle of a capture, which completes with its lane 0.
+//   MA-7  a converter enabled while a capture waits (the stale lane): the
+//         last instance, disabled, its input moved, and enabled again while
+//         the state machine waits for the converters (MEASUREMENT_START; with
+//         N = 1, ADC_WARMUP, as no converter is active). Its lane
+//         in that capture must be a conversion of the new input (the code a
+//         fresh sample gives), not the result it held from before it was
+//         disabled. Fails on the logic before the fix (inst_fresh in sar_adc).
 // The SVA (sensing_assertions.sv) check on every sar_clk edge that the
 // active instances start together, and on every instance its own sarlogic.
 //
@@ -74,17 +81,25 @@ module sens_multi_adc_tb #(
     // so each is named here; odd instances are sar_macro_hv, whose model is
     // sar_macro under u_core.
     wire [4:0] trima [N];
+    // set_vdc(k, v) moves instance k's input later on (MA-7)
+    real vdc_req [N];
+    int  vdc_gen [N];
     for (genvar k = 0; k < N; k++) begin : g_inst
+        initial vdc_gen[k] = 0;
         if (k == 0) begin : g0
             initial begin #1; uut.u_adc.u_afe.mode = 2; uut.u_adc.u_afe.vdc = -0.6; end
+            always @(vdc_gen[k]) uut.u_adc.u_afe.vdc = vdc_req[k];
             assign trima[k] = uut.u_adc.trima;
         end else begin : gk
             if (k == 1) begin : m1
                 initial begin #1; uut.u_adc.\g_adc[1] .u_afe.u_core.mode = 2; uut.u_adc.\g_adc[1] .u_afe.u_core.vdc = -0.6 + 0.4 * k; end
+                always @(vdc_gen[k]) uut.u_adc.\g_adc[1] .u_afe.u_core.vdc = vdc_req[k];
             end else if (k == 2) begin : m2
                 initial begin #1; uut.u_adc.\g_adc[2] .u_afe.mode = 2; uut.u_adc.\g_adc[2] .u_afe.vdc = -0.6 + 0.4 * k; end
+                always @(vdc_gen[k]) uut.u_adc.\g_adc[2] .u_afe.vdc = vdc_req[k];
             end else begin : m3
                 initial begin #1; uut.u_adc.\g_adc[3] .u_afe.u_core.mode = 2; uut.u_adc.\g_adc[3] .u_afe.u_core.vdc = -0.6 + 0.4 * k; end
+                always @(vdc_gen[k]) uut.u_adc.\g_adc[3] .u_afe.u_core.vdc = vdc_req[k];
             end
             assign trima[k] = uut.u_adc.g_adc[k].trima;
         end
@@ -394,6 +409,54 @@ module sens_multi_adc_tb #(
             sample_one("MA-6 mid-capture, released", r);
             sample_one("MA-6 mid-capture, released", r);
             check_in_step("MA-6 mid-capture, released");
+        end
+
+        // ---------------------------------------------------------- MA-7
+        $display("--- MA-7 a converter enabled while a capture waits ---");
+        begin
+            int k;
+            logic [7:0] c_old, c_got, c_new;
+            k = N - 1;
+            wait_idle();
+            // its input before: -0.6 + 0.4 k V (k > 0) or -0.6 V; the code it holds
+            sample_one("MA-7 before", r);
+            c_old = r[8*k +: 8];
+            wr(A_INST_EN, ALL & ~(N'(1) << k));
+            if (N > 1) sample_one("MA-7 instance disabled", r);
+            wait_idle();
+            // the input moves by +0.9 V (about 64 codes) while it is disabled
+            vdc_req[k] = ((k == 0) ? -0.6 : -0.6 + 0.4 * k) + 0.9;
+            vdc_gen[k] = vdc_gen[k] + 1;
+            cyc(2);
+            p0 = n_push;
+            if (N == 1) tmo_expected = 1'b1;    // (re-armed below: no timeout may happen)
+            wr(A_TRIG, 32'h1);
+            // the capture waits for the converters: MEASUREMENT_START (4), or ADC_WARMUP (3)
+            // when no converter is active (N = 1)
+            begin automatic int g = 0; while (uut.u_ctrl.state != 3'd4 && !(N == 1 && uut.u_ctrl.state == 3'd3) && g < 4000) begin cyc(1); g++; end end
+            check(uut.u_ctrl.state == 3'd4 || uut.u_ctrl.state == 3'd3, "MA-7 the capture waits for the converters");
+            cyc(2);
+            wr(A_INST_EN, ALL);                 // the converter comes back during the capture
+            tmo_expected = 1'b0;
+            begin automatic int i = 0; while (n_push == p0 && i < 8000) begin cyc(1); i++; end end
+            check(n_push - p0 == 1, "MA-7 the capture completes");
+            rd(A_MEAS_LO, r); void'(pushed.pop_front());
+            c_got = r[8*k +: 8];
+            wait_idle();
+            sample_one("MA-7 after, a fresh sample", r);
+            c_new = r[8*k +: 8];
+            $display("INFO MA-7 instance %0d: held 0x%02h from before, fresh code of the new input 0x%02h, lane in the capture 0x%02h",
+                     k, c_old, c_new, c_got);
+            check((c_old > c_new ? c_old - c_new : c_new - c_old) > 8,
+                  $sformatf("MA-7 the input moved enough to tell a stale lane (0x%02h -> 0x%02h)", c_old, c_new));
+            check((c_got > c_new ? c_got - c_new : c_new - c_got) <= 1,
+                  $sformatf("MA-7 lane %0d of the capture is a conversion of the new input (0x%02h, fresh 0x%02h, held 0x%02h)%s",
+                            k, c_got, c_new, c_old, (c_got == c_old) ? ": STALE LANE" : ""));
+            // the input back where it was
+            vdc_req[k] = (k == 0) ? -0.6 : -0.6 + 0.4 * k;
+            vdc_gen[k] = vdc_gen[k] + 1;
+            cyc(2);
+            sample_one("MA-7 input back", r);
         end
 
         // --------------------------------------------------------- summary

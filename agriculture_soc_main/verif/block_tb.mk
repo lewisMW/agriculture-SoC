@@ -4,7 +4,9 @@
 #
 # Gives every block makefile:
 #   - the single-core / memory-capped Verilator settings (verilator_1core.mk)
-#   - STUB_RTC=1   PL031 stand-in instead of the ARM IP (no ARM IP needed; NOT sign-off)
+#   - (STUB_RTC=1 is refused: the PL031 stand-in it named was never in the
+#     repository; without the licensed RTC block use SENS_CFG=open, which builds
+#     the first team's RTC control and needs no PL031)
 #   - BUILD_ROOT   build directories on another disk (see verilator_1core.mk)
 #   - explicit file lists for the sensing DUT (never glob the block directories:
 #     they hold legacy revisions and other testbenches)
@@ -24,14 +26,12 @@ VERIF  = $(BLOCK_MK_DIR)
 OBJ    = $(if $(BUILD_ROOT),$(BUILD_ROOT)/$(notdir $(CURDIR)),.)
 
 ifeq ($(STUB_RTC),1)
-  RTC_FILES = $(VERIF)stubs/pl031_stub.v
-  RTC_INC   = -DPL031_STUB
-else
-  # The PL031 kit directory is a flat directory of IP modules with no
-  # testbenches, so taking every .v in it is safe (unlike the block dirs).
-  RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
-  RTC_INC   = -I$(RTC_IP)
+  $(error STUB_RTC=1: the PL031 stand-in it named (verif/stubs/pl031_stub.v) is not in the repository. Without the licensed RTC block, build SENS_CFG=open (the first team's RTC control, no PL031), as acceptance.sh --config open does)
 endif
+# The PL031 kit directory is a flat directory of IP modules with no
+# testbenches, so taking every .v in it is safe (unlike the block dirs).
+RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
+RTC_INC   = -I$(RTC_IP)
 
 # SAR ADC: synthesisable sar_adc + sarlogic, and the simulation-only
 # behavioural model of the macros (sar_macro, sar_macro_hv, mirrored cells;
