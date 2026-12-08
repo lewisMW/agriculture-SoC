@@ -187,8 +187,9 @@ lec:
 	      echo "set mapping method -unreach"; echo "set system mode lec"; echo "report unmapped points"; \
 	      echo "add compared points -all"; echo "compare"; echo "report compare data -summary"; \
 	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$c.do; \
+	    : > $(EQ_DIR)/lec/lec_$$c.log; \
 	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$c.do > lec_$$c.out 2>&1 ); \
-	    if [ $(EQ_DIR)/lec/lec_$$c.log -nt $(EQ_DIR)/lec/lec_$$c.do ]; then \
+	    if [ -s $(EQ_DIR)/lec/lec_$$c.log ]; then \
 	        cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log; \
 	    else \
 	        echo "$$c: Conformal wrote no log for this run (licence? see $(EQ_DIR)/lec/lec_$$c.out)"; \
