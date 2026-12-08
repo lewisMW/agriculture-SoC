@@ -360,8 +360,9 @@ LVS on the merged GDS confirms the join (below).
 
 `signoff/` wraps the chip flow's scripts (`ASIC_ours/Cadence/signoff`, whose README
 explains them) for the wrapper. `signoff/run_chain.sh <build tree> $R` runs them all in
-order on a build (its header has each step's time, memory and pass); one by one, with
-run output outside the repo, in any directory `$R`:
+order on a build (its header has each step's time, memory and pass; in lanes, with a
+verdict: "The chain in lanes" below); one by one, with run output outside the repo, in
+any directory `$R`:
 
 ```
 signoff/run_stream_out.sh $R/stream PDK_ROOT=<sky130A directory>   # merged GDS + netlists, ~1 min
@@ -395,6 +396,85 @@ cf precheck --project-root <project_dir>
 Use a new `$R` for each run: `run_scan_check.sh` reuses a netlist it finds in its
 output directory. (`run_sta.sh` removes an earlier run's summary first; several
 runners move an existing output directory aside.)
+
+### The chain in lanes, its verdict, and what each check expects (8 Dec 2026)
+
+The chip is built in variants (four or six converters, several memory arrangements,
+with or without the flash read block), so no check may carry a count of its own.
+Each check that counts or names something takes its expectation from the
+configuration, prints it, and fails on a difference. The one place is
+`signoff/adc_macros.py`: the converters of the build (`config.tcl`'s `adc_macros`
+cut to `adc_instances`, or the build's own record `Cadence/outputs/of_adc_macros.txt`
+when the flow wrote one), how they are spread over sensing peripherals (`groups`:
+four in the first, the others in the second), and the pads of each converter's
+inputs (`pads`).
+
+| Step (`<out>/<step>.out`) | What it expects | A difference it now catches |
+| --- | --- | --- |
+| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the configuration's, converter by converter and peripheral by peripheral; the memory blocks are listed, and compared with `CENSUS_EXPECT="<cell>=<n> ..."` when given; the round's features are named as the netlist shows them | a build whose switch fell back, or a stream-out of another build |
+| `lvs` (`check_macro_supplies.py`), `lvsfull` (`lvs_isolate_macros.py`) | as many placements of each macro kind as configured; each supply pin on its rail; the substrate marker over every macro | a macro left without the marker; a kind too many |
+| `antenna` (`antenna_adc.py`), `macrogds` (`adc_macro_gds_check.py`) | the placements per kind; the known item per macro kind (a kind without an entry has none: every net of it over a limit fails) | a macro the check did not find, and so did not check |
+| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening `config.tcl` names); a block without a record: none; nothing in our routing | a new block or macro kind with items nobody judged |
+| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; every scan flop on no chain is in the mode-capture block (16 cells) | a scan cell stitched nowhere |
+| `rom` (`run_romcheck.sh`) | the image's sha256 is the recorded one; every word of the synthesised ROM (as many as its address width gives) equals the image | a ROM that changed without its record |
+| `adcscan` (`adc_scan_map.py`, `tb_adc_scan.v`) | the macros are the configuration's; one run per sensing peripheral, each with its converters enabled | a peripheral that was never exercised |
+| `sta` (`run_sta.sh`) | one comparator clock gate per converter, each with its check lines; one ADC clock divider per sensing peripheral; every expected view | a gate or a divider that was not timed |
+| `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
+| `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
+| `atpg` (`atpg_cutpoints.py`) | one stand-in per configured converter; one block per sensing peripheral | a converter whose decision ATPG saw as unknown |
+| the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
+
+`signoff/chain_verdict.sh <out>` reads the result: one line per step, from the status
+file and from the pass mark in the step's own output (a tool that ended with status 0
+without judging does not pass), then `CHAIN: PASS`, `FAIL` or `INCOMPLETE`.
+`--before-submission` requires only what nothing may be sent without (below).
+
+The steps need not run one after another. With `CHAIN_JOIN=1` several `run_chain.sh`
+share one output directory, each with its own steps; `wait:<step>` holds a lane until
+a step of another lane has passed; `CHAIN_LOCK_INNOVUS=innovus2` and
+`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. Three lanes and
+two long runs beside them (`$T` the build tree, `$O` a new directory per build):
+
+```
+CHAIN_JOIN=1 CHAIN_DRC_ARGS="--min-free-gb 12" signoff/run_chain.sh $T $O stream lvs drc lvsfull fill   # A: layout, Pegasus
+CHAIN_JOIN=1 CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
+    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff lec                                      # B: database
+CHAIN_JOIN=1 signoff/run_chain.sh $T $O wait:stream antenna antchip                                    # C: KLayout
+CHAIN_JOIN=1 ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg                               # ATPG, hours
+PRECHECK_PDK_FROM=<an existing project's dependencies> \
+    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>                      # the shuttle's precheck
+signoff/chain_verdict.sh $O
+```
+
+On the four-converter chip of 8 Dec the three lanes take about 33, 35 and 23 minutes
+by the steps' own times (stream 1, lvs 2, drc 6, lvsfull 2, fill 22; scan 3, sta 9.5,
+the input and rail checks 6 to 17, lec 4; antenna 4 to 9, antchip 17.5) against 90
+minutes one after another; the lanes have not yet been run side by side on a build
+(the figure is the sum of measured steps). Memory: lvs 10 GB, fill 9, drc 8, lec 6,
+antenna 4.3 to 5.3 (measured; not the 3 the header had), sta and the rail check 5,
+the precheck up to 10. The DRC, the fill's DRC and the precheck each wait for free
+memory before they start, so on a 32 GB machine the lanes fall back to one after
+another under pressure instead of failing. One chain run leaves 4.7 GB (the fill 2.0,
+lvs 1.0, the stream-out 0.7).
+
+What must have passed before anything is sent: the stream-out with its census, the
+black-box LVS with the macro supplies and the port ties, both antenna checks, the scan
+check, the ROM read-back, the reset structure, the ADC scan test, the equivalence
+checks, the timing verdict, the input and rail checks, the DRC classes, and the
+shuttle's precheck with the output-enable list (131 minutes one check after another
+on build 6: the long pole, so it starts the minute the LVS has passed). What may end
+after: the transistor-level LVS of the macros (two minutes: in practice it is there),
+our own fill (a what-if: the shuttle fills), ATPG and the hold what-if.
+
+Without ATPG the chain still shows, on the routed netlist: every scan chain shifts
+exactly its length with the scan entry as on silicon and holds the flops synthesis
+gave it; no scan flop is off the chains; the scan-out pads drive; SE alone shifts
+nothing after a functional reset; every reset source recovers the chip from scan and
+from each test mode; each sensing peripheral converts and calibrates through capture
+clocks with its comparators mocked; and the timing verdict covers shift and capture,
+set-up and hold, at three corners. ATPG adds the stuck-at coverage figure (floors
+95 % for the chip, 99 % for an ADC block) and the patterns simulated with the slow
+and the fast-cold delays. No function of the chip depends on it.
 
 `run_stream_out.sh` has no default for `PDK_ROOT=` and stops without it: it merges
 the standard cells' GDS from that PDK copy. For the ChipFoundry run it is
