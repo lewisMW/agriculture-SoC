@@ -8,6 +8,13 @@
 # Passes if the FIFO, read from chain_ACCEL's scan-out, holds the sixteen codes
 # 00 FF "Hello world!" 00 FF in order, and every calibration ends with trim_val at its
 # target (also read from the scan-out).
+# A chip with more than one sensing peripheral (each a sar_adc with its own converters,
+# FIFO and control: the second one's two converters are the chip's converters 4 and 5)
+# gets one run of the bench per peripheral, each with its own map (adc_scan_map.py
+# <peripheral>; outputs of peripheral k > 0 in <out_dir>/p<k>), its lines printed as
+# "ADC_SCAN[k]: ..."; the last line is ADC_SCAN: PASS only if every peripheral passed.
+# The chip's macros must be the configuration's, converter by converter (adc_macros.py):
+# a peripheral or a converter the bench did not find stops it.
 #
 # Usage: ./run_adc_scan_test.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
@@ -44,7 +51,8 @@ NET="$NET_DIR/openframe_project_wrapper.sim.v"
 python3 "$SD/scan_membership.py" "$NET" "$REP" --order "$OUT/chain_order.txt" \
     --def "${SCAN_DEF:-$SD/../Cadence/outputs/openframe_project_wrapper.def}" > "$OUT/membership.txt" \
     || { cat "$OUT/membership.txt"; echo "scan_membership.py failed"; exit 2; }
-python3 "$SD/adc_scan_map.py" "$OUT/chain_order.txt" "$REP" "$NET" "$OUT/adc_scan_map.vh" || exit 2
+NPER="$(python3 "$SD/adc_scan_map.py" --peripherals "$NET")" || exit 2
+[ "$NPER" -ge 1 ] 2>/dev/null || { echo "no sensing peripheral with ADC macros in $NET"; exit 2; }
 
 # the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
 # for sar_macro* (sar_macro, sar_macro_hv and their _r variants), sar_afe_model.v for
@@ -57,10 +65,26 @@ adc_models () {
     echo "$m"
 }
 MODELS="$(adc_models "$NET")" || exit 2
-cd "$OUT"
-xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
-     -incdir "$OUT" -top tb_adc_scan "${BENCH:-$SD/../sim/tb_adc_scan.v}" "$NET" \
-     "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-     $MODELS ${PLUSARGS:-} -l "$OUT/xrun.log" > /dev/null 2>&1
-grep "^ADC_SCAN" "$OUT/xrun.log" | tee "$OUT/adc_scan.txt"
-grep -q "^ADC_SCAN: PASS$" "$OUT/xrun.log"
+: > "$OUT/adc_scan.txt"
+rc=0
+for (( k = 0; k < NPER; k++ )); do
+    D="$OUT"; [ "$k" -gt 0 ] && D="$OUT/p$k"
+    mkdir -p "$D"
+    # the bench's map of this peripheral (it also checks the chip's macros against the configuration)
+    python3 "$SD/adc_scan_map.py" "$OUT/chain_order.txt" "$REP" "$NET" "$D/adc_scan_map.vh" "$k" > "$D/adc_scan_map.out" 2>&1 \
+        || { cat "$D/adc_scan_map.out" | tee -a "$OUT/adc_scan.txt"; echo "ADC_SCAN: FAIL (no map for peripheral $k)" | tee -a "$OUT/adc_scan.txt"; exit 1; }
+    cat "$D/adc_scan_map.out"
+    ( cd "$D" && xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
+         -incdir "$D" -top tb_adc_scan "${BENCH:-$SD/../sim/tb_adc_scan.v}" "$NET" \
+         "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
+         $MODELS ${PLUSARGS:-} -l "$D/xrun.log" > /dev/null 2>&1 )
+    if [ "$NPER" -eq 1 ]; then
+        grep "^ADC_SCAN" "$D/xrun.log" | grep -v "^ADC_SCAN: PASS$" | tee -a "$OUT/adc_scan.txt"
+    else
+        grep "^ADC_SCAN" "$D/xrun.log" | sed "s/^ADC_SCAN:/ADC_SCAN[$k]:/" | tee -a "$OUT/adc_scan.txt"
+    fi
+    grep -q "^ADC_SCAN: PASS$" "$D/xrun.log" || { rc=1; echo "ADC_SCAN[$k]: FAIL or not finished (see $D/xrun.log)" | tee -a "$OUT/adc_scan.txt"; }
+done
+[ "$NPER" -gt 1 ] && echo "ADC_SCAN: $NPER sensing peripherals, each run on its own (above)" | tee -a "$OUT/adc_scan.txt"
+if [ $rc -eq 0 ]; then echo "ADC_SCAN: PASS" | tee -a "$OUT/adc_scan.txt"; else echo "ADC_SCAN: FAIL" | tee -a "$OUT/adc_scan.txt"; fi
+exit $rc

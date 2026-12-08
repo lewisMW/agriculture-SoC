@@ -2,7 +2,15 @@
 """adc_scan_map.py -- the Verilog include for ../sim/tb_adc_scan.v: where the flops
 the bench uses sit in the routed scan chains, and read-only probes of every scan flop.
 
-Usage: adc_scan_map.py <chain order> <synthesis scan-chain report> <sim netlist> <out.vh>
+Usage: adc_scan_map.py <chain order> <synthesis scan-chain report> <sim netlist> <out.vh> [<peripheral>]
+       adc_scan_map.py --peripherals <sim netlist>     how many sensing peripherals hold ADC macros
+
+<peripheral>: which sensing peripheral instance the map is for, 0 (default) the first. A
+chip may hold more than one (each a sar_adc with its own converters, FIFO and control;
+adc_macros.py peripherals groups the macros by it): the bench tests one peripheral a
+run, so run_adc_scan_test.sh makes one map and one run per peripheral. NADC, the P_*
+positions and the ADC_* macros below are those of that peripheral; ACC is the chain that
+holds its flops.
 
 <chain order> is scan_membership.py --order's output for the same netlist (chain,
 position from the head, flop, polarity). The report gives each chain's scan pins and
@@ -23,18 +31,36 @@ The ADC macros, either generation (adc_macros.py):
   - sar_afe (outputs outp/outn, latched outside by sar_comp_latch's two NAND cells):
     ADC_COMP_<i> and ADC_COMPN_<i> are the NAND cells' outputs, as before.
 With several ADC instances (NUM_ADC_INSTANCES, ADC/extra_adc_instances.md): NADC is
-their number (ADC macros found); the macros above name instance i's (0 to 3; an
+their number (the peripheral's ADC macros); the macros above name instance i's (0 to 3; an
 instance that does not exist gets instance 0's, unused);
-P_CAL is the per-instance cal bus; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
+the chip's macros must be the configuration's, converter by converter through the
+peripherals (config.tcl's adc_macros as the build resolved it, adc_macros.py: a converter
+missing, one too many, or on another macro kind than configured stops here);
+P_CAL is the per-instance cal bus; P_INST_EN the per-instance enable bits (P_INST_EN_W of
+them: NADC, or 0 for a wrapper without the register), which the bench sets in every load; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
 (5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
 bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
 Every chain must have polarity 0 throughout (no inverting link); the bench assumes it.
 """
+import os
 import re
 import sys
 
-ACC = "chain_ACCEL"
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import adc_macros  # noqa: E402  (config.tcl's ADC macros, one place)
+
+ACC = "chain_ACCEL"      # the first peripheral's chain; another peripheral's is found by its flops
 WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_"
+MACRO_INST = re.compile(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", re.M | re.S)
+
+
+def macro_groups(nl):
+    """[(peripheral prefix, [(cell, instance, connections) of its converter 0, 1, ...])],
+    the first peripheral first (adc_macros.py peripherals)"""
+    found = {m.group(2): (m.group(1), m.group(2), m.group(3)) for m in MACRO_INST.finditer(nl)}
+    per = adc_macros.peripherals(list(found))
+    return [(pre, [found[i] for i in insts]) for pre, insts in per]
 # each: the names the flop has had (the first one present counts): the trigger flop is
 # manual_trig in the 2026 wrapper and adc_trig in the first wrapper carried forward
 SINGLE = {"P_MANUAL_TRIG": ("manual_trig_reg", "adc_trig_reg"), "P_POLL_EN": ("poll_enable_reg_reg",)}
@@ -59,9 +85,14 @@ BUSES = {   # name -> (flop pattern with {b} for the bit, width, required); the 
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) == 3 and sys.argv[1] == "--peripherals":
+        print(len(macro_groups(open(sys.argv[2], errors="replace").read())))
+        return
+    if len(sys.argv) not in (5, 6):
         sys.exit(__doc__)
-    order, rep, net, out = sys.argv[1:]
+    order, rep, net, out = sys.argv[1:5]
+    which = int(sys.argv[5]) if len(sys.argv) == 6 else 0
+    global ACC, WRAP
     chains = {}
     for line in open(order):
         c, pos, flop, par = line.split()
@@ -81,8 +112,39 @@ def main():
     for name, _, _ in rep_chains:
         if name not in chains:
             sys.exit("adc_scan_map: chain %s of the report was not traced in the netlist" % name)
+    # the peripherals that hold ADC macros, and the one this map is for
+    nl = open(net, errors="replace").read()
+    groups = macro_groups(nl)
+    if not groups:
+        sys.exit("adc_scan_map: no ADC macro (sar_macro*, sar_afe*) in %s" % net)
+    if not 0 <= which < len(groups):
+        sys.exit("adc_scan_map: peripheral %d asked, %d found in %s" % (which, len(groups), net))
+    # the chip's macros against the configuration, converter by converter
+    want = adc_macros.instances()
+    got_all = [c for _, ms in groups for c, _, _ in ms]
+    if got_all != want:
+        sys.exit("adc_scan_map: the netlist's ADC macros, converter 0 first, are %s; %s names %s"
+                 % (" ".join(got_all), adc_macros.source(), " ".join(want)))
+    prefix, mine = groups[which]
+    # <peripheral>u_adc/ or <peripheral>u_adc_ : the flops' names start with <peripheral>
+    wrap = re.sub(r"u_adc[/_]$", "", prefix.lstrip("\\"))
+    if wrap == prefix.lstrip("\\"):
+        sys.exit("adc_scan_map: the macros of peripheral %d are not under a u_adc instance (%s)" % (which, prefix))
+    WRAP = wrap
+    # its chain: the one that holds its trigger flop
+    trig = [WRAP + s for s in SINGLE["P_MANUAL_TRIG"]]
+    holders = [n for n, _, _ in rep_chains if any(f in trig for f in chains[n])]
+    if len(holders) != 1:
+        sys.exit("adc_scan_map: the trigger flop of peripheral %d (%s) is on %d chains of the report" % (which, " or ".join(trig), len(holders)))
+    ACC = holders[0]
     acc = chains[ACC]
     where = {f: k for k, f in enumerate(acc)}
+    # the same with every hierarchy separator written "_": synthesis keeps a level of the
+    # hierarchy in one build or peripheral and dissolves it in another (.../u_adc/u_logic_x
+    # or .../u_adc_u_logic_x; .../u_ctrl/state or .../u_ctrl_state)
+    flat = {}
+    for f, k in where.items():
+        flat.setdefault(f.replace("/", "_"), []).append(k)
 
     def find(suffix, required=True):
         names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
@@ -93,21 +155,21 @@ def main():
                 k = where.get(WRAP + s2)
                 if k is not None:
                     return k
+            ks = flat.get((WRAP + s).replace("/", "_"), [])
+            if len(ks) == 1:
+                return ks[0]
         if required:
             sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
         return None
 
-    nl = open(net, errors="replace").read()
-    # every instance's ADC macro (instance 0 .../u_adc/u_afe, instance i
-    # .../u_adc/g_adc[i].u_afe) and the net(s) of its comparator decision
+    # this peripheral's converters: each one's macro and the net(s) of its comparator decision
     def inst_of(name):
         m = re.search(r"g_adc\[(\d+)\]\.[^/]*$", name)
         return int(m.group(1)) if m else 0
     comp, compn, afe, cell = {}, {}, {}, {}
-    for m in re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", nl, re.M | re.S):
-        i = inst_of(m.group(2))
-        afe[i], cell[i] = m.group(2), m.group(1)
-        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", m.group(3))
+    for i, (c, name, conns) in enumerate(mine):
+        afe[i], cell[i] = name, c
+        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", conns)
         if lo:
             comp[i] = lo.group(1)
     gens = {"sar_afe" if c.startswith("sar_afe") else "sar_macro" for c in cell.values()}
@@ -116,18 +178,20 @@ def main():
     old_gen = gens == {"sar_afe"}
     if old_gen:
         # sar_afe: the decision is latched outside the macro, by sar_comp_latch's NAND
-        # cells: instance 0 .../u_adc/comp, instance i .../u_adc/g_adc[i].comp
-        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp)\s*\)", nl):
+        # cells: instance 0 <peripheral>u_adc/comp, instance i <peripheral>u_adc/g_adc[i].comp
+        pre = re.escape(prefix.lstrip("\\"))
+        for m in re.finditer(r"\.Y\((\\%s(?:g_adc\[\d+\]\.)?comp)\s*\)" % pre, nl):
             comp[inst_of(m.group(1))] = m.group(1)
-        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp_n)\s*\)", nl):
+        for m in re.finditer(r"\.Y\((\\%s(?:g_adc\[\d+\]\.)?comp_n)\s*\)" % pre, nl):
             compn[inst_of(m.group(1))] = m.group(1)
     nadc = len(afe)
-    if (nadc == 0 or sorted(afe) != list(range(nadc)) or sorted(comp) != sorted(afe)
-            or (old_gen and sorted(compn) != sorted(afe))):
+    if (nadc == 0 or sorted(comp) != sorted(afe) or (old_gen and sorted(compn) != sorted(afe))):
         sys.exit("adc_scan_map: the ADC macros and their decision nets not found consistently in %s "
                  "(macros %s, decision %s, comp_n %s)" % (net, sorted(cell.items()), sorted(comp), sorted(compn)))
 
     o = ["// written by signoff/adc_scan_map.py from %s and %s" % (order, rep)]
+    o.append("// sensing peripheral %d of %d: %s (the chip's converters %d to %d)" % (
+        which, len(groups), WRAP, sum(len(ms) for _, ms in groups[:which]), sum(len(ms) for _, ms in groups[:which + 1]) - 1))
     o.append("localparam integer NCH = %d;" % len(rep_chains))
     o.append("localparam integer ACC = %d;   // %s" % ([n for n, _, _ in rep_chains].index(ACC), ACC))
     o.append("localparam integer LMAX = %d;" % max(len(chains[n]) for n, _, _ in rep_chains))
@@ -162,6 +226,17 @@ def main():
         cal = [find("cal_reg_reg")] if nadc == 1 else sys.exit("adc_scan_map: no cal_reg_reg[i] for every instance")
     o.append("integer P_CAL [0:%d];   // instance i's cal bit" % (nadc - 1))
     o.append("initial begin %s end" % " ".join("P_CAL[%d] = %d;" % (i, k) for i, k in enumerate(cal)))
+    # the per-converter enables (adc_inst_en, 0x11C): all 1 after reset in the first peripheral,
+    # all 0 in a second one (its converters take part in nothing until firmware enables
+    # them), so the bench sets them in every state it loads. Not in older wrappers: width 0.
+    en = [find("adc_inst_en_reg_reg[%d]" % i, False) for i in range(nadc)]
+    if None in en:
+        en = [find("adc_inst_en_reg_reg", False)] if nadc == 1 else []
+        en = [] if None in en else en
+    o.append("localparam integer P_INST_EN_W = %d;   // converter enables found (0: a wrapper without them)" % len(en))
+    o.append("integer P_INST_EN [0:%d];   // instance i's enable bit" % max(len(en) - 1, 0))
+    if en:
+        o.append("initial begin %s end" % " ".join("P_INST_EN[%d] = %d;" % (i, k) for i, k in enumerate(en)))
     # every instance's trim and result
     def pre(i):
         return "u_adc/u_logic_" if i == 0 else "u_adc/g_adc[%d].u_logic_" % i
@@ -192,8 +267,9 @@ def main():
         o.append("`define ADC_AFE_%d   dut.%s " % (i, afe[k]))
         o.append("`define ADC_MACRO_%d \"%s\"" % (i, cell[k]))
     open(out, "w").write("\n".join(o) + "\n")
-    print("adc_scan_map: %d chains, %s %d flops, %d ADC instance(s) (%s); written %s"
-          % (len(rep_chains), ACC, len(acc), nadc, " ".join(cell[i] for i in range(nadc)), out))
+    print("adc_scan_map: peripheral %d of %d (%s): %d chains, %s %d flops, %d ADC instance(s) (%s); the chip's %d macro(s) as %s names them; written %s"
+          % (which, len(groups), re.sub(r"^.*u_region_exp_", "", WRAP), len(rep_chains), ACC, len(acc), nadc,
+             " ".join(cell[i] for i in range(nadc)), len(want), adc_macros.source(), out))
 
 
 if __name__ == "__main__":

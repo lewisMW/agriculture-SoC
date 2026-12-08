@@ -15,7 +15,8 @@
 //
 // Conversions: one trigger per code, through the sensing wrapper's own control path:
 // each load sets the wrapper's one-shot manual_trig flop (what an APB write to
-// adc_trigger does) and clears poll_enable (no RTC-timed sample in between); the
+// adc_trigger does), clears poll_enable (no RTC-timed sample in between) and sets every
+// converter's enable (adc_inst_en: a second peripheral resets it to 0); the
 // control FSM enables the ADC, waits for valid and pushes the result into the 16-entry
 // FIFO. The codes are 00 FF, "Hello world!" in UTF-8, 00 FF: sixteen, the FIFO's depth.
 // After the last, one unload: the FIFO's sixteen entries, read from the scan-out
@@ -332,6 +333,9 @@ module tb_adc_scan;
     want[ACC][P_MANUAL_TRIG] = 1'b1;
     want[ACC][P_POLL_EN]     = 1'b0;
     for (ci = 0; ci < NADC; ci = ci + 1) want[ACC][P_CAL[ci]] = cmask[ci];
+    // every converter of this peripheral enabled (adc_inst_en): the reset value in the
+    // first peripheral, 0 in a second one, whose converters would otherwise sit out
+    for (ci = 0; ci < P_INST_EN_W; ci = ci + 1) want[ACC][P_INST_EN[ci]] = 1'b1;
     shift_load;
     probe;
     if (!landed(0)) begin
