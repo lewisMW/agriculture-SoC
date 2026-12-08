@@ -34,13 +34,14 @@
 ;   MACRO_DIR=<this dir> virtuoso -nograph -replay sar_macro_z.il -log sar_macro_z.log
 
 load(strcat(getShellEnvVar("MACRO_DIR") "/schgen.il"))
+load(strcat(getShellEnvVar("MACRO_DIR") "/sar_guard.il"))   ; MACRO_GUARD=1: tie strips, cell name + "s"
 
 let((lib view variant name oldBlocks core cb sch dx dy ext W H G cv tf pinsOut dirs edgeR edgeL straps decaps decInfo zInfo)
 lib = "sar_adc"
 view = "layout_hv"
 variant = lowerCase(getShellEnvVar("MACRO_VARIANT") || "l")
 unless(member(variant '("l" "r")) error("MACRO_VARIANT must be l or r"))
-name = getShellEnvVar("MACRO_NAME") || strcat("sar_macro_z" if(variant == "r" "_r" ""))
+name = getShellEnvVar("MACRO_NAME") || strcat("sar_macro_z" if(getShellEnvVar("MACRO_GUARD") == "1" "s" "") if(variant == "r" "_r" ""))
 oldBlocks = getShellEnvVar("MACRO_OLD_FILLBLOCK") != "0"
 
 core = dbOpenCellViewByType(lib "sar_z" view nil "r")
@@ -493,6 +494,8 @@ let((units)
 
 let((b) b = smBox(0.0 0.0 W H)
   dbCreatePRBoundary(cv list(caar(b):cadar(b) caadr(b):cadar(b) caadr(b):cadadr(b) caar(b):cadadr(b))))
+; MACRO_GUARD=1: substrate tie bars on vssa left and right of everything (sar_guard.il)
+when(getShellEnvVar("MACRO_GUARD") == "1" sarGuardStrips())
 printf("SARMACRO %s: %d shapes, bbox %L, prBoundary %L\n" name length(cv~>shapes) cv~>bBox cv~>prBoundary~>bBox)
 dbSave(cv) dbClose(cv)
 
