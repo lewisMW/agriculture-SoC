@@ -197,10 +197,28 @@ digital pin's high level at 1.8, 1.7 and 1.62 V, and `sar_macro_g`,
 `sar_macro_z` at 1.62 V, in one run; `lift` = 1x and 00; the figures are in
 rule 14. At ff 125 °C every change is within 0.03 LSB.
 
+### Extracted runs
+
+The whole macro's extraction, made with the finger-width pass (`pex_props.il`:
+every MOS at its extracted finger width, the ten sampling transistors
+2 × 2.5 µm); post-layout solver; 400 ns half period, 1.6 µs sampling; trim at
+its reset value; inputs in the middle of a code of the extraction's own
+transfer (gain 1.0157, as the parents').
+
+| Corner | `lift` | Source | Inputs (vp, vn) | Read | |
+|---|---|---|---|---|---|
+| fs −40 °C 1.6 V | 1x | stiff | (6 mV, 0), (0, 6 mV), (44 mV, 0), (0, 44 mV) | 128, 127, 131, 124 | 4 of 4, the codes `sar_macro_g` reads there; lifted plates at 0.78 to 0.80 V |
+| fs −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; ZERO with `vn` 0.3 V (`vp` 0 V) | 128, 128, 128 | the zero's plates +0.91 mV apart at the first decision, the shorted pads' +0.96 mV: the zero reads the lifted converter's own offset (the lift's two halves differ by 0.9 to 1.1 mV on the extraction, `sar_macro_g`'s README) within 0.05 mV; at the top +0.94 mV |
+
+Not run on the extraction at the time of this commit (queued): lift 00 against
+`sar_macro_z`'s own extracted table at sf −40 °C 1.6 V, ff 125 °C 1.95 V,
+ss −40 °C 1.6 V and tt; zeros with a lift at ff 125 °C, sf −40 °C and
+ss −40 °C; mode 01.
+
 Still to be added to this file when they are in (runs queued at the time of
 this commit): the hold at sf 125 °C; the sampling time with a lift;
 the calibration sequence with the zero and a lift; the corner table (the
-parents' 45 combinations); the extracted runs.
+parents' 45 combinations); the rest of the extracted runs.
 
 ## Files
 
