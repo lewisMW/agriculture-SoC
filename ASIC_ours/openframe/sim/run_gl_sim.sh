@@ -117,7 +117,9 @@
 #      XIP_TEST=<program> (with FLASH=boot and the like, and SMALL_SW=1) a second
 #      program, linked with ../sw/openframe_xip.ld, is put into the flash beside
 #      the first (mkflashimg.py --xip): the one the boot ROM runs straight from
-#      the flash where it cannot start the first; XIP_BAD=1 (with it, or with
+#      the flash where it cannot start the first; XIP_LD=<script> links it with
+#      another script of ../sw (openframe_xip_ff.ld: its data and stack in the
+#      data memory's flip-flop part); XIP_BAD=1 (with XIP_TEST, or with
 #      FLASH=xip) then makes one bit of that program wrong in the flash: the
 #      ROM must not start it;
 #      BOARD=1 holds the mode strap high with the host still connected: FT1248
@@ -450,7 +452,9 @@ for k in (0, 1):
 print("run")
 PYEOF
     elif [ -n "${XIP_TEST:-}" ]; then
-        XSW=("${SWARGS[@]}"); XSW[${#XSW[@]}-1]="LINKER_SCRIPT=$SD/../sw/openframe_xip.ld"
+        XLD="${XIP_LD:-openframe_xip.ld}"; case "$XLD" in */*) ;; *) XLD="$SD/../sw/$XLD";; esac
+        [ -f "$XLD" ] || { echo "XIP_LD: no linker script $XLD"; exit 2; }
+        XSW=("${SWARGS[@]}"); XSW[${#XSW[@]}-1]="LINKER_SCRIPT=$XLD"
         make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$XIP_TEST" SIM_TOP_DIR="$RUN" \
              ${MAKE_ARGS:-} "${XSW[@]}" < /dev/null > "$RUN/make_sw_$XIP_TEST.log" 2>&1
         python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --xip "$RUN/$XIP_TEST/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \

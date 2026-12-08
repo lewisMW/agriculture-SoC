@@ -55,7 +55,8 @@
 #                           not simulated. PASS as above, except that not one
 #                           line may come from the ROM;
 #      DEADMEM="<blocks>"   the blocks whose read data is held at 0 from time
-#                           0, any of dmem imem_lo imem_hi expram (with ROMLESS
+#                           0, any of dmem imem_lo imem_hi expram, separated by
+#                           spaces or commas (with ROMLESS
 #                           the default is dmem; "" for none). Also on a
 #                           netlist (the blocks as models, not MEM_GATES);
 #      XIP_TEST=<program>   (RTL or a netlist) a second program in the flash, linked to
@@ -109,6 +110,7 @@ unset NOHOST            # run_gl_sim.sh's own no-host run stops when the program
 MON="$SD/of_board_mon.sv -top of_board_mon +define+OF_BOARD_LINES=$NEED"
 MON="$MON +define+OF_BOARD_SILENT_MS=${BOARD_SILENT_MS:-30} +define+OF_BOARD_FLOAT=${BOARD_FLOAT:-1}"
 NDEAD=0; INPLACE=
+DEADMEM_SET="${DEADMEM+x}"; DEADMEM="${DEADMEM//,/ }"; [ -n "$DEADMEM_SET" ] || unset DEADMEM
 if [ -n "${ROMLESS:-}${DEADMEM:-}${XIP:-}${XIP_TEST:-}" ]; then
     [ -n "${MEM_GATES:-}" ] && [ -n "${DEADMEM:-}" ] && { echo "DEADMEM needs the memory blocks as models (no MEM_GATES)"; exit 2; }
     MON="$MON $SD/of_dead_mem.sv -top of_dead_mem"

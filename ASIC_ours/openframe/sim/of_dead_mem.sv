@@ -27,7 +27,7 @@
 //        such a program: register, stack pointer, program counter.
 // =====================================================================
 `timescale 1ns/1ps
-`ifndef OF_DMEM
+`ifndef OF_EXPRAM_L
 `include "openframe_gl_paths.vh"
 `endif
 
@@ -37,22 +37,49 @@ module of_dead_mem;
   initial begin
     deadval = 32'h0;
     if ($value$plusargs("OF_DEADVAL=%h", deadval)) ;
+    // A memory is killed in its pre-hardened blocks only. With the memory wrapper's hardening switches a
+    // memory is one block, two, or part or all flip-flops (openframe_gl_paths.vh: OF_DMEM or OF_DMEM_LO and
+    // OF_DMEM_HI; OF_<name>_FF marks a memory that is flip-flops and has no block): the flip-flops go on working.
     if ($test$plusargs("OF_KILL_DMEM")) begin
+`ifdef OF_DMEM_FF
+      $display("[DEADMEM] the data memory is flip-flops (no block): its 0 blocks read %08h", deadval);
+`else
+`ifdef OF_DMEM
       force `ODM_CHIP.`OF_DMEM .Do0 = deadval;
-      $display("[DEADMEM] the data memory reads %08h", deadval);
+`endif
+`ifdef OF_DMEM_LO
+      force `ODM_CHIP.`OF_DMEM_LO .Do0 = deadval;
+`endif
+`ifdef OF_DMEM_HI
+      force `ODM_CHIP.`OF_DMEM_HI .Do0 = deadval;
+`endif
+      $display("[DEADMEM] the data memory's blocks read %08h", deadval);
+`endif
     end
     if ($test$plusargs("OF_KILL_IMEM_LO")) begin
+`ifdef OF_IMEM_LO_FF
+      $display("[DEADMEM] the instruction memory's lower half is flip-flops (no block): its 0 blocks read %08h", deadval);
+`else
       force `ODM_CHIP.`OF_IMEM_LO .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's lower block reads %08h", deadval);
+`endif
     end
     if ($test$plusargs("OF_KILL_IMEM_HI")) begin
+`ifdef OF_IMEM_HI_FF
+      $display("[DEADMEM] the instruction memory's upper half is flip-flops (no block): its 0 blocks read %08h", deadval);
+`else
       force `ODM_CHIP.`OF_IMEM_HI .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's upper block reads %08h", deadval);
+`endif
     end
     if ($test$plusargs("OF_KILL_EXPRAM")) begin
+`ifdef OF_EXPRAM_L_FF
+      $display("[DEADMEM] the expansion RAMs are flip-flops (no block): their 0 blocks read %08h", deadval);
+`else
       force `ODM_CHIP.`OF_EXPRAM_L .Do0 = deadval;
       force `ODM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
       $display("[DEADMEM] both expansion RAMs read %08h", deadval);
+`endif
     end
 `ifdef OF_RTL_SIM
     if ($test$plusargs("OF_ROMLESS")) begin
