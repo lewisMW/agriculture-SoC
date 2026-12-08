@@ -209,3 +209,54 @@ runs (the bench's stand-in for the probe's start: the SWD path itself is not sim
 lines on UART2 in the strict format (its mode line, the converters, t=10 to t=40), no framing error, no line from
 the ROM. Control: the ordinary logger (`openframe.ld`) started the same way with nothing dead: PASS. Negative
 control: the ordinary logger with the data memory dead: not one line, FAIL as it must.
+
+## A program run from the flash: `openframe_xip.ld`, `mkflashimg.py --xip`
+
+A chip built with the wrapper's `OF_HARDEN_XIP` (`../rtl/openframe_project_wrapper.v`) has a flash read block
+(`../rtl/of_xip_flash.v`, around PicoRV32's `spimemio`): the board's flash as read-only memory on the bus, so that a
+program runs where it stands in the flash and needs no instruction memory. It is there for a chip whose instruction
+memory does not work, and it also takes programs larger than that memory's 4 kbyte.
+
+| Address | What |
+|---|---|
+| 0x70000000 to 0x70FFFFFF | the flash, read only: bus address 0x70000000 + flash address (repeats up to 0x77FFFFFF) |
+| 0x78000000 | the hand-over register: write 0x58495001 to give the flash's pads (GPIO 39-42, 36, 37) to the block, 0x58495000 to give them back to the port; reads bit 0. It is 0 after every reset: the pads are then port pins, as the boot ROM and every program expect |
+
+The sensing peripheral keeps 0x60000000 (and its repeats up to 0x6FFFFFFF). While the hand-over is off a read of the
+flash returns 0 at once. While it is on, a read waits for the flash: about 64 clock cycles for the word after the
+last one and about 130 after a jump (plain single-bit reads, the flash's clock at half the system clock), so code
+runs some fifty times slower than from the instruction memory. The logger still prints a line in about 25 ms.
+
+**What goes where in the flash.** The ordinary image (for the instruction memory) keeps flash address 0. The program
+to run from the flash stands at 0x2010, behind a 16-byte header at 0x2000 (`NXIP`, length, CRC-32, inverted length):
+`mkflashimg.py [ORDINARY] --xip PROGRAM` makes both, and `flashprog.py [ORDINARY] --xip PROGRAM` writes them (with
+`--xip` alone the ordinary image is left as it is). The program is linked with `openframe_xip.ld`: code and constants
+at 0x70002010, data and bss in expansion RAM L, the stack in expansion RAM H, nothing in the instruction or the data
+memory. Up to 57,328 bytes fit below the flash's first 64 kbyte (the region the script declares; the block itself
+reaches 16 Mbyte). The tools refuse a program that was not linked for that place.
+
+**Who starts it.**
+- The boot ROM, where it would otherwise stop: after `memory: BAD SUM` three times (the instruction memory does not
+  hold what was copied into it), after `flash: BAD SUM` three times, or after `flash: no image` with no program in the
+  memory. It switches the hand-over on, checks the header and the CRC-32 of the whole program as read through the
+  block, prints `flash: in place` and starts the program from its first two words (stack pointer, entry). With no
+  good program at 0x2000 it gives the pads back and stops exactly as before; if a header is there but the program's
+  sum is wrong it first says `flash: BAD SUM at 0x2000` (a damaged program, or a flash that the block does not read
+  as the port pins did). So a flash that holds only such a program
+  starts it at every power-up (`flash: no image`, `flash: in place`), and a flash that holds both starts the ordinary
+  one on a chip whose instruction memory works. The ROM that does this is the one built with `OF_XIP=1`
+  (`bootrom/of_bootrom_xip.ref`); `bootrom/Makefile` takes the setting from the wrapper's switch, so the ROM always
+  matches the chip.
+- A debug probe: `openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_start_xip; shutdown"`
+  (hand-over on, header checked, MSP and PC from the program's first two words). Only on a chip with the block.
+
+**No interrupts.** While a program runs from the flash, address 0 is still the boot ROM (REMAP stays 1), so the
+processor's vectors are the ROM's, and those stop in a loop. Such a program polls: `testcodes/of_logger_xip` is the
+logger built with `OF_LOGGER_POLL` (it looks at the sensing FIFO in a loop; no handler, no sleep). A fault in such a
+program ends in the ROM's loop; a watchdog or a reset starts the ROM again, which takes the same path.
+Trampolines in the ROM (its vector entries jumping through a table in the flash) were the alternative: 30 more
+vector entries and a stub in a ROM whose normal path must not change, against one `#define` in the program.
+
+**What a program run from the flash must not do:** drive the flash's port pins (P1[8] to P1[11], P1[13], P1[14]:
+the pads are the block's, so nothing happens, and reads of those pins show the block's traffic); switch the
+hand-over off while it runs from the flash; put the flash into power-down.

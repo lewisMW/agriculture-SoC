@@ -6,10 +6,18 @@
 #   OF_CLK_HZ      the system clock in Hz, for UART2's 38,400 baud (default 10 MHz)
 #   OF_IMEM_BYTES  the largest program the loader accepts (default 4096)
 #   OUT            where to build (default: here)
+#   OF_XIP         1: with the start of a program run straight from the flash
+#                  (of_boot.c, "A program run straight from the flash"), for a
+#                  chip that has the flash read block; 0: without, which is the
+#                  image of of_bootrom.ref. The default is the chip's own
+#                  switch, OF_HARDEN_XIP in ../../rtl/openframe_project_wrapper.v:
+#                  the ROM follows the hardware, and that line is the one place
+#                  that sets both.
 #
 # The ROM becomes logic in the chip, so what is synthesised has to be the image
 # that was reviewed and simulated. of_bootrom.ref holds that image's sha256, its
-# size, and the compiler and settings it was built with.
+# size, and the compiler and settings it was built with (of_bootrom_xip.ref for
+# the image built with OF_XIP=1).
 #   make check   builds, then fails unless of_bootrom.bin is that image
 #   make ref     builds, then writes of_bootrom.ref from the result: only when
 #                the source has changed on purpose, with the change reviewed
@@ -20,15 +28,19 @@ CMSIS          = $(NANOSOC_TECH)/software/cmsis
 OUT           ?= .
 OF_CLK_HZ     ?= 10000000
 OF_IMEM_BYTES ?= 4096
+OF_XIP        ?= $(shell sed -n 's/^localparam OF_HARDEN_XIP *= *\([01]\);.*/\1/p' ../../rtl/openframe_project_wrapper.v)
+ifeq ($(filter 0 1,$(OF_XIP)),)
+$(error OF_XIP is "$(OF_XIP)": no "localparam OF_HARDEN_XIP = 0|1;" line in ../../rtl/openframe_project_wrapper.v)
+endif
 CC      = arm-none-eabi-gcc
 CFLAGS  = -mthumb -mcpu=cortex-m0 -Os -ffreestanding -nostdlib -nostartfiles \
           -ffunction-sections -fdata-sections -Wall -Wextra -DCORTEX_M0 \
-          -DOF_CLK_HZ=$(OF_CLK_HZ)u -DOF_IMEM_BYTES=$(OF_IMEM_BYTES)u \
+          -DOF_CLK_HZ=$(OF_CLK_HZ)u -DOF_IMEM_BYTES=$(OF_IMEM_BYTES)u $(if $(filter 1,$(OF_XIP)),-DOF_XIP) \
           -I $(CMSIS)/Device/ARM/CMSDK_CM0/Include -I $(CMSIS)/CMSIS/Include
 LDFLAGS = -Wl,--gc-sections -Wl,-T,of_boot.ld -Wl,-Map,$(OUT)/of_bootrom.map
-REF     = of_bootrom.ref
+REF     = $(if $(filter 1,$(OF_XIP)),of_bootrom_xip.ref,of_bootrom.ref)
 # what was built, in the reference file's form (the sha256 line first)
-BUILT   = sha256 $$(sha256sum < $(OUT)/of_bootrom.bin | cut -d' ' -f1)\nbytes $$(wc -c < $(OUT)/of_bootrom.bin)\ncompiler $$($(CC) --version | head -1)\nOF_CLK_HZ $(OF_CLK_HZ)\nOF_IMEM_BYTES $(OF_IMEM_BYTES)\n
+BUILT   = sha256 $$(sha256sum < $(OUT)/of_bootrom.bin | cut -d' ' -f1)\nbytes $$(wc -c < $(OUT)/of_bootrom.bin)\ncompiler $$($(CC) --version | head -1)\nOF_CLK_HZ $(OF_CLK_HZ)\nOF_IMEM_BYTES $(OF_IMEM_BYTES)\n$(if $(filter 1,$(OF_XIP)),OF_XIP 1\n)
 
 .PHONY: all check ref clean FORCE
 all: $(OUT)/of_bootrom.hex

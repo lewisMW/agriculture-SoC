@@ -4,7 +4,9 @@
 # read out of module bootrom of the synthesis netlist (standard cells, the PDK's functional
 # models, Icarus Verilog: no licence, about a minute) and compared word by word with the
 # image the flow built it from, whose sha256 must first equal the repository's record
-# (../sw/bootrom/of_bootrom.ref). The equivalence check (run_lec.sh, synthesis to routed)
+# (../sw/bootrom/of_bootrom.ref, or of_bootrom_xip.ref for the ROM of a chip with the
+# flash read block: which of the two a build takes follows the wrapper's OF_HARDEN_XIP,
+# ../sw/bootrom/Makefile, and the flow has checked that). The equivalence check (run_lec.sh, synthesis to routed)
 # carries the result to the layout. From the boot study of review round 4 (8 Dec 2026),
 # which caught a flipped bit with it.
 #
@@ -24,11 +26,16 @@ NET=$1; BIN=$2; OUT=${3%/}
 [ -e "$OUT" ] && mv "$OUT" "$OUT.prev-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
-REF="$SD/../sw/bootrom/of_bootrom.ref"
-want=$(awk '$1 == "sha256" {print $2}' "$REF"); got=$(sha256sum "$BIN" | awk '{print $1}')
-if [ -z "$want" ] || [ "$want" != "$got" ]; then
-    echo "ROMCHECK: the image's sha256 $got is not the recorded ${want:-none} ($REF)"; exit 1
+got=$(sha256sum "$BIN" | awk '{print $1}'); want=; REF=
+for r in "$SD/../sw/bootrom/of_bootrom.ref" "$SD/../sw/bootrom/of_bootrom_xip.ref"; do
+    [ -f "$r" ] || continue
+    w=$(awk '$1 == "sha256" {print $2}' "$r"); want="${want:+$want or }${w:-none}"
+    [ -n "$w" ] && [ "$w" = "$got" ] && REF="$r"
+done
+if [ -z "$REF" ]; then
+    echo "ROMCHECK: the image's sha256 $got is not the recorded ${want:-none} (../sw/bootrom/of_bootrom*.ref)"; exit 1
 fi
+echo "ROMCHECK: the image is the one recorded in $(basename "$REF")"
 awk '/^module bootrom\(/{f=1} f{print} f&&/^endmodule/{exit}' "$NET" > "$OUT/bootrom_gate.v"
 [ -s "$OUT/bootrom_gate.v" ] || { echo "ROMCHECK: no module bootrom in $NET"; exit 1; }
 python3 - "$BIN" "$OUT/expect.hex" <<'PY'
