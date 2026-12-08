@@ -73,3 +73,83 @@ for the wiring an extraction adds; not a sign-off characterisation.
 **Below an input common mode of about 0.8 V the decision takes tens of ns**,
 which the library cannot express: keep the inputs' common mode at 0.8 V or
 above.
+
+## The kick at the start of every sampling (measured 9 December 2026)
+
+Both macros, and every macro built on the same capacitor array. Not a fault
+of the timing at the pins: **it is there with `sample` exactly on time.**
+
+**What happens.** At the start of a sampling the SAR logic resets the two
+control words to 0x80 / 0x7F. The eight bit drivers of an array are equal
+minimum inverters, and the MSB is half the array. When the word resets from a
+code under 128, the P array's seven low bits rise while its MSB must fall
+through one 0.42 µm NMOS (the N array is the mirror image): for some
+nanoseconds the whole array jumps, the top plate and the MSB's bottom plate
+together, until the sampling switch has closed and the MSB's driver has
+caught up. After a code of 128 or just above nothing happens (no MSB moves).
+
+**How large, on the extracted layouts** (1.95 V, both inputs at the top rail,
+previous code 126 or 127, all edges together; `sar_macro` / `sar_macro_hv`):
+
+| | −40 °C (ff) | 125 °C (ff) |
+|---|---|---|
+| Top plates, peak | 2.39 / 2.49 V | 2.68 / 2.71 V |
+| Time above the supply + 0.3 V, a conversion | 5.0 / 3.1 ns | 13.6 / 8.3 ns |
+| P array's MSB bottom plate above `vref` | 0.31 / 0.42 V | 0.53 / 0.62 V |
+| N array's MSB bottom plate **below ground** | 0.72 / 0.85 V | 0.65 / 0.72 V |
+| That driver's NMOS drain junction into the substrate: peak, charge a conversion | under 4 µA, 0.001 pC (does not conduct) | 27 / 84 µA, 0.05 / 0.06 pC |
+| Control: previous code 128 or 129 | plates 1.95 to 1.98 V, bottom plates within 0.03 V of their rails | not run |
+
+The schematic netlists give about twice these excursions (3.0 V on the
+plates, 1 V beyond the rails): they have no capacitance to ground on the
+array's nodes. Use the extracted figures.
+
+**Against the input level** (extracted, −40 °C, previous code 126): the
+plates peak about 0.4 to 0.5 V above the inputs (0.99, 1.30 to 1.31, 1.61 to 1.64,
+1.92 to 1.97 V for inputs at 0.6, 0.9, 1.2, 1.5 V), so they pass the supply + 0.3 V only with
+the inputs in the top 0.2 V or so of the range; the N array's MSB bottom
+plate goes 0.66 to 0.78 V below ground **at every level** (0.3 to 0.5 V after
+a code of 62). What decides is the previous code, not the level. On the
+schematic: after full scale positive (`vp` at the supply, `vn` at ground) the
+P plate goes 0.6 V above the supply and the N plate 0.8 V below ground; after
+codes 0 and 192 nothing goes 0.3 V beyond a rail.
+
+**The timing at the pins hardly matters.** With `sample` rising up to 4 ns
+after the first control bit, as a placed and routed chip delivers it (0.8 to
+4.0 ns over the timing views), the peak rises by at most 0.07 V and the time
+above the supply + 0.3 V by at most 1.2 ns (schematic, five views, each with
+its own silicon corner). The knee of the curve is BEFORE zero: only a
+`sample` that leads the words by the switch's closing time (about 1 ns at ff
+−40 °C) lowers the peak, and only for the thick-oxide switch (schematic 3.06
+→ 2.66 V; `sar_macro` 3.02 → 2.95 V). A `sample` that leads by a whole clock
+half period, or a word reset in two edges, makes a new kick after codes far
+from mid-scale (schematic: 3.16 V for 21 ns in `sar_macro` after code 255).
+**There is no cure in the logic; it is in the array** (MSB drivers scaled to
+their load).
+
+**Which devices see it.** The MSB's two bit drivers (thin-oxide 1.8 V devices
+on `vref`, both macros): up to 2.8 V across the conducting transistor, about
+7 ns above 2.25 V a conversion, and the forward-biased drain junctions above.
+`sar_macro`'s sampling switch (thin-oxide low-threshold devices): 2.64 V gate
+over channel, 9 to 10 ns above 2.25 V a conversion (the bootstrapped gate
+against the N plate that was kicked down); `sar_macro_hv`'s switch is made of
+5 V devices (2.5 V across them). **Not the comparator's oxide:** its gates are
+the plates, but it is in reset during the kick, with its drains and tail at
+the supply (0.9 V gate to source). The comparator's largest oxide voltage is
+in an ordinary conversion: supply + `vref`/4 (2.44 V at 1.95 V) for 0.4 µs a
+conversion when both inputs sit at the top rail; `sar_macro`'s switch then
+holds 2.41 V drain over gate for 0.75 µs. Both by design, and 60 to 110 times
+the kick's time above 2.25 V.
+
+**What the public PDK documents say about limits:** for each device only the
+"operating voltages where SPICE models are valid": 1.95 V for the 1.8 V
+devices, 5.5 V gate and 11 V drain for the 5 V devices, 5.0 V for the MIM
+capacitor. They give no absolute maximum and no figure for overshoot, wear-out
+or latch-up. So no reliability figure is claimed here: the table gives the
+time above each level, and a user who needs margin keeps the inputs away
+from the top of the range (plates) and cannot avoid the bottom plates' part.
+
+**Not proven:** silicon; what the substrate does with the injected charge
+(the device models end at the bulk terminal); the extracted figures at other
+corners than ff −40 °C and ff 125 °C at 1.95 V; mismatch. The simulations'
+record (bench, controller, result files) is named in the round's status file.
