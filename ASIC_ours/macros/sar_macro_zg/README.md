@@ -82,7 +82,7 @@ The numbers are the parents' unless a line says "measured here".
 | 7 | `lift` static while a conversion runs; change it only while the converter is idle | g | unchanged |
 | 8 | The lift's ranges (`vref` = `vdda`): 1x: each input 0 to `vdda`/2 − 0.4 V, common mode at most `vdda`/2 − 0.5 V; 01: `vp` 0 to 0.75·`vdda` − 0.4 V, `vn` from 0.3 V, common mode 0.3 V to 0.75·`vdda` − 0.5 V. Up to 0.3 V above: at most one code high when hot | g | unchanged. In a ZERO conversion it is `vn` that must be inside the range (`vp` is not connected: any voltage from 0 to `vdda`) |
 | 9 | **No lift for inputs far above its range: stress** on the comparator's 1.8 V input gates (the plates go above `vdda`) | g | unchanged. The three added switches are 5 V devices and add no such limit |
-| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is five to seven times weaker here** (measured here, schematic, ff 125 °C 1.95 V, `sar_macro_g`'s own points in the same run): at half periods of 0.4 / 1.6 / 3.2 µs `sar_macro_g` is up to 0.14 / 0.56 / 1.09 LSB off with 0 / 1 / 3 wrong codes of 22, this macro 0.04 / 0.08 / 0.16 LSB with no wrong code: a second open switch stands behind the first. **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects by 0.5 to 0.8 mV at `adc_clkdiv` 4, 1.8 mV at 16, 3.6 mV (0.23 LSB) at 32 (ff 125 °C 1.95 V; cold it is under 0.1 mV at the normal clock, the longer clocks were not run cold) |
+| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is about seven times weaker here** (measured here, schematic, 125 °C 1.95 V, `sar_macro_g`'s own points in the same run; ff / sf): at a half period of 1.6 µs `sar_macro_g` is up to 0.56 / 0.99 LSB off with 1 / 3 wrong codes of 22, at 3.2 µs 1.09 / 1.95 LSB with 3 / 9 wrong; this macro 0.08 / 0.14 LSB and 0.16 / 0.28 LSB with no wrong code of 19: a second open switch stands behind the first (at the normal 0.4 µs: `sar_macro_g` 0.14 / 0.25, this macro 0.04 / 0.02). **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects by 0.5 / 0.8 mV at `adc_clkdiv` 4, 1.8 / 3.2 mV at 16, 3.6 / 6.4 mV (0.23 / 0.42 LSB) at 32 (cold it is under 0.1 mV at the normal clock; the longer clocks were not run cold) |
 | 11 | "Both inputs at ground" in mode 1x needs `vref` ≥ 1.5 V | g | unchanged (not simulated here) |
 | 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well |
 | 13 | The calibration sequence (`sample` held high while the trim is stepped) cannot be run with the inputs near ground: the lift does nothing while `sample` is high | g | unchanged for the SEQUENCE: run it with `zero` = 1 and the `vn` pad at 0.8 V or more, or keep the reset trim. **New here:** a zero CONVERSION with the lift set works at ground and returns the converter's offset as a code (mid-scale plus the offset in LSB, the lift's own mismatch included): firmware subtracts it. It is also the only way to see what a trim leaves at the lifted common mode: a trim found at one common mode does not hold at another (measured here with a known 28 mV comparator offset, tt: after a calibration at a pad level of 1.2 V, lifted conversions near ground read one code high on this macro and on `sar_macro_g` alike, and the zero with the lift reads that same code) |
@@ -243,6 +243,14 @@ With `lift` = 1x near ground (plates at 0.89 V) both lift macros read one code
 high: (0, 0) 129, (49 mV, 0) 132 for 131; the zero with `lift` = 1x and `vn` at
 ground reads 129 too, so the zero's code subtracted makes them right.
 
+ss −40 °C 1.6 V: the sequence with `zero` = 1 and `lift` = 1x ends on trim 20
+on this macro and on `sar_macro_g` with shorted pads (the parent's figure);
+afterwards 128, 128, 156 with `lift` = 00 and 129, 129, 132 lifted, as at tt.
+ff 125 °C 1.95 V: trim 16 on both (the parent's figure: the sequence does not
+move the trim there); afterwards every conversion keeps the offset, on all
+macros (129, 129, 158 for 156; lifted 129, 129, 133 for 131), and the zero,
+with or without the lift, reads it (129): within one code after subtraction.
+
 ### Extracted runs
 
 The whole macro's extraction, made with the finger-width pass (`pex_props.il`:
@@ -255,6 +263,8 @@ transfer (gain 1.0157, as the parents').
 |---|---|---|---|---|---|
 | fs −40 °C 1.6 V | 1x | stiff | (6 mV, 0), (0, 6 mV), (44 mV, 0), (0, 44 mV) | 128, 127, 131, 124 | 4 of 4, the codes `sar_macro_g` reads there; lifted plates at 0.78 to 0.80 V |
 | fs −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; ZERO with `vn` 0.3 V (`vp` 0 V) | 128, 128, 128 | the zero's plates +0.91 mV apart at the first decision, the shorted pads' +0.96 mV: the zero reads the lifted converter's own offset (the lift's two halves differ by 0.9 to 1.1 mV on the extraction, `sar_macro_g`'s README) within 0.05 mV; at the top +0.94 mV |
+| sf −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | (6 mV, 0); ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; (0, 6 mV) | 128, 128, 128, 127 | 4 of 4; zero +0.97 mV, shorted pads +0.99 mV |
+| ff 125 °C 1.95 V | 1x | 15 kΩ, 2 pF | (8 mV, 0); ZERO with `vn` at ground (`vp` 0.575 V); both pads at ground; (0, 0.5625 V) | 128, 128, 128, 90 | 4 of 4; zero +1.16 mV, shorted pads +1.19 mV at the first decision, 0.26 mV apart in code and residue (the hot drift of a held zero); the last is `sar_macro_g`'s droop case: the code is right |
 
 With `lift` = 00, the four conversions of `sar_macro_z`'s extracted table
 (15 kΩ, 2 pF), against that macro's own stored runs on its extraction:
@@ -269,12 +279,10 @@ residue.) With `lift` = 00 the extracted macro is the extracted `sar_macro_z`
 within 0.01 LSB.
 
 Not run on the extraction at the time of this commit (queued): lift 00 at
-ss −40 °C 1.6 V and tt; zeros with a lift at ff 125 °C, sf −40 °C and
-ss −40 °C; mode 01.
+ss −40 °C 1.6 V and tt; zeros with a lift at ss −40 °C; mode 01.
 
 Still to be added to this file when they are in (runs queued at the time of
-this commit): the hold at sf 125 °C;
-the calibration at ss −40 °C and ff 125 °C; the corner table (the
+this commit): the corner table (the
 parents' 45 combinations); the rest of the extracted runs.
 
 ## Files
