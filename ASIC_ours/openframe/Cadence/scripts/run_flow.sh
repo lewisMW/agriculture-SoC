@@ -191,8 +191,15 @@ echo "=== inputs done $(date +%H:%M:%S) ==="
 # undefined modules at zero area, so a bad read_hdl path otherwise yields a
 # netlist missing whole blocks while still reporting success.
 check_tree 1_synth
+# (and the DFT outputs: the scan DEF that P&R reorders the chains by, the chain
+# reports, the ATPG files and the equivalence dofiles; until 8 Dec they were left in
+# place, so a synthesis that failed after writing the netlist left the previous run's
+# scan DEF beside the new netlist)
 retire "$OUT/${BLOCK}_gate.v" "$OUT/${BLOCK}_gate_power.v" "$OUT/${BLOCK}_gate.sdf" "$OUT/${BLOCK}_gate.upf" \
-       "$OUT/${BLOCK}_gate1.cpf" "$OUT/${BLOCK}_syn.sdc" "$SD/${BLOCK}_syn_session"
+       "$OUT/${BLOCK}_gate1.cpf" "$OUT/${BLOCK}_syn.sdc" "$SD/${BLOCK}_syn_session" \
+       "$OUT/${BLOCK}.def" "$OUT/${BLOCK}_scan_chains_44pin.rep" "$OUT/${BLOCK}_scan_setup_44pin.rep" \
+       "$OUT/${BLOCK}_scan_registers_44pin.rep" "$OUT/${BLOCK}_dft_abstract_model_44pin" \
+       "$OUT/${BLOCK}_atpg_44pin" "$SD/lec.dofile" "$SD/${BLOCK}.dofile"
 retire_reports "$REP"/syn_*.rep
 begin_stage 1_synth "$LOGS/01_synth.log"
 genus -f "$F/1_synthesis.tcl" >> "$LOGS/01_synth.log" 2>&1

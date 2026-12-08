@@ -179,14 +179,24 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
 # Master -> sar_clk: en, cal and rstn into sarlogic. Timed as they are: half a
 # master period, the setup the falling-edge divider leaves them.
 #
-# sar_clk -> master: valid and result into adc_apb_wrapper_rev2. valid goes
-# through a 3-flop synchroniser, and result is captured on the synchronised
-# rising edge, at least 2 master periods after the sar_clk edge that changed
-# both; result then holds for at least 10 sar_clk periods. The functional
-# budget is therefore 2 master periods, and the first synchroniser flop
-# tolerates metastability by design. One master period of set_max_delay
-# replaces the half-period check of the clock relationship: well inside that
-# budget, still a bound that keeps P&R from stretching the paths, and valid if
-# sar_clk is ever made asynchronous to the master. sar_adc's valid and result
-# are the only sar_clk-launched paths into the master domain.
-set_max_delay $SAR_ADC_PERIOD -from [get_clocks sar_clk] -to [get_clocks $SAR_ADC_MASTER]
+# sar_clk -> master: sar_clk's edges are the master clock's falling edges (the
+# divider runs on them), so a flop on the master's rising edge has half a master
+# period after a sar_clk edge, a falling-edge flop one period. The paths:
+#   - valid into adc_apb_wrapper_rev2: two synchroniser flops (adc_valid_s1,
+#     adc_valid_s2; the state machine takes the second) and a third (adc_valid_s3)
+#     that gives the edge on which result is captured. The first, on the rising
+#     edge, must see valid within half a period for the state machine's
+#     stale-result guard to hold; result is captured at least 2 master periods
+#     after the sar_clk edge that changed both, and then holds for at least 10
+#     sar_clk periods;
+#   - the trim read-back: sarlogic's trim value and mask through the override
+#     multiplexer (mac_trima/mac_trimb) into the combinational read data, captured
+#     by the APB bridge's read-data register on the rising edge;
+#   - sample into the divider's flops (falling edge).
+# Each is bounded by its real window: half a period to rising-edge captures, one
+# period to falling-edge ones (until 8 Dec one period for all, twice the window of
+# the first two; build 6 had them at 3.9 and 9.5 ns). The bounds replace the
+# clock relationship's own check, stay valid if sar_clk is ever made asynchronous
+# to the master, and keep P&R from stretching the paths.
+set_max_delay $SAR_ADC_PERIOD -from [get_clocks sar_clk] -fall_to [get_clocks $SAR_ADC_MASTER]
+set_max_delay [expr {$SAR_ADC_PERIOD / 2.0}] -from [get_clocks sar_clk] -rise_to [get_clocks $SAR_ADC_MASTER]

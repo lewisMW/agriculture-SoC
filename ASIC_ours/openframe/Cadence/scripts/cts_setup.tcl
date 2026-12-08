@@ -75,9 +75,15 @@ foreach {_cell _delay} {DFFRAM512x32 3.0 DFFRAM256x32 2.9 DFFRAM128x32 2.6} {
 ### does not recognise the gate as a clock gate, so it balanced the macro pin like
 ### any sink: in the first build on the new macros the gate's clock input arrived up
 ### to 1.49 ns AFTER the flop's (sar_clk tree 2.3 to 3.8 ns deep across the
-### four instances, which stand 2.3 mm apart). A pin insertion delay on each macro's
-### clk pin brings the clock to it, and so to the gate just before it, that much
-### earlier than to the flops; the gate's own delay comes on top. The macro's
+### four instances, which stand 2.3 mm apart). What protects the gate is first
+### sar_adc.sdc: its comparator clocks are generated -combinational, so the enable
+### is data to the tools and the hold repair pads it where needed (without that the
+### repair had refused it as a clock net); do not drop -combinational trusting the
+### delay here. A pin insertion delay on each macro's clk pin then brings the clock
+### to it, and so to the gate just before it, earlier than to the flops at the
+### corner the tree is built at (slow): on build 6 the gate's clock led the flop's
+### by 1.6 to 2.3 ns there, but only by about 0.08 ns at ff -40 C, where the margin
+### (0.53 ns) is the flop's clock-to-output and a buffer on the enable. The macro's
 ### decision launched from that pin (latch_out) goes into a half-period path, which
 ### the advance does not touch noticeably, and its hold check there is half a
 ### period long. OF_ADC_CLK_PID (environment, ns; default 0.5, 0 leaves the pins
