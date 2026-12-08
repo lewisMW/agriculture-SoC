@@ -230,10 +230,11 @@ esac
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 # The 512-word block may be another hardening than the repository's (the released
 # DFFRAM512x32 v1.0.1 has its own gate netlist and SDF, named as the small blocks'):
-# DFFRAM512_ROOT names its directory; without it, the directory the flow is set to
-# use (signoff/dffram512.sh dir, which reads config.tcl), else the repository's.
-D512="${DFFRAM512_ROOT:-}"
-[ -z "$D512" ] && [ -x "$SD/../signoff/dffram512.sh" ] && D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+# the directory of the hardening the flow is set to use (signoff/dffram512.sh dir, which
+# reads config.tcl: the repository's is DFFRAM_ROOT, the release's DFFRAM512_ROOT or
+# DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT); in a tree without that script, DFFRAM512_ROOT.
+if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+else D512="${DFFRAM512_ROOT:-}"; fi
 if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
     # never the other hardening's netlist and delays in silence
     echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2

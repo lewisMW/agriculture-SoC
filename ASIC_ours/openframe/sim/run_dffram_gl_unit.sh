@@ -26,11 +26,11 @@ esac
 source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 PDKV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
-# (the 512-word block's directory as in run_gl_sim.sh: DFFRAM512_ROOT, else the one
-# the flow is set to use, else the repository's; the release names its SDF as the
+# (the 512-word block's directory as in run_gl_sim.sh: the one of the hardening the
+# flow is set to use, signoff/dffram512.sh dir; the release names its SDF as the
 # small blocks do)
-D512="${DFFRAM512_ROOT:-}"
-[ -z "$D512" ] && [ -x "$SD/../signoff/dffram512.sh" ] && D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+else D512="${DFFRAM512_ROOT:-}"; fi
 [ "$N" = 512 ] && [ -n "$D512" ] && [ ! -d "$D512" ] && { echo "the 512-word block's views are not at $D512: set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2; }
 [ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
 GL="$DFFRAM_DIR/hdl/gl/DFFRAM${N}x32.v"
