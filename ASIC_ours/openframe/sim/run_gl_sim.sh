@@ -120,15 +120,19 @@
 #      NOHOST=1 disconnects the host-link pads from the testbench (a board with
 #      nothing on those header pins) and stalls the chip's stream port. Nothing
 #      the chip prints is then seen; the run passes when the frame model sees
-#      the processor fetch the program's first word. Use it with FLASH=boot.
+#      the processor fetch the program's first word. Use it with FLASH=boot;
+#      NO_GLITCH_MON=1 leaves the ADC glitch monitor (adc_glitch_mon.sv) out.
 #
 # The testbench is SoC Labs' nanosoc_tb_GATE.v, unchanged. The design under
 # test is the module in nanosoc_chip_pads_openframe.v: the gate netlist inside a
 # model of ChipFoundry's frame. Software build, ADP upload and the pass/fail
 # message are those of the RTL simulation (make run_xr), so the two logs compare
 # line for line.
-# Prints the test's result lines and exits 0 only when the test passed and the
-# frame model reported no error.
+# Prints the test's result lines and exits 0 only when the test passed, the
+# frame model and the ADC macros' model reported no error, every ADC sample
+# word the program printed holds codes its converters converted
+# (adc_lane_check.py) and the glitch monitor counted nothing at the macros'
+# inputs (adc_glitch_check.py).
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 2 ] || { sed -n '2,27p' "$0"; exit 2; }
@@ -432,10 +436,13 @@ if [ -z "${TIMEOUT_NS:-}" ]; then
 fi
 DEFS="$DEFS +define+OF_TIMEOUT_NS=$TIMEOUT_NS"
 KIND=gate-level; [ -n "${RTL:-}" ] && KIND=RTL
+# the ADC glitch monitor (adc_glitch_mon.sv), bound into every macro model
+# unless NO_GLITCH_MON=1; its counts are checked after the run
+GMON=""; [ -z "${NO_GLITCH_MON:-}" ] && GMON="$SD/adc_glitch_mon.sv -top adc_glitch_bind"
 echo "=== $KIND $TEST ${MODE:+($MODE, ${SDF_CORNER:-slow} corner) }${MEM_GATES:+memories as gate netlists }${FLASH:+flash: $FLASH }-> $OPENFRAME_GL_RUN  ($(date '+%F %T'))"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
      TBENCH_VC="$FLIST" DESIGN_VC="$FLIST" TB_TOP=nanosoc_tb ${MKARGS[@]+"${MKARGS[@]}"} \
-     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XOPTS:-${XRUN_OPTS:-}} +sar_macro_report" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
+     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XOPTS:-${XRUN_OPTS:-}} +sar_macro_report ${GMON:-}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
 echo "    make exit $? (log: $LOG)"
 # A program that does not fit the chip's memories fails to link, and the software
 # build then copies the test directory's previous image into the run and still
@@ -463,6 +470,13 @@ grep -a -q -E "sar_(afe|macro)_model: ERROR" "$RL" && { grep -a -m3 -E "sar_(afe
 # converted (the models print their codes, +sar_macro_report; the frame model
 # gives each converter its own input, so a dead or swapped converter fails)
 python3 "$SD/adc_lane_check.py" "$RL" || { echo "    ERROR: an ADC lane holds a code its converter did not convert"; exit 1; }
+# the macros' inputs against their comparator clock (no timing arc in the
+# macro's library checks them): no runt clock pulse, no X/Z on an input once
+# known, no input change while clk is high, no data glitch (adc_glitch_mon.sv)
+if [ -z "${NO_GLITCH_MON:-}" ]; then
+    grep -a -E "^GLITCH_MON: adc[0-9] (RUNT|X/Z ON|[a-z]+ CHANGED WHILE|DATA GLITCH|clk went)" "$RL" | head -4 | cut -c1-200 | sed 's/^/    /'
+    python3 "$SD/adc_glitch_check.py" "$RL" || { echo "    ERROR: the ADC glitch monitor counted a runt, X/Z, a change while clk was high or a data glitch"; exit 1; }
+fi
 # pass lines: "TEST PASSED" (hello), "Test Passed!" (the project tests), "<NAME>_TEST: PASS" (fault_recovery_test, pslverr_test)
 grep -a -q "^$EXPECT" "$RL" || { echo "    ERROR: the log has no line \"$EXPECT\""; exit 1; }
 [ -n "${NOHOST:-}" ] && { grep -q "^\[OPENFRAME\] ERROR\|pad configuration check FAILED" "$RL" && exit 1; exit 0; }
