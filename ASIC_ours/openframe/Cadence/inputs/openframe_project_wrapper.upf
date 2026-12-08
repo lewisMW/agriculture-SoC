@@ -4,7 +4,10 @@
 # pins) vdda/vssa take the frame's second 1.8 V rail, vccd2/vssd2, and their vref the ADC_VREF
 # supply net, which exists for the power states only: in the layout the macro's vref
 # pin is on the net of pad 15's analog_noesd_io[15] or analog_io[15] port (config.tcl's
-# adc_vref_pin, power_plan.tcl). No pad
+# adc_vref_pin, power_plan.tcl); with config.tcl's adc_vref2 (9 Dec) the second sensing
+# peripheral's two macros' vref is on pad 14's port of the same kind instead, a net of
+# its own. ADC_VREF stands for both here: they are at the same voltage in every power
+# state, and the layout's nets are made by power_plan.tcl, per macro. No pad
 # cells, so no PD_IO.
 #
 # A macro's latch_out (the old macro's outp/outn) goes from vccd2 to cells on vccd1, and clk, sample, ctlp/ctln

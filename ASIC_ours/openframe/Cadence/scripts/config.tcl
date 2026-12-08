@@ -325,11 +325,51 @@ set DFT 1
 # from here too); the bench models drive both pins.
 set adc_vref_pin esd
 switch -- $adc_vref_pin {
-    noesd   { set vref_net {analog_noesd_io[15]} }
-    esd     { set vref_net {analog_io[15]} }
+    noesd   { set vref_net {analog_noesd_io[15]}; set vref2_net {analog_noesd_io[14]} }
+    esd     { set vref_net {analog_io[15]};       set vref2_net {analog_io[14]} }
     default { error "config.tcl: adc_vref_pin is \"$adc_vref_pin\"; noesd or esd" }
 }
+# A second reference (9 Dec, the next trial build): the second sensing peripheral's two
+# macros (instances 4 and 5) take their vref from pad 14, on that pad's pin of the kind
+# adc_vref_pin names for pad 15 (esd: analog_io[14]; noesd: analog_noesd_io[14]); the
+# first peripheral's four stay on pad 15's pin as before. The two nets are never joined
+# on the chip: power_plan.tcl gives the second row its own reference rings (no ring
+# links to the row above for that net) and adc_vref2.tcl its own route from pad 14
+# (right edge, top-most pad), and both power_plan.tcl and the sign-off check each
+# macro's vref by its own net.
+# adc_vref2 is THE SWITCH of it: 1 = so; 0 = all six on pad 15's net, as built until
+# then (with 0 the flow does what it did, line for line). OF_ADC_VREF2 (environment,
+# 0 or 1) sets it for a build. It acts only with the second peripheral (adc_2nd), and
+# only on a tree whose wrapper makes pad 14 an analog pad with it: the word
+# OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v says so. Without that the
+# pad is the FLASH_PROG strap (an input with a pull-down: a reference on it would read
+# high and hold the chip in reset), and the tree is built with all six on pad 15, with a
+# line in the log.
+set adc_vref2 1
+if {[info exists ::env(OF_ADC_VREF2)]} { set adc_vref2 $::env(OF_ADC_VREF2) }
+if {$adc_vref2 ne "0" && $adc_vref2 ne "1"} { error "config.tcl: adc_vref2 is '$adc_vref2'; 0 or 1" }
+if {!$adc_2nd} { set adc_vref2 0 }
+if {$adc_vref2} {
+    set _f [open ../../rtl/openframe_project_wrapper.v r]; set _w [read $_f]; close $_f
+    if {[string first OF_ADC_VREF2_PAD14 $_w] < 0} {
+        puts "config.tcl: adc_vref2 is 1, but this tree's wrapper does not make pad 14 the second reference's analog pad (no OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v): all [llength $adc_macros] ADC macros on $vref_net"
+        set adc_vref2 0
+    }
+}
+# adc_vref_nets: the net of each converter's vref, converter 0 first (the first
+# peripheral's adc_instances, then the second's two)
+set adc_vref_nets {}
+for {set _k 0} {$_k < [llength $adc_macros]} {incr _k} {
+    lappend adc_vref_nets [expr {$adc_vref2 && $_k >= $adc_instances ? $vref2_net : $vref_net}]
+}
+if {$adc_vref2} { puts "config.tcl: two ADC references: macros 0-[expr {$adc_instances - 1}] on $vref_net (pad 15), macros $adc_instances-[expr {[llength $adc_macros] - 1}] on $vref2_net (pad 14)" }
+# the same, for the scripts after the build (adc_macros.py vref): one line, converter 0
+# first, the names as they are (join: a Tcl list would brace them for their brackets)
+set _old ""
+if {[file exists ../outputs/of_adc_vref.txt]} { set _f [open ../outputs/of_adc_vref.txt r]; set _old [read $_f]; close $_f }
+if {$_old ne "[join $adc_vref_nets { }]\n"} { set _f [open ../outputs/of_adc_vref.txt w]; puts $_f [join $adc_vref_nets { }]; close $_f }
 set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
+if {$adc_vref2} { lappend power_nets $vref2_net }
 set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
