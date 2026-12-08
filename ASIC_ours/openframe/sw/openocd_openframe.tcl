@@ -164,6 +164,11 @@ proc of_start_xip {} {
     if {[of_rd 0x78000000] != 1} {
         error "0x78000000 does not read 1: no flash read block (a chip built without OF_HARDEN_XIP)"
     }
+    # A first read that is thrown away: if a program left the flash in its power-down, the block's own wake-up
+    # command is followed too closely by its first read command, which the flash then does not hear (and nothing
+    # read in sequence after it either). The header's address is not the next word, so reading it starts a new
+    # command, long after the flash's 3 us wake-up time on any probe.
+    of_rd 0x70000000
     set magic [of_rd 0x70002000]
     set n [of_rd 0x70002004]
     if {$magic != 0x5049584E || [of_rd 0x7000200C] != (~$n & 0xFFFFFFFF) || $n < 8 || ($n & 3) != 0} {

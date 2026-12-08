@@ -44,6 +44,10 @@
 // n read commands return one wrong bit (bit 7 of the byte at address
 // OF_FLASH_BAD_ADDR, by default 20: the fifth byte of the program in a boot
 // image) and the reads after them are right.
+// A part left in power-down: with OF_FLASH_ASLEEP defined the part starts in
+// its deep power-down, as a program that put it there leaves it when the chip
+// is reset without a power cycle: it hears nothing but 0xAB, and after that no
+// command for TRES1 (OF_FLASH_TRES1_NS overrides the parameter's 3,000 ns).
 // A part that is busy: with OF_FLASH_BUSY_NS defined as n, for the first n ns
 // the part behaves as it does while it erases or programs: it takes no command
 // but the status read (whose bit 0 is then 1) and leaves its output released.
@@ -74,7 +78,11 @@ module spiflash_model #(
   parameter real TSLCH = 5.0,  parameter real TCHSH = 5.0,
   parameter real TCLH = 9.0,   parameter real TCLL = 9.0,
   parameter real TSU = 2.0,    parameter real THD = 3.0,
+`ifdef OF_FLASH_TRES1_NS
+  parameter real TRES1 = `OF_FLASH_TRES1_NS
+`else
   parameter real TRES1 = 3000.0
+`endif
 ) (
   input  wire csb,
   input  wire clk,
@@ -91,7 +99,11 @@ module spiflash_model #(
     if (FILE != "") $readmemh(FILE, mem);
   end
 
+`ifdef OF_FLASH_ASLEEP
+  reg        powered  = 1'b0;
+`else
   reg        powered  = 1'b1;
+`endif
   reg        wel      = 1'b0;
   reg        busy     = 1'b0;
   initial if (`OF_FLASH_BUSY_NS > 0) begin busy = 1'b1; #(`OF_FLASH_BUSY_NS) busy = 1'b0; end
