@@ -158,7 +158,18 @@ write_stamp "$OUT/build_stamp.txt" start "args=${1:-all}"
 # FPGA/testbench filelist and synthesise the wrong design with no error.
 if [ "${1:-}" = pnr ]; then echo "=== skipping inputs and synthesis (arg: pnr) ==="; else
 check_tree inputs
-begin_stage inputs "$LOGS/00_bootrom.log" "$LOGS/00_bootrom_openframe.log" "$LOGS/00_flist.log"
+begin_stage inputs "$LOGS/00_mk2nd.log" "$LOGS/00_bootrom.log" "$LOGS/00_bootrom_openframe.log" "$LOGS/00_flist.log"
+# The second sensing peripheral's sources (ADC/sar_adc_2nd.v, Wrapper/adc_apb_wrapper_2nd.v
+# and RTC/rtc_control_2nd.v under agriculture_soc_main) are copies that
+# agriculture_soc_main/Wrapper/mk_2nd.py writes from the first peripheral's sources, and
+# synthesis reads the copies. "--check" writes nothing and fails if a copy is not what the
+# script writes (edited by hand, or its source changed and the copy was not written
+# again): the flow stops here and names the stale copies. (The sources hold UTF-8 text:
+# setup_env.sh's locale is needed.)
+python3 "$SD/../../../../agriculture_soc_main/Wrapper/mk_2nd.py" --check >> "$LOGS/00_mk2nd.log" 2>&1 ||
+    { { grep "STALE" "$LOGS/00_mk2nd.log" | sed 's/^/Error: /'
+        echo "Error: the second sensing peripheral's copies are not what agriculture_soc_main/Wrapper/mk_2nd.py writes: run it, read the diff, commit the copies"
+      } >> "$LOGS/00_mk2nd.log"; fail inputs "$LOGS/00_mk2nd.log"; }
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 TOOL_CHAIN=GCC \
      BOOTROM_ADDRW=9 bootrom          >> "$LOGS/00_bootrom.log" 2>&1 || fail inputs "$LOGS/00_bootrom.log"
 # The OpenFrame boot ROM (../../sw/bootrom: it can load the program from the

@@ -65,13 +65,16 @@
 // extra_adc_instances.md next to this file). Each instance is a sarlogic and
 // a macro; the clock divider is shared, so all run on one sar_clk and share
 // rstn, en and the supplies. The analog inputs are two pairs,
-// vinp[1:0]/vinn[1:0]: instance i takes pair i/2 (instances 0 and 1 pair 0,
+// vinp[1:0]/vinn[1:0] [this copy: instance i takes pair i, a pair of its own;
+// what follows is the first peripheral's]: instance i takes pair i/2 (instances 0 and 1 pair 0,
 // instances 2 and 3 pair 1), whatever NUM_ADC_INSTANCES is; with fewer than
 // three instances pair 1 is unused. Instance 0 keeps the names above
 // (u_logic, u_afe), so with NUM_ADC_INSTANCES = 1 the design is the
 // single-ADC one, instance names included. Instance i >= 1 is g_adc[i].u_logic
 // and g_adc[i].u_afe.
 //
+// [this copy: converter 0 is sar_macro_z, converter 1 sar_macro_g; what follows is the first
+// peripheral's.]
 // Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V
 // sampling switch; odd instances (1, 3) sar_macro_hv, the 5 V thick-oxide
 // switch. So each input pair feeds one converter of each kind, and the two
@@ -208,7 +211,8 @@
 //       without vdda = 1, vssa = 0 and vref = 1.
 //
 // Analog inputs
-//   vinp[k]/vinn[k] (pair k = instance / 2) go straight to the macros' vp/vn
+//   vinp[k]/vinn[k] (pair k = instance / 2) [this copy: pair k is instance k's]
+//   go straight to the macros' vp/vn
 //   and carry no logic. In the chip each pair comes from two analog pads
 //   through the hierarchy as ADC_VINP[1:0]/ADC_VINN[1:0]
 //   (nanosoc_chip -> nanosoc_system -> nanosoc_ss_expansion ->
@@ -400,7 +404,8 @@ module sar_adc_2nd #(
     assign comp            = inst_comp[0];
 
     // ------------------------------------------------------------------------
-    // Instance 0's macro: sar_macro (pair 0), or mirrored with SAR_ADC_MIRROR_0
+    // Instance 0's macro: [this copy: sar_macro_z] (pair 0), or mirrored with
+    // [this copy: SAR_ADC_2ND_MIRROR_0]
     // ------------------------------------------------------------------------
     // sar_macro_z: the zero on the input side. sample goes to the macro as it is; samplep
     // closes the switch from vp to the P input, samplez the one from vn (the zero).
@@ -489,9 +494,9 @@ module sar_adc_2nd #(
 
     // ------------------------------------------------------------------------
     // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
-    // the netlist names the macro g_adc[i].u_afe (header). Odd instances are
-    // sar_macro_hv, even ones sar_macro; SAR_ADC_MIRROR_<i> picks the mirrored
-    // cell. Instance i takes input pair i/2. Trims crossed as for instance 0.
+    // the netlist names the macro g_adc[i].u_afe (header). [this copy: only
+    // instance 1 is built: sar_macro_g on input pair 1; SAR_ADC_2ND_MIRROR_1 picks
+    // the mirrored cell.] Trims crossed as for instance 0.
     // ------------------------------------------------------------------------
     generate
         if (NADC > 1) begin : \g_adc[1]
