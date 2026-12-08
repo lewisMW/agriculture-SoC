@@ -51,6 +51,36 @@ names, the macro of each converter, converter 1's own input pair, a parameter fo
 enables) and why copies are needed (a macro's cell cannot follow a parameter without renaming the instance
 the constraints and the physical flow know).
 
+**Its macros.** Converter 0 is `sar_macro_z`, the thick-oxide macro with a zero on the input side
+(`ASIC_ours/macros/sar_macro_z/README.md`): with bit 0 of the second peripheral's register 0x100 set, its
+sampling takes the vn pad on both sides (the macro's pin `samplez` follows `sample` in place of `samplep`;
+`sample` itself is not gated), so a conversion reads the converter's own offset about mid-scale and a
+calibration trims against a true zero, with no switch on the board. Converter 1 is `sar_macro_hv`, the first
+peripheral's thick-oxide macro. The converter takes the bit only while it waits
+(`ADC/extra_adc_instances.md`, "An improved macro"). One line of `Wrapper/mk_2nd.py` (`KINDS`) names the two
+cells (`sar_macro_zb`, the zero macro with a booster, has the same pins and is a name the table knows: the same
+one line); the physical flow reads them from `ADC/sar_adc_2nd.v`. What `sar_macro_z` asks:
+- of a build: the falling edges of `sample`, `samplep` and `samplez` within 5 ns of each other at the macro's
+  pins, and the two enables on the same side of `sample`, best after it. In the logic the enables are the
+  `sample` net (`u_adc/inst_sample[0]`) through one AND gate each, so they leave one gate after it; at the pins
+  the order is the routing's (a buffer in front of the heavier `sample` pin alone turns it round). The flow's
+  check after clock-tree synthesis (`cts6_check2.tcl`) reports the three arrivals and the case for every build;
+- of a program: the sampling phase. **Keep `adc_samplediv` (0x114) at its reset value 8 (1.6 us at 10 MHz) or
+  more with a real sensor**: with 15 kohm in the source and no capacitor at the pin, 0.8 us is not enough for
+  either thick-oxide macro (the macro's README: 1 to 6 LSB off). 4 (0.8 us) only for a source well under
+  15 kohm or with the pin capacitor the board note asks for, and **never under 4 on this peripheral**: there are
+  two switches in series with each input of `sar_macro_z`. The logic does not refuse a smaller value: the limit
+  is a time and the logic counts clock cycles, no other timing rule of the converters is refused by logic
+  either, a floor would have to be 4 and not 8 (a bench supply is a stiff source), and the cost of breaking it
+  is a wrong code of that conversion; `sensing_adc_set_timing()` in the firmware header never lowers the
+  register and raises it to 4 for this peripheral.
+- the longest the logic holds `sample` (and the enable that follows it) high: a conversion's sampling is one ADC
+  clock period at the sampling divider, 2 x `adc_samplediv` clock cycles: 1.6 us at reset, 51 us at the
+  register's maximum (255) and 10 MHz. The team's switch may stay closed 80 us at 125 C and 350 us at 85 C with
+  an input that still moves (the macro's measurements), so every setting is inside that at 10 MHz; a clock under
+  about 6 MHz with the register near 255 would pass the 80 us. A calibration holds it for 41 periods, 82 x
+  `adc_samplediv` cycles: 65.6 us at reset, 262 us at 32. Nothing is held while a converter waits.
+
 **Its RTC is the first team's.** The second peripheral keeps time with the first team's RTC control of 2025
 (`RTC/rtc_control.v`, module `rtc_control`, the file as it is), driven by the control unit written for it
 (`RTC/rtc_control_v1core.v`, here under the module name `rtc_control_2nd`, since its own name is the first

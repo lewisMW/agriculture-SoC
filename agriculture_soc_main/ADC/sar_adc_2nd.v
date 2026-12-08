@@ -7,11 +7,19 @@
 // first one's line for line. The text below is the source's; what differs:
 //   - the module name; one or two converters (the blocks of converters 2 and 3
 //     below are never built);
-//   - converter 0's macro is sar_macro_hv, converter 1's sar_macro_hv (the mirrored
-//     cells sar_macro_hv_r and sar_macro_hv_r with SAR_ADC_2ND_MIRROR_0 / _1;
+//   - converter 0's macro is sar_macro_z, converter 1's sar_macro_hv (the mirrored
+//     cells sar_macro_z_r and sar_macro_hv_r with SAR_ADC_2ND_MIRROR_0 / _1;
 //     SAR_ADC_MIRROR_<i> does not act here);
 //   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
 //     converter has an input pair of its own.
+//   - an input aux[3:0]: the control bits of the improved macros, [1:0] for
+//     converter 0's and [3:2] for converter 1's (0: as sar_macro_hv). A converter
+//     takes its bits into flops on sar_clk only while it waits (sWait) and does
+//     not start, and no instance starts while a changed bit has not been taken
+//     (aux_hold in front of the barrier);
+//   - converter 0's macro has the pins samplep and samplez: aux[0] is its zero
+//     bit, taken into the flops afe0_selp / afe0_selz (samplep = sample & selp,
+//     samplez = sample & selz; never both);
 // Everything the text below says of the source's module holds for this one,
 // read with those differences.
 // -----------------------------------------------------------------------------
@@ -242,8 +250,11 @@ module sar_adc_2nd #(
     output wire       valid,    // conversion complete: all enabled instances (sar_clk domain)
     output wire [8*NUM_ADC_INSTANCES-1:0] result, // last results, instance i in [8i+7:8i],
                                 // held until the next ones (sar_clk domain)
-    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1
-    input  wire [1:0] vinn      // analog inputs, - side
+    input  wire [1:0] vinp,     // analog inputs, + side: pair i is converter i's
+    input  wire [1:0] vinn,     // analog inputs, - side
+    input  wire [3:0] aux       // control bits of the improved macros (static levels from
+                                // the clk domain, 0 at reset): [1:0] converter 0's,
+                                // [3:2] converter 1's
 );
 
     // ------------------------------------------------------------------------
@@ -305,7 +316,14 @@ module sar_adc_2nd #(
     wire [NADC-1:0] inst_act  = inst_en & ~inst_rst;        // takes part in captures
     wire           all_wait = &(inst_wait | ~inst_act);   // inactive ones count as there
     wire           all_done = &(inst_done | ~inst_act);
-    assign inst_go = {NADC{en}} & inst_act &
+    // (second peripheral) aux_pend[i]: converter i has a control bit of its improved
+    // macro that it has not taken yet (at the macros, below). No instance starts
+    // meanwhile: the converter then stays in, or after its conversion returns to,
+    // sWait, where it takes the bit on the next edge. An instance that is not
+    // active does not hold the others up.
+    wire [NADC-1:0] aux_pend;
+    wire            aux_hold = |aux_pend;
+    assign inst_go = {NADC{en & ~aux_hold}} & inst_act &
                      ((inst_wait & {NADC{all_wait}}) | (inst_done & {NADC{all_done}}));
     // inst_fresh[i]: instance i has sampled since it last became active. An
     // instance that was disabled (inst_en) keeps valid and its last result in
@@ -382,10 +400,34 @@ module sar_adc_2nd #(
     // ------------------------------------------------------------------------
     // Instance 0's macro: sar_macro (pair 0), or mirrored with SAR_ADC_MIRROR_0
     // ------------------------------------------------------------------------
+    // sar_macro_z: the zero on the input side. sample goes to the macro as it is; samplep
+    // closes the switch from vp to the P input, samplez the one from vn (the zero).
+    // Which of the two follows sample is held in two flops on sar_clk, sarlogic's
+    // own clock: all three nets are launched by the same edge of the same clock,
+    // the two new ones one gate after sample. The flops take the zero bit (aux[0],
+    // a level from the clk domain, read on sar_clk like en and cal) only on an edge
+    // where this converter waits (sWait); aux_hold keeps it from starting on that
+    // edge while they differ from the bit. So they change only between two edges
+    // at which sample is low, and samplep and samplez are never high together, not
+    // for a gate delay either. Reset: both 0 (neither switch closes, and no start).
+    reg  afe0_selp, afe0_selz;
+    wire afe0_zero = aux[0];
+    always @(posedge sar_clk or negedge rstn) begin
+        if (!rstn) begin
+            afe0_selp <= 1'b0;
+            afe0_selz <= 1'b0;
+        end else if (inst_wait[0]) begin
+            afe0_selp <= ~afe0_zero;
+            afe0_selz <=  afe0_zero;
+        end
+    end
+    assign aux_pend[0] = inst_act[0] & ((afe0_selz ^ afe0_zero) | ~(afe0_selp ^ afe0_zero));
+    wire afe0_samplep = inst_sample[0] & afe0_selp;
+    wire afe0_samplez = inst_sample[0] & afe0_selz;
 `ifdef SAR_ADC_2ND_MIRROR_0
-    sar_macro_hv_r u_afe (
+    sar_macro_z_r u_afe (
 `else
-    sar_macro_hv u_afe (
+    sar_macro_z u_afe (
 `endif
 `ifdef SAR_ADC_PG
         .vdda      (vdda),
@@ -395,6 +437,8 @@ module sar_adc_2nd #(
         .vp        (vinp[0]),            // pair 0
         .vn        (vinn[0]),
         .sample    (inst_sample[0]),
+        .samplep   (afe0_samplep),
+        .samplez   (afe0_samplez),
         .clk       (inst_clkc[0]),
         .ctlp      (inst_ctlp[7:0]),
         .ctln      (inst_ctln[7:0]),
@@ -449,6 +493,7 @@ module sar_adc_2nd #(
     // ------------------------------------------------------------------------
     generate
         if (NADC > 1) begin : \g_adc[1]
+            assign aux_pend[1] = 1'b0;   // sar_macro_hv: no control bit
 `ifdef SAR_ADC_2ND_MIRROR_1
             sar_macro_hv_r u_afe (
 `else
