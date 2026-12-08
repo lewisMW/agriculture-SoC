@@ -54,7 +54,11 @@ cp -f "$CF/cvc.power.$TOP" "$PRJ/lvs/$TOP/"
 # lvs_config.json with EXTRACT_ABSTRACT naming exactly the macro cells this netlist
 # instantiates (the DFFRAM blocks and the ADC macros, whichever kinds and variants
 # config.tcl's adc_macros chose); the precheck's own filter would drop names that
-# are not in the layout, but a stale name should not get that far
+# are not in the layout, but a stale name should not get that far. The ADC macros are
+# also listed in EXTRACT_CREATE_SUBCUT: the shuttle's flow then draws its substrate cut
+# (81/53) round each one, as our own full LVS does (lvs_isolate_macros.py), so that a
+# comparison at device level would not join the chip's two grounds through the one
+# substrate (review round 4, physev-4; harmless while the macros are abstract)
 python3 - "$CF/lvs_config.json" "$ST/$TOP.pg.flat.v" "$PRJ/lvs/$TOP/lvs_config.json" <<'PY'
 import json, re, sys
 cfg, net, out = sys.argv[1:]
@@ -63,8 +67,9 @@ used = sorted(set(re.findall(r"^\s*((?:DFFRAM\w+|sar_afe\w*|sar_macro\w*))\s+\S+
 if not any(u.startswith(("sar_afe", "sar_macro")) for u in used):
     sys.exit("make_cf_project.sh: no ADC macro instance in %s" % net)
 c["EXTRACT_ABSTRACT"] = used
+c["EXTRACT_CREATE_SUBCUT"] = [u for u in used if u.startswith(("sar_afe", "sar_macro"))]
 open(out, "w").write(json.dumps(c, indent="\t") + "\n")
-print("lvs_config.json: EXTRACT_ABSTRACT %s" % " ".join(used))
+print("lvs_config.json: EXTRACT_ABSTRACT %s; EXTRACT_CREATE_SUBCUT %s" % (" ".join(used), " ".join(c["EXTRACT_CREATE_SUBCUT"])))
 PY
 [ -f "$PRJ/.cf/project.json" ] || cp "$CF/project.json" "$PRJ/.cf/project.json"
 echo "project directory ready: $PRJ"
