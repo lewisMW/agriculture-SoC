@@ -101,9 +101,11 @@ if {[sizeof_collection $clk1hz_q] != 1} {
     error "constraints.sdc: no Q pin on [get_object_name $clk1hz_c]"
 }
 create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
-# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; sar_adc.sdc)
+# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; every sar_adc's
+# divider clock, sar_adc_div_clocks: sar_clk, and sar_clk_p1 of the second sensing
+# peripheral; sar_adc.sdc)
 set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
-    -group [add_to_collection [get_clocks [list $EXTCLK sar_clk]] [get_clocks sar_clkc*]]
+    -group [add_to_collection [get_clocks [concat [list $EXTCLK] $sar_adc_div_clocks]] [get_clocks sar_clkc*]]
 
 # the uncertainty, on every clock: clk, swdclk and the generated sar_clk, sar_clkc
 # and clk1hz (which had none)
