@@ -182,13 +182,13 @@ Four instances of the macro in one run: `samplep` / `samplez` falling with
 `sample`, 5 ns after it, 10 ns after it, and 5 ns before it; 14 conversions
 each with `lift` = 1x and 00, four of them zeros each followed by its shorted
 twin; ff −40 °C 1.95 V (the lift's smallest margin: its first driver moves
-6.45 ns after the pin) and fs −40 °C 1.6 V.
+6.45 ns after the pin), fs and sf −40 °C 1.6 V, ff 125 °C 1.95 V.
 
 | Enables | Codes | Offset of the converter against "with `sample`" | A zero against its shorted twin |
 |---|---|---|---|
-| 5 ns after `sample` | all exact, none changed | +0.32 to +0.56 mV (ff), +0.20 to +0.36 mV (fs), the same for zeros and normal conversions | within 0.04 mV |
-| 10 ns after (the switch opens AFTER the lift has started) | the same | the same to 0.001 mV: a step, not a slope | within 0.04 mV |
-| 5 ns before | all exact, none changed | −0.28 to −1.27 mV (ff), −0.34 to −0.95 mV (fs), dependent on the input | within 0.05 mV |
+| 5 ns after `sample` | none changed | +0.20 to +0.72 mV over the four corners, the same for zeros and normal conversions | as with `sample` (within 0.04 mV cold; the hot drift of a held zero unchanged) |
+| 10 ns after (at ff −40 °C the switch opens AFTER the lift has started) | none changed | the same to 0.001 mV: a step, not a slope | the same |
+| 5 ns before | none changed | −0.24 to −1.27 mV, dependent on the input | the same (within 0.05 mV cold) |
 
 (In this bench "before" is made by delaying `sample` itself against the
 control words. At the start of a sampling the plates then float for those
