@@ -282,6 +282,7 @@ transfer (gain 1.0157, as the parents').
 | fs −40 °C 1.6 V | 1x | stiff | (6 mV, 0), (0, 6 mV), (44 mV, 0), (0, 44 mV) | 128, 127, 131, 124 | 4 of 4, the codes `sar_macro_g` reads there; lifted plates at 0.78 to 0.80 V |
 | fs −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; ZERO with `vn` 0.3 V (`vp` 0 V) | 128, 128, 128 | the zero's plates +0.91 mV apart at the first decision, the shorted pads' +0.96 mV: the zero reads the lifted converter's own offset (the lift's two halves differ by 0.9 to 1.1 mV on the extraction, `sar_macro_g`'s README) within 0.05 mV; at the top +0.94 mV |
 | sf −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | (6 mV, 0); ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; (0, 6 mV) | 128, 128, 128, 127 | 4 of 4; zero +0.97 mV, shorted pads +0.99 mV |
+| ss −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | the same | 128, 128, 128, 127 | 4 of 4; zero +0.97 mV, shorted pads +1.02 mV |
 | ff 125 °C 1.95 V | 1x | 15 kΩ, 2 pF | (8 mV, 0); ZERO with `vn` at ground (`vp` 0.575 V); both pads at ground; (0, 0.5625 V) | 128, 128, 128, 90 | 4 of 4; zero +1.16 mV, shorted pads +1.19 mV at the first decision, 0.26 mV apart in code and residue (the hot drift of a held zero); the last is `sar_macro_g`'s droop case: the code is right |
 
 With `lift` = 00, the four conversions of `sar_macro_z`'s extracted table
@@ -291,13 +292,14 @@ With `lift` = 00, the four conversions of `sar_macro_z`'s extracted table
 |---|---|---|---|---|
 | sf −40 °C 1.6 V | 171 / 171, +0.001 LSB | 128 / 128; plates 0.156 mV apart (`sar_macro_z` 0.139) | 0 / 0, −0.010 LSB | 84 / 84, +0.000 LSB |
 | ff 125 °C 1.95 V | 171 / 171, +0.001 LSB | 128 / 128; 0.200 mV (0.171) | 0 / 0, −0.000 LSB | 84 / 84, +0.000 LSB |
+| ss −40 °C 1.6 V | 171 / 171, +0.000 LSB | 128 / 128; 0.137 mV (0.122) | 0 / 0, +0.001 LSB | 84 / 84, −0.000 LSB |
 
 (codes this macro / `sar_macro_z`, then the difference of code × LSB +
 residue.) With `lift` = 00 the extracted macro is the extracted `sar_macro_z`
 within 0.01 LSB.
 
 Not run on the extraction at the time of this commit (queued): lift 00 at
-ss −40 °C 1.6 V and tt; zeros with a lift at ss −40 °C; mode 01.
+tt; mode 01.
 
 Still to be added to this file when they are in (runs queued at the time of
 this commit): the corner table (the
