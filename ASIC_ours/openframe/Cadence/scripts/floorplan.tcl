@@ -456,10 +456,14 @@ set ADC_FF_KEEPOUT 200.0
 # for each power domain, holding those cells, its rectangles the core less the boxes:
 # a member must be placed inside them; combinational logic, buffers and the
 # converters' own logic are not touched. Cells that another group holds already (a
-# flip-flop memory's guide or region) are left to it. OFF until a placement has shown
-# what it costs; env OF_ADC_KEEPOUT_CLOCKED sets it for a trial. Either way
+# flip-flop memory's guide or region) are left to it. ON: measured through placement,
+# clock tree, optimisation and hold repair on the six-macro chip's netlist, it leaves
+# no flip-flop but the converters' own within 200 um of a macro and costs about 6 % of
+# wire, with every timing figure within a few tenths of a nanosecond of the chip
+# without it; routing and sign-off with it are the next build's to show. Env
+# OF_ADC_KEEPOUT_CLOCKED=0 turns it off for a build without a change here. Either way
 # postplace.tcl counts the clocked cells near each macro after placement.
-set ADC_KEEPOUT_CLOCKED 0
+set ADC_KEEPOUT_CLOCKED 1
 if {[info exists ::env(OF_ADC_KEEPOUT_CLOCKED)]} { set ADC_KEEPOUT_CLOCKED $::env(OF_ADC_KEEPOUT_CLOCKED) }
 proc adc_cell_size {inst} {
     lassign [lindex [get_db $inst .base_cell.bbox] 0] x1 y1 x2 y2
