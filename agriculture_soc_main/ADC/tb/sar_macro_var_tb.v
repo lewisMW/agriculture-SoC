@@ -110,6 +110,10 @@ module sar_macro_var_tb;
         take_sample; clk = 1'b1; #10;
         check(qz === 1'b1, "Z8 a good sampling after it: decisions again (+0.3 V)");
         clk = 1'b0; #40;
+        check(uz.n_norm == 3 && uz.n_zero == 2 && uz.n_neither == 1 && uz.n_mixed == 1 && uz.n_both >= 1,
+              "Z9 the cell's own count of its samplings: 3 normal, 2 zero, 1 with neither pin, 1 with both");
+        check(uzd.n_norm == 4 && uzd.n_zero == 0 && uzd.n_neither == 3 && uzd.n_mixed == 0 && uzd.n_both == 0,
+              "Z9n the cell with the dead pin: no zero; the two zeros count as samplings with neither pin, the one with both as normal");
         // ---------------------------------------------------------------- L
         set_vos(0.0);
         uh.u_core.cm_law = 1; ul.u_core.cm_law = 1;

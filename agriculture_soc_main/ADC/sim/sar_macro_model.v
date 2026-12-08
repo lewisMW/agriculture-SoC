@@ -93,6 +93,9 @@
 //     refreshed and the code repeats the last conversion's. It is the negative
 //     control of a bench that uses the zero (no ERROR line is printed for it,
 //     so that the bench's own check has to find it).
+//     For a bench, the cell counts its samplings by kind: n_norm, n_zero,
+//     n_neither, n_mixed (both pins in turn within one sampling) and n_both
+//     (the two pins high at the same instant).
 //   sar_macro_g (and sar_macro_g_r): sar_macro_hv + a common-mode lift, pins
 //     lift[1:0]. Once sample has fallen both top plates are lifted by VREF/4
 //     (lift = 01) or VREF/2 (1x); 00 is sar_macro_hv exactly. The differential
@@ -178,6 +181,7 @@ module sar_macro #(
     reg [1:0] lift_c = 2'b00;
     reg       report_ideal;
     integer   cm_law, n_cm_miss, n_zero, ideal_code;
+    integer   n_znorm, n_zneither, n_zmixed, n_zboth;   // sar_macro_z's samplings by kind, for a bench
     real      cm_t70, cm_efold, vz_res, cm_now, t_dec;
 
     assign latch_out = (sup_ok && !sup_bad) ? q : 1'bx;
@@ -210,6 +214,7 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_vtrim_unit=%f", vtrim_unit)) ;
         sp_seen = 1'b0; sz_seen = 1'b0; p_bad = 1'b0; z_err_none = 1'b0; z_err_both = 1'b0;
         n_cm_miss = 0; n_zero = 0; ideal_code = 0;
+        n_znorm = 0; n_zneither = 0; n_zmixed = 0; n_zboth = 0;
         cm_law = CM_LAW; cm_t70 = CM_T70; cm_efold = CM_EFOLD; vz_res = VZ_RES;
         report_ideal = $test$plusargs("sar_macro_report_ideal");
         if ($value$plusargs("sar_macro_cm_law=%d", cm_law)) ;
@@ -277,6 +282,7 @@ module sar_macro #(
         if (sp_c === 1'b1) sp_seen = 1'b1;
         if (sz_c === 1'b1) sz_seen = 1'b1;
     end
+    always @(sp_c or sz_c) if (sp_c === 1'b1 && sz_c === 1'b1) n_zboth = n_zboth + 1;   // at the same instant
 
     // switches open: hold the inputs
     always @(sample) begin
@@ -288,20 +294,23 @@ module sar_macro #(
             if (!zvar || sample_q !== 1'b1)               // (an ordinary cell; or the fall from unknown at the start)
                 vsp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
             else if (sp_seen && sz_seen) begin
-                p_bad = 1'b1;
+                p_bad = 1'b1; n_zmixed = n_zmixed + 1;
                 if (!z_err_both) begin
                     z_err_both = 1'b1;
                     $display("sar_macro_model: ERROR at %0t (%m): samplep and samplez were both high during a sampling (the vp and vn pads joined through the two switches); decisions are X until a good sampling", $time);
                 end
             end else if (sp_seen) begin                   // a normal conversion: the vp pad
                 vsp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
-                p_bad = 1'b0;
+                p_bad = 1'b0; n_znorm = n_znorm + 1;
             end else if (sz_seen) begin                   // the zero: the vn pad on both arrays
                 vsp = vsn + vz_res;
                 p_bad = 1'b0; n_zero = n_zero + 1;
-            end else if (!zdead && !z_err_none) begin     // neither: the P plate keeps what it held
-                z_err_none = 1'b1;
-                $display("sar_macro_model: ERROR at %0t (%m): neither samplep nor samplez was high during a sampling: the P plate is not refreshed (the logic must raise one of them with sample)", $time);
+            end else begin                                // neither: the P plate keeps what it held
+                n_zneither = n_zneither + 1;
+                if (!zdead && !z_err_none) begin
+                    z_err_none = 1'b1;
+                    $display("sar_macro_model: ERROR at %0t (%m): neither samplep nor samplez was high during a sampling: the P plate is not refreshed (the logic must raise one of them with sample)", $time);
+                end
             end
             n_samples = n_samples + 1;
             ideal_code = ideal_of(vsp - vsn);
@@ -499,6 +508,10 @@ module sar_macro_z #(
     end
     always @(samplep) u_core.sp_c = samplep;
     always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    // its samplings by kind, for a bench that looks at the cell (u_afe.n_zero ...): normal, zero, neither
+    // pin, both in turn within one sampling, and the times both pins were high at the same instant
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth;
 endmodule
 
 module sar_macro_z_r #(
@@ -534,6 +547,10 @@ module sar_macro_z_r #(
     end
     always @(samplep) u_core.sp_c = samplep;
     always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    // its samplings by kind, for a bench that looks at the cell (u_afe.n_zero ...): normal, zero, neither
+    // pin, both in turn within one sampling, and the times both pins were high at the same instant
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth;
 endmodule
 
 module sar_macro_g (
