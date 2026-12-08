@@ -14,6 +14,10 @@ Apache-2.0; `chipfoundry/cf-precheck` for the submission checks.
 
 ## The candidate (8 Dec 2026): build 6, commit bbf4ba1
 
+(Build 7, the rebuild this section speaks of, and the builds after it are in "The
+hardening round" below, which names the newest signed-off build; what follows here is
+build 6 as it was written up.)
+
 **The layout to submit is build 6 of 8 Dec, commit bbf4ba1** (the macros of
 994ffbc), signed off by the flow and by the chain below. A rebuild with the fixes of
 review round 4 that touch the layout (an antenna repair pass after the last hold
@@ -136,6 +140,60 @@ when hierarchical and counts a diode as a gate).
   met2 9 (worst 532), at met3 35 (worst 1,802 without diffusion, 4,215 against
   2,200 + 400 A), at met4 5 (worst 3,120). A known risk of those blocks, which we
   cannot repair; the whole-chip check lists them, counted, so that a new one fails.
+
+## The hardening round (8 Dec 2026): a train of builds
+
+After build 7 the chip is hardened feature by feature, each behind a switch, and the
+integration branch is built and signed off again and again with whatever has been
+merged. **The layout to submit is the newest build whose sign-off chain has passed**
+(`signoff/chain_verdict.sh <chain output>`: `CHAIN: PASS`, and the shuttle's precheck).
+This section says what that build holds; it is brought up to date build by build, and
+only from what was measured on the build: the chain's census (`<chain output>/census.out`,
+`signoff/block_census.py`) names the hard blocks and the round's features as the
+layout's own netlist shows them, whatever the switches say.
+
+### The newest signed-off build
+
+**Build 7 of 8 Dec, commit a829971**: the tree of build 6 with the layout fixes of
+review round 4, and none of this round's features. Its census: four converters
+(`sar_macro`, `sar_macro_hv`, `sar_macro`, `sar_macro_hv`) in one sensing peripheral, on
+pads 16/17 and 12/13; memory blocks DFFRAM512x32 twice (the 4 kbyte instruction
+memory), DFFRAM256x32 (the 1 kbyte data memory) and DFFRAM128x32 twice (the expansion
+RAMs); 5003 scan flops, 4987 of them on the four chains and 16 in the mode-capture
+block; no second peripheral, no flash read block, no flip-flop memory.
+
+- The flow's own sign-off: DRC 0, antenna 0, set-up +0.157 ns, hold +0.073 ns.
+- The chain (8 Dec, 13:36 to 15:08, one step after another): stream-out; LVS with the
+  macros as black boxes and at transistor level (MATCH; macro supplies and port ties
+  pass); the macro antenna check (the known item 8 times of 8) and the whole-chip one
+  (179 items, each a hard block's recorded one, none in our routing; the worst memory
+  item at 4.50 times its limit in the 256-word block, 2.05 in the 512-word, 1.50 in the
+  128-word); the scan check (chains of 1544, 107, 1668 and 1668 bits); the ROM read-back
+  (512 words); the reset structure; the ADC scan test; both equivalence checks; timing
+  (no failing endpoint in any view; the four comparator gates within their floors);
+  the inputs' routes 9.5 to 21.0 ohm; the rails 2.17 mV with the pad's term, the
+  reference 4.3 to 5.8 ohm and the supplies 3.5 to 5.0 ohm to each macro; the DRC (only
+  the known classes); the fill (every windowed density rule passes after it; the
+  whole-chip met1 32.1 % and met3 30.3 % of 33 % stay short, as on every layout).
+- Judged again with this round's verdicts on the same outputs (the census, the DRC
+  classes before and after the fill, each converter's pads, the macro count of the rail
+  analysis, the scan flops off the chains): all pass.
+- Not done on build 7 as this is written: the shuttle's precheck (build 6's passed 14 of
+  14) and ATPG.
+
+### The features and their switches
+
+Every feature can be left out: with its switch off the RTL, the netlist's function, the
+pads and the boot are those of build 7.
+
+| Feature | Switch, and where | In the newest signed-off build | On the integration branch (as merged; not signed off until a build says so) |
+| --- | --- | --- | --- |
+| The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on |
+| A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged, all at 0 |
+| The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `repository` |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | the pass-through of the inputs only; the peripheral is not merged |
+| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
+| Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
 
 ## What is here
 
