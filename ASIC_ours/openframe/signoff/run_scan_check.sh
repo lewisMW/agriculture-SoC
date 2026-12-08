@@ -82,6 +82,25 @@ EOF
 )" || { echo "could not read the chains from $REP"; exit 2; }
 echo "chains: $ARGS" | tee "$OUT/scan_check.txt"
 
+# 2a. the build's strap FLASH_PROG (../sim/tb_scan_gl.v pulses only that pad): GPIO 35 on a
+#    chip with the second sensing peripheral, else GPIO 14, from the build's records
+#    (strap_pad_check.py --print-strap: of_mem_config.vh's `define OF_HARDEN_ADC2ND; OF_BUILD_OUTPUTS,
+#    which run_chain.sh sets, else the flow directory's outputs). The netlist must agree: the
+#    second peripheral's macros are in it exactly when the records say so (as ../sim/run_gl_sim.sh
+#    tells a netlist's peripherals). The bench gets the define OF_HARDEN_ADC2ND then, as the other
+#    gate-level benches do.
+RECS="${OF_BUILD_OUTPUTS:-${OF_FLOW_DIR:-$SD/../Cadence}/outputs}"
+STRAP="$(python3 "$SD/strap_pad_check.py" --print-strap --outputs "$RECS")" \
+    || { echo "run_scan_check.sh: the build's records ($RECS) could not be read for the strap FLASH_PROG" | tee -a "$OUT/scan_check.txt"; exit 2; }
+REC2ND=0; [ "$STRAP" = "gpio_in[35]" ] && REC2ND=1
+NET2ND=0; grep -q -E "^ *sar_macro[A-Za-z0-9_]* +\\\\[^ ]*sensor2_wrapper" "$OUT/net/openframe_project_wrapper.sim.v" && NET2ND=1
+if [ "$REC2ND" != "$NET2ND" ]; then
+    echo "run_scan_check.sh: the build's records ($RECS) give the strap $STRAP, but the netlist has $([ $NET2ND = 1 ] && echo "the" || echo "no") second sensing peripheral: not the build's netlist" | tee -a "$OUT/scan_check.txt"
+    exit 2
+fi
+STRAPDEF=""; [ "$REC2ND" = 1 ] && STRAPDEF="-define OF_HARDEN_ADC2ND"
+echo "strap: $STRAP (the build's records, $RECS; the netlist $([ $NET2ND = 1 ] && echo "has the" || echo "has no") second sensing peripheral)" | tee -a "$OUT/scan_check.txt"
+
 # 2b. which flops each chain holds in the routed netlist, against synthesis: place and
 #    route may move flops between chains (reorder_scan swaps within a partition);
 #    chain_ACCEL must stay the accelerator subsystem alone (SCAN_ONLY= to change)
@@ -110,7 +129,7 @@ adc_models () {
 MODELS="$(adc_models "$OUT/net/openframe_project_wrapper.sim.v")" || exit 2
 # 3. simulate: unit-delay power-aware cell models, as run_gl_sim.sh
 cd "$OUT"
-${TOOL_LOCK_XCELIUM:-} xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
+${TOOL_LOCK_XCELIUM:-} xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 $STRAPDEF \
      -top tb_scan_gl "$SD/../sim/tb_scan_gl.v" "$OUT/net/openframe_project_wrapper.sim.v" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
      $MODELS $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1

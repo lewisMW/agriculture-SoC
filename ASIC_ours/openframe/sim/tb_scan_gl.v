@@ -16,6 +16,15 @@
 // Which pads tell a test mode from the system configuration is taken from the DESIGN under
 // test (its pad 11: see "phase 3 helpers" below): a chip with the second sensing peripheral
 // has no HOSTIO4 mode and drives GPIO 9 in the system configuration too.
+// The strap FLASH_PROG (reset source 2) is taken from the BUILD, as the other gate-level
+// benches take it (the frame model, the power-on monitor): GPIO 35 with the define
+// OF_HARDEN_ADC2ND (a chip with the second sensing peripheral, whose pad 14 is that
+// peripheral's reference), else GPIO 14. run_scan_check.sh defines it from the build's
+// records, cross-checked with the netlist. Only that pad is pulsed (until 9 Dec both were,
+// so the check passed whichever pad the strap was on): a netlist whose strap is on the
+// other pad is not reset by the pulse and fails every recovery by source 2; and phase 1
+// requires the strap's pad to be an input with the pad's pull-down (drive mode 111, output
+// enable on, input buffer on), the strap's own configuration.
 //
 // Plusargs (run_scan_check.sh writes them from the synthesis scan-chain report):
 //   +NCH=<n>  and per chain i: +SI<i>=<gpio_in index> +SO<i>=<gpio_out index>
@@ -35,6 +44,12 @@ module tb_scan_gl;
   // TMAX: shift cycles the bench holds, the longest chain + 400 (6000 while the longest
   // chain was 1668 bits; the flip-flop memories put 16,000 to 20,000 more flops on scan)
   localparam NMAX = 8, TMAX = 48000, PERIOD = 100;
+  // the strap FLASH_PROG's pad (see the header)
+`ifdef OF_HARDEN_ADC2ND
+  localparam STRAP = 35;
+`else
+  localparam STRAP = 14;
+`endif
 
   wire vpwr = 1'b1, vgnd = 1'b0;
   reg  [43:0] gin;
@@ -142,15 +157,14 @@ module tb_scan_gl;
     gin[test_pin] = 1'b0; cycles(100 - n);
   end endtask
   // one of the three sources of the wrapper's reset, with TEST low: 0 the frame's
-  // power-on reset, 1 the reset pin, 2 FLASH_PROG high and low again: GPIO 14, or GPIO 35
-  // on a chip with the second sensing peripheral (14 is then its reference). Both are
-  // pulsed: on either chip the other one is an input that the reset makes no use of
+  // power-on reset, 1 the reset pin, 2 FLASH_PROG high and low again: the build's strap
+  // pad only (STRAP: GPIO 14, or GPIO 35 on a chip with the second sensing peripheral)
   task recover(input integer src); begin
     gin[se_pin] = 1'b0; gin[test_pin] = (ctl_test_stays != 0);   // (the control: TEST stays high)
     case (src)
       0: begin porb = 1'b0; cycles(5); porb = 1'b1; end
       1: begin nrst = 1'b0; cycles(5); nrst = 1'b1; end
-      default: begin gin[14] = 1'b1; gin[35] = 1'b1; cycles(5); gin[14] = 1'b0; gin[35] = 1'b0; end
+      default: begin gin[STRAP] = 1'b1; cycles(5); gin[STRAP] = 1'b0; end
     endcase
     cycles(100);
   end endtask
@@ -240,6 +254,20 @@ module tb_scan_gl;
     end else begin
       strap_pad = 1'b1;
       $display("SCAN_CHECK: design: pad 11 is the host link's mode strap (held low here: HOSTIO4); the system configuration is told by GPIO 9 an input and GPIO 8 on its pull-up");
+    end
+    // the build's strap pad: an input with the pad's pull-down (drive mode 111 with the output
+    // enable on and output 0: CF_gpio_config MODE 2), its input buffer on
+    if ({gdm2[STRAP], gdm1[STRAP], gdm0[STRAP]} === 3'b111 && goeb[STRAP] === 1'b0 && gout[STRAP] === 1'b0 && ginp_dis[STRAP] === 1'b0)
+      $display("SCAN_CHECK: the strap FLASH_PROG: GPIO %0d (%0s), an input with the pad's pull-down; reset source 2 pulses it alone", STRAP,
+`ifdef OF_HARDEN_ADC2ND
+               "OF_HARDEN_ADC2ND: a chip with the second sensing peripheral");
+`else
+               "no OF_HARDEN_ADC2ND");
+`endif
+    else begin
+      fails = fails + 1;
+      $display("SCAN_CHECK: FAIL, the strap's pad GPIO %0d is not an input with the pad's pull-down: drive mode %b%b%b, oeb %b, out %b, inp_dis %b",
+               STRAP, gdm2[STRAP], gdm1[STRAP], gdm0[STRAP], goeb[STRAP], gout[STRAP], ginp_dis[STRAP]);
     end
     shift(ncyc);
     for (i = 0; i < nch; i = i + 1) begin
