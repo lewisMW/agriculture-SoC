@@ -3,8 +3,9 @@
 `sar_macro_zg2` is `sar_macro_zg` (`../sar_macro_zg/README.md`: the on-chip
 zero and the common-mode lift in one macro) with the capacitor arrays' three
 largest bits driven harder, against the plates' excursion at the start of
-every sampling ("the kick", `../sar_macro/README.md`), plus four smaller
-changes. **The outline (293.795 × 569.32 µm), the supplies and all 38 pins are
+every sampling ("the kick", `../sar_macro/README.md`), a clamp-diode pair at
+each analog input, the comparator with a binary trim (`comparator_bin`), and
+four smaller changes. **The outline (293.795 × 569.32 µm), the supplies and all 38 pins are
 `sar_macro_zg`'s, rectangle for rectangle** (checked on the LEF, both cells),
 and so are the rule for the logic and every rule of the README of
 `sar_macro_zg`: it drops into the place of `sar_macro_zg`.
@@ -14,8 +15,10 @@ extracted layout it removes the kick at the fast and typical process corners
 and cuts it, in height, time and injected charge, at the two skewed corners
 (one transistor type fast, the other slow), without removing it there; and it
 adds short excursions of a bit-6 or bit-5 bottom plate during the first bit
-trials that `sar_macro_zg` does not have. The figures are below. Whether this
-cell replaces `sar_macro_zg` is the project lead's decision.
+trials that `sar_macro_zg` does not have. The figures are below. The project
+lead decided (9 December) to build it, knowing the cure is partial, on three
+conditions this README answers: the corner table, the reference on a pad of
+its own, the extracted skewed corners.
 
 | Cell | Analog inputs | Digital pins |
 |---|---|---|
@@ -67,10 +70,51 @@ regenerate them, don't edit them.
 5. **The zero's three switches get a met5 fill block too** (`sar_macro_zg`
    blocks diffusion to met4 over them; the core's own switches, inside the
    arrays' block, are blocked to met5).
+6. **Input clamps** (a second ESD stage behind the frame's pad and 150 Ω):
+   at each of `vp` and `vn`, ahead of every switch, a `diode_pw2nd_05v5`
+   (n+ in the substrate, the pin to `vssa`) and a `diode_pd2nw_05v5` (p+ in an
+   n-well, the pin to `vdda`), 10 × 2 µm each; the n+ diode inside a closed
+   p-tap ring on `vssa` joined to the left guard strip, the p+ diode's well
+   tied to the `vdda` strap. In the margin between the `vssa` strap and the
+   arrays (x 7.4 to 30.1 µm of the unmirrored cell, y 263.8 to 303.3 µm).
+   Section "Input clamps" below.
+7. **The comparator is `comparator_bin`** (another builder's copy of the
+   team's `comparator`, same place and pins): its trim arrays carry 8, 4, 2,
+   1 and 3/4 units on the five trim bits, so the 32 codes give 32 distinct
+   levels (the team's 8, 4, 2, 1, 1 give 17). The trim's sense is unchanged
+   (cross `trima` / `trimb` at the instance, as for `sar_macro_zg`); its law
+   (the threshold against the code) is in that cell's own documents, and the
+   behavioural model, the firmware's dither and the calibration's table must
+   use it on a converter with this macro. LVS black boxes: `sarcta__C0` and
+   `sarcta__C0b` (its 3/4 unit).
 
-Not changed: the comparator (`ZG2_CMP` re-points it to the binary-trim copy
-when that cell exists: the same terminals and place), the switches, the lift,
-the zero, the routing outside the arrays' driver column, every pin.
+Not changed: the switches, the lift, the zero, the core's wiring outside the
+arrays' driver column, every pin.
+
+## Input clamps
+
+The PDK's diode cards in Spectre, each diode 20 µm² with 24 µm of edge
+(the pcell's own tap beside each), `vdda` 1.8 V unless said:
+
+| | Measured |
+|---|---|
+| Capacitance added at each input (both diodes) | 28 to 46 fF over 0 to 1.8 V and all corners (the pins carry 62 / 69 fF of wiring) |
+| Leakage at 125 °C | 0.66 nA with the pin anywhere from 0.15 to 1.65 V (1.17 nA at 0 V, 0.5 nA at 1.8 V): 10 µV through 15 kΩ |
+| Clamp | 2.81 V for 10 mA pushed in (2.65 V at 125 °C, 2.91 V at −40 °C), −1.21 V for 10 mA pulled out; 4.05 / −3.21 V at 50 mA (about 49 Ω in each diode); all of it on the thick-oxide switches' drains |
+| An input above `vdda` | 0.2 V above (input 1.8 V, `vdda` 1.6 V): 395 nA at 125 °C (0.03 nA at 27 °C): 5.9 mV = 0.42 code through 15 kΩ. Inside the macro's input range (0 to `vdda`) the upper diode is never forward biased by more than the source's own error |
+
+The diodes are on the pins only: the nodes that go below ground with a lift
+(the plates, the middle nodes `vpi` / `vni`) are behind the switches. A zero
+conversion takes `vn` through its pair like any conversion (1 nA, common to
+both arrays). **The reference pin is not clamped**: it is a supply-like pin
+(48 pF of its own in each macro and the board's), its fast events are supply
+events for the frame's supply clamps, and an on-chip `vref`-to-`vdda` diode
+would carry the reference into the macro's analog supply whenever the
+reference comes up before `vdda`; a board diode puts that path where it can
+be chosen. A closed p-tap ring round the sampling switches' pad-side
+diffusion was not added: the core's two switches are the team's cell inside
+the array cell, touching its top edge, and the zero's three are hemmed in by
+the input risers and supply runs; only the clamp's own n+ is ringed.
 
 ## The kick on `sar_macro_zg`, measured
 
@@ -109,9 +153,14 @@ Same bench, same cases:
 | ff 125 °C 1.95 V, extracted: plate; N MSB; substrate | 2.70 V (11.9 ns); −0.74 V (6.0 ns); 0.12 pC | 2.34 V (1.5 ns); −0.12 V (0); 0.002 pC |
 | ff 125 °C, extracted, lift 1x after code 128: the dragged MSB; substrate | −0.83 V (11.7 ns); 0.21 pC | −0.38 V (1.5 ns); 0.002 pC |
 | tt 27 °C 1.8 V, extracted: plate; N MSB | 2.41 V (11.2 ns); −0.84 V (8.5 ns) | 1.80 V (0); −0.16 V (0) |
-| sf −40 °C 1.6 V (slow pfet), extracted, after code 126: plate; N MSB; bit 5 | (running) | 1.68 V; −0.42 V (2.4 ns); −0.60 V (3.1 ns) |
-| fs −40 °C 1.95 V (fast pfet), SCHEMATIC: plate; P MSB above `vref` | 3.09 V (11.6 ns); +1.05 V | 2.74 V (2.8 ns); +0.66 V |
-| fs 125 °C 1.95 V, SCHEMATIC: plate; pfet drain into the `vref` well; substrate | 2.98 V (19.2 ns); 0.86 pC; 0.53 pC | 2.90 V (3.1 ns); 0.18 pC; 0.003 pC |
+| sf −40 °C 1.6 V (slow pfet), extracted, after code 126: plate; N MSB; substrate | 1.67 V; −0.92 V (10.3 ns); 0.045 pC | 1.68 V; −0.42 V (2.4 ns), bit 5 −0.60 V (3.1 ns); 0.001 pC |
+| sf −40 °C 1.6 V, extracted, bottom of range: the top plate's dip in the first trial | −0.63 V | −0.11 V |
+| sf 125 °C 1.95 V, extracted, after code 127: plate; N MSB; substrate | 2.32 V (3.6 ns); −0.83 V (8.6 ns); 282 µA, 0.37 pC | 1.98 V (0); −0.20 V (0); 0.002 pC |
+| sf 125 °C, extracted, lift 1x after code 128: the dragged MSB; substrate | −0.83 V (11.5 ns); 0.20 pC | −0.38 V (1.5 ns); 0.002 pC |
+| fs −40 °C 1.95 V (fast pfet), extracted, after code 126: plate; P / N MSB | 2.80 V (18.5 ns); +0.64 V (8.6 ns) / −0.76 V (6.7 ns) | 2.49 V (3.2 ns); within 0.12 V of the rails |
+| fs −40 °C, extracted, lift 1x after code 128: the dragged plate | P MSB −0.80 V (11.9 ns) | bit 6 −0.38 V (2.2 ns) |
+| fs 125 °C 1.95 V, extracted, after code 126: plate; P / N MSB; into the `vref` well | 2.94 V (27.5 ns); +0.78 V (12.1 ns) / −0.61 V (6.1 ns); 0.22 pC | 2.69 V (4.0 ns); within 0.08 V; 0.005 pC |
+| fs 125 °C, extracted, lift 1x after code 128: the dragged plate; substrate | P MSB −0.78 V (17.9 ns); 0.22 pC | bit 6 −0.43 V (3.2 ns); 0.003 pC |
 
 (`sf` and `fs` name the pfet first in this model library.) What is NEW and
 worse than in `sar_macro_zg` in one measure: in the first bit trials a bit-6
@@ -137,8 +186,8 @@ at the fast-pfet corner and worse at the slow-pfet and fast-fast ones.
 | Codes | The bottom-of-range conversion (`vp` 0 V, `vn` at the supply) at sf −40 °C 1.6 V reads 0 (`sar_macro_zg`: 1, the plain core's error there); the corner table: running |
 | Settling at each bit decision | under 0.001 mV in every run, as `sar_macro_zg` (400 ns a trial is far longer than any driver's settling) |
 | `vref`'s peak current (ideal source) | about 4 times (4.7 mA against 1.1 to 1.3 mA, ff) |
-| `vref`'s charge a conversion | the same cold (39.6 against 39.5 pC, ff −40 °C); at ff 125 °C about 25 pC more (the helpers' leakage: about +2.8 µA on average at the full conversion rate) |
-| The dip on `vref` behind 150 Ω with 50 pF at the pin | running |
+| `vref`'s charge a conversion | the same cold (39.6 against 39.5 pC, ff −40 °C, extracted); hot it is the helpers' LEAKAGE that costs: +23 pC a conversion at ff 125 °C (69.0 against 45.7 pC), +59 pC at fs 125 °C (111.8 against 53.2 pC): about 2.6 and 6.6 µA more static current from `vref` per macro at the full conversion rate. Behind a pad's 150 Ω that is about 0.4 and 1 mV of drop per macro, changing with the bit drivers' states |
+| Two macros on one reference pad behind 150 Ω, both converting, with and without a lift: the reference at each decision | running (ff −40 °C, ss −40 °C, tt, sf −40 °C, ff 125 °C, fs 125 °C) |
 | A helper switching later than the team's inverter (0.5 and 2 ns) | running |
 | Pins | `ctlp[7]` 35.0 fF (was 11.2), `ctln[5]` 17.9 fF (was 11.0), `samplep` 38.7 fF (was 30.1: its riser now runs over the right guard strip) (liberty, tt 25 °C); LEF gate area `ctlp[7]` 1.83 µm², `ctln[5]` 0.46 µm² |
 
@@ -149,25 +198,27 @@ round's status file `macro-zg2.md`).
 
 | What | Result |
 |---|---|
-| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`), both cells | MATCH and Extraction Clean, 38 pins; the helpers' fingers reduced to one device a bit and type, matched |
+| Pegasus LVS (`--blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv`), both cells, and the delivered GDS against the delivered CDL | MATCH and Extraction Clean, 38 pins; the helpers' fingers reduced to one device a bit and type, matched; the clamp diodes compared by area and perimeter |
+| LVS negative controls (one CDL line changed each) | a helper's gate on the wrong bit, a helper's drain on the wrong plate, a helper absent, a helper's width; a clamp diode on the other pin, a clamp's well on `vssa`, a clamp absent, a clamp's area: MISMATCH, nine of nine. A substrate tie added on `vdda` (layout only): MATCH without Extraction Clean |
 | Pegasus DRC, both cells | no real violation; the 17 density / fill rules of the parents |
-| Shuttle decks FEOL / BEOL / off-grid on the delivered GDS | 0 / 0 / 0 (`sar_macro_zg2`; `_r` in the chain) |
+| Shuttle decks FEOL / BEOL / off-grid on the delivered GDS | 0 / 0 / 0, both cells |
 | Antenna (`signoff/antenna_adc.py`, each GDS alone) | 4 over the limit: the bare control pins `ctln<4:1>` at 946.7 (closed by the chip's driving cells, as in the parents). The four termination-driver items are gone; the same cell built without the tap (a negative control) has them back (35,971 / 34,369 against 5290). `ctlp<7>` and `ctln<5>` are no longer over (the helpers' gates) |
-| Latch-up spacing (the latch-up review's own script) | n+ to a contacted p-tap at most 14.85 µm (was 15.85 µm on 472 decoupling fingers); every well tapped (p+ to its n-tap at most 2.41 µm) |
+| Latch-up spacing (the latch-up review's own script, delivered GDS) | n+ to a contacted p-tap at most 14.85 µm (was 15.85 µm on 472 decoupling fingers); every one of the 84 wells tapped with a contacted tap (p+ to its n-tap at most 2.63 µm: the clamps' wells carry a tap strip of their own, the diode pcell ties its well with an n+ diffusion only) |
 | Fill blocks over gates (gate = poly over diffusion) | helpers, the zero's switches, comparator, arrays: under the block of every layer diffusion to met5. The lift's gates: as in `sar_macro_zg` (29 logic gates under no block, the delay row's under diffusion to met1 only) |
-| Views | `_r` the exact mirror (XOR 0 on 43 layers, 25,681 labels); 148 cells a GDS, all prefixed, none shared with the other macro GDS; LEF = GDS; LEF against `sar_macro_zg`'s: SIZE, 38 of 38 pins (direction, use, layer, rectangles) and the obstructions on li1 to met5 identical, both cells |
-| Extraction (`run_pex.sh` with `pex_props.il`) | 806 FETs (`sar_macro_zg` 770: the helpers' fingers), 733 MIM; every MOS at its extracted finger width; 38 ports = the schematic's |
+| Views | `_r` the exact mirror (XOR 0 on 44 layers, 25,689 labels); 151 cells a GDS, all prefixed, none shared with the other macro GDS; LEF = GDS; LEF against `sar_macro_zg`'s: SIZE, 38 of 38 pins (direction, use, layer, rectangles) and the obstructions on li1 to met5 identical, both cells |
+| Extraction (`run_pex.sh` with `pex_props.il`) | 806 FETs (`sar_macro_zg` 770: the helpers' fingers), 733 MIM, the four clamp diodes; every MOS at its extracted finger width; 38 ports = the schematic's |
 
 ## Not proven
 
-The corner table, the reference dip, the fight between a helper and the
-team's inverter (running); the extracted kick at sf 125 °C, fs and like for
-like with `sar_macro_zg` at sf −40 °C (running); noise and mismatch; what the
+The corner table (9 corners with `sar_macro_zg` in the same run, then all
+45), the reference on a shared pad, the calibration in the macro with
+`comparator_bin`, the fight between a helper and the team's inverter, the
+sampling time, the hold and the edge order on this netlist (running); noise
+and mismatch; what the
 substrate does with what is still injected; the reference pin's network;
 chip-level LVS, antenna, filled DRC and the sign-off's check of fill inside
 the macros (`fill_in_macros.py` needs a filled chip with this cell; its table
-of places needs this cell's lift window, as `sar_macro_zg`'s); the comparator
-with the binary trim (another builder's cell, not placed yet); the open
+of places needs this cell's lift window, as `sar_macro_zg`'s); the open
 question to the shuttle whether the thick-oxide NMOS of the sampling switches
 (the team's `bootstrap_sw`, unchanged here) needs the `hvntm` layer drawn;
 silicon.
@@ -178,9 +229,9 @@ From `analog/cadence/pv`, in a directory whose `cds.lib` includes
 `analog/cadence/cds.lib`, after `sar_zg` exists (`../sar_macro_zg/README.md`):
 
 ```
-MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_zg2_core.il         # cdac_8b_k, sar_zg2 (ZG2_CMP=<cell>: the comparator)
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_zg2_core.il         # cdac_8b_k, sar_zg2 (comparator_bin: ZG2_CMP)
 MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zg2.il        # and MACRO_VARIANT=r
-./run_lvs.sh sar_adc sar_macro_zg2 --blackbox sarcta__C0 --sch-views schematic_hv     # and sar_macro_zg2_r
+./run_lvs.sh sar_adc sar_macro_zg2 --blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv     # and _r
 ./run_drc.sh sar_adc sar_macro_zg2
 ./netlist_spectre.sh sar_adc sar_macro_zg2 runs/sar_macro_zg2.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
 LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zg2 --gnd vssa --filter-source "C (CP)"
@@ -189,5 +240,7 @@ AFE_NAME=sar_macro_zg2 SCH=runs/sar_macro_zg2.sch.scs macro/export_macro.sh --ce
 
 `sar_zg2_core.il` switches: `ZG2_HELP` (the helpers, bit:type:fingers:width;
 "none": no helpers), `ZG2_TAPS=0` (no antenna tap: the negative control),
-`ZG2_ARR` / `ZG2_CORE` (scratch names). `sar_macro_zg2.il`: `MACRO_VARIANT=r`,
-`MACRO_GUARD=0` (no tie strips, scratch only), `MACRO_CORE`, `MACRO_NAME`.
+`ZG2_CMP` (default `comparator_bin`; "none": the team's comparator), `ZG2_ARR` /
+`ZG2_CORE` (scratch names). `sar_macro_zg2.il`: `MACRO_VARIANT=r`,
+`MACRO_GUARD=0` (no tie strips, scratch only), `MACRO_CLAMPS=0` (no input
+clamps), `MACRO_CORE`, `MACRO_NAME`.

@@ -533,6 +533,102 @@ let((b) b = smBox(0.0 0.0 W H)
   dbCreatePRBoundary(cv list(caar(b):cadar(b) caadr(b):cadar(b) caadr(b):cadadr(b) caar(b):cadadr(b))))
 ; MACRO_GUARD=1: substrate tie bars on vssa left and right of everything (sar_guard.il)
 unless(getShellEnvVar("MACRO_GUARD") == "0" sarGuardStrips())
+; -------------------------------------------------------- input clamps --
+; (drawn after the guard strips: their bridges onto the left strip's met1 must
+; not be read by sar_guard.il as a crossing to step over)
+; A second ESD stage at each analog input, ahead of the sampling switches, at
+; the pins (the frame's pad and 150 ohm are the first): per input a 5 V diode
+; pair, diode_pw2nd_05v5 (n+ in the substrate: the pin to vssa) and
+; diode_pd2nw_05v5 (p+ in an n-well: the pin to vdda), each a pcell of
+; 10 x 2 um (its own tap of the same size beside it). The n+ diode, the
+; pad-connected diffusion in the substrate, stands inside a closed p-tap ring
+; on vssa (joined in met1 to the left guard strip); the p+ diode's own n-well
+; (tied to vdda by its tap) stands between that ring and everything else. In
+; the free margin between the vssa strap and the arrays (x 7.5 .. 30.3: the
+; guard strip's own margin, x 0.5 .. 7.4, stays as sar_guard.il wants it;
+; nothing there below met3 but the two input lines): vn's pair below its line
+; (y 276.75 .. 278.35), vp's above its line (y 291.05 .. 292.65). The pin side
+; of both diodes joins a met2 bus at x 9.5 that lands on the input's met3 line
+; with a via2; the p+ diode's well tap (right half) reaches the vdda strap
+; (met4, x 13.7 .. 17.7) by met2 to x 17.3 and a via stack there.
+; MACRO_CLAMPS=0 leaves them out.
+unless(getShellEnvVar("MACRO_CLAMPS") == "0"
+let((x0 lays hits)
+  x0 = 8.625
+  ; the margin must hold nothing below met3 (the guard strip ends at x 5.0)
+  lays = '("nwell" "diff" "tap" "poly" "li1" "met1" "met2" "licon1" "mcon" "nsdm" "psdm")
+  foreach(lay lays
+    hits = dbGetTrueOverlaps(cv smBox(7.4 258.0 30.25 309.0) list(lay "drawing") 32)
+    when(hits error("clamps: the margin x 7.4 .. 30.25, y 258 .. 309 holds %s" lay)))
+  procedure(scCuts(lay xa ya xb yb)               ; 0.17 um cuts, pitch 0.5, 0.1 um from the edges
+    smCuts(lay xa ya xb yb 0.17 0.5 0.1))
+  ; one input: line = its met3 line's middle y; yN / yP = the two pcells' origins
+  foreach(spec list(list("vn" 277.55 265.0 270.5) list("vp" 291.85 300.0 294.5))
+    let((pin yl yN yP ri ro xf)
+      pin = car(spec) yl = cadr(spec) yN = caddr(spec) yP = cadddr(spec)
+      ; the two pcells (w 10 um, l 2 um: diode x0 .. x0+10, its tap x0+10.27 .. x0+20.27, y 0 .. 2)
+      foreach(d list(list("diode_pw2nd_05v5" sprintf(nil "DN%s" upperCase(pin)) yN)
+                     list("diode_pd2nw_05v5" sprintf(nil "DP%s" upperCase(pin)) yP))
+        xf = dbConcatTransform(list(x0:caddr(d) "R0" 1.0) G)
+        unless(dbCreateParamInstByMasterName(cv "sky130_fd_pr_main" car(d) "layout" cadr(d) car(xf) cadr(xf) 1
+                 list(list("w" "float" 10e-6) list("l" "float" 2e-6)))
+          error("clamps: cannot place %s" cadr(d))))
+      ; met1 over each half of each pcell (li1 x0+0.2 .. x0+9.8 and x0+10.47 .. x0+20.07, y +0.12 .. +1.88), with mcon
+      foreach(y list(yN yP)
+        foreach(xx list(list(x0 + 0.2 x0 + 9.8) list(x0 + 10.47 x0 + 20.07))
+          smRect("met1" car(xx) y + 0.12 cadr(xx) y + 1.88)
+          scCuts("mcon" car(xx) y + 0.12 cadr(xx) y + 1.88)))
+      ; the pin side: the n+ diode's left half and the p+ diode's left half, via1 onto a met2 bus at x 8.0, via2 onto the line
+      smVia("M1M2_C" 9.5 yN + 1.0)  smVia("M1M2_C" 9.5 yP + 1.0)
+      smRect("met2" 9.35 min(yl min(yN yP)) - 0.2 9.65 max(yl max(yN yP) + 1.0) + 0.2)
+      smVia("M2M3_C" 9.5 yl)
+      ; the p+ diode's well tap (right half, x0 + 10.47 ..) to the vdda strap: via1 at x0 + 11.9, met2 left to
+      ; x 17.3 (over the diode's own p+ half's met1: met2 over met1), via2 and via3 there onto the strap
+      smVia("M1M2_C" x0 + 11.9 yP + 1.0)
+      smRect("met2" 17.1 yP + 0.84 x0 + 12.1 yP + 1.16)
+      smVia("M2M3_C" 17.3 yP + 1.0)  smVia("M3M4_C" 17.3 yP + 1.0)
+      smRect("met3" 17.05 yP + 0.65 17.55 yP + 1.35)
+      ; an n-tap of the TAP layer in the p+ diode's well, on the side away from the n+ diode (the pcell ties
+      ; its well with an n+ DIFFUSION; latch-up checks count taps): tap 0.5 um, the well carried over it, met1
+      ; joined to the well tap half's met1 (vdda)
+      let((ty0 ty1)
+        ; 0.63 um from the pcell's diffusion: its n-implant then 0.38 um from the pcell's own (psd.2)
+        if(yP < yN
+          then ty1 = yP - 0.63 ty0 = ty1 - 0.5
+          else ty0 = yP + 2.63 ty1 = ty0 + 0.5)
+        smRect("tap" x0 ty0 x0 + 20.27 ty1)
+        smRect("nsdm" x0 - 0.125 ty0 - 0.125 x0 + 20.395 ty1 + 0.125)
+        smRect("nwell" x0 - 0.18 min(ty0 - 0.18 yP - 0.18) x0 + 20.45 max(ty1 + 0.18 yP + 2.18))
+        smRect("li1" x0 ty0 x0 + 20.27 ty1)
+        scCuts("licon1" x0 ty0 x0 + 20.27 ty1)
+        smRect("met1" x0 ty0 x0 + 20.27 ty1)
+        scCuts("mcon" x0 ty0 x0 + 20.27 ty1)
+        if(yP < yN
+          then smRect("met1" x0 + 15.0 ty0 x0 + 16.0 yP + 0.5)
+          else smRect("met1" x0 + 15.0 yP + 1.5 x0 + 16.0 ty1)))
+      ; the closed p-tap ring round the n+ diode (its pcell box grown by 0.6 um, 0.5 um wide), on vssa
+      ; (0.6: the ring's p-implant then stands 0.475 um from the pcell's own, against psd.2's 0.38)
+      ri = list(x0 - 0.725 yN - 0.725 x0 + 20.995 yN + 2.725)
+      ro = list(nth(0 ri) - 0.5 nth(1 ri) - 0.5 nth(2 ri) + 0.5 nth(3 ri) + 0.5)
+      foreach(r list(list(nth(0 ro) nth(1 ro) nth(2 ro) nth(1 ri)) list(nth(0 ro) nth(3 ri) nth(2 ro) nth(3 ro))
+                     list(nth(0 ro) nth(1 ri) nth(0 ri) nth(3 ri)) list(nth(2 ri) nth(1 ri) nth(2 ro) nth(3 ri)))
+        smRect("tap" nth(0 r) nth(1 r) nth(2 r) nth(3 r))
+        smRect("li1" nth(0 r) nth(1 r) nth(2 r) nth(3 r))
+        smRect("met1" nth(0 r) nth(1 r) nth(2 r) nth(3 r))
+        scCuts("licon1" nth(0 r) nth(1 r) nth(2 r) nth(3 r))
+        scCuts("mcon" nth(0 r) nth(1 r) nth(2 r) nth(3 r)))
+      smRect("psdm" nth(0 ro) - 0.125 nth(1 ro) - 0.125 nth(2 ro) + 0.125 nth(1 ri) + 0.125)
+      smRect("psdm" nth(0 ro) - 0.125 nth(3 ri) - 0.125 nth(2 ro) + 0.125 nth(3 ro) + 0.125)
+      smRect("psdm" nth(0 ro) - 0.125 nth(1 ri) - 0.125 nth(0 ri) + 0.125 nth(3 ri) + 0.125)
+      smRect("psdm" nth(2 ri) - 0.125 nth(1 ri) - 0.125 nth(2 ro) + 0.125 nth(3 ri) + 0.125)
+      ; the n+ diode's own tap (right half, vssa) to the ring: met1 down (vn) or up (vp) to the ring's side away from the line
+      if(yN < yl
+        then smRect("met1" x0 + 15.0 nth(1 ro) x0 + 16.0 yN + 0.5)
+        else smRect("met1" x0 + 15.0 yN + 1.5 x0 + 16.0 nth(3 ro)))
+      ; the ring to the left guard strip (met1 x 2 .. 5)
+      smRect("met1" 4.8 yN + 0.5 nth(0 ro) + 0.2 yN + 1.5)
+      printf("SARMACRO clamps: %s: DN%s at y %g (ring %L), DP%s at y %g, bus to the line at y %g\n"
+             pin upperCase(pin) yN ro upperCase(pin) yP yl)))))
 printf("SARMACRO %s: %d shapes, bbox %L, prBoundary %L\n" name length(cv~>shapes) cv~>bBox cv~>prBoundary~>bBox)
 dbSave(cv) dbClose(cv)
 
@@ -554,6 +650,16 @@ let((conns pins y)
                      list(list("en" "sample") list("in" "vn") list("out" "vni") list("vdd" "vdda") list("vss" "vssa")))
                 list("XMB" lib "bootstrap_sw" 20.0 16.0
                      list(list("en" "samplez") list("in" "vn") list("out" "vpi") list("vdd" "vdda") list("vss" "vssa"))))
+      append(
+      ; the input clamps (the layout's pcells: 10 x 2 um)
+      unless(getShellEnvVar("MACRO_CLAMPS") == "0"
+        mapcar(lambda((d)
+                 list(nth(0 d) "sky130_fd_pr_main" nth(1 d) nth(4 d) -16.0
+                      list(list("PLUS" nth(2 d)) list("MINUS" nth(3 d)))
+                      list(list("w" "string" "10u") list("l" "string" "2u") list("area" "string" "20") list("pj" "string" "24")
+                           list("m" "string" "1"))))
+               list(list("DNVN" "diode_pw2nd_05v5" "vssa" "vn" 30.0) list("DPVN" "diode_pd2nw_05v5" "vn" "vdda" 32.0)
+                    list("DNVP" "diode_pw2nd_05v5" "vssa" "vp" 34.0) list("DPVP" "diode_pd2nw_05v5" "vp" "vdda" 36.0))))
       ; the decoupling devices, as placed (decaps: their names, last first)
       mapcar(lambda((nm)
                list(nm "sky130_fd_pr_main" "nfet_01v8" 10.0 + 1.5 * atoi(substring(nm 5)) -10.0
@@ -566,7 +672,7 @@ let((conns pins y)
                          list("ad" "string" sprintf(nil "%gp" cadr(decInfo) * 0.265))
                          list("ps" "string" sprintf(nil "%gu" 2.0 * (cadr(decInfo) + 0.265)))
                          list("pd" "string" sprintf(nil "%gu" 2.0 * (cadr(decInfo) + 0.265))))))
-             reverse(decaps)))
+             reverse(decaps))))
     pins))
 dbClose(core)
 )

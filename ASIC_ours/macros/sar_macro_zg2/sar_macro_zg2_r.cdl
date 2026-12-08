@@ -5,7 +5,7 @@
 * Library Name:  sar_adc
 * Top Cell Name: sar_macro_zg2_r
 * View Name:     schematic
-* Netlisted on:  Dec  9 05:00:37 2026
+* Netlisted on:  Dec  9 05:52:59 2026
 ************************************************************************
 
 *.BIPOLAR
@@ -76,11 +76,22 @@ CC0 cp cn 1.25f $[CP]
 
 ************************************************************************
 * Library Name: sar_adc
-* Cell Name:    sarct__trim_array
+* Cell Name:    sarcta__C0b
 * View Name:    schematic
 ************************************************************************
 
-.SUBCKT sar_macro_zg2_r__sarct__trim_array drain n0 n1 n2 n3 n4 vss
+.SUBCKT sar_macro_zg2_r__sarcta__C0b cn cp
+*.PININFO cn:I cp:I
+CC0 cp cn 0.9375f $[CP]
+.ENDS
+
+************************************************************************
+* Library Name: sar_adc
+* Cell Name:    sarct__trim_array_bin
+* View Name:    schematic
+************************************************************************
+
+.SUBCKT sar_macro_zg2_r__sarct__trim_array_bin drain n0 n1 n2 n3 n4 vss
 *.PININFO drain:B n0:B n1:B n2:B n3:B n4:B vss:B
 XI5 n4 drain / sar_macro_zg2_r__sarcta__C0
 XI4 n4 drain / sar_macro_zg2_r__sarcta__C0
@@ -96,40 +107,38 @@ XI7 n4 drain / sar_macro_zg2_r__sarcta__C0
 XI6 n4 drain / sar_macro_zg2_r__sarcta__C0
 XI17 vss drain / sar_macro_zg2_r__sarcta__C0
 XI16 vss drain / sar_macro_zg2_r__sarcta__C0
-XI15 n0 drain / sar_macro_zg2_r__sarcta__C0
 XI14 n1 drain / sar_macro_zg2_r__sarcta__C0
 XI13 n2 drain / sar_macro_zg2_r__sarcta__C0
 XI12 n2 drain / sar_macro_zg2_r__sarcta__C0
+XI15 n0 drain / sar_macro_zg2_r__sarcta__C0b
 .ENDS
 
 ************************************************************************
 * Library Name: sar_adc
-* Cell Name:    trim
+* Cell Name:    trim_bin
 * View Name:    schematic
 ************************************************************************
 
-.SUBCKT sar_macro_zg2_r__trim Vss d<4> d<3> d<2> d<1> d<0> drain
+.SUBCKT sar_macro_zg2_r__trim_bin Vss d<4> d<3> d<2> d<1> d<0> drain
 *.PININFO Vss:I d<4>:I d<3>:I d<2>:I d<1>:I d<0>:I drain:I
 MNM4 net3 d<0> Vss Vss nfet_01v8 W=1u L=300n M=1
 MNM3 net16 d<1> Vss Vss nfet_01v8 W=1u L=300n M=1
 MNM1 net12 d<2> Vss Vss nfet_01v8 W=2u L=300n M=1
 MNM0 net8 d<3> Vss Vss nfet_01v8 W=4u L=300n M=1
 MNM2 net4 d<4> Vss Vss nfet_01v8 W=8u L=300n M=1
-XI1 drain net3 net16 net12 net8 net4 Vss / sar_macro_zg2_r__sarct__trim_array
+XI1 drain net3 net16 net12 net8 net4 Vss / sar_macro_zg2_r__sarct__trim_array_bin
 .ENDS
 
 ************************************************************************
 * Library Name: sar_adc
-* Cell Name:    comparator
+* Cell Name:    comparator_bin
 * View Name:    schematic
 ************************************************************************
 
-.SUBCKT sar_macro_zg2_r__comparator clk outn outp trima<4> trima<3> trima<2> trima<1> trima<0>   trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> vdd vn vp vss
+.SUBCKT sar_macro_zg2_r__comparator_bin clk outn outp trima<4> trima<3> trima<2> trima<1>   trima<0> trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> vdd vn vp vss
 *.PININFO clk:I trima<4>:I trima<3>:I trima<2>:I trima<1>:I trima<0>:I 
 *.PININFO trimb<4>:I trimb<3>:I trimb<2>:I trimb<1>:I trimb<0>:I vn:I vp:I 
 *.PININFO outn:O outp:O vdd:B vss:B
-XI0 vss trima<4> trima<3> trima<2> trima<1> trima<0> net19 / sar_macro_zg2_r__trim
-XI1 vss trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> net17 / sar_macro_zg2_r__trim
 MNM1 outp outn net19 vss nfet_01v8 W=1u L=300n M=1
 MNM0 outn outp net17 vss nfet_01v8 W=1u L=300n M=1
 MNM3 net17 vp net18 vss nfet_01v8 W=1u L=300n M=1
@@ -141,6 +150,8 @@ MPM3 outn outp vdd vdd pfet_01v8 W=1u L=300n M=1
 MPM2 outp outn vdd vdd pfet_01v8 W=1u L=300n M=1
 MPM0 outp clk vdd vdd pfet_01v8 W=1u L=300n M=1
 MPM6 net19 clk vdd vdd pfet_01v8 W=1u L=300n M=1
+XI0 vss trima<4> trima<3> trima<2> trima<1> trima<0> net19 / sar_macro_zg2_r__trim_bin
+XI1 vss trimb<4> trimb<3> trimb<2> trimb<1> trimb<0> net17 / sar_macro_zg2_r__trim_bin
 .ENDS
 
 ************************************************************************
@@ -624,7 +635,7 @@ XI4 net5 latch_out vdda vssa / sar_macro_zg2_r__inverter_V2
 XI3 net6 net5 net1 net4 vdda vssa / sar_macro_zg2_r__RS_latch
 CC1 vref vssa $[cap_mim_m3__base] m=30 l=20u w=20u
 CC0 vref vssa $[cap_mim_m3__base] m=30 l=20u w=20u
-XI2 clk net2 net3 trima<4> trima<3> trima<2> trima<1> trima<0> trimb<4>   trimb<3> trimb<2> trimb<1> trimb<0> vdda cdac_nout cdac_pout vssa /   sar_macro_zg2_r__comparator
+XI2 clk net2 net3 trima<4> trima<3> trima<2> trima<1> trima<0> trimb<4>   trimb<3> trimb<2> trimb<1> trimb<0> vdda cdac_nout cdac_pout vssa /   sar_macro_zg2_r__comparator_bin
 XXD5 d4 vdda vssa d5 / sar_macro_zg2_r__sarg_dly
 XXD4 d3 vdda vssa d4 / sar_macro_zg2_r__sarg_dly
 XXD3 d2 vdda vssa d3 / sar_macro_zg2_r__sarg_dly
@@ -668,6 +679,10 @@ XXCORE clk ctln<7> ctln<6> ctln<5> ctln<4> ctln<3> ctln<2> ctln<1> ctln<0>   ctl
 XXMB samplez vn vpi vdda vssa / sar_macro_zg2_r__bootstrap_sw
 XXMN sample vn vni vdda vssa / sar_macro_zg2_r__bootstrap_sw
 XXMA samplep vp vpi vdda vssa / sar_macro_zg2_r__bootstrap_sw
+DDNVP vssa vp diode_pw2nd_05v5 20 24 m=1
+DDNVN vssa vn diode_pw2nd_05v5 20 24 m=1
+DDPVP vp vdda diode_pd2nw_05v5 20 24 m=1
+DDPVN vn vdda diode_pd2nw_05v5 20 24 m=1
 MDCAP7 vssa vdda vssa vssa nfet_01v8 W=899u L=4u M=1
 MDCAP6 vssa vdda vssa vssa nfet_01v8 W=899u L=4u M=1
 MDCAP5 vssa vdda vssa vssa nfet_01v8 W=899u L=4u M=1

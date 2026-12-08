@@ -79,10 +79,10 @@ library (sar_macro_zg2_r__tt_100C_1v80) {
       direction : input ; capacitance : 0.01738 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vn) {
-      direction : input ; capacitance : 0.06900 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.07336 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vp) {
-      direction : input ; capacitance : 0.06235 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.06648 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     bus (ctln) {
       bus_type : ctln_t ;

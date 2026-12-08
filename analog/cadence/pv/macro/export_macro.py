@@ -179,6 +179,13 @@ def areas(subs, top):
                 da[d] = da.get(d, 0.0) + num(p["ad"]) * 1e12 * mult
             if "as" in p:
                 da[s] = da.get(s, 0.0) + num(p["as"]) * 1e12 * mult
+        elif model in ("diode_pw2nd_05v5", "diode_pd2nw_05v5"):
+            # a junction diode's own diffusion is on its n+ cathode (pw2nd: anode = the substrate) or its p+ anode
+            # (pd2nw: cathode = the n-well); `area` in um2 as the netlister writes it (in m2 if given that way)
+            a = num(p["area"]) * num(p.get("m", "1"))
+            a = a * 1e12 if a < 1e-6 else a
+            n = nodes[1] if model == "diode_pw2nd_05v5" else nodes[0]
+            da[n] = da.get(n, 0.0) + a
         elif model.startswith("cap_mim"):
             c = num(p["l"]) * num(p["w"]) * 1e12 * CMIM * num(p.get("m", "1"))
             for n in nodes[:2]:

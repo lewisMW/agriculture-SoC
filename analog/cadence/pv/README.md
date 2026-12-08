@@ -1330,8 +1330,8 @@ new:
 | Cell | What | Made by |
 |---|---|---|
 | `cdac_8b_k` | a COPY of the team's `cdac_8b` (`layout_hv`, schematic, symbol) with devices ADDED in the empty column x 163.1 .. 172.7 of the cell (between the capacitor array and the drivers; empty on every layer but the crossing met2 bottom-plate lines, which the script checks): per bit 7 / 6 / 5 an `nfet_01v8` and a `pfet_01v8` pcell in parallel with the bit's own inverter, and a 3 x 60 um p-tap on the cell's own `vssa` (the termination driver's antenna item). No pin added or moved | `macro/sar_zg2_core.il` (`ZG2_HELP`, `ZG2_TAPS`) |
-| `sar_zg2` | a COPY of `sar_zg` (layout, schematic, symbol) whose arrays `I0`, `I1` are `cdac_8b_k`; `ZG2_CMP=<cell>` re-points the comparator `I2` too (the same terminals and place are checked) | `macro/sar_zg2_core.il` |
-| `sar_macro_zg2`, `sar_macro_zg2_r` | `sar_zg2` under `sar_macro_zg`'s top cell, with: the tie strips of `sar_guard.il` ON by default (the name does not change); the `vdda` decoupling fingers 14.5 um (latch-up spacing to their tap rows; 15.5 um in `sar_macro_zg`); a met5 fill block over the zero's three switches; `cdac_8b_k` counted as an array for the comparator's fill block | `macro/sar_macro_zg2.il` (a copy of `sar_macro_zg.il` with those changes; `MACRO_VARIANT=r`, `MACRO_GUARD=0`, `MACRO_CORE`, `MACRO_NAME`) |
+| `sar_zg2` | a COPY of `sar_zg` (layout, schematic, symbol) whose arrays `I0`, `I1` are `cdac_8b_k` and whose comparator `I2` is `comparator_bin` (the binary trim, another builder's cell; `ZG2_CMP`, "none" keeps `comparator`; the same terminals and place are checked) | `macro/sar_zg2_core.il` |
+| `sar_macro_zg2`, `sar_macro_zg2_r` | `sar_zg2` under `sar_macro_zg`'s top cell, with: the tie strips of `sar_guard.il` ON by default (the name does not change); the `vdda` decoupling fingers 14.5 um (latch-up spacing to their tap rows; 15.5 um in `sar_macro_zg`); a met5 fill block over the zero's three switches; `cdac_8b_k` counted as an array for the comparator's fill block; INPUT CLAMPS: per input a `diode_pw2nd_05v5` (pin to `vssa`, inside a closed p-tap ring joined to the left guard strip) and a `diode_pd2nw_05v5` (pin to `vdda`, its well with a tap strip of its own and a via stack to the `vdda` strap), pcells 10 x 2 um, between the `vssa` strap and the arrays, drawn after the guard strips | `macro/sar_macro_zg2.il` (a copy of `sar_macro_zg.il` with those changes; `MACRO_VARIANT=r`, `MACRO_GUARD=0`, `MACRO_CLAMPS=0`, `MACRO_CORE`, `MACRO_NAME`) |
 
 **Per helped bit** (cell frame): the pfet in the column between the `vdda` and
 the `vref` rails (x0 = 170.55), its top tap and source strips joined to the
@@ -1344,6 +1344,11 @@ jumper above the devices that runs right to an M1M2 via on the bit's `ctl`
 met1 line at x 176.6. Every planned shape, grown by its layer's spacing, is
 checked against everything in the cell before drawing (it may touch only
 top-level metal of its own net).
+
+LVS: `--blackbox sarcta__C0 --blackbox sarcta__C0b` (the binary trim's 3/4
+unit). `export_macro.py` counts a junction diode's area as diffusion on its
+junction net (the clamps), so that its antenna cross-check of the layout
+against the schematic netlist holds for cells with diodes.
 
 **A trap met on the way** (a note for whoever copies `sar_macro_zg.il` onto
 another core): its comparator fill block is the box of every core cell that

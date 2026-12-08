@@ -14,10 +14,10 @@
 ;                          vssa (ZG2_TAPS, default on): the antenna item of the
 ;                          termination driver XI9 (see below).
 ;   sar_adc/sar_zg2    a copy of sar_zg (sar_zg_core.il; layout, schematic,
-;                      symbol) whose two arrays I0 / I1 are cdac_8b_k; with
-;                      ZG2_CMP=<cell> its comparator I2 is that cell instead of
-;                      the team's `comparator` (macro-trim's binary trim):
-;                      the same terminals, the same place.
+;                      symbol) whose two arrays I0 / I1 are cdac_8b_k and
+;                      whose comparator I2 is comparator_bin (the binary trim,
+;                      another builder's copy of the team's comparator: the
+;                      same terminals, the same place; ZG2_CMP).
 ;
 ; Why the helpers. The eight bit drivers of the team's array are equal minimum
 ; inverters (nfet 0.42 / pfet 0.55 um, L 0.15). At the start of every sampling
@@ -62,7 +62,9 @@
 ;             n 1 x 0.42 + p 3 x 0.55: with the team's own inverter (n 0.42, p 0.55)
 ;             8 / 16, 4 / 8 and 2 / 4 inverter units. "none": no helpers.
 ;   ZG2_TAPS=0  leaves the antenna tap out.
-;   ZG2_CMP=<cell>  re-points the core's comparator I2 (layout and schematic).
+;   ZG2_CMP=<cell>  the core's comparator I2 (layout and schematic): default comparator_bin
+;             (the comparator with 32 distinct trim levels, hd/macro-trim); "none" keeps
+;             the team's comparator.
 ;   ZG2_ARR / ZG2_CORE  override the two cell names (scratch runs).
 ;
 ; Run (batch) from a dir whose cds.lib includes analog/cadence/cds.lib, after
@@ -76,7 +78,8 @@ let((lib arrName coreName cmpName help taps cv tf plan insts bits nets colA colB
 lib = "sar_adc"
 arrName = getShellEnvVar("ZG2_ARR") || "cdac_8b_k"
 coreName = getShellEnvVar("ZG2_CORE") || "sar_zg2"
-cmpName = getShellEnvVar("ZG2_CMP")
+cmpName = getShellEnvVar("ZG2_CMP") || "comparator_bin"
+when(cmpName == "none" cmpName = nil)
 taps = getShellEnvVar("ZG2_TAPS") != "0"
 procedure(zkSnap(v) round(v / 0.005) * 0.005)
 procedure(zkCopy(src dst view)
