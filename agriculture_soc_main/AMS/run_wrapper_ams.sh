@@ -71,4 +71,14 @@ xrun -64bit -ams -clean -timescale 1ns/1ps \
   $(find "$RTC_IP" -name '*.v' ! -name 'RtcParams.v') \
   -incdir "$RTC_IP" \
   -top adc_apb_wrapper_rev2_tb \
+  `# the chip's ADC timing: this bench clocks PCLK at 100 MHz, ten times the chip,` \
+  `# so the dividers' reset values go from 4 and 8 to 40 and 80 (400/800 ns)` \
+  -defparam adc_apb_wrapper_rev2_tb.uut.ADC_CLK_DIV=${WAMS_CLK_DIV:-40} \
+  -defparam adc_apb_wrapper_rev2_tb.uut.ADC_SAMPLE_DIV=${WAMS_SAMPLE_DIV:-80} \
   -access +rwc "$@"
+# the shim's per-conversion check (AMSMON): every conversion within its
+# tolerance of the ideal code, and at least one checked
+# (not anchored: xmsim's progress dots can come first on the line)
+nc=$(grep -o 'AMSMON t=[^ ]* lane [0-9]* CONV ' xrun.log | wc -l); nf=$(grep -o 'AMSMON FAIL' xrun.log | wc -l)
+echo "AMSMON: $nc conversions checked, $nf outside the ideal code +- AMS_TOL_LSB"
+[ "$nf" = 0 ] && [ "$nc" -gt 0 ]
