@@ -3,11 +3,15 @@
 # run_xip_unit.sh -- the flash read block (rtl/of_xip_flash.v, rtl/spimemio.v) against the flash model, as a unit
 # (tb_xip_flash.v). Icarus Verilog (iverilog and vvp on PATH); no licence, a few seconds.
 #
-# Usage: ./run_xip_unit.sh <run_dir>
+# Usage: ./run_xip_unit.sh <run_dir> [<gate netlist of module of_xip_flash>]
 # Runs the bench at the board's 10 MHz and at the 30 ns clock the chip is timed for, then the three negative
 # controls (a flash that returns one wrong bit; a wrong expectation; an 8 ns clock, at which the flash's clock is
 # high for less than the model's 9 ns limit: its timing checks must speak), which must FAIL. Exits 0 when all five did what
 # they must.
+# With a netlist (the block synthesised alone: read_hdl the two files, elaborate of_xip_flash, syn_generic,
+# syn_map, write_hdl) the bench runs on it as well, with the PDK's cell models at unit delay (OPENFRAME_PDK,
+# default /opt/pdk/sky130A): gates whose flops start unknown, where the RTL runs cannot show whether an
+# unknown reaches the bus or the pads.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
@@ -43,5 +47,14 @@ one neg_flash_bit FAIL vvp -n xip_unit_bad.vvp
 one neg_expect    FAIL vvp -n xip_unit.vvp +BREAK=2
 one neg_timing    FAIL vvp -n xip_unit.vvp +HALF=4
 grep -a -m2 "flash timing" neg_timing.log | sed 's/^/    /' 
+if [ -n "${2:-}" ]; then
+    NET="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
+    [ -s "$NET" ] && [ -f "$SC/sky130_fd_sc_hd.v" ] || { echo "no netlist $NET or no cell models in $SC"; exit 2; }
+    iverilog -g2012 -s tb_xip_flash -I "$RUN" -DFUNCTIONAL -DUNIT_DELAY=#1 -o xip_unit_gate.vvp "$SD/tb_xip_flash.v" \
+        "$SD/spiflash_model.v" "$NET" "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" > gate.comp.log 2>&1 \
+        || { echo "gate netlist: compile failed"; tail -5 gate.comp.log; exit 2; }
+    one gate_10MHz PASS vvp -n xip_unit_gate.vvp
+    one gate_30ns  PASS vvp -n xip_unit_gate.vvp +HALF=15
+fi
 [ $rc = 0 ] && echo "run_xip_unit: PASS" || echo "run_xip_unit: FAIL"
 exit $rc
