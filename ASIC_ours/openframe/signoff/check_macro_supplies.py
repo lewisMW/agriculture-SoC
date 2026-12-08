@@ -382,7 +382,11 @@ def check_views(a, expect):
     want_ports = {base(p) for p in pins}
     for v in a.verilog:
         ports = verilog_ports(v, a.macro)
-        if ports is None:
+        if ports is None and os.path.basename(v) == "macros_blackbox.v" and os.path.basename(os.path.dirname(os.path.abspath(v))) == "cf":
+            # a macro kind added after ../cf/macros_blackbox.v was written: make_cf_project.sh
+            # writes its module into the project's copy from this LEF and checks it (cf_blackbox.py)
+            note("no module %s in %s: make_cf_project.sh adds it to the project's copy from the LEF (cf_blackbox.py)" % (a.macro, rel(v)))
+        elif ports is None:
             fail("views", "no module %s in %s" % (a.macro, rel(v)))
         elif ports != want_ports:
             fail("views", "%s: module %s has ports the LEF has not: %s; lacks: %s" % (
