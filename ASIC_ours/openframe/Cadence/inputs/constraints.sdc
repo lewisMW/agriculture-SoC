@@ -150,9 +150,10 @@ for {set adc_i 0} {$adc_i < $sar_adc_n_inst} {incr adc_i} {
         set adc_ctl_pins [add_to_collection $adc_ctl_pins [get_pins ${adc_pp}u_afe/${adc_bus}\[*\]]]
     }
     # (the improved variants have more control pins, bounded with the others where a
-    # macro has them: sar_macro_z's samplez, steered from sample, for its on-chip
-    # zero; sar_macro_g's lift[1:0], static while a conversion runs)
-    foreach adc_ctl_x {samplez lift\[*\]} {
+    # macro has them: sar_macro_z's samplep and samplez, which move with sample, for
+    # its zero on the input side; sar_macro_g's lift[1:0], static while a conversion
+    # runs)
+    foreach adc_ctl_x {samplep samplez lift\[*\]} {
         set adc_ctl_z [get_pins -quiet ${adc_pp}u_afe/$adc_ctl_x]
         if {[sizeof_collection $adc_ctl_z] > 0} { set adc_ctl_pins [add_to_collection $adc_ctl_pins $adc_ctl_z]; incr adc_ctl_n [sizeof_collection $adc_ctl_z] }
     }
