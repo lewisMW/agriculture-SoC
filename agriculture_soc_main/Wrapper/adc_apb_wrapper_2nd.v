@@ -10,8 +10,10 @@
 //     for converter i;
 //   - the parameter ADC_INST_EN_RESET: the reset value of adc_inst_en (0x11C).
 //     Its default, all ones, is the first peripheral's reset value;
-//   - pll_control (0x100) bits [1:0] and [9:8] are the control bits of the improved
-//     macros of ADC instances 0 and 1 (sar_macro_z, sar_macro_g: ADC/sar_adc_2nd.v);
+//   - pll_control (0x100) holds the control bits of the improved macros of ADC
+//     instances 0 and 1 (sar_macro_zg, sar_macro_zg: ADC/sar_adc_2nd.v), three a converter:
+//     bit 0 instance 0's zero, bits [3:2] its lift; bits [9:8] instance 1's lift,
+//     bit 10 its zero;
 //   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
 //     team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.
 //     At 0x200-0x21C a program sees that RTC's registers (the adapter's header);
@@ -64,6 +66,9 @@
 //                            same capture (a disabled instance's lane is 0);
 //                            reading it pops the FIFO
 //   0x100 pll_control   (RW)
+//                            [this copy: the improved macros' control bits:
+//                            bit 0 converter 0's zero, [3:2] its lift; [9:8]
+//                            converter 1's lift, bit 10 its zero; reset 0]
 //   0x104 amux          (RW) [1:0] input select
 //   0x108 adc_trigger   (WO) bit0=1 -> manual one-shot sample
 //   0x10C adc_cal       (RW) [NUM_ADC_INSTANCES-1:0] a level, not a one-shot: while
@@ -822,9 +827,12 @@ module adc_apb_wrapper_2nd #(
         .result (adc_result),
         .vinp   (ADC_VINP),
         .vinn   (ADC_VINN),
-        // the improved macros' control bits: pll_control (0x100) [1:0] for ADC
-        // instance 0's macro, [9:8] for instance 1's (reset 0: as sar_macro_hv)
-        .aux    ({pll_reg[9:8], pll_reg[1:0]})
+        // the improved macros' control bits, three a converter (zero, lift[1:0]):
+        // pll_control (0x100) bit 0 (zero) and bits [3:2] (lift) for ADC instance
+        // 0's macro, bit 10 (zero) and bits [9:8] (lift) for instance 1's (reset 0:
+        // as sar_macro_hv). Bit 0 and bits [9:8] are where the build with
+        // sar_macro_z / sar_macro_g had that converter's zero / lift
+        .aux    ({pll_reg[9:8], pll_reg[10], pll_reg[3:2], pll_reg[0]})
     );
 `endif
     // <<< added

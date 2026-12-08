@@ -48,6 +48,10 @@ module tb_scan_gl;
   // chose; the other is not connected inside the wrapper.
   assign analog_io[15] = 1'b1;
   assign analog_noesd_io[15] = 1'b1;
+  // and pad 14's: on a chip with the second sensing peripheral it is that peripheral's
+  // reference (its two macros' vref); on any other chip analog_io[14] reaches nothing
+  assign analog_io[14] = 1'b1;
+  assign analog_noesd_io[14] = 1'b1;
 
   openframe_project_wrapper dut (
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),
@@ -138,13 +142,15 @@ module tb_scan_gl;
     gin[test_pin] = 1'b0; cycles(100 - n);
   end endtask
   // one of the three sources of the wrapper's reset, with TEST low: 0 the frame's
-  // power-on reset, 1 the reset pin, 2 FLASH_PROG (GPIO 14) high and low again
+  // power-on reset, 1 the reset pin, 2 FLASH_PROG high and low again: GPIO 14, or GPIO 35
+  // on a chip with the second sensing peripheral (14 is then its reference). Both are
+  // pulsed: on either chip the other one is an input that the reset makes no use of
   task recover(input integer src); begin
     gin[se_pin] = 1'b0; gin[test_pin] = (ctl_test_stays != 0);   // (the control: TEST stays high)
     case (src)
       0: begin porb = 1'b0; cycles(5); porb = 1'b1; end
       1: begin nrst = 1'b0; cycles(5); nrst = 1'b1; end
-      default: begin gin[14] = 1'b1; cycles(5); gin[14] = 1'b0; end
+      default: begin gin[14] = 1'b1; gin[35] = 1'b1; cycles(5); gin[14] = 1'b0; gin[35] = 1'b0; end
     endcase
     cycles(100);
   end endtask

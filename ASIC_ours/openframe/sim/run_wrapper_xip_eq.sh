@@ -10,7 +10,11 @@
 #   so such a run would compare the wrapper with itself and could not fail on the first two questions below.
 #   WRAPPER=<file> checks that file in place of ../rtl/openframe_project_wrapper.v (a candidate, or a mutant).
 # Two sets, the second with `define OF_HARDEN_ADC2ND (the second sensing peripheral, as in build 10; run only when
-# the reference has that switch too), five runs each, 200,000 random steps a run:
+# the reference has that switch too), five runs each, 200,000 random steps a run. When the checked wrapper gives
+# that peripheral its own reference (pad 14 analog, FLASH_PROG moved to pad 35: from 9 Dec), the second set's
+# reference is the earlier wrapper with the same two pads moved by sed (each rule must change one line), and the
+# strap is driven on pad 35 (+FP_GPIO=35): the question stays the hand-over's; the move itself is not this
+# bench's (it is a preprocessor comparison of the two wrappers).
 #   reset_state   OF_HARDEN_XIP as committed, the hand-over signal 0: no difference allowed
 #   switch_off    a copy of the wrapper with "localparam OF_HARDEN_XIP = 0;", the hand-over signal random: no
 #                 difference allowed
@@ -48,7 +52,7 @@ rc=0
 one () {  # $1 set, $2 name, $3 expected verdict, $4 plusarg, $5 the wrapper's file
     set_="$1"; name="$1_$2"; want="$3"; plus="$4"; dutf="$5"
     iverilog -g2012 -s tb_wrapper_xip_eq -I "$RUN/$set_" -I "$RUN" -I "$SD/../rtl" -o "$name.vvp" \
-        "$SD/tb_wrapper_xip_eq.sv" "$dutf" "$RUN/wrapper_ref.sv" "$SD/../rtl/CF_gpio_config.v" \
+        "$SD/tb_wrapper_xip_eq.sv" "$dutf" "${REFF:-$RUN/wrapper_ref.sv}" "$SD/../rtl/CF_gpio_config.v" \
         > "$name.comp.log" 2>&1 || { echo "$name: compile failed"; tail -5 "$name.comp.log"; rc=1; return; }
     vvp -n "$name.vvp" $plus > "$name.log" 2>&1
     line="$(grep -a '^WRAPPER_EQ:' "$name.log" | tail -1)"
@@ -62,11 +66,22 @@ else echo "set adc2nd: not run (the wrapper at $REV has no OF_HARDEN_ADC2ND to c
 for set_ in $SETS; do
     mkdir -p "$RUN/$set_"
     if [ $set_ = adc2nd ]; then echo '`define OF_HARDEN_ADC2ND' > "$RUN/$set_/gen_defines.v"; else : > "$RUN/$set_/gen_defines.v"; fi
-    one $set_ reset_state   "PASS (never"      +XIP_EN=0 "$RUN/wrapper_on.sv"
-    one $set_ switch_off    "PASS (never"      +XIP_EN=2 "$RUN/wrapper_off.sv"
-    one $set_ prog_xip_rand "PASS (never"      +XIP_EN=3 "$RUN/wrapper_on.sv"
-    one $set_ neg_handover  "PASS (they diff"  +XIP_EN=1 "$RUN/wrapper_on.sv"
-    one $set_ neg_switch_on "FAIL"             +XIP_EN=2 "$RUN/wrapper_on.sv"
+    REFF="$RUN/wrapper_ref.sv"; FP=
+    if [ $set_ = adc2nd ] && grep -q "^\`OF_GPIO(35, 3'd2, 1'b0, flash_prog, 1'b1)" "$W"; then
+        # the checked wrapper moves FLASH_PROG to pad 35 and makes pad 14 analog with the second peripheral:
+        # the reference gets the same two pads (in this set the define is always on)
+        REFF="$RUN/$set_/wrapper_ref_moved.sv"; FP=+FP_GPIO=35
+        sed -E "s/^\`REF_GPIO\(14, 3'd2, 1'b0, flash_prog, 1'b1\)/\`REF_GPIO(14, 3'd0, 1'b0, , 1'b1)/; s/^\`REF_P0\(35, 11\)/\`REF_GPIO(35, 3'd2, 1'b0, flash_prog, 1'b1) assign pad_gpio_port0_i[11] = 1'b0;/" \
+            "$RUN/wrapper_ref.sv" > "$REFF"
+        nmv=$(diff "$RUN/wrapper_ref.sv" "$REFF" | grep -c '^>')
+        [ "$nmv" = 2 ] || { echo "set adc2nd: moving the reference's pads 14 and 35 changed $nmv lines, not 2"; rc=1; continue; }
+        echo "set adc2nd: the reference with pad 14 analog and FLASH_PROG on pad 35, as the checked wrapper has them"
+    fi
+    one $set_ reset_state   "PASS (never"      "+XIP_EN=0 $FP" "$RUN/wrapper_on.sv"
+    one $set_ switch_off    "PASS (never"      "+XIP_EN=2 $FP" "$RUN/wrapper_off.sv"
+    one $set_ prog_xip_rand "PASS (never"      "+XIP_EN=3 $FP" "$RUN/wrapper_on.sv"
+    one $set_ neg_handover  "PASS (they diff"  "+XIP_EN=1 $FP" "$RUN/wrapper_on.sv"
+    one $set_ neg_switch_on "FAIL"             "+XIP_EN=2 $FP" "$RUN/wrapper_on.sv"
 done
 [ $rc = 0 ] && echo "run_wrapper_xip_eq: PASS" || echo "run_wrapper_xip_eq: FAIL"
 exit $rc

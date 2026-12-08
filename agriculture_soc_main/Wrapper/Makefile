@@ -44,7 +44,9 @@
 #   make aux2nd     the control bits of the improved macros (sens_2nd_aux_tb):
 #                   the second peripheral as mk_2nd.py writes it with sar_macro_z
 #                   (the zero: samplep, samplez) and sar_macro_g (lift[1:0]),
-#                   whatever its KINDS says today, on cells of the bench's own:
+#                   or (AUX_ZG=1, the default when KINDS has sar_macro_zg) with
+#                   sar_macro_zg on both (zero AND lift, three bits a converter:
+#                   the bench's AUX-9; AUX-10 on the models), on cells of the bench's own:
 #                   the enables never high together, moving only with sample;
 #                   a bit is taken only while the converter waits, a start is
 #                   held until it is; make aux2nd-neg: six changed designs must
@@ -216,43 +218,54 @@ equiv2nd:
 # both improved macros into the build directory (mk_2nd.py --trial) and gives the
 # two cells the names of the bench's own (aux_cell_z, aux_cell_g: the pins, and
 # the core's model behind them), so the bench needs no model of either macro.
-AUX_DIR  = $(SEC_DIR)/aux
+# AUX_ZG=1 (the default when mk_2nd.py's KINDS has sar_macro_zg): the second peripheral
+# written with sar_macro_zg for both converters (three control bits each) and the bench
+# built with AUX_ZG (its AUX-9, AUX-10); AUX_ZG=0: with sar_macro_z and sar_macro_g, as
+# until 9 Dec (two bits each). Each writes its own build directory.
+AUX_ZG  ?= $(if $(findstring sar_macro_zg,$(shell python3 ./mk_2nd.py --kinds)),1,0)
+AUX_DIR  = $(SEC_DIR)/aux$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
 AUX_ADC ?= $(AUX_DIR)/sar_adc_2nd_cells.v
-AUX_TAG ?= wrap_aux2nd
+AUX_TAG ?= wrap_aux2nd$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
+AUX_DEF  = $(if $(filter 1,$(AUX_ZG)),-DAUX_ZG)
+# (the combined kind of the tree's KINDS: sar_macro_zg2 when it names that, else sar_macro_zg; AUX_ZGKIND=... for either)
+AUX_ZGKIND ?= $(if $(findstring sar_macro_zg2,$(shell python3 ./mk_2nd.py --kinds)),sar_macro_zg2,sar_macro_zg)
+AUX_KINDS = $(if $(filter 1,$(AUX_ZG)),$(AUX_ZGKIND)$(,)$(AUX_ZGKIND),sar_macro_z$(,)sar_macro_g)
+, := ,
 AUX_RTC  = $(if $(filter 1,$(SEC_RTC_FT)),$(AUX_DIR)/src/rtc_control_2nd.v $(filter-out $(SENS_DUT),$(AGRI)/RTC/rtc_control.v))
 aux2nd-src:
 	@mkdir -p $(AUX_DIR)/src
-	@python3 ./mk_2nd.py --trial sar_macro_z,sar_macro_g,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(AUX_DIR)/src > /dev/null
-	@sed 's/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
+	@python3 ./mk_2nd.py --trial $(AUX_KINDS),$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(AUX_DIR)/src > /dev/null
+	@sed 's/\bsar_macro_zg2\b/aux_cell_zg/g;s/\bsar_macro_zg\b/aux_cell_zg/g;s/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
+	@echo "(aux2nd: the second peripheral written with $(AUX_KINDS); AUX_ZG=$(AUX_ZG))"
 
 aux2nd-run:
-	$(call tb_run,$(AUX_TAG),sens_2nd_aux_tb,./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v $(AUX_ADC) $(AUX_RTC),$(RTC_INC) --assert,)
+	$(call tb_run,$(AUX_TAG),sens_2nd_aux_tb,./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v $(AUX_ADC) $(AUX_RTC),$(RTC_INC) --assert $(AUX_DEF),)
 
 aux2nd: aux2nd-src aux2nd-run
 
 # Pass: "=== SENS-2ND-AUX-NEG: n of n changed designs FAILED the bench ===".
 aux2nd-neg: aux2nd-src
-	@bash ./aux_neg.sh "$(MAKE)" "$(abspath $(AUX_DIR))/neg" "$(abspath $(AUX_DIR))/sar_adc_2nd_cells.v"
+	@bash ./aux_neg.sh "$(MAKE)" "$(abspath $(AUX_DIR))/neg" "$(abspath $(AUX_DIR))/sar_adc_2nd_cells.v" $(AUX_ZG)
 
 # The same bench on the macros' own models: the DUT's text as mk_2nd.py writes it
 # (cells sar_macro_z and sar_macro_g of $(ADC_SIM)); aux_model.sh runs it and then
 # again with the model's zero pin dead. Pass: its last line, "aux2nd-model: ...
 # both as they must".
 AUX_MODEL_ADC ?= $(AUX_DIR)/src/sar_adc_2nd.v
-AUX_MODEL_TAG ?= wrap_aux2nd_model
+AUX_MODEL_TAG ?= wrap_aux2nd_model$(if $(filter 1,$(AUX_ZG)),_$(subst sar_macro_,,$(AUX_ZGKIND)))
 aux2nd-model: aux2nd-src
 	@mkdir -p $(OBJ)
-	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) --assert --Mdir $(OBJ)/obj_$(AUX_MODEL_TAG) \
+	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) --assert $(AUX_DEF) --Mdir $(OBJ)/obj_$(AUX_MODEL_TAG) \
 	    --top sens_2nd_aux_tb -o V$(AUX_MODEL_TAG) ./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v \
 	    $(AUX_MODEL_ADC) $(AUX_RTC) > build_$(AUX_MODEL_TAG).log 2>&1 || { tail -30 build_$(AUX_MODEL_TAG).log; false; }
-	@bash ./aux_model.sh $(OBJ)/obj_$(AUX_MODEL_TAG)/V$(AUX_MODEL_TAG) $(AUX_DIR)
+	@bash ./aux_model.sh $(OBJ)/obj_$(AUX_MODEL_TAG)/V$(AUX_MODEL_TAG) $(AUX_DIR) $(AUX_ZG)
 
 # A control for the lift on the macros' own models: the lift pins wired to the
 # register bits (one line of the DUT's text changed). The model of sar_macro_g
 # must then report a lift moved inside its sampling window, and aux2nd-model
 # must fail. Pass: "aux2nd-model-neg: ... FAILS as it must".
 aux2nd-model-neg: aux2nd-src
-	@bash ./aux_model_neg.sh "$(MAKE)" $(AUX_DIR)
+	@bash ./aux_model_neg.sh "$(MAKE)" $(AUX_DIR) $(AUX_ZG)
 
 # Pass: the regression's own last line, "ACCEPTANCE second: ... 0 failed, 0 skipped of <n>",
 # with the counts of "acceptance.sh <tree> --config open" (first team's RTC) or

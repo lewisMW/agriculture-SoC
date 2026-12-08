@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """flashprog.py -- write a program into the development board's SPI flash, through the chip.
 
-With FLASH_PROG (pad 14) high the chip holds itself in reset and passes the board's USB chip's SPI lines straight
+With FLASH_PROG high the chip holds itself in reset and passes the board's USB chip's SPI lines straight
 to the flash (pads 2, 3, 4 to the flash's IO0, CSB, CLK on pads 41, 39, 40, and the flash's IO1 on pad 42 back to
 pad 1). This tool drives that USB chip (an FT232H, through pyftdi) as an SPI master and writes the flash image the
 boot ROM loads (mkflashimg.py's format). BOARD.md, "Bringing the chip up", step 5, has the wiring.
+FLASH_PROG's pad, and so its header pin, depends on the chip: pad 35, header J10.6, on a chip whose second sensing
+peripheral has its own reference (pad 14; built from the tree of 9 Dec on); pad 14, header J10.27, on every chip
+before that (build 10 and earlier). Below, "FLASH_PROG's pin" is that pin.
 
 What it does, in order (the W25Q32JV's datasheet):
   1. the USB chip's ACBUS0 high (the board's UART buffers off: one of them drives the same data line), ACBUS1 left
-     an input (it is the chip's reset), and, with --prog-pin ad5, ADBUS5 high: FLASH_PROG, wired J12.2 -> J10.27;
+     an input (it is the chip's reset), and, with --prog-pin ad5, ADBUS5 high: FLASH_PROG, wired J12.2 -> FLASH_PROG's
+     pin (J10.6 or J10.27, above);
   2. release from deep power-down (0xAB), then the JEDEC identity (0x9F) must be EF 40 16: anything else means
      FLASH_PROG, ACBUS0 or the wiring is wrong, and the tool stops before it writes anything;
   3. status registers 1-3; block-protect bits (and CMP) cleared if set; a status-register lock stops the tool;
@@ -498,7 +502,8 @@ def main():
     ap.add_argument("--url", default="ftdi://ftdi:232h/1")
     ap.add_argument("--freq", type=float, default=1e6, help="SPI clock in Hz (default 1 MHz)")
     ap.add_argument("--prog-pin", choices=("ad5", "none"), default="ad5",
-                    help="ad5: drive FLASH_PROG from ADBUS5 (J12.2 wired to J10.27); none: set it by hand")
+                    help="ad5: drive FLASH_PROG from ADBUS5 (J12.2 wired to FLASH_PROG's pin: J10.6 on a chip with "
+                         "the second peripheral's own reference, J10.27 before); none: set it by hand")
     ap.add_argument("--verify", action="store_true", help="only read back and check")
     ap.add_argument("--force-id", action="store_true", help="go on whatever the JEDEC identity")
     ap.add_argument("--trace", help="no hardware: run against the flash model and write the transfers here")

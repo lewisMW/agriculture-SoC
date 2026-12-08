@@ -93,12 +93,14 @@ module tb_wrapper_xip_eq;
   openframe_project_wrapper_ref old (`EQ_PORTS(out_b, analog_b, noesd_b));
 
   integer n, steps = 200000, xip_en = 0, diffs = 0, pad_diffs = 0, other = 0, seed = 1, di_bad = 0;
+  integer fp = 14;      // the FLASH_PROG strap's pad: +FP_GPIO=35 for a wrapper with the second peripheral's own reference
   reg [43:0] dmask;
   reg [127:0] rc; reg [63:0] rf; reg [3:0] xd;
   integer k;
   initial begin
     if ($value$plusargs("XIP_EN=%d", xip_en)) ;
     if ($value$plusargs("STEPS=%d", steps)) ;
+    if ($value$plusargs("FP_GPIO=%d", fp)) ;
     dmask = 44'd0;
     for (n = 0; n < steps; n = n + 1) begin
       rc = {$random(seed), $random(seed), $random(seed), $random(seed)};
@@ -106,9 +108,9 @@ module tb_wrapper_xip_eq;
       xd = $random(seed); if (xip_en == 0) xd[3] = 1'b0;
       if (xip_en == 3) case ($random(seed) & 3) 0: xd[3] = 1'b0; 1: xd[3] = 1'b1; default: xd[3] = 1'bx; endcase
       gpio_in = {$random(seed), $random(seed)};
-      // the strap FLASH_PROG (GPIO 14) and the resets move rarely; the clock pad toggles
-      if (($random(seed) & 15) != 0) gpio_in[14] = 1'b0;
-      if (xip_en == 3) gpio_in[14] = 1'b1;
+      // the strap FLASH_PROG (GPIO 14, or fp) and the resets move rarely; the clock pad toggles
+      if (($random(seed) & 15) != 0) gpio_in[fp] = 1'b0;
+      if (xip_en == 3) gpio_in[fp] = 1'b1;
       if (($random(seed) & 63) == 0) resetb_l = ~resetb_l;
       if (($random(seed) & 63) == 0) porb_l = ~porb_l;
       if (n < 4) begin resetb_l = 1'b0; porb_l = 1'b0; end else if (n == 4) begin resetb_l = 1'b1; porb_l = 1'b1; end
@@ -126,7 +128,7 @@ module tb_wrapper_xip_eq;
         diffs = diffs + 1;
         if (dut.u_nanosoc_chip.seen !== old.u_nanosoc_chip.seen || dut.u_nanosoc_chip_cfg.seen !== old.u_nanosoc_chip_cfg.seen) other = other + 1;
         for (k = 0; k < 13; k = k + 1) dmask = dmask | (out_a[k*44 +: 44] ^ out_b[k*44 +: 44]);
-        if (diffs <= 3) $display("differ at step %0d: pads %011h (hand-over %b, FLASH_PROG %b)", n, dmask, xd[3], gpio_in[14]);
+        if (diffs <= 3) $display("differ at step %0d: pads %011h (hand-over %b, FLASH_PROG %b)", n, dmask, xd[3], gpio_in[fp]);
       end
       #5;
     end

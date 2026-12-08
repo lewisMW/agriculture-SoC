@@ -17,7 +17,7 @@
 // At the end one summary block per macro, lines starting "GLITCH_MON:";
 // run_gl_sim.sh adds the counts up and fails the run on any runt, X/Z, change
 // while clk is high or data glitch.
-// A macro with the on-chip zero (sar_macro_z, sar_macro_z_r) has two more inputs,
+// A macro with the on-chip zero (sar_macro_z, sar_macro_z_r; sar_macro_zg, sar_macro_zg_r) has two more inputs,
 // samplep and samplez, on the cell around the core: adc_glitch_mon_z below is
 // bound into those cells and watches the two the same way (X/Z, a change while
 // clk is high, a change back within RUNT_NS), with the same summary lines under
@@ -367,4 +367,10 @@ module adc_glitch_bind;
   // the cells with the on-chip zero: their two enables (a bind to a module no design holds is ignored)
   bind sar_macro_z   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
   bind sar_macro_z_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  // sar_macro_zg (the zero and the lift on one macro): the same two enables. Its lift pins are
+  // watched by the macro's model (a change while sample is high or just after: an ERROR line)
+  bind sar_macro_zg   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg2   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg2_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
 endmodule

@@ -7,20 +7,23 @@
 // first one's line for line. The text below is the source's; what differs:
 //   - the module name; one or two converters (the blocks of converters 2 and 3
 //     below are never built);
-//   - converter 0's macro is sar_macro_z, converter 1's sar_macro_g (the mirrored
-//     cells sar_macro_z_r and sar_macro_g_r with SAR_ADC_2ND_MIRROR_0 / _1;
+//   - converter 0's macro is sar_macro_zg, converter 1's sar_macro_zg (the mirrored
+//     cells sar_macro_zg_r and sar_macro_zg_r with SAR_ADC_2ND_MIRROR_0 / _1;
 //     SAR_ADC_MIRROR_<i> does not act here);
 //   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
 //     converter has an input pair of its own.
-//   - an input aux[3:0]: the control bits of the improved macros, [1:0] for
-//     converter 0's and [3:2] for converter 1's (0: as sar_macro_hv). A converter
-//     takes its bits into flops on sar_clk only while it waits (sWait) and does
-//     not start, and no instance starts while a changed bit has not been taken
-//     (aux_hold in front of the barrier);
-//   - converter 0's macro has the pins samplep and samplez: aux[0] is its zero
-//     bit, taken into the flops afe0_selp / afe0_selz (samplep = sample & selp,
-//     samplez = sample & selz; never both);
-//   - converter 1's macro has the pins lift[1:0]: aux[3:2] as taken into the
+//   - an input aux[5:0]: the control bits of the improved macros, three a
+//     converter: aux[3i] converter i's zero, aux[3i+2:3i+1] its lift (0: as
+//     sar_macro_hv). A converter takes its bits into flops on sar_clk only while
+//     it waits (sWait) and does not start, and no instance starts while a changed
+//     bit has not been taken (aux_hold in front of the barrier);
+//   - converter 0's macro has the pins samplep, samplez and lift[1:0]: aux[0] is
+//     its zero bit, taken into the flops afe0_selp / afe0_selz (samplep = sample &
+//     selp, samplez = sample & selz; never both), aux[2:1] its lift, taken into the
+//     flops afe0_lift;
+//   - converter 1's macro has the pins samplep, samplez and lift[1:0]: aux[3] is
+//     its zero bit, taken into the flops afe1_selp / afe1_selz (samplep = sample &
+//     selp, samplez = sample & selz; never both), aux[5:4] its lift, taken into the
 //     flops afe1_lift;
 // Everything the text below says of the source's module holds for this one,
 // read with those differences.
@@ -73,7 +76,7 @@
 // single-ADC one, instance names included. Instance i >= 1 is g_adc[i].u_logic
 // and g_adc[i].u_afe.
 //
-// [this copy: converter 0 is sar_macro_z, converter 1 sar_macro_g; what follows is the first
+// [this copy: converter 0 is sar_macro_zg, converter 1 sar_macro_zg; what follows is the first
 // peripheral's.]
 // Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V
 // sampling switch; odd instances (1, 3) sar_macro_hv, the 5 V thick-oxide
@@ -258,9 +261,9 @@ module sar_adc_2nd #(
                                 // held until the next ones (sar_clk domain)
     input  wire [1:0] vinp,     // analog inputs, + side: pair i is converter i's
     input  wire [1:0] vinn,     // analog inputs, - side
-    input  wire [3:0] aux       // control bits of the improved macros (static levels from
-                                // the clk domain, 0 at reset): [1:0] converter 0's,
-                                // [3:2] converter 1's
+    input  wire [5:0] aux       // control bits of the improved macros (static levels from
+                                // the clk domain, 0 at reset), three a converter:
+                                // aux[3i] converter i's zero, aux[3i+2:3i+1] its lift
 );
 
     // ------------------------------------------------------------------------
@@ -404,19 +407,23 @@ module sar_adc_2nd #(
     assign comp            = inst_comp[0];
 
     // ------------------------------------------------------------------------
-    // Instance 0's macro: [this copy: sar_macro_z] (pair 0), or mirrored with
+    // Instance 0's macro: [this copy: sar_macro_zg] (pair 0), or mirrored with
     // [this copy: SAR_ADC_2ND_MIRROR_0]
     // ------------------------------------------------------------------------
-    // sar_macro_z: the zero on the input side. sample goes to the macro as it is; samplep
-    // closes the switch from vp to the P input, samplez the one from vn (the zero).
-    // Which of the two follows sample is held in two flops on sar_clk, sarlogic's
-    // own clock: all three nets are launched by the same edge of the same clock,
-    // the two new ones one gate after sample. The flops take the zero bit (aux[0],
-    // a level from the clk domain, read on sar_clk like en and cal) only on an edge
-    // where this converter waits (sWait); aux_hold keeps it from starting on that
-    // edge while they differ from the bit. So they change only between two edges
-    // at which sample is low, and samplep and samplez are never high together, not
-    // for a gate delay either. Reset: both 0 (neither switch closes, and no start).
+    // sar_macro_zg: the zero on the input side AND the common-mode lift, on one macro: the
+    // two blocks of sar_macro_z and sar_macro_g as they are, side by side. sample goes
+    // to the macro as it is; samplep closes the switch from vp to the P input,
+    // samplez the one from vn (the zero); lift[1:0] lifts both top plates once the
+    // switches are open. The zero bit (aux[0]) and the two lift bits (aux[2:1]),
+    // levels from the clk domain read on sar_clk like en and cal, are taken into four
+    // flops on sar_clk only on an edge where this converter waits (sWait); aux_hold
+    // keeps it from starting on that edge while any of them differs from its bit.
+    // So they change only between two edges at which sample is low: samplep and
+    // samplez are never high together, not for a gate delay either; both fall one
+    // gate after sample (the macro's rule: both enables after sample); lift stands
+    // still through every sampling and conversion. Reset: selp, selz 0 (neither
+    // switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the
+    // macro is sar_macro_hv behind one more switch a side.
     reg  afe0_selp, afe0_selz;
     wire afe0_zero = aux[0];
     always @(posedge sar_clk or negedge rstn) begin
@@ -428,13 +435,19 @@ module sar_adc_2nd #(
             afe0_selz <=  afe0_zero;
         end
     end
-    assign aux_pend[0] = inst_act[0] & ((afe0_selz ^ afe0_zero) | ~(afe0_selp ^ afe0_zero));
     wire afe0_samplep = inst_sample[0] & afe0_selp;
     wire afe0_samplez = inst_sample[0] & afe0_selz;
+    reg  [1:0] afe0_lift;
+    always @(posedge sar_clk or negedge rstn) begin
+        if (!rstn)              afe0_lift <= 2'b00;
+        else if (inst_wait[0])  afe0_lift <= aux[2:1];
+    end
+    assign aux_pend[0] = inst_act[0] & ((afe0_selz ^ afe0_zero) | ~(afe0_selp ^ afe0_zero)
+                                         | (afe0_lift != aux[2:1]));
 `ifdef SAR_ADC_2ND_MIRROR_0
-    sar_macro_z_r u_afe (
+    sar_macro_zg_r u_afe (
 `else
-    sar_macro_z u_afe (
+    sar_macro_zg u_afe (
 `endif
 `ifdef SAR_ADC_PG
         .vdda      (vdda),
@@ -446,6 +459,7 @@ module sar_adc_2nd #(
         .sample    (inst_sample[0]),
         .samplep   (afe0_samplep),
         .samplez   (afe0_samplez),
+        .lift      (afe0_lift),
         .clk       (inst_clkc[0]),
         .ctlp      (inst_ctlp[7:0]),
         .ctln      (inst_ctln[7:0]),
@@ -495,26 +509,49 @@ module sar_adc_2nd #(
     // ------------------------------------------------------------------------
     // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
     // the netlist names the macro g_adc[i].u_afe (header). [this copy: only
-    // instance 1 is built: sar_macro_g on input pair 1; SAR_ADC_2ND_MIRROR_1 picks
+    // instance 1 is built: sar_macro_zg on input pair 1; SAR_ADC_2ND_MIRROR_1 picks
     // the mirrored cell.] Trims crossed as for instance 0.
     // ------------------------------------------------------------------------
     generate
         if (NADC > 1) begin : \g_adc[1]
-            // sar_macro_g: the common-mode lift. lift[1:0] must stand still during a conversion:
-            // the macro gets the two bits (aux[3:2], levels from the clk domain, read on
-            // sar_clk like en and cal) as this converter took them on an edge where it
-            // waited (sWait); aux_hold keeps it from starting on that edge while they
-            // differ from the bits. Reset: 00 (the macro is then sar_macro_hv).
+            // sar_macro_zg: the zero on the input side AND the common-mode lift, on one macro: the
+            // two blocks of sar_macro_z and sar_macro_g as they are, side by side. sample goes
+            // to the macro as it is; samplep closes the switch from vp to the P input,
+            // samplez the one from vn (the zero); lift[1:0] lifts both top plates once the
+            // switches are open. The zero bit (aux[3]) and the two lift bits (aux[5:4]),
+            // levels from the clk domain read on sar_clk like en and cal, are taken into four
+            // flops on sar_clk only on an edge where this converter waits (sWait); aux_hold
+            // keeps it from starting on that edge while any of them differs from its bit.
+            // So they change only between two edges at which sample is low: samplep and
+            // samplez are never high together, not for a gate delay either; both fall one
+            // gate after sample (the macro's rule: both enables after sample); lift stands
+            // still through every sampling and conversion. Reset: selp, selz 0 (neither
+            // switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the
+            // macro is sar_macro_hv behind one more switch a side.
+            reg  afe1_selp, afe1_selz;
+            wire afe1_zero = aux[3];
+            always @(posedge sar_clk or negedge rstn) begin
+                if (!rstn) begin
+                    afe1_selp <= 1'b0;
+                    afe1_selz <= 1'b0;
+                end else if (inst_wait[1]) begin
+                    afe1_selp <= ~afe1_zero;
+                    afe1_selz <=  afe1_zero;
+                end
+            end
+            wire afe1_samplep = inst_sample[1] & afe1_selp;
+            wire afe1_samplez = inst_sample[1] & afe1_selz;
             reg  [1:0] afe1_lift;
             always @(posedge sar_clk or negedge rstn) begin
                 if (!rstn)              afe1_lift <= 2'b00;
-                else if (inst_wait[1])  afe1_lift <= aux[3:2];
+                else if (inst_wait[1])  afe1_lift <= aux[5:4];
             end
-            assign aux_pend[1] = inst_act[1] & (afe1_lift != aux[3:2]);
+            assign aux_pend[1] = inst_act[1] & ((afe1_selz ^ afe1_zero) | ~(afe1_selp ^ afe1_zero)
+                                                 | (afe1_lift != aux[5:4]));
 `ifdef SAR_ADC_2ND_MIRROR_1
-            sar_macro_g_r u_afe (
+            sar_macro_zg_r u_afe (
 `else
-            sar_macro_g u_afe (
+            sar_macro_zg u_afe (
 `endif
 `ifdef SAR_ADC_PG
                 .vdda      (vdda),
@@ -524,6 +561,8 @@ module sar_adc_2nd #(
                 .vp        (vinp[1]),            // pair 1: a pair of its own
                 .vn        (vinn[1]),
                 .sample    (inst_sample[1]),
+                .samplep   (afe1_samplep),
+                .samplez   (afe1_samplez),
                 .lift      (afe1_lift),
                 .clk       (inst_clkc[1]),
                 .ctlp      (inst_ctlp[15:8]),

@@ -31,6 +31,10 @@
  *   - two converters, each on an input pair of its own (converter 0: pads 22 (VINP) / 23 (VINN), converter 1:
  *     pads 10 (VINP) / 11 (VINN)). Those pads cost port 1 bits 6 and 12 (no pad: they read 0) and the host link's
  *     HOSTIO4 mode (the mode strap is tied high inside the chip: FT1248 + UART2 only);
+ *   - on a chip from this tree, a reference of its own: pad 14 (header J10.27) is the reference of its two
+ *     converters, pad 15 stays the first peripheral's four's. The flash-programming strap FLASH_PROG is then
+ *     pad 35 (header J10.6) and port 0 bit 11 has no pad (it reads 0). (Build 10 and the builds before this
+ *     tree had one reference pin, pad 15, for all six converters and FLASH_PROG on pad 14.);
  *     adc_inst_num (0x120) reads 2, a sample has two lanes (bits 15:0), masks are 0x1, 0x2, 0x3;
  *   - adc_inst_en (0x11C) resets to 0: nothing converts until sensing_adc_select(SENSING_ADC_2ND_BASE, mask).
  *     Its polling resets on like the first's, so until then each poll ends in the conversion time-out
@@ -92,6 +96,32 @@
 
 /* The second peripheral's register 0x100. Which converter has which macro is the build's choice
  * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
+ * THE CHIP OF THIS TREE has sar_macro_zg on BOTH converters (the zero AND the lift on one macro), three bits
+ * a converter, reset 0 = the plain converter:
+ *     bit 0       SENSING_ADC_AUX_ZERO0     converter 0's zero      (the same bit as on the z / g build)
+ *     bits [3:2]  SENSING_ADC_AUX_LIFT0(n)  converter 0's lift
+ *     bits [9:8]  SENSING_ADC_AUX_LIFT1(n)  converter 1's lift      (the same bits as on the z / g build)
+ *     bit 10      SENSING_ADC_AUX_ZERO1     converter 1's zero
+ *   (SENSING_ADC_AUX_ZERO(c), SENSING_ADC_AUX_LIFT(c, n): the same by converter number.) A program written for
+ *   the build with sar_macro_z on converter 0 and sar_macro_g on converter 1 (ZERO0 and LIFT1 only) does the
+ *   same on this chip: bits 2, 3 and 10 were plain storage there. The rules below for "converter 0 as
+ *   sar_macro_z" hold for EACH converter's zero here, those for "converter 1 as sar_macro_g" for each one's
+ *   lift (ASIC_ours/macros/sar_macro_zg/README.md, its rules 1-15), and with both on one converter:
+ *       - A ZERO WITH A LIFT: with the zero bit and the lift set together a conversion converts the vn pad
+ *         against itself at the lifted level: with lift HALF it works with vn AT GROUND (vn must then be inside
+ *         HALF's range), which neither macro alone can do. Its code is mid-scale plus the converter's offset AT
+ *         THE LIFTED COMMON MODE (the lift's own mismatch included): subtract THAT from lifted conversions.
+ *       - A CALIBRATION AT THE LIFTED LEVEL NEEDS THE ZERO TAKEN WITH THE LIFT: a trim found at one common mode
+ *         does not hold at another (measured: after a calibration at 1.2 V, lifted conversions near ground
+ *         read a code high), and the calibration sequence itself keeps sample high, where the lift does
+ *         nothing. So for a converter used with a lift: calibrate (zero bit set) with the vn pad at 0.8 V or
+ *         more, or keep the reset trim, and in both cases take a zero conversion WITH the same lift and
+ *         subtract its code (sensing_adc_offset_q8() on a dithered mean taken with ZERO|LIFT set).
+ *       - take that zero at the normal clock (adc_clkdiv 4): hot, a held zero drifts against the conversions
+ *         it corrects in proportion to the conversion's length;
+ *       - the three sampling edges: the logic drops samplep / samplez one gate after sample (both after it,
+ *         as this macro wants); nothing for firmware to do;
+ *       - adc_samplediv (0x114) 4 or more, the reset 8 with a real sensor (two switches in series, as z).
  *   converter 0 as sar_macro_z: with ZERO0 set its conversions convert the vn input against itself, so the
  *     code is the converter's own offset about mid-scale (vn must be where a normal conversion works; the
  *     board's rule for the source holds as for a normal conversion). A calibration run with the bit set trims
@@ -121,14 +151,18 @@
  *         or more, or keep the reset trim and subtract a zero reading;
  *       - both inputs at ground need a reference of 1.5 V or more.
  *     No conversion needs discarding after a change: the bits are taken before the conversion starts. */
-#define SENSING_ADC_AUX_ZERO0    0x00000001u
+#define SENSING_ADC_AUX_ZERO0    0x00000001u   /* converter 0's zero (sar_macro_z, sar_macro_zg) */
+#define SENSING_ADC_AUX_ZERO1    0x00000400u   /* converter 1's zero (sar_macro_zg: bit 10) */
+#define SENSING_ADC_AUX_LIFT0(n) (((uint32_t)(n) & 3u) << 2)   /* converter 0's lift (sar_macro_zg: bits [3:2]) */
+#define SENSING_ADC_AUX_ZERO(c)    ((c) ? SENSING_ADC_AUX_ZERO1 : SENSING_ADC_AUX_ZERO0)
+#define SENSING_ADC_AUX_LIFT(c, n) ((c) ? SENSING_ADC_AUX_LIFT1(n) : SENSING_ADC_AUX_LIFT0(n))
 #define SENSING_ADC_2ND_SAMPLE_NS 800u         /* shortest sampling phase of the second peripheral (sar_macro_z),
                                                 * for a stiff source; with a real sensor: the reset 1.6 us or more */
-#define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)
-#define SENSING_ADC_LIFT_OFF     0u            /* the n of SENSING_ADC_AUX_LIFT1: the plain converter (reset) */
+#define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)   /* converter 1's lift (sar_macro_g, sar_macro_zg) */
+#define SENSING_ADC_LIFT_OFF     0u            /* the n of SENSING_ADC_AUX_LIFT0/1: the plain converter (reset) */
 #define SENSING_ADC_LIFT_QUARTER 1u            /* both top plates up by 64/256 of VREF */
 #define SENSING_ADC_LIFT_HALF    2u            /* by 127/256 of VREF (3 acts as 2) */
-#define SENSING_ADC_LIFT_CLKDIV  4u            /* adc_clkdiv to keep while converter 1 has a lift set (8 at most) */
+#define SENSING_ADC_LIFT_CLKDIV  4u            /* adc_clkdiv to keep while a converter has a lift set (8 at most) */
 
 /* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
 static inline int sensing_adc_2nd_present(void)
