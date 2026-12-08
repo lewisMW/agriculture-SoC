@@ -55,7 +55,7 @@ if {[info exists ::env(OF_MEM)]} { set of_mem $::env(OF_MEM) }
 # path is 3.1 to 4.5 ns at the slow corner against 2.9 to 3.0: the difference shows
 # as hold margin at its inputs, and the larger address set-up is not made worse by
 # an earlier clock).
-set of_dffram512 repository
+set of_dffram512 release
 switch -- $of_mem {
     prebuilt {
         set dffram_dir [file normalize ../../ip/OL-DFFRAM]
@@ -160,9 +160,93 @@ foreach _m $dffram_macros {
 # others to its left (floorplan.tcl).
 # Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
 set adc_instances 4
-set adc_macros {sar_macro sar_macro_hv sar_macro sar_macro_hv}
+# Six converters (8 Dec, the hardening round): a SECOND sensing peripheral in the
+# accelerator subsystem (g_adc2nd.sensor2_wrapper: module adc_apb_wrapper_2nd with
+# its own sar_adc_2nd, copies of the first's sources made by
+# agriculture_soc_main/Wrapper/mk_2nd.py) with two converters, each on a pad pair of
+# its own (converter 0 on pads 22/23, top edge; converter 1 on pads 10/11, right
+# edge). The first peripheral and its four macros are untouched by it: adc_instances
+# stays the FIRST peripheral's number of converters.
+# adc_2nd is THE SWITCH of that feature (OF_HARDEN_ADC2ND): 1 = the second
+# peripheral is built, six ADC macros on the chip; 0 = the chip as it was built
+# until then (with 0 every script here does what it did, and the file written for
+# the RTL is the same byte for byte). OF_ADC2ND (environment, 0 or 1) sets it for a
+# build without an edit. With 1 the line `define OF_HARDEN_ADC2ND goes into
+# of_mem_config.vh (below), which is what makes the RTL build the second peripheral
+# and turn its four pads into analog inputs. A tree whose RTL has no second
+# peripheral (no ADC/sar_adc_2nd.v, or a wrapper that does not know the define) is
+# built without it whatever this says, with a line in the log.
+# adc_macros names the macro of each converter: the first peripheral's 0 to 3, then
+# the second's 0 and 1 (always six names here; without the second peripheral the
+# list is cut to the first four below). The second peripheral's two are what its RTL
+# instantiates (sar_adc_2nd.v, written from mk_2nd.py's KINDS): the names are read
+# from that file, so this list follows the RTL, and the last two names here are only
+# what is expected (sar_macro_hv; or an improved variant with sar_macro_hv's outline
+# and pin places: sar_macro_z, one more control pin samplez for an on-chip zero;
+# sar_macro_g, two more, lift[1:0], for a common-mode lift). OF_ADC_MACRO_4 /
+# OF_ADC_MACRO_5 (environment) name the cell outright. The list as resolved is
+# printed, and written to ../outputs/of_adc_macros.txt for the scripts after the
+# build. floorplan.tcl finds the macros in the netlist and stops if they are not
+# these. A mirrored cell (sar_macro_r, sar_macro_hv_r: inputs on the right edge)
+# may be named for any instance, as before; the input routes here are drawn for
+# inputs on the left edge and stop otherwise.
+# adc_periphs: each peripheral's wrapper instance in the accelerator subsystem and
+# its number of converters, in order. The UPF names the macros by these (RTL paths:
+# .../u_ss_accelerator/<wrapper>/u_adc/u_afe and .../u_adc/g_adc[i].u_afe), and
+# floorplan.tcl tells the peripherals apart by them.
+# The floorplan puts the second peripheral's macros in a second row, each under one
+# of the first's (floorplan.tcl).
+set adc_macros {sar_macro sar_macro_hv sar_macro sar_macro_hv sar_macro_hv sar_macro_hv}
+set adc_2nd 1
+if {[info exists ::env(OF_ADC2ND)]} { set adc_2nd $::env(OF_ADC2ND) }
 if {$adc_instances < 1 || $adc_instances > 4} { error "config.tcl: adc_instances is $adc_instances; 1 to 4" }
-if {[llength $adc_macros] != $adc_instances} { error "config.tcl: adc_macros names [llength $adc_macros] macros for $adc_instances instances" }
+if {[llength $adc_macros] != 6} { error "config.tcl: adc_macros names [llength $adc_macros] macros; six are expected (the first peripheral's four, the second's two)" }
+if {$adc_2nd ne "0" && $adc_2nd ne "1"} { error "config.tcl: adc_2nd is '$adc_2nd'; 0 or 1" }
+set _acc [file normalize ../../../../agriculture_soc_main]
+if {[info exists ::env(ACCELERATOR_DIR)]} { set _acc $::env(ACCELERATOR_DIR) }
+if {$adc_2nd} {
+    # does this tree's RTL have the second peripheral? Its ADC source, and the wrapper
+    # that acts on the define (../../rtl/openframe_project_wrapper.v: the pads and the
+    # subsystem's parameter)
+    set _has2 [file exists $_acc/ADC/sar_adc_2nd.v]
+    if {$_has2} {
+        set _has2 0
+        if {[file exists ../../rtl/openframe_project_wrapper.v]} {
+            set _f [open ../../rtl/openframe_project_wrapper.v r]; set _has2 [expr {[string first OF_HARDEN_ADC2ND [read $_f]] >= 0}]; close $_f
+        }
+    }
+    if {!$_has2} {
+        puts "config.tcl: adc_2nd is 1, but this tree's RTL has no second sensing peripheral (no $_acc/ADC/sar_adc_2nd.v, or no OF_HARDEN_ADC2ND in ../../rtl/openframe_project_wrapper.v): built without it"
+        set adc_2nd 0
+    } else {
+        # the second peripheral's macros as its source instantiates them: the cells of
+        # the u_afe instances in file order, the mirrored alternatives (_r) left out;
+        # the first two are converters 0 and 1
+        set _f [open $_acc/ADC/sar_adc_2nd.v r]; set _txt [read $_f]; close $_f
+        set _kinds {}
+        foreach {_all _c} [regexp -all -inline -line {^\s*(sar_macro\w*)\s+u_afe\s*\(} $_txt] {
+            if {![string match *_r $_c]} { lappend _kinds $_c }
+        }
+        if {[llength $_kinds] >= 2} {
+            foreach _k {4 5} _c [lrange $_kinds 0 1] {
+                if {$_c ne [lindex $adc_macros $_k]} { puts "config.tcl: ADC macro $_k is a $_c in ADC/sar_adc_2nd.v ([lindex $adc_macros $_k] expected here): $_c taken" }
+                set adc_macros [lreplace $adc_macros $_k $_k $_c]
+            }
+        } else {
+            puts "config.tcl: the macros of ADC/sar_adc_2nd.v were not found by their u_afe lines; adc_macros kept as it is here"
+        }
+        foreach _k {4 5} {
+            if {[info exists ::env(OF_ADC_MACRO_$_k)]} { set adc_macros [lreplace $adc_macros $_k $_k $::env(OF_ADC_MACRO_$_k)] }
+        }
+    }
+}
+# (from here on adc_macros is the chip's list: one name per macro, [llength $adc_macros]
+# of them, the first peripheral's adc_instances and then the second's two)
+set adc_periphs [list sensor_wrapper $adc_instances]
+set _second [lrange $adc_macros 4 5]
+set adc_macros [lrange $adc_macros 0 [expr {$adc_instances - 1}]]
+if {$adc_2nd} { lappend adc_periphs g_adc2nd.sensor2_wrapper 2; lappend adc_macros {*}$_second }
+if {$adc_2nd} { puts "config.tcl: [llength $adc_macros] ADC macros: $adc_macros; sensing peripherals $adc_periphs" }
 proc adc_macro_file {macro suffix} {
     set f [glob -nocomplain [file normalize ../../../macros]/*/$macro$suffix]
     if {[llength $f] != 1} { error "config.tcl: [llength $f] files $macro$suffix under ASIC_ours/macros (one expected)" }
@@ -184,10 +268,15 @@ if {[llength [info commands place_design]] && [llength [info commands init_desig
 set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region,\n// and the number of ADC instances (adc_instances)\n"
 foreach _n {OF_IMEM_AW OF_DMEM_AW OF_EXPRAM_L_AW OF_EXPRAM_H_AW} _v $of_mem_aw { append _vh "`define $_n $_v\n" }
 append _vh "`define OF_ADC_INSTANCES $adc_instances\n"
+if {$adc_2nd} { append _vh "`define OF_HARDEN_ADC2ND\n" }
 file mkdir ../outputs
 set _old ""
 if {[file exists ../outputs/of_mem_config.vh]} { set _f [open ../outputs/of_mem_config.vh r]; set _old [read $_f]; close $_f }
 if {$_old ne $_vh} { set _f [open ../outputs/of_mem_config.vh w]; puts -nonewline $_f $_vh; close $_f }
+# the ADC macros as resolved above, instance 0 first (for the scripts after the build)
+set _old ""
+if {[file exists ../outputs/of_adc_macros.txt]} { set _f [open ../outputs/of_adc_macros.txt r]; set _old [read $_f]; close $_f }
+if {$_old ne "$adc_macros\n"} { set _f [open ../outputs/of_adc_macros.txt w]; puts $_f $adc_macros; close $_f }
 
 set sar_afe_dir [file normalize ../../../macros/sar_afe]
 lappend lib_search_path_list $sar_afe_dir [file normalize ../inputs]

@@ -23,7 +23,12 @@
 #         latch_out drives the cut net through an added sky130 buffer,
 #         atpg_comp_mock_<i>, whose output is the force point. A check of the
 #         ADC's logic at gate level only: no tester can drive the pseudo-input, so
-#         these patterns are not for production and are not committed. A second
+#         these patterns are not for production and are not committed. A chip with
+#         more than one sensing peripheral has one such block per peripheral (each a
+#         sar_adc instance; atpg_cutpoints.py finds them and their paths): the adc
+#         part is run for each, the first as "adc", the others as "adc_b<k>", every
+#         comparator of the chip mocked in each run; the stand-ins must be as many as
+#         the converters configured (adc_macros.py count). A second
 #         pass takes the faults this one aborted (the clock divider's falling-edge
 #         flops depend on rising-edge flops within one capture pulse) and allows up
 #         to SEQDEPTH (4) more capture clocks per test, then sequential ATPG
@@ -42,6 +47,9 @@
 #   SDF_MTM=   the SDF triplet entries to simulate, in turn (default "MAXIMUM MINIMUM":
 #              ss 1.60 V 100 C, then ff 1.95 V -40 C, as write_sim_netlist.tcl writes it)
 #   SEQDEPTH=  capture clocks the ADC part's second pass may add per test (default 4)
+#   ATPG_TIMEOUT_H= hours a Modus run may take before it is stopped (default 4; the
+#              full part grows with the scan flops: allow more for a chip with the
+#              flip-flop memories)
 #   SEQATPG_DEPTH= time frames for its sequential ATPG (default 16)
 #   MODUS=     the Modus launcher (default ~/bin/modus if present, else modus). Modus
 #              23.1 refuses a newer Linux kernel than it knows ("platform not
@@ -210,7 +218,7 @@ $CMT
 EOF
     # a failing command leaves Modus at its prompt: catch it and exit
     printf 'if {[catch {source %s/body.tcl} e]} { puts "RUN_ERROR: $e"; exit 1 }\nexit 0\n' "$W" > "$W/run.tcl"
-    ( cd "$W" && timeout 4h "$MODUS" -file "$W/run.tcl" < /dev/null > "$W/modus.out" 2>&1 )
+    ( cd "$W" && timeout "${ATPG_TIMEOUT_H:-4}h" "$MODUS" -file "$W/run.tcl" < /dev/null > "$W/modus.out" 2>&1 )
     local L="$W/testresults/logs" f
     say "== $P: ATPG of $NET"
     # (Modus echoes the script, so only a line that starts with RUN_ERROR is one)
@@ -286,7 +294,7 @@ modus () {
     local W=$1 N=$2
     # a failing command leaves Modus at its prompt: catch it and exit
     printf 'if {[catch {source %s/%s_body.tcl} e]} { puts "RUN_ERROR: $e"; exit 1 }\nexit 0\n' "$W" "$N" > "$W/$N.tcl"
-    ( cd "$W" && timeout 4h "$MODUS" -file "$W/$N.tcl" < /dev/null > "$W/$N.out" 2>&1 )
+    ( cd "$W" && timeout "${ATPG_TIMEOUT_H:-4}h" "$MODUS" -file "$W/$N.tcl" < /dev/null > "$W/$N.out" 2>&1 )
     # (Modus echoes the script, so only a line that starts with RUN_ERROR is one)
     if grep -q "^RUN_ERROR" "$W/$N.out"; then
         say "Modus stopped on an error ($W/$N.out):"
@@ -302,9 +310,9 @@ modus () {
 # divider faults, nand B pins stuck-at-1, needed it: create_logic_tests' multi-capture
 # tests, up to 8 clocks with high effort, left them aborted); each must end tested or
 # proven redundant, and the new tests are simulated
-run_adcseq () {
-    local NET=$1 PSDF=$2 W="$OUT/adc" EXP=${TOP}_atpg L="$OUT/adc/testresults/logs" f ids
-    say "== adc, second pass: aborted faults with up to ${SEQDEPTH:-4} capture clocks, then sequential ATPG"
+run_adcseq () {   # <part> <the block's instance path> <netlist> <sdf>
+    local PN=$1 ADC=$2 NET=$3 PSDF=$4 W="$OUT/$1" EXP=${TOP}_atpg L="$OUT/$1/testresults/logs" f ids
+    say "== $PN, second pass: aborted faults with up to ${SEQDEPTH:-4} capture clocks, then sequential ATPG"
     cat > "$W/aborted_body.tcl" <<EOF
 set_db workdir $W
 report_faults -testmode FULLSCAN -experiment $EXP -faultstatus untested -hierstart $ADC -reportdetails yes
@@ -312,9 +320,9 @@ EOF
     modus "$W" aborted || return 1
     f=$(ls -t "$L"/log_report_faults_FULLSCAN_${EXP}_* 2>/dev/null | head -1)
     ids=$(awk '$2 ~ /^A/ && $1 ~ /^[0-9]+$/ {print $1}' "$f" | sort -un)
-    if [ -z "$ids" ]; then say "adc, second pass: no aborted fault"; return 0; fi
+    if [ -z "$ids" ]; then say "$PN, second pass: no aborted fault"; return 0; fi
     echo "$ids" > "$W/aborted.list"
-    say "adc, second pass: $(echo $ids | wc -w) aborted fault(s): $(echo $ids)"
+    say "$PN, second pass: $(echo $ids | wc -w) aborted fault(s): $(echo $ids)"
     cat > "$W/seq_body.tcl" <<EOF
 set_db workdir $W
 set_option stdout summary
@@ -333,9 +341,9 @@ EOF
     awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") {print "  fault "$1": "$2" "$3" "$NF}' "$f" | sort -u | tee -a "$SUM"
     local V="$W/testresults/verilog"
     simulate "$W" "$NET" "$PSDF" "$V/adcseq.mainsim.v" "$W/patsim_seq.log" \
-        $(ls "$V"/adcseq.[0-9]*.verilog | sed -E 's/.*\.([0-9]+)\.verilog$/\1 &/' | sort -n | cut -d' ' -f2) || { say "adc, second pass: FAIL (simulation)"; return 1; }
-    [ -z "$open" ] && { say "adc, second pass: PASS, every aborted fault now tested or proven redundant"; return 0; }
-    say "adc, second pass: FAIL, still open:"; echo "$open" | tee -a "$SUM"; return 1
+        $(ls "$V"/adcseq.[0-9]*.verilog | sed -E 's/.*\.([0-9]+)\.verilog$/\1 &/' | sort -n | cut -d' ' -f2) || { say "$PN, second pass: FAIL (simulation)"; return 1; }
+    [ -z "$open" ] && { say "$PN, second pass: PASS, every aborted fault now tested or proven redundant"; return 0; }
+    say "$PN, second pass: FAIL, still open:"; echo "$open" | tee -a "$SUM"; return 1
 }
 
 rc=0
@@ -359,63 +367,24 @@ for P in $PARTS; do
         if ! grep -q -E "^module sar_adc" "$OUT/$TOP.hier.v"; then
             say "adc: no sar_adc hierarchy in the netlist (synthesis flattened u_adc): the adc part needs it kept (ungroup_ok false on the sar_adc instance)"; rc=1; continue
         fi
-        # the comparators' decisions, mocked: one pseudo-input per ADC instance, so that
-        # ATPG picks each instance's decisions. sar_macro* (latch inside): a cut point on
-        # the net of the macro's latch_out pin. sar_afe: on its outside latch's outputs
-        # (instance 0 comp/comp_n; instance i g_adc[i].comp/comp_n). Escaped names are
-        # written with their backslash and without the trailing space, as Modus has them.
-        CUT="$(python3 - "$OUT/$TOP.hier.v" "$ADC" "$OUT/$TOP.hier_adc.v" 2>&1 <<'PY'
-import re, sys
-net, adc, edited = sys.argv[1], sys.argv[2], sys.argv[3]
-t = open(net, errors="replace").read()
-inst = list(re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", t, re.M | re.S))
-if not inst:
-    sys.exit("no ADC macro (sar_macro*, sar_afe*) in the netlist")
-def idx(name):
-    m = re.search(r"g_adc\[(\d+)\]", name)
-    return int(m.group(1)) if m else 0
-out = ["# the comparators' decisions, mocked: one pseudo-input per instance"]
-edits = []      # (start, end, new text) in t; new cells per module end
-added = {}      # offset of the module's endmodule -> lines to add there
-for m in sorted(inst, key=lambda m: idx(m.group(2))):
-    cell, name, body = m.groups()
-    i = idx(name)
-    suf = "" if i == 0 else "_%d" % i
-    if cell.startswith("sar_macro"):
-        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", body)
-        if not lo:
-            sys.exit("%s %s: latch_out not connected" % (cell, name))
-        cn = lo.group(1)
-        # the macro now drives a new net; an added buffer drives the cut net from it
-        # (the buffer's output is the force point Modus needs)
-        s = m.start(3) + lo.start(1)
-        edits.append((s, s + len(cn), "atpg_latch_out_%d" % i))
-        # (the new net declared before its first use, the instance)
-        edits.append((m.start(), m.start(), "   wire atpg_latch_out_%d;\n" % i))
-        em = t.find("endmodule", m.end())
-        if em < 0:
-            sys.exit("%s %s: no endmodule after it" % (cell, name))
-        added.setdefault(em, []).append(
-            "   sky130_fd_sc_hd__buf_1 atpg_comp_mock_%d (.A(atpg_latch_out_%d), .X(%s%s));\n"
-            % (i, i, cn, " " if cn.startswith("\\") else ""))
-        out.append('CUTPOINTS "%s.%s" = +comp_mock%s;' % (adc, cn, suf))
-    else:
-        if not re.search(r"sar_comp_latch\w* (?:\\g_adc\[%d\]\.)?u_latch" % i if i else r"sar_comp_latch\w* u_latch", t):
-            sys.exit("no comparator latch (sar_comp_latch u_latch) for instance %d" % i)
-        base = "comp" if i == 0 else "\\g_adc[%d].comp" % i
-        out.append('CUTPOINTS "%s.%s" = +comp_mock%s, "%s.%s_n" = -comp_mock%s;' % (adc, base, suf, adc, base, suf))
-for pos in sorted(added):
-    edits.append((pos, pos, "".join(added[pos])))
-for s, e, new in sorted(edits, reverse=True):
-    t = t[:s] + new + t[e:]
-open(edited, "w").write(t)
-print("\n".join(out))
-PY
-)" || { say "adc: $CUT"; rc=1; continue; }
-        say "adc: $(printf '%s\n' "$CUT" | grep -c '^CUTPOINTS') comparator(s) mocked; $(grep -c '^ *sky130_fd_sc_hd__buf_1 atpg_comp_mock_' "$OUT/$TOP.hier_adc.v") buffer(s) added as force points ($TOP.hier_adc.v)"
-        run_part adc "$OUT/$TOP.hier_adc.v" "$SDF" "$CUT" \
-            "-hierblock $ADC" "-scanformat serial -useppis yes" no || rc=1
-        run_adcseq "$OUT/$TOP.hier_adc.v" "$SDF" || rc=1 ;;
+        # the comparators' decisions, mocked: one pseudo-input per converter, so that ATPG
+        # picks each one's decisions; one block per sensing peripheral (atpg_cutpoints.py)
+        CUT="$(python3 "$SD/atpg_cutpoints.py" "$OUT/$TOP.hier.v" "$OUT/$TOP.hier_adc.v" "$TOP" ${OF_ATPG_ADC:+"$OF_ATPG_ADC"} 2>&1)" \
+            || { say "adc: $CUT"; rc=1; continue; }
+        NCUT=$(printf '%s\n' "$CUT" | grep -c '^CUT '); NBLK=$(printf '%s\n' "$CUT" | grep -c '^BLOCK ')
+        NWANT=$(python3 "$SD/adc_macros.py" count) || { say "adc: adc_macros.py failed"; rc=1; continue; }
+        say "adc: $NCUT comparator(s) mocked in $NBLK block(s), $NWANT converter(s) configured (adc_macros.py count); $(grep -c '^ *sky130_fd_sc_hd__buf_1 atpg_comp_mock_' "$OUT/$TOP.hier_adc.v") buffer(s) added as force points ($TOP.hier_adc.v)"
+        # a converter without its stand-in would leave its decision an X to ATPG: its logic untested, unseen
+        if [ "$NCUT" != "$NWANT" ]; then say "adc: FAIL, $NCUT stand-in(s) for $NWANT converter(s)"; rc=1; continue; fi
+        # every comparator of the chip is mocked in every block's run (the cut points of all blocks)
+        ALLCUT="$(printf '%s\n' "$CUT" | sed -n 's/^CUT [0-9]* //p')"
+        while read -r _ k bpath bmod bn; do
+            PN=adc; [ "$k" -gt 0 ] && PN="adc_b$k"
+            say "== $PN: block $k, $bpath ($bmod, $bn converter(s))"
+            run_part $PN "$OUT/$TOP.hier_adc.v" "$SDF" "$ALLCUT" \
+                "-hierblock $bpath" "-scanformat serial -useppis yes" no || rc=1
+            run_adcseq $PN "$bpath" "$OUT/$TOP.hier_adc.v" "$SDF" || rc=1
+        done <<< "$(printf '%s\n' "$CUT" | grep '^BLOCK ')" ;;
     *) say "unknown part $P"; rc=1 ;;
     esac
 done
