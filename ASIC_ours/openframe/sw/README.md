@@ -48,7 +48,8 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
   masks are 0x1 to 0x3;
 - **on a chip from this tree it has a reference of its own: pad 14 (J10.27)**, for its two converters; pad 15
-  (J10.26) stays the first peripheral's four's. **FLASH_PROG is then pad 35 (J10.6)**, and port 0 bit 11 has no pad
+  (J10.26) stays the first peripheral's four's. **FLASH_PROG is then pad 35 (J10.6 on revision B of the development
+  board; revision A wires J10.1-J10.7 differently: find pad 35 on the board in hand)**, and port 0 bit 11 has no pad
   (it reads 0; writes reach no pin). Build 10 and the builds before this tree have one reference pin, pad 15, for all
   six converters, and FLASH_PROG on pad 14. `../BOARD.md` section 2 and rules A3, T6;
 - **on a chip from this tree both converters are `sar_macro_zg`**: the zero AND the lift on one macro, three control
@@ -206,7 +207,10 @@ the image). Three ways to get a program in; `../BOARD.md` has the pins and the r
 With FLASH_PROG high the chip holds itself in reset and passes the board's FT232H's SPI lines straight to the flash.
 `flashprog.py` drives the FT232H (pyftdi) and writes the image. **FLASH_PROG's pin depends on the chip: pad 35,
 J10.6, on a chip whose second sensing peripheral has its own reference (built from this tree); pad 14, J10.27, on
-build 10 and every chip before.**
+build 10 and every chip before.** J10.6 is revision B's pin: revision A of the board wires J10.1-J10.7 differently,
+so find pad 35 on the board in hand first. **A BOARD WIRED FOR AN EARLIER CHIP HAS THE TOOL'S WIRE ON J10.27: ON A
+CHIP FROM THIS TREE THAT PIN IS THE SECOND REFERENCE, AND THE TOOL DRIVES 3.3 V ON WHATEVER J12.2 IS WIRED TO (RULE
+A1 OF `../BOARD.md`). MOVE THE WIRE BEFORE THE CHIP IS POWERED.**
 
 1. Wire J12.2 (the FT232H's ADBUS5) to FLASH_PROG's pin (J10.6, or J10.27 on an earlier chip), so that the tool
    drives FLASH_PROG cleanly. On a chip from this tree J10.27 is the second reference: never wire the tool to it. Never
