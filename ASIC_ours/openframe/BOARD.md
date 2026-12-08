@@ -20,7 +20,7 @@ does below the floor (the read of the second peripheral's time is bounded there)
 
 **Changed on 9 Dec 2026:** on a chip built from this tree the second sensing peripheral has **a reference pad of
 its own, pad 14 (J10.27)**, for its two converters; pad 15 stays the first peripheral's four's. **FLASH_PROG moves
-from pad 14 to pad 35 (J10.6, inferred: see section 2)**, and port 0 bit 11 then has no pad. Both converters of the second peripheral are
+from pad 14 to pad 35 (J10.6)**, and port 0 bit 11 then has no pad. Both converters of the second peripheral are
 **`sar_macro_zg`** (the on-chip zero AND the lift on one macro; three control bits each). A3 and A4 hold for each
 reference pin; T6 now says which chips it is for and what holds with two reference pads; S5, A7, A5, T2, C1,
 section 2 and the bring-up steps name the new pads and bits. Build 10, and any chip with the second peripheral
@@ -148,7 +148,9 @@ A code of 63 next to an ideal of 63 or 64 (the last row) is not a conversion: it
 ## 2. Pins on the development board
 
 From ChipFoundry's published schematic of revision 5B; **check them against the board in hand** (revision A
-differs on J10.1-7 and in its UART buffers).
+differs on J10.1-7 and in its UART buffers). The pins of J10 and J11 were checked against the board's layout file
+of revision B in the shuttle operator's public board repository on 9 December 2026: pads 10 to 17, 22, 23 and 35
+each reach only their header pin and the connector to the chip's carrier, no other part.
 
 | Signal | Pad | Header pin | Notes |
 |---|---|---|---|
@@ -164,7 +166,7 @@ differs on J10.1-7 and in its UART buffers).
 | TEST, SE | 18, 19 | J10.23, J10.22 | S4: to ground |
 | SWDCK, SWDIO | 20, 21 | J10.21, J10.20 | a 3.3 V probe that pulls SWDIO up; not on the board: on the bring-up list (section 4, "A chip whose memories do not work") |
 | FLASH_PROG (build 10 and earlier) | 14 | J10.27 | S5; high = program the flash through the chip |
-| FLASH_PROG (a chip from this tree) | 35 | J10.6 (**inferred, not read from the schematic: check it on the board**: this table has pad 24 on J10.17 and pads 36/37 on J10.5/J10.4, so pads 25-35 would be J10.16 to J10.6) | S5; the same function and pull-down. Port 0 bit 11 has no pad (it reads 0). Neighbours (by the same inference) J10.7 (P0[10], pad 34) and J10.5 (P1[13], pad 36: driven high while a program runs from the flash) |
+| FLASH_PROG (a chip from this tree) | 35 | J10.6 | S5; the same function and pull-down. Port 0 bit 11 has no pad (it reads 0). Neighbours J10.7 (P0[10], pad 34) and J10.5 (P1[13], pad 36: driven high while a program runs from the flash) |
 | RESET | - | J10.1 (button SW1) | also the USB chip's ACBUS1: a programming tool must leave ACBUS1 alone |
 | clock | 38 | J11.19 | the 10 MHz oscillator; a link on J6 stops it |
 | UART2 (38,400 8N1) | 5 (RX), 6 (TX) | the USB chip's serial port; TX also on J4.3 | the board's UART buffers are on unless J2 is fitted or ACBUS0 is high |

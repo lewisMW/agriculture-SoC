@@ -5,8 +5,7 @@ With FLASH_PROG high the chip holds itself in reset and passes the board's USB c
 to the flash (pads 2, 3, 4 to the flash's IO0, CSB, CLK on pads 41, 39, 40, and the flash's IO1 on pad 42 back to
 pad 1). This tool drives that USB chip (an FT232H, through pyftdi) as an SPI master and writes the flash image the
 boot ROM loads (mkflashimg.py's format). BOARD.md, "Bringing the chip up", step 5, has the wiring.
-FLASH_PROG's pad, and so its header pin, depends on the chip: pad 35, header J10.6 (inferred from BOARD.md's table, check
-it on the board), on a chip whose second sensing
+FLASH_PROG's pad, and so its header pin, depends on the chip: pad 35, header J10.6, on a chip whose second sensing
 peripheral has its own reference (pad 14; built from the tree of 9 Dec on); pad 14, header J10.27, on every chip
 before that (build 10 and earlier). Below, "FLASH_PROG's pin" is that pin.
 

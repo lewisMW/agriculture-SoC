@@ -33,7 +33,7 @@
  *     HOSTIO4 mode (the mode strap is tied high inside the chip: FT1248 + UART2 only);
  *   - on a chip from this tree, a reference of its own: pad 14 (header J10.27) is the reference of its two
  *     converters, pad 15 stays the first peripheral's four's. The flash-programming strap FLASH_PROG is then
- *     pad 35 (header J10.6, inferred: BOARD.md section 2) and port 0 bit 11 has no pad (it reads 0). (Build 10 and the builds before this
+ *     pad 35 (header J10.6) and port 0 bit 11 has no pad (it reads 0). (Build 10 and the builds before this
  *     tree had one reference pin, pad 15, for all six converters and FLASH_PROG on pad 14.);
  *     adc_inst_num (0x120) reads 2, a sample has two lanes (bits 15:0), masks are 0x1, 0x2, 0x3;
  *   - adc_inst_en (0x11C) resets to 0: nothing converts until sensing_adc_select(SENSING_ADC_2ND_BASE, mask).
