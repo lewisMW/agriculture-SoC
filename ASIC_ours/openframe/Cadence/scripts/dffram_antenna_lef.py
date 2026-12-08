@@ -4,6 +4,12 @@
 #   klayout -b -r dffram_antenna_lef.py -rd dffram=<OL-DFFRAM directory> \
 #       -rd tlef=<technology LEF (THICKNESS per metal)> -rd out=<LEF to write> \
 #       [-rd macros=DFFRAM512x32,DFFRAM256x32,DFFRAM128x32] [-rd report=<text file>]
+#       [-rd dffram512=<directory of the RELEASED 512-word block>]
+# With dffram512 the LEF and GDS of DFFRAM512x32 are taken from that directory (the
+# release, tag DFFRAM512x32-v1.0.1, as ../../fetch_dffram.sh puts it beside the
+# repository's copy; config.tcl's of_dffram512 release) and the file says so; the
+# flow then reads ../inputs/antenna/dffram_antenna_release512.lef, written this way,
+# in place of dffram_antenna.lef.
 #
 # Why: the pre-hardened DFFRAM blocks' LEFs give each pin a gate (and some a diffusion)
 # area but no partial metal areas, so the router and check_process_antenna count only
@@ -33,6 +39,7 @@ DFF = globals()["dffram"]
 TLEF = globals()["tlef"]
 OUT = globals()["out"]
 MACROS = globals().get("macros", "DFFRAM512x32,DFFRAM256x32,DFFRAM128x32").split(",")
+DFF512 = globals().get("dffram512", "")
 REPORT = globals().get("report", "")
 GDSL = dict(diff=(65, 20), tap=(65, 44), poly=(66, 20), licon=(66, 44), li1=(67, 20), mcon=(67, 44),
             met1=(68, 20), via1=(68, 44), met2=(69, 20), via2=(69, 44), met3=(70, 20), via3=(70, 44),
@@ -114,8 +121,9 @@ def extract(ly, top, stage):
 out_lef = []
 changed = []
 for macro in MACROS:
-    lef_path = os.path.join(DFF, "layout", "lef", macro + ".lef")
-    gds_path = os.path.join(DFF, "layout", "gds", macro + ".gds")
+    src = DFF512 if (DFF512 and macro == "DFFRAM512x32") else DFF
+    lef_path = os.path.join(src, "layout", "lef", macro + ".lef")
+    gds_path = os.path.join(src, "layout", "gds", macro + ".gds")
     text = open(lef_path).read()
     pins = parse_lef(text, macro)
     sig = [p for p in sorted(pins) if pins[p]["use"] == "SIGNAL" and pins[p]["ports"]]
@@ -250,6 +258,18 @@ HEADER = """# ==================================================================
 # by Cadence/scripts/dffram_antenna_lef.py, which writes this file:
 #   klayout -b -r dffram_antenna_lef.py -rd dffram=<OL-DFFRAM> \\
 #     -rd tlef=../inputs/antenna/sky130_fd_sc_hd__nom_antenna.tlef -rd out=<this file>
+# =====================================================================
+"""
+if DFF512:
+    HEADER = HEADER.replace("""#   klayout -b -r dffram_antenna_lef.py -rd dffram=<OL-DFFRAM> \\
+""", """#   klayout -b -r dffram_antenna_lef.py -rd dffram=<OL-DFFRAM> -rd dffram512=<release> \\
+""")
+    assert "-rd dffram512=<release>" in HEADER
+    HEADER = HEADER[:HEADER.rstrip("\n").rindex("\n") + 1]      # without the closing rule; it follows the note
+    HEADER += """# DFFRAM512x32 in THIS file is the RELEASED block (tag DFFRAM512x32-v1.0.1 of the same
+# repository, commit 02f2636: 1186.960 x 1021.295 um, address and data-out pins on its
+# top edge), for config.tcl's of_dffram512 release; the two smaller blocks are as in
+# dffram_antenna.lef, which has the repository's main-branch 512-word block.
 # =====================================================================
 """
 with open(OUT, "w") as f:

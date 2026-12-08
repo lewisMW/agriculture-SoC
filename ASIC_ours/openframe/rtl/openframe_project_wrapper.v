@@ -328,18 +328,13 @@ defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.se
 // OF_HARDEN_XIP is the feature's one switch. 1: the sensing peripheral's bus slot also holds a flash read block
 // (of_xip_flash.v, 0x70000000), and the flash's six pads go to it while its hand-over bit is set; that bit is 0
 // after every reset, and the pads are then the port pins they are with the switch at 0. 0: no such block, and
-// the pads' logic below reduces to what it was (xip_en is constant 0).
+// the pads' logic below reduces to what it was (xip_en is constant 0). The block's four outputs and its one input
+// have ports through the system's hierarchy (XIP_DO, XIP_DI on nanosoc_chip, passed straight to and from
+// accelerator_subsystem); with the switch at 0 the outputs are constant 0 and the input is tied to 0 here.
 localparam OF_HARDEN_XIP = 1;
 defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.OF_HARDEN_XIP = OF_HARDEN_XIP;
 wire [3:0] xip_do;                  // from the flash block: {hand-over, IO0, clock, select}
 wire       xip_di;                  // to it: the flash's IO1
-`ifdef OF_XIP_SIM_XMR
-// RTL simulation only, until the two signals have ports through the system's hierarchy
-assign xip_do = u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.XIP_DO;
-assign u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.XIP_DI = xip_di;
-`else
-assign xip_do = 4'b0000;
-`endif
 
   nanosoc_chip u_nanosoc_chip (
 //`ifdef ASIC_TEST_PORTS
@@ -361,6 +356,8 @@ assign xip_do = 4'b0000;
                                      // nanosoc_chip_cfg's own test bench
   .swd_mode    (soc_swd_mode      ),    // SWD mode
 //`endif
+  .XIP_DO(xip_do),   // the flash read block's pad signals, passed straight up from accelerator_subsystem
+  .XIP_DI(xip_di),
   .clk_i(pad_clk_i),
   .test_i(soc_scan_mode),
   .nrst_i(soc_nreset),
@@ -416,7 +413,7 @@ wire xip_en   = (OF_HARDEN_XIP != 0) & xip_do[3] & ~flash_prog;
 wire xip_csb  = xip_do[0];
 wire xip_sck  = xip_do[1];
 wire xip_mosi = xip_do[2];
-assign xip_di = flash_do;
+assign xip_di = (OF_HARDEN_XIP != 0) ? flash_do : 1'b0;    // (never left floating: 0 with the switch off)
 // a port pad that carries a passed-through signal while FLASH_PROG is high, and the flash block's while xip_en is
 `define OF_PT_OUT(IDX, PO, PI, PZ, SRC, XSRC) `OF_GPIO(IDX, 3'd5, (flash_prog ? SRC : xip_en ? XSRC : PO), PI, (~flash_prog & ~xip_en & PZ))
 // a port pad that is an input while FLASH_PROG is high

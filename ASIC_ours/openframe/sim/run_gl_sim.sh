@@ -139,7 +139,13 @@
 #      nothing on those header pins) and stalls the chip's stream port. Nothing
 #      the chip prints is then seen; the run passes when the frame model sees
 #      the processor fetch the program's first word. Use it with FLASH=boot;
-#      NO_GLITCH_MON=1 leaves the ADC glitch monitor (adc_glitch_mon.sv) out.
+#      NO_GLITCH_MON=1 leaves the ADC glitch monitor (adc_glitch_mon.sv) out;
+#      HARDEN="<X>=<n> ..." (RTL only) sets hardening switches of the memory
+#      wrapper (../rtl/sl_sram_dffram.v, OF_HARDEN_<X>) for this run, e.g.
+#      HARDEN="DMEM_128=0" or HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"
+#      (every memory flip-flops); without it the file's own values are
+#      simulated. A netlist has what it was built with: its blocks are found
+#      by name.
 #
 # The testbench is SoC Labs' nanosoc_tb_GATE.v, unchanged. The design under
 # test is the module in nanosoc_chip_pads_openframe.v: the gate netlist inside a
@@ -190,12 +196,23 @@ elif grep -q -E "^ *RAM1024 " "$OPENFRAME_GL_NETLIST"; then
 elif grep -q -E "^ *DFFRAM512x32 " "$OPENFRAME_GL_NETLIST"; then
     MEMDEF=OF_MEM_DFFRAM; MEMMODEL="$SD/dffram_pg_models.v"
     PAIRS=("OF_IMEM_LO:DFFRAM512x32:region_imem_0[^ ]*ram_lo" "OF_IMEM_HI:DFFRAM512x32:region_imem_0[^ ]*ram_hi"
-           "OF_DMEM:DFFRAM256x32:region_dmem_0" "OF_EXPRAM_L:DFFRAM128x32:region_expram_l" "OF_EXPRAM_H:DFFRAM128x32:region_expram_h")
+           "OF_EXPRAM_L:DFFRAM128x32:region_expram_l" "OF_EXPRAM_H:DFFRAM128x32:region_expram_h")
+    # the data memory: one 256-word block, or two of 128 words (OF_HARDEN_DMEM_128)
+    if grep -q -E "^ *DFFRAM256x32 +\\\\[^ ]*region_dmem_0" "$OPENFRAME_GL_NETLIST"; then PAIRS+=("OF_DMEM:DFFRAM256x32:region_dmem_0")
+    else PAIRS+=("OF_DMEM_LO:DFFRAM128x32:region_dmem_0[^ ]*ram_lo" "OF_DMEM_HI:DFFRAM128x32:region_dmem_0[^ ]*ram_hi"); fi
 else
     MEMDEF=OF_MEM_OPENRAM; MEMMODEL="$OPENFRAME_SRAM_DIR/$SRAM.v"
     PAIRS=("OF_IMEM:$SRAM:region_imem_0" "OF_DMEM:$SRAM:region_dmem_0" "OF_EXPRAM_L:$SRAM:region_expram_l" "OF_EXPRAM_H:$SRAM:region_expram_h")
 fi
 [ -f "$MEMMODEL" ] || { echo "no memory model $MEMMODEL"; exit 2; }
+# hsw <X>: the value of the wrapper's hardening switch OF_HARDEN_<X> in an RTL run
+hsw () {
+    local v kv
+    v="$(sed -n -E "s/^\`define +OF_HARDEN_$1 +([0-9]+).*/\1/p" "$SD/../rtl/sl_sram_dffram.v" | head -1)"
+    for kv in ${HARDEN:-}; do [ "${kv%%=*}" = "$1" ] && v="${kv#*=}"; done
+    echo "${v:-0}"
+}
+[ -n "${HARDEN:-}" ] && [ -z "${RTL:-}" ] && { echo "HARDEN needs RTL=1 (a netlist has the switches it was built with)"; exit 2; }
 
 # the corner of a timing-annotated run: which of the SDF's three values, and
 # which of ChipFoundry's SDF files for the memory blocks
@@ -253,13 +270,36 @@ fi
       done
   fi
   if [ -n "${RTL:-}" ]; then
-      # the same blocks by their RTL names (../rtl/sl_sram_dffram.v)
+      # the same memories by their RTL names (../rtl/sl_sram_dffram.v and its hardening
+      # switches). A memory of flip-flops has a block's pins and the array m.RAM, so
+      # the frame model reaches it as it reaches a block's model; OF_<name>_FF marks
+      # it as no block. OF_DMEM_WIN: the flip-flops at the top of a data memory that
+      # is part block.
       S=u_openframe.u_nanosoc_chip.u_system
-      echo "\`define OF_IMEM_LO $S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k.u_ram_lo "
-      echo "\`define OF_IMEM_HI $S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k.u_ram_hi "
-      echo "\`define OF_DMEM $S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k.u_ram "
-      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.g_512.u_ram "
-      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.g_512.u_ram "
+      I=$S.u_ss_cpu.u_region_imem_0.u_imem_0.u_sram.g_4k
+      DM=$S.u_ss_cpu.u_region_dmem_0.u_dmem_0.u_sram.g_1k
+      case "$(hsw IMEM_FF)" in
+          0)    echo "\`define OF_IMEM_LO $I.u_ram_lo "; echo "\`define OF_IMEM_HI $I.u_ram_hi ";;
+          2048) echo "\`define OF_IMEM_LO $I.u_ff_lo ";  echo "\`define OF_IMEM_HI $I.u_ram_hi "; echo "\`define OF_IMEM_LO_FF";;
+          4096) echo "\`define OF_IMEM_LO $I.u_ff_lo ";  echo "\`define OF_IMEM_HI $I.u_ff_hi ";  echo "\`define OF_IMEM_LO_FF"; echo "\`define OF_IMEM_HI_FF";;
+          *) echo "OF_HARDEN_IMEM_FF: 0, 2048 or 4096" >&2; exit 2;;
+      esac
+      case "$(hsw DMEM_FF):$(hsw DMEM_128)" in
+          1024:*)       echo "\`define OF_DMEM $DM.u_ff "; echo "\`define OF_DMEM_FF";;
+          512:0|256:0)  echo "\`define OF_DMEM $DM.u_ram ";    echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          512:*)        echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          256:*)        echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_HI $DM.u_ram_hi "; echo "\`define OF_DMEM_WIN $DM.u_ff ";;
+          0:0)          echo "\`define OF_DMEM $DM.u_ram ";;
+          0:*)          echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_HI $DM.u_ram_hi ";;
+          *) echo "OF_HARDEN_DMEM_FF: 0, 256, 512 or 1024" >&2; exit 2;;
+      esac
+      case "$(hsw EXPRAM_FF)" in
+          0)   X=u_ram;;
+          512) X=u_ff; echo "\`define OF_EXPRAM_L_FF"; echo "\`define OF_EXPRAM_H_FF";;
+          *) echo "OF_HARDEN_EXPRAM_FF: 0 or 512" >&2; exit 2;;
+      esac
+      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.g_512.$X "
+      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.g_512.$X "
   fi
 } > "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" || exit 2
 if [ -n "${MEM_GATES:-}" ]; then
@@ -267,8 +307,10 @@ if [ -n "${MEM_GATES:-}" ]; then
     { echo "// written by run_gl_sim.sh: the DFFRAM blocks' gate netlists"
       for n in 512 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
     } > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
+    DM=('OF_DMEM=`OF_DMEM :256')
+    grep -q '^`define OF_DMEM_LO ' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" && DM=('OF_DMEM_LO=`OF_DMEM_LO :128' 'OF_DMEM_HI=`OF_DMEM_HI :128')
     python3 "$SD/dffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_mem_preload.vh" \
-        'OF_IMEM_LO=`OF_IMEM_LO :512' 'OF_IMEM_HI=`OF_IMEM_HI :512' 'OF_DMEM=`OF_DMEM :256' \
+        'OF_IMEM_LO=`OF_IMEM_LO :512' 'OF_IMEM_HI=`OF_IMEM_HI :512' "${DM[@]}" \
         'OF_EXPRAM_L=`OF_EXPRAM_L :128' 'OF_EXPRAM_H=`OF_EXPRAM_H :128' || exit 2
 else
     printf '// written by run_gl_sim.sh: the memory model for this netlist\n`include "%s"\n' "$MEMMODEL" > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
@@ -289,6 +331,7 @@ if [ -n "${RTL:-}" ]; then
     # wrapper to the file list.) The ADC macros are simulated by their
     # behavioural model (the list's sar_macro_model.v), as at gate level.
     DEFS="+define+OF_RTL_SIM +define+FUNCTIONAL +define+UNIT_DELAY=#1"
+    for kv in ${HARDEN:-}; do DEFS="$DEFS +define+OF_HARDEN_$kv"; done
     FLIST="$SD/openframe_rtl.flist"
     B="$OPENFRAME_GL_RUN/rtl_build"; mkdir -p "$B"
     # (the ADC instances as the build has them: config.tcl's adc_instances)

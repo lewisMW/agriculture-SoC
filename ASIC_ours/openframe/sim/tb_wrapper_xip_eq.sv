@@ -39,8 +39,6 @@ endmodule
 
 // the levels the wrapper's defparams name
 module eq_accelerator #(parameter OF_HARDEN_XIP = 0) ();
-  reg  [3:0] XIP_DO = 4'd0;
-  wire       XIP_DI;
   eq_sensor sensor_wrapper ();
 endmodule
 module eq_sensor #(parameter NUM_ADC_INSTANCES = 1) (); endmodule
@@ -59,14 +57,18 @@ module nanosoc_chip (
   input  wire [15:0] p0_i, output wire [15:0] p0_o, p0_e, p0_z,
   input  wire [15:0] p1_i, output wire [15:0] p1_o, p1_e, p1_z,
   input  wire swdio_i, output wire swdio_o, swdio_e, swdio_z, input wire swdclk_i,
+  output wire [3:0] XIP_DO, input wire XIP_DI,
   input  wire [1:0] ADC_VINP, ADC_VINN
 );
+  reg  [3:0] xd = 4'd0;           // the flash block's signals, set by the bench
+  assign XIP_DO = xd;
   reg  [127:0] r = 128'd0;
   assign {scan_out, bist_out, swdio_o, swdio_e, swdio_z, p0_o, p0_e, p0_z, p1_o, p1_e, p1_z} = r[106:0];
   assign uart_txd_o = 1'bz;
   assign diag_mode_unused = 1'b0;
   wire [63:0] seen = {diag_mode, diag_ctrl, scan_mode, scan_enable, scan_in, bist_mode, bist_enable, bist_in, alt_mode,
                       uart_rxd_i, swd_mode, clk_i, test_i, nrst_i, p0_i, p1_i, swdio_i, swdclk_i};
+  wire        xip_di_seen = XIP_DI;     // (not in "seen": the earlier wrapper has no such connection)
   eq_system u_system ();
 endmodule
 
@@ -86,7 +88,7 @@ module tb_wrapper_xip_eq;
   openframe_project_wrapper     dut (`EQ_PORTS(out_a, analog_a, noesd_a));
   openframe_project_wrapper_ref old (`EQ_PORTS(out_b, analog_b, noesd_b));
 
-  integer n, steps = 200000, xip_en = 0, diffs = 0, pad_diffs = 0, other = 0, seed = 1;
+  integer n, steps = 200000, xip_en = 0, diffs = 0, pad_diffs = 0, other = 0, seed = 1, di_bad = 0;
   reg [43:0] dmask;
   reg [127:0] rc; reg [63:0] rf; reg [3:0] xd;
   integer k;
@@ -106,8 +108,13 @@ module tb_wrapper_xip_eq;
       if (n < 4) begin resetb_l = 1'b0; porb_l = 1'b0; end else if (n == 4) begin resetb_l = 1'b1; porb_l = 1'b1; end
       dut.u_nanosoc_chip.r = rc; old.u_nanosoc_chip.r = rc;
       dut.u_nanosoc_chip_cfg.r = rf; old.u_nanosoc_chip_cfg.r = rf;
-      dut.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.XIP_DO = xd;
+      dut.u_nanosoc_chip.xd = xd;
       #5;
+      // the flash block's input: the flash's IO1 pad with the switch on, 0 with it off, never floating
+      if (dut.u_nanosoc_chip.xip_di_seen !== ((dut.OF_HARDEN_XIP != 0) ? gpio_in[42] : 1'b0)) begin
+        di_bad = di_bad + 1;
+        if (di_bad <= 3) $display("XIP_DI is %b at step %0d (GPIO 42 reads %b)", dut.u_nanosoc_chip.xip_di_seen, n, gpio_in[42]);
+      end
       if (out_a !== out_b || dut.u_nanosoc_chip.seen !== old.u_nanosoc_chip.seen ||
           dut.u_nanosoc_chip_cfg.seen !== old.u_nanosoc_chip_cfg.seen) begin
         diffs = diffs + 1;
@@ -118,7 +125,8 @@ module tb_wrapper_xip_eq;
       #5;
     end
     $display("steps %0d, steps that differ %0d (of them in what the chip sees: %0d), pads that ever differed %011h", steps, diffs, other, dmask);
-    if (xip_en != 1) begin
+    if (di_bad != 0) $display("WRAPPER_EQ: FAIL (the flash block's input was wrong or floating in %0d steps)", di_bad);
+    else if (xip_en != 1) begin
       if (diffs == 0) $display("WRAPPER_EQ: PASS (never a difference)");
       else            $display("WRAPPER_EQ: FAIL (the two wrappers differ)");
     end else begin

@@ -30,7 +30,7 @@ cd "$RUN" || exit 2
 rc=0
 one () {  # $1 name, $2 expected verdict, $3 plusarg, $4 the wrapper's file
     name="$1"; want="$2"; plus="$3"; shift 3
-    iverilog -g2012 -s tb_wrapper_xip_eq -I "$RUN" -I "$SD/../rtl" -DOF_XIP_SIM_XMR -o "$name.vvp" \
+    iverilog -g2012 -s tb_wrapper_xip_eq -I "$RUN" -I "$SD/../rtl" -o "$name.vvp" \
         "$SD/tb_wrapper_xip_eq.sv" "$1" "$RUN/wrapper_ref.sv" "$SD/../rtl/CF_gpio_config.v" \
         > "$name.comp.log" 2>&1 || { echo "$name: compile failed"; tail -5 "$name.comp.log"; rc=1; return; }
     vvp -n "$name.vvp" $plus > "$name.log" 2>&1
