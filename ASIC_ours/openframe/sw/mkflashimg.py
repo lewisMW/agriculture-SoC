@@ -48,6 +48,31 @@ def read_program(path):
     return data
 
 
+def image_from_program(prog, max_bytes=4096):
+    """The flash image of a program (a bytearray, padded here to a multiple of 4): (image, note). The note is
+    None, or says why the boot ROM would start this program from the flash but not from the memory. Exits with
+    a message if the program is too short or too long (flashprog.py uses this as well)."""
+    while len(prog) % 4:
+        prog.append(0)
+    n = len(prog)
+    if n < 8:
+        sys.exit("mkflashimg: the program is shorter than a vector table's first two words")
+    if n > max_bytes:
+        sys.exit(f"mkflashimg: the program is {n} bytes; the limit is {max_bytes}")
+    words = struct.unpack(f"<{n // 4}I", bytes(prog))
+    total = zlib.crc32(bytes(prog)) & 0xFFFFFFFF
+    img = struct.pack("<4I", 0x434F534E, n, total, ~n & 0xFFFFFFFF) + bytes(prog)
+    # The ROM starts a program it copied from the flash whatever its first two
+    # words are, but a program it finds in the memory (loaded by a debugger or a
+    # host) only when they look like a vector table: say so here if they do not.
+    note = None
+    sp, pc = words[0], words[1] & ~0x20000000
+    if (sp & 0xF0000003) != 0x30000000 or not pc & 1 or pc >= max_bytes:
+        note = (f"stack pointer 0x{words[0]:08x}, entry 0x{words[1]:08x}: the boot ROM starts "
+                "this program from the flash, but not when a debugger or a host has loaded it")
+    return img, note
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("program")
@@ -57,23 +82,11 @@ def main():
     a = ap.parse_args()
 
     prog = read_program(a.program)
-    while len(prog) % 4:
-        prog.append(0)
+    img, note = image_from_program(prog, a.max)
     n = len(prog)
-    if n < 8:
-        sys.exit("mkflashimg: the program is shorter than a vector table's first two words")
-    if n > a.max:
-        sys.exit(f"mkflashimg: the program is {n} bytes; the limit is {a.max}")
-    words = struct.unpack(f"<{n // 4}I", bytes(prog))
-    total = zlib.crc32(bytes(prog)) & 0xFFFFFFFF
-    img = struct.pack("<4I", 0x434F534E, n, total, ~n & 0xFFFFFFFF) + bytes(prog)
-    # The ROM starts a program it copied from the flash whatever its first two
-    # words are, but a program it finds in the memory (loaded by a debugger or a
-    # host) only when they look like a vector table: say so here if they do not.
-    sp, pc = words[0], words[1] & ~0x20000000
-    if (sp & 0xF0000003) != 0x30000000 or not pc & 1 or pc >= a.max:
-        print(f"mkflashimg: note: stack pointer 0x{words[0]:08x}, entry 0x{words[1]:08x}: the boot ROM starts "
-              "this program from the flash, but not when a debugger or a host has loaded it", file=sys.stderr)
+    total = struct.unpack_from("<I", img, 8)[0]
+    if note:
+        print(f"mkflashimg: note: {note}", file=sys.stderr)
     if a.bin:
         with open(a.bin, "wb") as f:
             f.write(img)
