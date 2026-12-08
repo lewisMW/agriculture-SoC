@@ -10,7 +10,7 @@
 #
 # Steps that must pass (the name is the one in <out>/status and of <out>/<name>.out):
 #   config stream census lvs porttie lvsfull antenna macrogds antchip scan rom reset
-#   adcscan lec sta sigreff iranalog io drcclass fillclass
+#   adcscan lec sta sampleedges sigreff iranalog io drcclass fillclass
 # config is the head of every run_chain.sh (the build's own records agree); census must
 # have judged the memories against those records; antchip must have applied a memory
 # limit factor of at most 2 (a run with MEMORY_LIMIT_FACTOR=none does not pass here).
@@ -18,13 +18,15 @@
 # own two rules): their verdicts are drcclass and fillclass. io is required for its one
 # judged line, the flash round trip within the board's period (on a chip without the flash
 # read block the same two pins are port pins and the line is there all the same).
+# sampleedges is the end of sampling at the macros with the zero on the input side: PASS,
+# or NONE on a build that has no such macro.
 # atpg and cfprj are reported and not required. --before-submission requires only the steps without which nothing
 # may be sent (not: antchip's last stages if still running, fill/fillclass, lvsfull,
 # atpg), and names the others as owed: see ../README.md, "The chain in lanes".
 # Prints one line per step and CHAIN: PASS, FAIL or INCOMPLETE; exit 0 only on PASS.
 # =====================================================================
 set -uo pipefail
-[ $# -ge 1 ] || { sed -n '2,25p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,27p' "$0"; exit 2; }
 O="${1%/}"; MODE="${2:-}"
 [ -f "$O/status" ] || { echo "no $O/status"; exit 2; }
 # step : pass mark (extended regular expression) in <out>/<step>.out
@@ -43,6 +45,7 @@ reset:^RESET_STRUCT PASS
 adcscan:^ADC_SCAN: PASS$
 lec:^lec1: PASS&&^lec2: PASS
 sta:^gates +[0-9]+ comparator
+sampleedges:^ADC_EDGES: (PASS|NONE)
 sigreff:^SIGNAL_REFF: PASS
 iranalog:^IR_ANALOG: PASS
 io:^FLASH_ROUND_TRIP: PASS
