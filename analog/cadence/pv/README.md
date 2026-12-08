@@ -13,7 +13,7 @@ on the Cadence box; run `source ~/.bashrc` first to get the licence and tool pat
 | `netlist_spectre.sh <LIB> <CELL> <OUT> [views]` | Spectre netlist of a cell as `subckt <CELL> … ends`, with its children. |
 | `lvs_deck.sh` | Prints the PDK LVS deck with our fixes applied (below). The deck itself isn't committed; the script generates it from `$SKY130`. |
 | `rebind_moved.il` | After the comparator's cells are copied from `sky130_analog_lib` into `sar_adc`, points their references at the copies and runs Check-and-Save. |
-| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics and symbols (`schgen.il`, `afe_sch.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). `cmp_lay.il` generated the comparator wrapper's layout; the wrapper is the analog team's cell now. For the chip's macros on the analog team's core: `sar_macro.il` (the thin top cells `sar_macro`, `sar_macro_hv` and their mirrored variants) and `sar_ant_bridge.il` (the met5 bridge on the core's top-plate routes, an edit inside the core); see the last section. |
+| `macro/` | SKILL that generates the ADC macro and its two placement variants: schematics and symbols (`schgen.il`, `afe_sch.il`) and the layouts (`afe_lay.il`, `AFE_VARIANT=l\|r\|b`). `cmp_lay.il` generated the comparator wrapper's layout; the wrapper is the analog team's cell now. For the chip's macros on the analog team's core: `sar_macro.il` (the thin top cells `sar_macro`, `sar_macro_hv` and their mirrored variants) and `sar_ant_bridge.il` (the met5 bridge on the core's top-plate routes, an edit inside the core); see the section on those macros. `sar_z_core.il` and `sar_macro_z.il` make the macro with the on-chip zero ([last section](#the-macro-with-an-on-chip-zero-sar_macro_z-8-dec-2026)). |
 | `macro/export_macro.sh` | Writes the hand-off views (GDS, LEF, Liberty, Verilog, CDL) of a macro and its variants to `ASIC_ours/macros/<name>`: `sar_afe*` by default, `AFE_NAME=sar_macro` or `sar_macro_hv` for the macros on the core. `export_macro.py` writes the views from one supply table, `antenna.py` traces each pin's antenna areas from the GDS, `check_views.py` checks the views against each other, and `gds_prefix.py` renames every cell below the macro's top `<macro>__<cell>` (the CDL likewise), so several macros can share one chip. |
 | `macro/innovus_smoke/` | Innovus smoke test of those views with `sky130_fd_sc_hd`: all three variants along the bottom of one die. |
 
@@ -700,3 +700,168 @@ branch's `sarlogic`, the chip connects `.trima(trimb)`, `.trimb(trima)` at the
 macro. The macros keep the core's pin names and sense.
 
 Not done: the Innovus smoke test of these views.
+
+## The macro with an on-chip zero: `sar_macro_z` (8 Dec 2026)
+
+`sar_macro_z` is `sar_macro_hv` with a zero input made inside the chip, so that
+the converter's offset can be measured, and its comparator trimmed, without a
+switch on the board. Outline, pins and supplies are `sar_macro_hv`'s; two
+digital pins are added (`ASIC_ours/macros/sar_macro_z/README.md` has the pins
+and the rule for the logic). It also holds a sample better over a long
+conversion than `sar_macro_hv`, and reads inputs at ground with less error at
+the sf corner; both follow from where the zero is made.
+
+**Where the zero is made, and why.** A zero needs the two capacitor arrays
+on one voltage. The obvious place is the top plates. Three kinds of switch
+there were simulated on the team's netlists (Spectre, 15 conversions each at
+tt/ss/ff/fs/sf, -40/27/125 °C, 1.6/1.8/1.95 V, against `sar_macro_hv` with the
+same inputs; the difference is that of the residue left on the top plates after
+the last bit, plus the code difference):
+
+| Switch on the top plates | Zero | Normal conversions against `sar_macro_hv` |
+|---|---|---|
+| Thick-oxide PMOS to `vdda` and between the plates | within 0.07 mV | within 0.08 LSB, except with both inputs near `vdda`: up to -7.9 LSB at 125 °C (-0.3 to -1 LSB at 27 °C on fast silicon). The zero conversion itself reads 119 to 126 at 125 °C |
+| Two of the team's NMOS switches, from the `vn` pad | within 0.21 mV | within 0.04 LSB, except at sf with the P input at 0 V: +1.0 to +1.3 LSB |
+| The same joined by a floating node; with a third in series; a tenth of the width | 0.4 mV; 0.3 mV; -6.7 mV at ss 125 °C | the same exception: +0.8 to +1.1; +0.7 to +0.9; +0.30 to +0.38 LSB |
+
+The causes are in the core's own switching. Every conversion moves the top
+plates by up to a quarter of the reference around the sampled value, so a
+plate goes above the supply when both inputs are near it, and a PMOS there
+(channel and well diode) conducts. And at the first bit the P plate dips
+before it rises: the MSB driver lifts 128 unit capacitors through its PMOS
+more slowly than bit 6's NMOS drops 64, so with the P input at 0 V the plate
+is at -0.4 V (tt) to -0.65 V (sf) for some tens of ns, and any NMOS on it with
+its gate at 0 V conducts. The core's own sampling switch does so too:
+`sar_macro_hv` reads 2 for an ideal 0 there at sf (round 4's "charge injection
+at the bottom of the range"). So nothing is added to the top plates.
+
+**The circuit.** Three more of the team's thick-oxide bootstrapped switches
+(`bootstrap_sw:layout_hv`, the cell the core holds twice, as it is) in series
+with the inputs, at the macro's own level:
+
+| Instance | From | To | Enable |
+|---|---|---|---|
+| `XMA` | pin `vp` | `vpi`, the P array's own sampling switch | pin `samplep` |
+| `XMN` | pin `vn` | `vni`, the N array's own sampling switch | pin `sample` |
+| `XMB` | pin `vn` | `vpi` | pin `samplez` |
+
+`sample` also drives the core, as before. With `samplep` the macro converts
+vp − vn. With `samplez` both arrays sample the `vn` pad through their own
+sampling switches: 0 V differential at the pad's common mode, with the
+sampling switches' own injection mismatch in the result, as with a board
+short. In hold, a second open switch stands between each array's switch and
+the pad.
+
+**The core copy.** The core's input wires must stop short of the macro's edge.
+`macro/sar_z_core.il` makes `sar_adc/sar_z`, a copy of `sar:layout_hv` in
+which, per input, the met3 line from the left edge to x = 24.3, its pin and
+label, and the six vias onto the met1 stub at the array's `vin` pin are
+removed and the stub (x 23.7 to 26.898) becomes the pin. Schematic and symbol
+are copies of `sar`'s. Nothing right of x = 23.7 changes; the analog team's
+cells are not touched.
+
+**The layout** (`macro/sar_macro_z.il`: `sar_macro.il` on `sar_z`, plus the
+zero; the core's frame, the macro adds (6.7, 70.04)):
+- `XMA` in the free block above the comparator (between the `sample` met3 at
+  y 253.5 and `ctlp<7>` at y 293.9), `XMN` its mirror image below the
+  comparator (about y = 214.655, the middle of the gap between the arrays),
+  `XMB` above `XMA` (over `ctlp<4>`, y 353.5). All mirrored in x, in and out
+  pins towards the arrays.
+- The macro's `vp` and `vn` pins are met3 on the left edge where
+  `sar_macro_hv` has them. Four met3 wires run along the gap between the
+  arrays, which is empty on every layer: the two pad wires on the inner
+  tracks (4.0 µm from the top-plate lines), `vpi` and `vni` on the outer ones
+  (2.8 µm), then up or down at x 198 to 200 to the switches. `vn` reaches
+  `XMB` on met4 over the P-side wires.
+- `samplep` and `samplez`: met3 tracks from the right edge (y 317.22 and
+  415.14 µm in the macro), met2 up to the `en` pins. `XMN`'s `en` hangs on
+  the core's own `sample` line to the N array.
+- `vdda` and `vssa` of the three switches: met1 to the right-hand straps.
+- Fill blocks (diffusion to met4) over the three switches. No met5 is added,
+  so the LEF's met5 obstruction is `sar_macro_hv`'s.
+- Before drawing, the script checks each of its 161 shapes, grown by the
+  layer's spacing, against all metal of other nets through the hierarchy and
+  stops with the offending object.
+
+| Check | `sar_macro_z` | `sar_macro_z_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`) | MATCH, 36 ports | MATCH, 36 ports |
+| The same GDS against a source netlist with `XMB`'s input moved from `vn` to `vp` (negative control) | MISMATCH | |
+| Pegasus DRC, real violations | 0 (the 17 fill rules of `sar_macro_hv`) | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction (`run_pex.sh … --gnd vssa --filter-source "C (CP)"`) | 662 FETs, 733 MIM caps, 45.2k C, 34.3k R | |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
+
+The schematic check reports two warnings, "shorted output" on `XMA` and `XMB`:
+the two switches' outputs are on one net by design (never enabled together).
+
+**Extracted capacitances** (to all other nets; `sar_macro_hv` in brackets):
+
+| Net | Total | Of which |
+|---|---|---|
+| Top plates, P / N | 143.4 / 143.7 fF (142.3 / 142.5) | to `vssa`, `vdda`, `vref`: 138.5 / 138.3 (140.8 / 140.6); to `vpi` / `vni`: 4.1 / 4.1 |
+| `vpi` / `vni` | 61.4 / 45.1 fF | to the pad wire beside it 21.6 / 21.9, to `vref` 25.1 / 16.5 |
+| `vp` / `vn` pins | 45.1 / 63.9 fF (17.5 / 17.5) | |
+| `sample`, `samplep`, `samplez` wire | 71.2, 9.7, 9.3 fF (`sample` 68.5) | |
+
+The top plates gain 1.1 fF of 9.8 pF: 0.014 LSB at full scale.
+
+**What the simulations show** (Spectre, the netlist of the macro's schematic
+against `sar_macro_hv`'s; `LSB` = 2 × supply / 256):
+
+| | Result |
+|---|---|
+| Normal conversions, 12 inputs × 45 combinations | within +0.14 LSB of `sar_macro_hv` (largest at ff 125 °C, P input at 0 V, where this macro leaks less); at sf with the P input at 0 V -0.37 to -0.61 LSB at -40 and 27 °C: `sar_macro_hv` reads 2 LSB high there, this macro 1.4 to 1.6 |
+| Zero conversions (`vn` at 0.8 to 1.46 V, `vp` anywhere), 45 combinations | code 127; plates within 0.30 mV of each other at the first decision; within 0.65 mV (0.06 mV typical) of a conversion with both pads on that voltage |
+| A known offset (28 mV in series with the comparator input, bench only), 5 combinations | the zero conversion reads it (code 129, 130 at 1.6 V) and agrees with `sar_macro_hv` with its pads shorted within 0.02 LSB |
+| The calibration sequence with that offset, zero set and the pads 0.6 V apart, 3 combinations | ends on the same trim code as `sar_macro_hv` with its pads shorted (18 at tt, 20 at ss -40 °C 1.6 V, 16 at ff 125 °C 1.95 V); conversions after it read 128 |
+| 15 kΩ in each input and 2 pF at each pin, 4 combinations | within 0.16 LSB of `sar_macro_hv` (sf, P input at 0 V: -0.37) |
+| A long conversion (half period 3.2 µs), ideal residue known | at ff 125 °C `sar_macro_hv` is 0.5 to 0.75 LSB off after the hold, this macro under 0.05; at ff 85 °C 0.14 to 0.2 against under 0.02 |
+
+**Extracted conversions** (Spectre APS on the Quantus netlists of both macros,
+the same controller; `sar_macro_hv`'s "zero" is a conversion with both pads on
+`vn`'s voltage; the ideal code is 170 for the first row, the extraction's
+known gain error of +1.5 % makes it 171 on both):
+
+| Corner | Conversion | `sar_macro_z` | `sar_macro_hv` | Residues apart |
+|---|---|---|---|---|
+| tt 27 °C 1.8 V | vp 1.5 V, vn 0.9 V | 171 | 171 | 0.010 LSB |
+| | zero, pads at 1.8 V and 1.2 V | 128, plates 0.083 mV apart at the first decision | 128, 0.018 mV (pads shorted at 1.2 V) | 0.005 LSB |
+| | vp 0 V, vn 1.8 V | 0 | 0 | 0.001 LSB |
+| ss -40 °C 1.6 V | vp 1.33 V, vn 0.8 V | 171 | 171 | 0.005 LSB |
+| | zero, pads at 1.6 V and 1.07 V | 128, plates 0.066 mV apart | 128, 0.016 mV | 0.004 LSB |
+| | vp 0 V, vn 1.6 V | 0 | 0 | 0.010 LSB |
+
+**Skew between the three sampling inputs** (schematic, tt and ss -40 °C):
+5 ns between `sample` and `samplep`/`samplez` moves the converter's offset by
++0.5 mV (the two late) or -1.1 mV (the two early), alike for normal and zero
+conversions, so the zero still reads what the conversions have. A nanosecond
+between `samplep` and `samplez` themselves is 0.01 LSB of error in the zero.
+
+**Antenna** (`ASIC_ours/openframe/signoff/antenna_adc.py` on the exported GDS
+alone): 186 net-layer pairs, 20 over their limit, and they are the 20 of
+`sar_macro_hv` checked the same way: the four of the array's termination driver
+(met2 35,971, met3 34,369, with 5.76 µm² of diffusion: the known item of the
+thick-oxide macro) and the sixteen `ctl` pins' met3 on their bare gates
+(946.7), which a chip closes when the driving cell's diffusion joins. No net of
+the zero is over: `sample` has 2.4 µm² of gate, `samplep` and `samplez` 0.8 µm²
+each with 97 µm² of met3 side area (ratio 121), and `vp`, `vn`, `vpi`, `vni`
+carry no gate.
+
+**What stays as it is.** The first-bit dip of the P plate is the core's; this
+macro only limits what it draws. A zero conversion needs the `vn` pad where a
+normal conversion works. The switches are the team's cell at its own
+conditions (thick oxide, boosted gate at most the input plus the supply); the
+comparator sees the plates exactly as in `sar_macro_hv`.
+
+**Regenerate** (after the core is as committed):
+```
+virtuoso -nograph -replay macro/sar_z_core.il
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_z.il
+MACRO_DIR=$PWD/macro MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro_z.il
+./run_lvs.sh sar_adc sar_macro_z --blackbox sarcta__C0 --sch-views schematic_hv     # and sar_macro_z_r
+./run_drc.sh sar_adc sar_macro_z
+./netlist_spectre.sh sar_adc sar_macro_z runs/sar_macro_z.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_z --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro_z SCH=runs/sar_macro_z.sch.scs macro/export_macro.sh --cell sar_macro_z --cell sar_macro_z_r
+```
