@@ -22,7 +22,9 @@
 //   +CLKPINS=<44-bit hex mask of gpio_in pins driven with the test clock>
 //   +TEST=<gpio_in index of TEST> +SE=<gpio_in index of SE>
 module tb_scan_gl;
-  localparam NMAX = 8, TMAX = 6000, PERIOD = 100;
+  // TMAX: shift cycles the bench holds, the longest chain + 400 (6000 while the longest
+  // chain was 1668 bits; the flip-flop memories put 16,000 to 20,000 more flops on scan)
+  localparam NMAX = 8, TMAX = 48000, PERIOD = 100;
 
   wire vpwr = 1'b1, vgnd = 1'b0;
   reg  [43:0] gin;

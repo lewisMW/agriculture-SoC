@@ -132,7 +132,8 @@ module of_mem_harden_mon;
   end
   // the data memory's written words as ranges: when the boot ROM hands over
   // (REMAP falls) and at the end. The top range is the stack.
-  task dmem_ranges(input [8*24-1:0] when_);
+  // (a function: a final block may not call a task)
+  function automatic void dmem_ranges(input string when_);
     integer a, b;
     begin
       $write("[HARDEN] data memory words written, %0s:", when_);
@@ -143,7 +144,7 @@ module of_mem_harden_mon;
       end
       $write("\n");
     end
-  endtask
+  endfunction
   always @(negedge remap) if ($time > 0) dmem_ranges("when REMAP fell");
 
   always @(posedge `OHM_IMEM.CLK) begin

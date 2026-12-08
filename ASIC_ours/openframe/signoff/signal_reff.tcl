@@ -38,8 +38,24 @@ foreach _i [get_db insts -if {.base_cell.class == block}] {
     }
 }
 if {[llength $AFES] == 0} { puts "SIGNAL_REFF_ERROR: no ADC macro (a block with vp and vn, or vinp and vinn pins)"; exit 1 }
-proc afe_index {name} { if {[regexp {g_adc\[([0-9]+)\]\.u_afe$} $name -> k]} { return $k }; return 0 }
-set AFES [lsort -command {apply {{a b} { expr {[afe_index [get_db $a .name]] - [afe_index [get_db $b .name]]} }}} $AFES]
+# The chip's converters are numbered through the sensing peripheral instances (one sar_adc
+# each: <peripheral>u_adc/u_afe is its converter 0, <peripheral>u_adc/g_adc[i].u_afe its
+# converter i): the first peripheral's converters first, the first peripheral being the one
+# with the shortest instance path, then by name (as signoff/adc_macros.py's peripherals).
+proc afe_key {name} {
+    if {[regexp {^(.*)g_adc\[([0-9]+)\]\.u_afe$} $name -> pre k]} { return [list [string length $pre] $pre $k] }
+    if {[regexp {^(.*)u_afe$} $name -> pre]} { return [list [string length $pre] $pre 0] }
+    puts "SIGNAL_REFF_ERROR: the ADC macro $name is not <sar_adc>u_afe or <sar_adc>g_adc\[i\].u_afe"; exit 1
+}
+proc afe_cmp {a b} {
+    lassign [afe_key [get_db $a .name]] la pa ka
+    lassign [afe_key [get_db $b .name]] lb pb kb
+    if {$la != $lb} { return [expr {$la - $lb}] }
+    if {$pa ne $pb} { return [string compare $pa $pb] }
+    return [expr {$ka - $kb}]
+}
+set AFES [lsort -command afe_cmp $AFES]
+proc afe_index {name} { return [lsearch -exact [get_db $::AFES .name] $name] }
 
 # the extraction, at the effort the flow signs off with
 set_db extract_rc_engine post_route
@@ -48,6 +64,8 @@ extract_rc
 
 set fh [open $OUT/nets.txt w]
 puts $fh "INPUTS $PINS"
+set _k 0
+foreach a $AFES { puts $fh "AFE $_k [get_db $a .name] CELL [get_db $a .base_cell.name]"; incr _k }
 # one net per input pin per input pair (the pairs: the macros' distinct nets on that
 # pin, in instance order; 7 Dec: pads 16/17 for ADC 0-1, pads 12/13 for ADC 2-3)
 foreach pin $PINS {
