@@ -297,22 +297,44 @@ case "${SDF_CORNER:-slow}" in
 esac
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 # The 512-word block may be another hardening than the repository's (the released
-# DFFRAM512x32 v1.0.1 has its own gate netlist and SDF, named as the small blocks'):
-# the directory of the hardening the flow is set to use (signoff/dffram512.sh dir, which
-# reads config.tcl: the repository's is DFFRAM_ROOT, the release's DFFRAM512_ROOT or
-# DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT); in a tree without that script, DFFRAM512_ROOT.
-# DFFRAM512_KIND=repository|release says which hardening the NETLIST's layout has, when
-# that is not what this tree's config.tcl names (a bench tree newer than the build).
-case "${DFFRAM512_KIND:-}" in
-    repository) D512="$DFFRAM_DIR";;
-    release)    D512="${DFFRAM512_ROOT:-$(dirname "$DFFRAM_DIR")/DFFRAM512x32-v1.0.1}";;
-    "") if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
-        else D512="${DFFRAM512_ROOT:-}"; fi;;
-    *) echo "DFFRAM512_KIND: repository or release"; exit 2;;
+# DFFRAM512x32 v1.0.1 has its own gate netlist and SDF, named as the small blocks'; its
+# views: DFFRAM512_ROOT, or DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT).
+# Which hardening of DFFRAM512x32 the DESIGN has. It decides the block's views for MEM_GATES
+# and its model's read data after an edge with EN0 low (the released block's Do0 is 0 there,
+# the repository's holds: dffram_pg_models.v); the netlist does not say which (one module
+# name). From the design's own record: an RTL run is this tree's design (config.tcl's
+# of_dffram512, signoff/dffram512.sh); a netlist is the database its SIM_NETLIST_OK names
+# (that database's own LEF, signoff/build_config.py), and DFFRAM512_KIND (or OF_DFFRAM512)
+# given for it must agree; where that database is gone, DFFRAM512_KIND or OF_DFFRAM512 is
+# the record. None of them, with a 512-word block in the design: stop, not guess.
+K512=""; K512_FROM=""
+if [ -n "${RTL:-}" ]; then
+    K512="$("$SD/../signoff/dffram512.sh" which 2> /dev/null)"; K512_FROM="this tree's config.tcl (an RTL run)"
+else
+    K512_DB="$(awk 'NR == 1 {print $NF}' "$NET/SIM_NETLIST_OK" 2> /dev/null)"
+    if [ -n "$K512_DB" ] && [ -d "$K512_DB" ]; then
+        K512="$(OF_DFFRAM512= python3 "$SD/../signoff/build_config.py" dffram512 --db "$K512_DB" --other-build 2> /dev/null | tail -1)"
+        K512_FROM="the netlist's database, $K512_DB"
+    fi
+fi
+GIVEN512="${DFFRAM512_KIND:-${OF_DFFRAM512:-}}"
+if [ -n "$GIVEN512" ]; then
+    case "$GIVEN512" in repository|release) ;; *) echo "DFFRAM512_KIND / OF_DFFRAM512: repository or release"; exit 2;; esac
+    case "$K512" in
+        repository|release) [ "$K512" = "$GIVEN512" ] || { echo "DFFRAM512_KIND/OF_DFFRAM512 says $GIVEN512, $K512_FROM says $K512: the netlist is not the build named"; exit 2; };;
+        *) K512="$GIVEN512"; K512_FROM="DFFRAM512_KIND/OF_DFFRAM512 (no other record)";;
+    esac
+fi
+case "$K512" in
+    repository) IDLE512=0; D512="$DFFRAM_DIR";;
+    release)    IDLE512=1; D512="${DFFRAM512_ROOT:-$(dirname "$DFFRAM_DIR")/DFFRAM512x32-v1.0.1}";;
+    *)  if [ -n "${RTL:-}" ] || grep -q -E "^ *DFFRAM512x32 " "$OPENFRAME_GL_NETLIST"; then
+            echo "which DFFRAM512x32 the design has is not known (${K512_FROM:-no record}${K512:+: $K512}): the released block's read data is 0 after an idle cycle, the repository's holds, and its model and views must be the design's. Give DFFRAM512_KIND=repository|release for this netlist, or a SIM_NETLIST_OK that names the database it came from (sim/write_sim_netlist.tcl writes one)"; exit 2
+        fi; K512=""; IDLE512=0; D512="$DFFRAM_DIR";;
 esac
 if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
     # never the other hardening's netlist and delays in silence
-    echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
+    echo "MEM_GATES=1: the 512-word block's views are not at $D512 ($K512_FROM names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
 fi
 [ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
 GL512="$D512/hdl/gl/DFFRAM512x32.v"
@@ -426,7 +448,10 @@ if [ -n "${MEM_GATES:-}" ]; then
     for t in "${PAIRS[@]}"; do IFS=: read -r def cell pat <<< "$t"; w="${cell#DFFRAM}"; BLK+=("$def=\`$def :${w%x32}"); done
     python3 "$SD/dffram_gl_preload.py" "$OPENFRAME_GL_RUN/openframe_mem_preload.vh" "${BLK[@]}" || exit 2
 else
-    printf '// written by run_gl_sim.sh: the memory model for this netlist\n`include "%s"\n' "$MEMMODEL" > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
+    # (the 512-word block's behaviour after an idle cycle: which hardening, from the record above)
+    printf '// written by run_gl_sim.sh: the memory model for this netlist\n// DFFRAM512x32: the %s block (%s)\n`define OF_DFFRAM512_IDLE0 %s\n`include "%s"\n' \
+        "${K512:-none}" "${K512_FROM:-no 512-word block}" "$IDLE512" "$MEMMODEL" > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
+    echo "    DFFRAM512x32 model: ${K512:-none} (${K512_FROM:-no 512-word block}): Do0 after an idle edge $([ "$IDLE512" = 1 ] && echo 0 || echo held)"
 fi
 if [ ${#FFMEM[@]} -gt 0 ] 2>/dev/null; then
     # the back door to the flip-flop memories' flops, and their address registers

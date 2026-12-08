@@ -65,13 +65,25 @@ DMEM="$(grep -o -E '^ *DFFRAM256x32 +\\[^ ]*region_dmem_0[^ ]* ' "$NET/$TOP.sim.
 [ -n "$DMEM" ] || echo "    note: no data-memory block with word 0 in this netlist (flip-flops?): the word is not set at time 0"
 { echo "\`default_nettype wire"
   [ -n "$DMEM" ] && printf '`define FRAME_DMEM u_frame.user_project.%s \n' "$DMEM"; } > "$RUN/frame_defs.v"
+# which DFFRAM512x32 the netlist has, for dffram_pg_models.v (the released block's read data
+# is 0 after an edge with EN0 low, the repository's holds): the database SIM_NETLIST_OK names
+# (its own LEF), else DFFRAM512_KIND / OF_DFFRAM512; none of them with such a block: stop
+K512=""; DB512="$(awk 'NR == 1 {print $NF}' "$NET/SIM_NETLIST_OK" 2> /dev/null)"
+[ -n "$DB512" ] && [ -d "$DB512" ] && K512="$(OF_DFFRAM512= python3 "$SD/../signoff/build_config.py" dffram512 --db "$DB512" --other-build 2> /dev/null | tail -1)"
+case "$K512" in repository|release) ;; *) K512="${DFFRAM512_KIND:-${OF_DFFRAM512:-}}";; esac
+case "$K512" in
+    repository) IDLE512=0;; release) IDLE512=1;;
+    *) if grep -q -E "^ *DFFRAM512x32 " "$NET/$TOP.sim.v"; then
+           echo "which DFFRAM512x32 the netlist has is not known: give DFFRAM512_KIND=repository|release, or a SIM_NETLIST_OK naming its database"; exit 2
+       fi; IDLE512=0;;
+esac
 # spiflash_model.v includes the paths file of run_gl_sim.sh (for a monitor not used here)
 echo "// written by run_frame_sim.sh: empty (spiflash_model.v includes it)" > "$RUN/openframe_gl_paths.vh"
 
 one () {   # tag, xrun defines
     local tag=$1; shift
     local R="$RUN/$tag"; mkdir -p "$R"; cp -f "$RUN/flash_logger.hex" "$R/"
-    ( cd "$R" && xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
+    ( cd "$R" && xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 -define OF_DFFRAM512_IDLE0=$IDLE512 \
         -define 'FLASH_FILE="flash_logger.hex"' -incdir "$F" -incdir "$RUN" \
         "$F/defines.v" "$F/pads.v" \
         "$P/sky130_fd_sc_hd/verilog/primitives.v" "$P/sky130_fd_sc_hd/verilog/sky130_fd_sc_hd.v" \
