@@ -980,6 +980,132 @@ LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_z --gnd vssa --filter-
 AFE_NAME=sar_macro_z SCH=runs/sar_macro_z.sch.scs macro/export_macro.sh --cell sar_macro_z --cell sar_macro_z_r
 ```
 
+## `sar_macro_zb`: `sar_macro_z` with the bottom of the range repaired (8 Dec 2026)
+
+`sar_macro_zb` is `sar_macro_z` plus one transistor, for the error the section
+above calls "the first-bit dip": with vp below vn the P array's MSB bottom
+plate (128 units) rises through its driver's 0.55 µm PMOS while bit 6's (64)
+falls through an NMOS, the P top plate dips by about a quarter of the
+reference, and with the P input near 0 V it goes below ground, where the off
+sampling switch conducts into it. Outline, the 36 pins and the rule for the
+logic are `sar_macro_z`'s (`ASIC_ours/macros/sar_macro_zb/README.md`).
+
+**The circuit.** A `pfet_01v8`, 1.0 / 0.15 µm, from `vref` to the P array's MSB
+bottom plate, gate on `ctlp<7>`: a second pull-up beside the driver's own PMOS,
+on that one plate only. The N array needs none: its MSB plate falls through an
+NMOS.
+
+**The cells** (ours; the team's are not edited):
+
+| Cell | What | Made by |
+|---|---|---|
+| `cdac_8b_b` | a copy of `cdac_8b:layout_hv` (schematic, symbol) with one more pin, `vbottom<7>`: a pin shape and label on the last 0.9 µm of the MSB driver's existing met2 output line. No conductor added or moved | `macro/sar_zb_core.il` |
+| `sar_zb` | `sar_z` with `cdac_8b_b` as its P array (the N array is still `cdac_8b`) and that net out as the met2 pin `vb7p` | the same |
+| `sar_macro_zb`, `sar_macro_zb_r` | `sar_macro_z` on `sar_zb`, plus the transistor `PMB` | `macro/sar_macro_zb.il` (`BOOST_W`, default 1.0; 0 leaves the transistor out) |
+
+**The layout** (the core's frame): `PMB` stands at (209.0, 295.6), right of the
+P array and just above the core's `ctlp<7>` line, in the block the zero's
+switches leave free. Gate: met1 down onto the `ctlp<7>` met3 line with a via
+stack. Drain: met2 up 1.5 µm, then met3 9 µm left to the `vb7p` pin at the
+array. Source and well: met1 to the right-hand `vref` strap, with three via
+stacks. A fill block (diffusion to met4) over it. The script checks each shape
+against other nets' metal before drawing, as `sar_macro_z.il` does.
+
+**The width** (schematic; the P plate's lowest point with the P input at 0 V,
+its highest with both inputs at the supply):
+
+| `PMB` | sf -40 °C 1.6 V, lowest; reading | tt, lowest | fs 125 °C 1.95 V, highest |
+|---|---|---|---|
+| none (`sar_macro_z`) | -0.71 V; 1.6 LSB high | -0.51 V | supply + 0.49 V |
+| 0.6 µm | -0.60 V; 0.1 LSB | -0.07 V | + 0.76 V |
+| 1.0 µm | -0.43 V; 0.02 LSB | -0.02 V | + 0.85 V |
+| 1.4 µm | -0.29 V; 0.02 LSB | -0.02 V | + 0.94 V |
+
+1.0 µm clears the conduction at the worst corner with margin for what the
+wiring adds to the plate's rise; more width only raises the last column.
+
+| Check | `sar_macro_zb` | `sar_macro_zb_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`) | MATCH, 36 ports (`cdac_8b_b` matched as a cell, 16 ports) | MATCH, 36 ports |
+| The same GDS against a source netlist with `PMB`'s gate on `ctlp<6>` (negative control) | MISMATCH | |
+| Pegasus DRC, real violations | 0 (the 17 density and fill rules of `sar_macro_z`) | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction | 663 FETs, 733 MIM caps, 45.3k C, 34.3k R; every MOS at its extracted width | |
+| `signoff/antenna_adc.py` on the macro alone | 190 net-layer pairs, 20 over: the four of the array's termination driver and the sixteen bare `ctl` pins, as `sar_macro_z` (`ctlp<7>` now has 0.30 µm² of gate instead of 0.145) | the same |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
+| LEF and liberty against `sar_macro_z`'s | the LEF differs in `ctlp[7]`'s antenna figures only; the liberty in `ctlp[7]`'s capacitance (0.0130 pF for 0.0107) and one pin by 0.0001 pF | |
+
+**What the simulations show.** Schematic (the netlist of the Virtuoso
+schematic against `sar_macro_hv`'s; 15 conversions × tt/ss/ff/fs/sf ×
+-40/27/125 °C × 1.6/1.8/1.95 V; the first letter of `sf` and `fs` is the
+PMOS):
+
+| | `sar_macro_hv` | `sar_macro_z` | `sar_macro_zb` |
+|---|---|---|---|
+| Worst error against the ideal | +2.85 LSB (sf 125 °C 1.6 V, P input at 0 V) | +2.86 LSB there | 0.14 LSB anywhere |
+| Normal conversions against `sar_macro_hv` | | within +0.14 LSB, and 0.4 to 0.6 LSB lower at sf -40 and 27 °C with the P input at 0 V | within +0.13 / -0.07 LSB, and 1.8 to 2.85 LSB lower at sf with the P input at 0 V (the ideal) |
+| Zero conversions | | code 127; plates within 0.30 mV | the same |
+| P plate, lowest | -0.71 V | -0.74 V | -0.43 V (sf -40 °C 1.6 V); -0.02 V at tt |
+| P plate, highest | supply + 0.49 V | + 0.49 V | + 0.85 V (fs 125 °C 1.95 V, both inputs at the supply; + 0.62 V at tt 125 °C; + 0.45 V at tt 27 °C as `sar_macro_hv`) |
+
+The peak in the last row: at fs 125 °C 1.95 V with both inputs at the supply
+the P plate is above supply + 0.7 V for 13 to 17 ns and above + 0.5 V for 28
+to 37 ns of such a conversion; `sar_macro_hv` is above + 0.3 V for 0.77 µs of
+it and never above + 0.5 V. The plate is the gate of a thin-oxide comparator
+transistor; nothing on it conducts upward (no PMOS, no well on the plate).
+
+Extracted (Spectre APS on the Quantus netlists of the three macros as
+extracted, 15 kΩ in each input and 2 pF at each pin; `sar_macro_hv`'s "zero"
+is a conversion with both pads on `vn`'s voltage). `sar_macro_zb` against
+`sar_macro_z` / against `sar_macro_hv`, in LSB (code × LSB + residue); the
+codes are the same on all three in every cell of the table but one, noted:
+
+| Corner | Normal (171) | Zero, pads over 1 V apart | Below mid-scale (84) | Bottom of the range (P input 0 V, N at the supply) | P plate's lowest point there |
+|---|---|---|---|---|---|
+| tt 27 °C 1.8 V | 0.000 / -0.010 | 128; plates 0.155 mV apart, as `sar_macro_z` | 0.000 / -0.017 | 0.000 / +0.020 | -0.006 V (`sar_macro_z` -0.328 V) |
+| ss -40 °C 1.6 V | 0.000 / -0.062 | 128; 0.123 mV | 0.000 / -0.053 | 0.000 / +0.061 | -0.005 V (-0.451 V) |
+| ff 125 °C 1.95 V | 0.000 / -0.005 | 128; 0.171 mV | -0.017 / -0.023 | -0.018 / +0.079 | -0.007 V (-0.153 V) |
+| sf -40 °C 1.6 V | 0.000 / -0.001 | 128; 0.139 mV | 0.000 / -0.016 | -0.381 / -0.585 | -0.322 V (-0.636 V) |
+| sf 125 °C 1.6 V | not run | 128; as `sar_macro_z` to 0.001 mV | -0.001 / -0.020 | -1.153 / -1.149 | -0.030 V (-0.497 V) |
+| fs 125 °C 1.95 V, inputs at the supply | +0.009 against `sar_macro_hv` | both pads at the supply: 128, 0.001 LSB apart | 1.90 V / 1.95 V: -0.125 against `sar_macro_hv` (code 124 with +5.8 mV against 125 with -7.5 mV) | | highest: supply + 0.73 V (`sar_macro_hv` + 0.43 V) |
+
+Where nothing conducts the booster changes no residue by more than 0.02 LSB,
+and at tt and ss by less than 0.005 mV. The cells that differ are the ones
+it is for, the bottom of the range at sf: the P plate stays at -0.32 V
+(-40 °C) and -0.03 V (125 °C) instead of -0.64 and -0.50 V, and the residue
+is on the same macro's tt value scaled by the supply:
+
+| Bottom of the range at sf, 1.6 V: distance from the macro's own tt value × 1.6 / 1.8 | `sar_macro_hv` | `sar_macro_z` | `sar_macro_zb` |
+|---|---|---|---|
+| -40 °C | +7.7 mV (0.62 LSB) | +4.9 mV (0.39 LSB) | +0.1 mV (0.01 LSB) |
+| 125 °C | +15.0 mV (1.20 LSB) | +14.8 mV (1.18 LSB) | +0.4 mV (0.03 LSB) |
+
+What must be read with it: the extraction has a gain error of about +1.5 %
+(top-plate parasitic), which makes every code below mid-scale read low, by up
+to 2 LSB at the bottom of the range. The error the booster removes has the
+other sign, so in `sar_macro_hv` and `sar_macro_z` on sf silicon it hides part
+of the gain error for conversions with the P input near 0 V. Against the
+NOMINAL ideal at that conversion the three are at -1.36 / -1.57 / -1.95 LSB
+(-40 °C) and -0.78 / -0.77 / -1.93 LSB (125 °C): this macro is the furthest,
+by the amount it repairs, and it is the same at every corner (-1.96 at tt,
+-1.88 at ss, -1.99 at ff, where the other two are within 0.1 LSB of it). On
+the schematic tables, which have no gain error, it is the one that is right.
+A gain error is constant and a two-point calibration removes it; the error at
+a P input near ground depends on process and temperature (none at tt, ss and
+ff) and nothing in firmware can remove it.
+
+**Regenerate** (after `sar_z_core.il`):
+```
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_zb_core.il
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zb.il
+MACRO_DIR=$PWD/macro MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro_zb.il
+./run_lvs.sh sar_adc sar_macro_zb --blackbox sarcta__C0 --sch-views schematic_hv     # and sar_macro_zb_r
+./run_drc.sh sar_adc sar_macro_zb
+./netlist_spectre.sh sar_adc sar_macro_zb runs/sar_macro_zb.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zb --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro_zb SCH=runs/sar_macro_zb.sch.scs macro/export_macro.sh --cell sar_macro_zb --cell sar_macro_zb_r
+```
+
 ## `sar_macro_g`: the macro with a common-mode lift (8 Dec 2026)
 
 `sar_macro_g` is `sar_macro_hv` for a sensor near ground: after sampling, both
