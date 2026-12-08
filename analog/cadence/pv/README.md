@@ -868,7 +868,7 @@ the two switches' outputs are on one net by design (never enabled together).
 
 | Net | Total | Of which |
 |---|---|---|
-| Top plates, P / N | 143.4 / 143.7 fF (142.3 / 142.5) | to `vssa`, `vdda`, `vref`: 138.5 / 138.3 (140.8 / 140.6); to `vpi` / `vni`: 4.1 / 4.1 |
+| Top plates, P / N, to everything but their own bottom plates | 147.5 / 147.6 fF (146.4 / 146.3) | to `vssa`, `vdda`, `vref`: 138.4 / 138.3 (140.7 / 140.6); to `vpi` / `vni`: 4.1 / 4.1 |
 | `vpi` / `vni` | 61.4 / 45.1 fF | to the pad wire beside it 21.6 / 21.9, to `vref` 25.1 / 16.5 |
 | `vp` / `vn` pins | 45.1 / 63.9 fF (17.5 / 17.5) | |
 | `sample`, `samplep`, `samplez` wire | 71.2, 9.7, 9.3 fF (`sample` 68.5) | |

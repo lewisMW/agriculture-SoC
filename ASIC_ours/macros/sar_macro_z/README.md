@@ -134,7 +134,7 @@ has the tables and how they were made).
 | Zero conversion | none | code 127; plates within 0.30 mV; within 0.65 mV of a conversion with both pads on `vn`'s voltage |
 | The same on the extracted netlists (tt, ss -40 °C 1.6 V, ff 125 °C 1.95 V, sf -40 °C 1.6 V; 15 kΩ in each input, 2 pF at each pin) | reference | every normal conversion within 0.25 LSB (codes equal; residues 0.00 to 0.10 LSB apart, 0.20 LSB at sf with `vp` at 0 V, where this macro draws less through its off switches); zero with the pads more than 1 V apart: code 128, plates 0.12 to 0.17 mV apart |
 | A long conversion (half period 3.2 µs, `adc_clkdiv` 32), hold error | 0.5 to 0.75 LSB at ff 125 °C, 0.14 to 0.2 at ff 85 °C | under 0.05 LSB, under 0.02 |
-| Top-plate parasitic (extracted, P / N) | 142.3 / 142.5 fF | 143.4 / 143.7 fF (0.014 LSB of gain at full scale) |
+| Top-plate parasitic (extracted, P / N) | 146.4 / 146.3 fF | 147.5 / 147.6 fF (0.014 LSB of gain at full scale) |
 | Capacitance on the `vp` / `vn` pins (extracted wire) | 17.5 / 17.5 fF | 45 / 64 fF |
 | `sample` pin, liberty capacitance | 0.084 pF (two switches' enable inverters) | 0.094 pF (three); `samplep` and `samplez` 0.017 pF each |
 | Sampling path | one switch | two in series: the time constant with a 15 kΩ source is unchanged (the source dominates); codes within 0.16 LSB |
