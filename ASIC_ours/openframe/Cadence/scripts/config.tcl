@@ -94,7 +94,8 @@ foreach _m $dffram_macros {
 # (vp/vn on its left edge, its digital pins on its right edge, latch_out out,
 # supplies vdda/vssa/vref); the mirrored variants (sar_macro_r, sar_macro_hv_r: the
 # inputs on the right edge) are not used here. The scripts also still take the old
-# macro sar_afe (vinp/vinn), which the open variant's flow uses.
+# macro sar_afe (vinp/vinn), for layouts made with it (the open variant now uses the
+# same macros as this flow).
 # The floorplan puts the instances in a row, instance 0 at the top right and the
 # others to its left (floorplan.tcl).
 # Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
@@ -164,9 +165,12 @@ set DFT 1
 #          average; at each decision the charge comes from the macros' own decoupling
 #          (about 52 pF of vref per macro) and the board's capacitor at the pin.
 #          Spectre with four macros converting together on one pad, 300 ns half
-#          period: reference error at every decision <= 0.015 LSB with this pin,
-#          provided the on-chip route from the pad to each macro is 10 ohm or less
-#          (power_plan.tcl draws it so).
+#          period: reference error at every decision <= 0.015 LSB with this pin at
+#          the pad resistor's nominal 150 ohm, about 0.5 LSB if it were 300 ohm (its
+#          real value and tolerance are a question for the shuttle); the on-chip
+#          route matters far less: its limit per macro is 15 ohm (decided 8 Dec;
+#          until then 10), and power_plan.tcl's route measures 4.3 to 5.8 ohm
+#          (build 3).
 # Chosen 8 Dec: esd (until then noesd).
 # The choice is a tracked input of the build (signoff/check_macro_supplies.py reads it
 # from here too); the bench models drive both pins.
@@ -181,22 +185,25 @@ set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
 # The process-antenna rules the router works to and the sign-off stage checks
-# (8 Dec). The PDK's two LEFs judge antennas more loosely than the open PDK's own rule
-# (Magic's, sky130A.tech), and the first build on the new ADC macros passed Innovus'
-# antenna repair and check with chip routes into the macros over that rule (a control
-# pin's route at 3030 against 2552 on met4, another at 407 against 400 on met2):
+# (8 Dec). They are this flow's own, stricter than the open PDK's tools: the first
+# build on the new ADC macros passed Innovus' antenna repair and check with the PDK's
+# two LEFs and had chip routes into the macros over the limit (a control pin's route
+# at 3030 against 2552 by ours and 2952 by Magic's and the PDK's, on met4; another at
+# 407 against 400 on met2):
 #   - the cell LEF gives sky130_fd_sc_hd__diode_2's pin a GATE area (0.4347 um2)
 #     besides its diffusion, so every diode the router inserts counts as gate and
 #     divides the net's ratio (the met4 route above: 0.1455 um2 of real gate counted
 #     as 0.5802, ratio 719 in Innovus' eyes);
-#   - the technology LEF's limit with diffusion A is about 2600 + 400 A where Magic's
-#     is 2200 + 400 A, and its thicknesses are lower than Magic's.
+#   - with diffusion A on the net, the technology LEF allows 2600 + 400 A, as Magic
+#     does; ours is 2200 + 400 A, 400 stricter, with the side area at Magic's metal
+#     thicknesses, which are higher than the LEF's.
 # Innovus' antenna factor cannot cover that (it takes 0.96 to 1.0 only). With
 # OF_ANTENNA_RULES magic (the default) the flow therefore reads two files of its own,
 # ../inputs/antenna/ (each with a header saying what differs from the PDK's file):
 #   sky130_fd_sc_hd__nom_antenna.tlef   in place of the PDK's technology LEF: the five
-#                                       routing layers' side-area limits set to Magic's
-#                                       times (LEF thickness / Magic thickness);
+#                                       routing layers' side-area limits set to ours
+#                                       times (LEF thickness / Magic thickness), and
+#                                       via1 at 3 + 18 A (Magic's; the LEF has 6 + 36 A);
 #   sky130_fd_sc_hd__diode_2_antenna.lef  read after the PDK's cell LEF: the diode's
 #                                       antenna data without the gate area (Innovus
 #                                       keeps the rest of the cell from the PDK's LEF).
@@ -211,7 +218,8 @@ set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef 
 # They reach Innovus through lef_file_list (below) in 2_pnr_setup.tcl's read_physical,
 # from placement on; synthesis and the MMMC do not read LEF. A saved database links
 # the LEFs it was built with (its libs/lef/), so it links these files of ours.
-# OF_ANTENNA_RULES pdk reads the PDK's files as they are.
+# OF_ANTENNA_RULES pdk reads the PDK's files as they are. (The value "magic" is the
+# name these rules got first; they are ours, as above.)
 set of_antenna_rules magic
 if {[info exists ::env(OF_ANTENNA_RULES)]} { set of_antenna_rules $::env(OF_ANTENNA_RULES) }
 set ANTENNA_BLOCK_LEF {}
