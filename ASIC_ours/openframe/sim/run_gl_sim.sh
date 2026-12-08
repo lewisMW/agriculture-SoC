@@ -200,6 +200,11 @@ fi
 # it from config.tcl's adc_2nd, or from OF_ADC2ND=0|1 for this run.
 if [ -n "${RTL:-}" ]; then
     A2ND="${OF_ADC2ND:-$(sed -n 's/^set adc_2nd \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl" | head -1)}"
+    # (config.tcl may have the switch on before the RTL has the peripheral: then there is none)
+    if [ "$A2ND" = 1 ] && ! grep -q "g_adc2nd" "$SOCLABS_PROJECT_DIR/system/src/accelerator_subsystem.v"; then
+        echo "    note: adc_2nd is 1 but accelerator_subsystem.v has no g_adc2nd: no second sensing peripheral in this RTL"
+        A2ND=0
+    fi
 else
     [ -n "${OF_ADC2ND:-}" ] && { echo "OF_ADC2ND needs RTL=1 (a netlist has the peripherals it was built with)"; exit 2; }
     A2ND=0; grep -q -E "^ *sar_macro[a-z_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
@@ -229,6 +234,10 @@ DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 # use (signoff/dffram512.sh dir, which reads config.tcl), else the repository's.
 D512="${DFFRAM512_ROOT:-}"
 [ -z "$D512" ] && [ -x "$SD/../signoff/dffram512.sh" ] && D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
+    # never the other hardening's netlist and delays in silence
+    echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
+fi
 [ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
 GL512="$D512/hdl/gl/DFFRAM512x32.v"
 if [ -n "${MEM_GATES:-}" ]; then
@@ -379,8 +388,9 @@ if [ -n "${RTL:-}" ]; then
     grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
-# the frame model is told of the second peripheral (pads 22, 23, 10, 11 are then analog)
-[ "$A2ND" = 1 ] && DEFS="$DEFS +define+OF_FRAME_ADC2ND"
+# the frame model is told of the second peripheral (pads 22, 23, 10, 11 are then analog);
+# in an RTL run the same define is the wrapper's switch (of_mem_config.vh has it as well)
+[ "$A2ND" = 1 ] && DEFS="$DEFS +define+OF_HARDEN_ADC2ND"
 # FLASH: what the flash holds, whether the program is preloaded, and the line the boot ROM must print
 MON=
 case "${FLASH:-}" in

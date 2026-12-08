@@ -31,6 +31,7 @@ PDKV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 # small blocks do)
 D512="${DFFRAM512_ROOT:-}"
 [ -z "$D512" ] && [ -x "$SD/../signoff/dffram512.sh" ] && D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+[ "$N" = 512 ] && [ -n "$D512" ] && [ ! -d "$D512" ] && { echo "the 512-word block's views are not at $D512: set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2; }
 [ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
 GL="$DFFRAM_DIR/hdl/gl/DFFRAM${N}x32.v"
 if [ "$N" = 512 ]; then
