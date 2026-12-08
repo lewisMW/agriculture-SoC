@@ -45,18 +45,42 @@ doctored copies. What no layout has shown yet, each with what a failure looks li
       min on build 6 by hand; the runner was tried with three quick checks), and the
       output-enable list on a build with more analog pads: 20 warnings are predicted
       with pads 10, 11, 22, 23 analog (16 today); the flash read block's pads (36, 37,
-      39 to 42) have no expectation yet, `oeb_expect.py --pad` gives one.
-- [ ] **A new macro kind's antenna record**: `signoff/run_antenna_chip.sh <macro.gds>
-      <out> <macro>` and `antenna_adc.py` on the macro's own GDS, the items looked at,
-      then one entry in `antenna_adc.py`'s per-kind table and one record in
-      `signoff/antenna_chip_known_adc.json` (`antenna_chip_judge.py --print-record`).
-      Until then every net of that kind over a limit fails, on purpose. (The deck on
-      `sar_macro` and `sar_macro_hv` alone gives their recorded items exactly, plus 16
-      input-pin nets that have a driver only on the chip.)
-- [ ] **ATPG through the per-peripheral loop** (`run_atpg.sh`: the stand-ins are those
-      of build 6's passing run, byte for byte, on a one-peripheral netlist; no Modus run
-      has been made through the new loop), and on a chip with flip-flop memories (kept
-      off the scan chains).
+      39 to 42) are expected unchanged (pad 39 its two known warnings, the others
+      none): a difference there is a finding against the wrapper, not a new list.
+- [x] **The antenna records of the two new macro kinds** (`sar_macro_z`, `sar_macro_g`
+      and their mirrors): each cell alone has the thick-oxide macro's four known items
+      to the digit and bare control pins only besides (16 on `sar_macro_z`, 6 on
+      `sar_macro_g`); both are in `antenna_adc.py`'s table, in
+      `signoff/antenna_chip_known_adc.json` and in `cf/macros_blackbox.v`. A further kind
+      goes the same way: `signoff/run_antenna_chip.sh <macro.gds> <out> <macro>` and
+      `antenna_adc.py` on the macro's own GDS, the items looked at, then one entry and
+      one record (`antenna_chip_judge.py --print-record`). Until then every net of that
+      kind over a limit fails, on purpose.
+- [ ] **A chip with `sar_macro_z` or `sar_macro_g`**: no build instantiates them yet.
+      Owed on the first one: the chain as for any macro kind, and for `sar_macro_z` the
+      check its builder's contract asks of the sign-off: at each macro the falling
+      edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every
+      view (fail beyond), and which of the three orders the build has, reported. Not
+      written yet.
+- [ ] **ATPG on a routed build of the round.** Done so far: the per-peripheral loop
+      and the fast path on build 7's routed netlist (one peripheral: 74 tests, every one
+      with parallel scan load and the first three serially, both SDF corners, no
+      miscompare); the cut points on build 9's synthesis netlist (4 + 2 in two blocks);
+      the flip-flop memory's treatment on build 9's synthesis netlist, Modus only
+      (`signoff/atpg_ffmem.py`: 14,688 cells set apart, the coverage 95.74 % with the
+      write paths counted in, 98.48 % by the tool's own figure). Owed: the second
+      peripheral's block through Modus (its instance name holds a dot), the whole-chip
+      part on a routed netlist with the flip-flop memory and its simulation, and the
+      decision whether the write paths count against the floor if the routed netlist
+      falls under 95 % with them.
+- [ ] **The chain's tool steps from another tree** (`CHAIN_DB`, `OF_FLOW_DIR`): the
+      judges were run so on builds 7 and 8; the equivalence check, the timing and the
+      rail checks through that path have not been.
+- [ ] **The flash read block on a build**: the census's count of its flops (the RTL has
+      160), the six flash pads in the shuttle's output-enable report (expected
+      unchanged), the ROM read-back against `of_bootrom_xip.ref`, and the pin timing's
+      judged round trip (expected within the board's 100 ns; each leg is bounded at
+      30 ns in the constraints).
 - [ ] **The timing script to its end from the round's tree** (`run_sta.sh` with the
       divider line: stopped by a time limit on a loaded machine after the gate lines;
       the first chain run from the merged tree is its test).
