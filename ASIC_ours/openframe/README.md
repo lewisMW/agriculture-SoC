@@ -599,6 +599,21 @@ FLASH=prog sim/run_gl_sim.sh $R/simnet $R/sim_prog hello
 FLASH=boot NOHOST=1 sim/run_gl_sim.sh $R/simnet $R/sim_nohost hello
 # 5. any of these on the wrapper's RTL in place of a netlist (no netlist directory needed)
 RTL=1 FLASH=boot sim/run_gl_sim.sh - $R/sim_rtl hello
+# 6. the chip inside ChipFoundry's own frame RTL with the open PDK's pad models: power-up
+#    with no button (A), the 1.8 V rails after the frame's power-on reset, then RESET (C).
+#    OF_FRAME_RTL is their frame (not in this repository: from their precheck image,
+#    docker run --rm chipfoundry/mpw_precheck:latest tar -C /opt/caravel -cf - verilog/rtl)
+OF_FRAME_RTL=<dir>/verilog/rtl sim/run_frame_sim.sh $R/simnet $R/frame A C
+# 7. power: the ADC's supply or reference missing; the 1.8 V rails up after the frame's
+#    power-on reset, RESET pressed at 50 us
+sim/run_supply_missing.sh $R/supply $R/simnet
+XRUN_OPTS="+define+OF_VCCD_LATE_NS=2000 +define+OF_RESET_PRESS_NS=50000" \
+        sim/run_gl_sim.sh $R/simnet $R/late hello
+# 8. UART2 receiving from a sender 3 % fast and 3 % slow; the board with every
+#    floating header pin at 0
+RX_SCALE=0.97 RX_ONLY=1 sim/run_uart2_rx.sh $R/uart_fast $R/simnet
+RX_SCALE=1.03 RX_ONLY=1 sim/run_uart2_rx.sh $R/uart_slow $R/simnet
+BOARD_FLOAT=0 sim/run_board_sim.sh $R/simnet $R/board0
 ```
 
 `SDF_CORNER` is `slow` (the default), `typical` or `fast`: the SDF holds the three
@@ -615,7 +630,11 @@ test needs `MAKE_ARGS=TOOL_CHAIN=gcc` and is too large for the instruction memor
 | `spiflash_model.v` | A model of the board's SPI flash, on GPIO 36, 37 and 39-42 in the frame model: read, program, erase, ID, power-down. |
 | `openframe_rtl.flist`, `genus_flist_to_xrun.py`, `openframe_project_wrapper_rtl.sv` | For `RTL=1`: the same testbench and frame model around the wrapper's RTL, from the file list synthesis reads. |
 | `sdf_flat_names.py` | Rewrites the SDF's instance names for the flat netlist (below). |
-| `run_gl_sim.sh` | Runs it. Exits 0 only if the test passed, the frame model reported no error and, with `sdf`, the whole SDF was applied. |
+| `run_gl_sim.sh` | Runs it. Exits 0 only if the test passed, the frame model and the ADC macros' model reported no error, the ADC lane and glitch checks found nothing and, with `sdf`, the whole SDF was applied. |
+| `adc_lane_check.py` | Every ADC sample word the program printed against the codes the macros' models converted (`+sar_macro_report`): each lane must hold its own converter's code from one capture. The frame model gives each converter its own input frequency (5 kHz + 700 Hz per converter; `OF_ADC_LANES_SAME` keeps them equal), so a dead or swapped converter fails. |
+| `adc_glitch_mon.sv`, `adc_glitch_check.py` | Bound into every macro model: runt pulses on the comparator clock, X/Z on an input, an input change while the clock is high, data glitches. Any count fails the run (`NO_GLITCH_MON=1` leaves it out). |
+| `tb_frame.v`, `run_frame_sim.sh` | The netlist inside ChipFoundry's own frame RTL (`caravel_openframe`, its power-on reset, the reset pad and level shifters) with the open PDK's pad models and the development board around it: the logger from the flash, UART2 decoded at 38,400 baud and at -3 % and +3 %, every pad watched for X, the flash pins' timing. Functional pad models and unit-delay cells: no pad or cell delays, no analog or electrical behaviour, no 15 ms power-on reset. |
+| `run_supply_missing.sh` | `adc_trigger_test` with `vccd2` (`OF_NO_VCCD2`) and then the reference (`OF_NO_ADC_VREF`) left out: the macros' model must report the fault and the test must still end. |
 | `dffram_gl_preload.py` | For `MEM_GATES=1`: writes the tasks that put a word into, or read it from, the 32 storage latches that hold it in a DFFRAM block's gate netlist. |
 | `tb_dffram_gl.v`, `run_dffram_gl_unit.sh` | One DFFRAM block on its own as gate netlist plus SDF, against a reference array. |
 | `../sw/testcodes/of_mem_test/` | A test program that writes and reads the data memory and both expansion memories with every kind of access (the other programs write a few words of stack). |
