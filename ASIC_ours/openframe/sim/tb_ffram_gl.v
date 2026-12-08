@@ -7,7 +7,8 @@
 //   +define+DUTMOD=<module>    the netlist's top module (an sl_sram, uniquified)
 //   +define+AW=<9|10|12>       the region's address width in bytes
 //   +define+HALF=15 +define+TIN=3   as tb_dffram_gl.v
-// Needs preload.vh from ffram_gl_preload.py (name u, prefix dut) on the include path.
+// Needs preload.vh from ffram_gl_preload.py (name u, prefix dut; for AW 12, with
+// +define+TWO_HALVES, names u_lo and u_hi) on the include path.
 //
 // Checks: (1) the backdoor preload (deposit into the flops) reads back through
 // the port; (2) random writes (all byte-enable patterns), reads and idle cycles,
@@ -37,6 +38,16 @@ module tb_ffram_gl;
                  );
 
     `include "preload.vh"
+`ifdef TWO_HALVES
+    // the 4 kbyte memory is two arrays (g_4k.u_ff_lo, g_4k.u_ff_hi): preload.vh has
+    // a back door for each (names u_lo and u_hi)
+    task of_dep_u(input integer aa, input [31:0] dd);
+        begin if (aa < N / 2) of_dep_u_lo(aa, dd); else of_dep_u_hi(aa - N / 2, dd); end
+    endtask
+    task of_peek_u(input integer aa, output [31:0] dd);
+        begin if (aa < N / 2) of_peek_u_lo(aa, dd); else of_peek_u_hi(aa - N / 2, dd); end
+    endtask
+`endif
 
     always #(`HALF) clk = ~clk;
 
