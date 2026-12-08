@@ -11,6 +11,8 @@
 #                 keep each run shorter (the connectivity below <from> is rebuilt each time)
 #   THREADS=      KLayout threads (default 4)
 #   TIMEOUT_MIN=  per run (default 90)
+#   MEMORY_LIMIT_FACTOR=  e.g. 2: a memory block's item over that many times its limit fails
+#                 (default: none; the judge prints each block's worst factor either way)
 #
 # Pass (ANTENNA_CHIP_JUDGE: PASS, exit 0): no item in our own routing or in any cell other than
 # the hard blocks; in the blocks exactly the known items (the pre-built memories' own wiring and
@@ -49,5 +51,8 @@ for st in ${STAGES:-li1:met5}; do
     grep -h -E "^ANTENNA_CHECK|^ANTENNA_CHIP" "$OUT/antenna_${f}_${u}.log"
     REPORTS+=("$OUT/antenna_${f}_${u}.lyrdb"); LOGS+=(--log "$OUT/antenna_${f}_${u}.log")
 done
-python3 "$SD/antenna_chip_judge.py" --cells "$OUT/cells.txt" "${REPORTS[@]}" "${LOGS[@]}" | tee "$OUT/antenna_chip.txt"
+# MEMORY_LIMIT_FACTOR=2: also fail if an item of a memory block is over twice its limit (the
+# hardened chip's criterion; the judge's --memory-limit-factor). Unset: reported only.
+python3 "$SD/antenna_chip_judge.py" --cells "$OUT/cells.txt" "${REPORTS[@]}" "${LOGS[@]}" \
+    ${MEMORY_LIMIT_FACTOR:+--memory-limit-factor "$MEMORY_LIMIT_FACTOR"} | tee "$OUT/antenna_chip.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] && [ $rc -eq 0 ]
