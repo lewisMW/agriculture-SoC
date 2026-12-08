@@ -21,7 +21,8 @@ A firmware test uses it like this:
 2. Read both codes per instance with `sensing_adc_trim_read(base, i, &a, &b)`. `b` (0x134) is the code the
    calibration found (16 after reset); `a` (0x130) is the code on the macro's other trim pin, the complement of `b`
    (5 bits). Flag the instance when `SENSING_ADC_TRIM_AT_END(b)`: a code of 0 or 31 means the calibration ran to an end
-   stop and the converter's offset is outside the trim's range.
+   stop and the converter's offset is outside the trim's range. (An instance held in adc_inst_rst, 0x124, also reads 31
+   and 0; that is not an end stop.)
 3. Override, only while the converter is idle: stop the peripheral's own polling (rtc_ctrl, 0x228, bit 0 = 0, if it is
    on), wait for status bits [3:2] = 0, then `sensing_adc_trim_override(base, i, a, b)` writes both codes into
    instance i's lane (the other lanes are kept) and sets its bit in the enable register (0x140). Read 0x130 and 0x134:

@@ -86,11 +86,19 @@ module sar_adc_cal_tb;
     // sar_macro_model.v; sar_adc crosses them at the macro, so in sarlogic's
     // terms raising trima lowers the vinp side, as with the old macro):
     // the largest code below x, clamped to 0..255.
+    // the threshold shift code c gives its side of the macro, in the model's
+    // trim law (the core's, ceil(c/2) units, by default; or linear)
+    function automatic real vtr(input int c);
+        return (dut.u_afe.trim_law == 1) ? ((c + 1) / 2) * dut.u_afe.vtrim_unit : c * dut.u_afe.vtrim_lsb;
+    endfunction
+    function automatic real trim_step();      // one step of the calibration
+        return (dut.u_afe.trim_law == 1) ? 2.0 * dut.u_afe.vtrim_unit : 2.0 * dut.u_afe.vtrim_lsb;
+    endfunction
     function automatic int exp_code(input real vd, input int ta, input int tb);
         real x;
         int  d;
         x = 128.0 + 128.0 * (1.0 + dut.u_afe.cpar)
-                  * (vd + dut.u_afe.vos - (ta - tb) * dut.u_afe.vtrim_lsb) / dut.u_afe.vref_v;
+                  * (vd + dut.u_afe.vos - (vtr(ta) - vtr(tb))) / dut.u_afe.vref_v;
         if (x <= 0.0)       d = 0;
         else if (x > 255.0) d = 255;
         else begin
@@ -104,7 +112,7 @@ module sar_adc_cal_tb;
     function automatic real vd_for_code(input real x);
         int ta, tb;
         ta = dut.trima; tb = dut.trimb;
-        return (x - 128.0) * dut.u_afe.vref_v / 128.0 - dut.u_afe.vos + (ta - tb) * dut.u_afe.vtrim_lsb;
+        return (x - 128.0) * dut.u_afe.vref_v / 128.0 - dut.u_afe.vos + (vtr(ta) - vtr(tb));
     endfunction
 
     // ----------------------------------------------------------- monitors
@@ -319,12 +327,13 @@ module sar_adc_cal_tb;
 
     // ------------------------------------------------------------- ADC-2
     // Trim a correct calibration would end on: the largest trima for which
-    // the vinp side still wins, i.e. vos - (2*t - 31)*lsb > 0, clamped.
+    // the vinp side still wins, vos - (vt(t) - vt(31 - t)) > 0 (linear law:
+    // vos - (2*t - 31)*lsb > 0), clamped. The shift falls with t in both laws.
     function automatic int ideal_trim(input real vos);
         int t;
         t = 0;
         for (int k = 0; k <= 31; k++)
-            if (vos - (2 * k - 31) * dut.u_afe.vtrim_lsb > 0.0) t = k;
+            if (vos - (vtr(k) - vtr(31 - k)) > 0.0) t = k;
         return t;
     endfunction
 
@@ -357,12 +366,12 @@ module sar_adc_cal_tb;
         check(t_act == 0 || t_act == 31 || in_range,
               $sformatf("ADC-2 vos %.0f mV: out-of-range offset ends on a rail (no wrap)", vos * 1e3));
         // What calibration is for: the trim cancels the comparator offset.
-        resid = vos - (2 * t_act - 31) * dut.u_afe.vtrim_lsb;
+        resid = vos - (vtr(t_act) - vtr(31 - t_act));
         check(t_act == t_id,
-              $sformatf("ADC-2 vos %.0f mV: final trim %0d = trim predicted from VTRIM_LSB %0d (offset left %.0f mV)",
+              $sformatf("ADC-2 vos %.0f mV: final trim %0d = trim predicted from the model's trim law %0d (offset left %.0f mV)",
                         vos * 1e3, t_act, t_id, resid * 1e3));
         if (in_range)
-            check(resid > -1.0e-9 && resid <= 2.0 * dut.u_afe.vtrim_lsb + 1.0e-9,
+            check(resid > -1.0e-9 && resid <= trim_step() + 1.0e-9,
                   $sformatf("ADC-2 vos %.0f mV: offset left after calibration is within one trim step (%.1f mV)", vos * 1e3, resid * 1e3));
         conv_single(code1, dur);
         ta = dut.trima; tb = dut.trimb;
@@ -415,7 +424,7 @@ module sar_adc_cal_tb;
     //     shift (mV)      -2.80  -5.90  -11.52  -20.74  -34.92
     // ADC-2c runs the calibration against that threshold (straight lines
     // between the measured points): the model's own trim is switched off
-    // (vtrim_lsb = 0) and, at every sar_clk of sCal, the bench moves the
+    // (vtrim_lsb = vtrim_unit = 0) and, at every sar_clk of sCal, the bench moves the
     // model's input (mode 3) by the threshold of the trim code sarlogic drives.
     localparam real TRIM_U  [6] = '{0.0, 1.0, 2.0, 4.0, 8.0, 16.0};
     localparam real TRIM_DA [6] = '{0.0, 2.84e-3, 6.02e-3, 11.74e-3, 21.44e-3, 35.84e-3};
@@ -481,24 +490,33 @@ module sar_adc_cal_tb;
 
     task automatic adc2c_macro_trim();
         real vd_in [10] = '{-0.033, -0.020, -0.010, -0.003, 0.0, 0.003, 0.010, 0.020, 0.030, 0.033};
-        real lsb;
+        real lsb, unit;
         $display("--- ADC-2c calibration against the macro's trim (%.1f .. %.1f mV, unit weights 8:4:2:1:1) ---",
                  macro_vth(0, 16) * 1e3, macro_vth(16, 0) * 1e3);
-        lsb = dut.u_afe.vtrim_lsb;
-        dut.u_afe.vtrim_lsb = 0.0;
+        lsb = dut.u_afe.vtrim_lsb; unit = dut.u_afe.vtrim_unit;
+        dut.u_afe.vtrim_lsb = 0.0; dut.u_afe.vtrim_unit = 0.0;   // the model's own trim off, in either law
         foreach (vd_in[i]) adc2c_one(vd_in[i], 1'b1);
         adc2c_one(-0.060, 1'b0);
         adc2c_one( 0.060, 1'b0);
-        dut.u_afe.vtrim_lsb = lsb;
+        dut.u_afe.vtrim_lsb = lsb; dut.u_afe.vtrim_unit = unit;
         dut.u_afe.vext_p = 0.9; dut.u_afe.vext_n = 0.9;
         do_reset();
     endtask
 
     task automatic adc2_cal();
-        real vos_in [9]  = '{0.0, 0.010, -0.010, 0.040, -0.040, 0.075, -0.075, 0.120, -0.120};
-        real vos_out [2] = '{0.200, -0.200};
-        int  c0, c1;
-        $display("--- ADC-2 calibration vs comparator offset ---");
+        // offsets inside and outside the trim range: the core's law (the
+        // model's default) spans +/-16 units, about +/-34 mV at 2.1 mV a unit;
+        // the linear law +/-155 mV
+        real vos_in [9], vos_out [3];
+        int  n_in, n_out, c0, c1;
+        if (dut.u_afe.trim_law == 1) begin
+            vos_in  = '{0.0, 0.010, -0.010, 0.020, -0.020, 0.030, -0.030, 0.0315, -0.0315};
+            vos_out = '{0.040, -0.040, 0.120};
+        end else begin
+            vos_in  = '{0.0, 0.010, -0.010, 0.040, -0.040, 0.075, -0.075, 0.120, -0.120};
+            vos_out = '{0.200, -0.200, 0.200};
+        end
+        $display("--- ADC-2 calibration vs comparator offset (trim law %0d) ---", dut.u_afe.trim_law);
         c0 = n_cal_comp0; c1 = n_cal_comp1;
         foreach (vos_in[i])  adc2_one(vos_in[i], 1'b1);
         foreach (vos_out[i]) adc2_one(vos_out[i], 1'b0);

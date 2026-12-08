@@ -572,10 +572,19 @@ module sar_multi_sva #(
     input logic [N-1:0] inst_en,
     input logic [N-1:0] inst_go,
     input logic [N-1:0] inst_valid,
+    input logic [N-1:0] inst_fresh,   // sampled since it last became active
     input logic [N-1:0] inst_sample,
     input logic         valid,
     input logic         sample
 );
+    // inst_fresh (one flop per instance on sar_clk): never set after an edge at
+    // which the instance was inactive, and it rises only after the instance sampled
+    a_fresh_needs_active: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_fresh & ~$past(inst_en)) == '0)
+        else $error("instance fresh %b although inactive at the last edge (enabled %b)", inst_fresh, $past(inst_en));
+    a_fresh_by_sampling: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_fresh & ~$past(inst_fresh) & ~$past(inst_sample)) == '0)
+        else $error("instance fresh %b without having sampled (samples %b at the last edge)", inst_fresh, $past(inst_sample));
     a_start_together: assert property (@(posedge sar_clk) disable iff (!rstn)
         (inst_go == '0) || (inst_go == inst_en))
         else $error("ADC instances start apart: go %b, enabled %b", inst_go, inst_en);
@@ -584,9 +593,12 @@ module sar_multi_sva #(
         (inst_go & ~inst_en) == '0)
         else $error("disabled ADC instance started: go %b, enabled %b", inst_go, inst_en);
 
+    // An active instance counts only once it has sampled since it last became
+    // active (inst_fresh): one enabled while a capture waits must not bring in
+    // the result it held from before it was disabled (the stale lane).
     a_valid_all_enabled: assert property (@(posedge sar_clk) disable iff (!rstn)
-        valid == ((inst_en != '0) && ((inst_valid | ~inst_en) == '1)))
-        else $error("valid %b, instance valids %b, enabled %b", valid, inst_valid, inst_en);
+        valid == ((inst_en != '0) && (((inst_valid & inst_fresh) | ~inst_en) == '1)))
+        else $error("valid %b, instance valids %b, fresh %b, enabled %b", valid, inst_valid, inst_fresh, inst_en);
 
     a_sample_any_enabled: assert property (@(posedge sar_clk) disable iff (!rstn)
         sample == ((inst_sample & inst_en) != '0))
@@ -595,5 +607,6 @@ endmodule
 
 bind sar_adc sar_multi_sva #(.N(NUM_ADC_INSTANCES)) u_sar_multi_sva (
     .sar_clk(sar_clk), .rstn(rstn), .inst_en(inst_act), .inst_go(inst_go),
-    .inst_valid(inst_valid), .inst_sample(inst_sample), .valid(valid), .sample(sample)
+    .inst_valid(inst_valid), .inst_fresh(inst_fresh), .inst_sample(inst_sample),
+    .valid(valid), .sample(sample)
 );
