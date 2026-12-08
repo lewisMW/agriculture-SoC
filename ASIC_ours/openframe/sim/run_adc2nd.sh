@@ -27,16 +27,25 @@
 # The improved macros. The runner reads the cell of each of the second
 # peripheral's converters from ADC/sar_adc_2nd.v and judges what the program
 # printed with their control bits set (of_adc2nd_aux_mon.sv watches the pins):
-#   converter 0 with the zero (sar_macro_z, sar_macro_zb, sar_macro_zg, sar_macro_zg2): "zero2"
+#   converter 0 with the zero (sar_macro_z, sar_macro_zb, sar_macro_zg and its revisions sar_macro_zg2, ...): "zero2"
 #     must read mid-scale in lane 0 (0x7F or 0x80), that sampling must have gone
 #     through samplez, and samplep and samplez must never have been high
 #     together;
-#   converter 1 with the lift (sar_macro_g, sar_macro_zg): lift must have gone
+#   converter 1 with the lift (sar_macro_g, sar_macro_zg*): lift must have gone
 #     to 11 and back to 00, each time while converter 1 waited;
-#   converter 1 with the zero (sar_macro_zg; register bit 10): "zl2" must read
+#   converter 1 with the zero (sar_macro_zg*; register bit 10): "zl2" must read
 #     mid-scale in lane 1, through samplez;
-#   converter 0 with the lift (sar_macro_zg; register bits [3:2]): its lift must
+#   converter 0 with the lift (sar_macro_zg*; register bits [3:2]): its lift must
 #     have gone to 10 and back to 00, each time while converter 0 waited.
+#   every converter, the firmware's dither ("dither2", sensing_adc.h, h = 2 about the
+#     reset code): the trims its macro got at its samplings, by the macro's comparator
+#     (read from the macro's CDL: a subcircuit <cell>__comparator_bin or not): on
+#     comparator_bin (sar_macro_zg2) the code stepped by one with the two pins
+#     complementary, 15/16 17/14 16/15 15/16 14/17 13/18 (trima/trimb); on the
+#     team's comparator units, two codes a step, 15/16 12/20 14/18 16/16 18/14 20/12. (The
+#     override registers put back afterwards: the program checks them; no sampling follows.)
+#     A program built for the other comparator (e.g. SW_DEFS=SENSING_ADC_BIN_LANES_2ND=0
+#     on sar_macro_zg2: the control) fails it.
 # AUXNEG=zero, lift, zero1 or lift0: negative controls, converter 0's selection,
 # converter 1's lift, converter 1's selection or converter 0's lift held: the
 # run must FAIL (exits 0 only if it does).
@@ -50,18 +59,25 @@ export MAKE_ARGS="PROJ_SW_DIR=$(cd "$SD/../sw/testcodes" && pwd) ${MAKE_ARGS:-}"
 export TIMEOUT_NS="${TIMEOUT_NS:-40000000}"
 # the cell of each converter of the second peripheral (the mirrored cell <cell>_r counts as <cell>)
 A2V="$SD/../../../agriculture_soc_main/ADC/sar_adc_2nd.v"
-K0="$(sed -n 's/^    \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
-K1="$(sed -n 's/^            \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
+K0="$(sed -n 's/^    \(sar_macro[a-z0-9_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
+K1="$(sed -n 's/^            \(sar_macro[a-z0-9_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
 [ -n "$K0" ] && [ -n "$K1" ] || { echo "run_adc2nd.sh: the macros of $A2V were not found by their u_afe lines"; exit 2; }
 # which control each converter's macro has: the zero on the input side, the lift
-Z0=; case "$K0" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg2) Z0=1 ;; esac
-Z1=; case "$K1" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg2) Z1=1 ;; esac
-G0=; case "$K0" in sar_macro_g|sar_macro_zg|sar_macro_zg2) G0=1 ;; esac
-G1=; case "$K1" in sar_macro_g|sar_macro_zg|sar_macro_zg2) G1=1 ;; esac
+# (sar_macro_zg[0-9]*: sar_macro_zg's revisions, sar_macro_zg2, ..., the same pins and logic)
+Z0=; case "$K0" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg[0-9]*) Z0=1 ;; esac
+Z1=; case "$K1" in sar_macro_z|sar_macro_zb|sar_macro_zg|sar_macro_zg[0-9]*) Z1=1 ;; esac
+G0=; case "$K0" in sar_macro_g|sar_macro_zg|sar_macro_zg[0-9]*) G0=1 ;; esac
+G1=; case "$K1" in sar_macro_g|sar_macro_zg|sar_macro_zg[0-9]*) G1=1 ;; esac
+# which comparator each macro has: comparator_bin (32 trim levels; the firmware dithers its code) or the team's
+MD="$SD/../../macros"
+bincmp() { [ -f "$MD/$1/$1.cdl" ] || { echo "run_adc2nd.sh: no $MD/$1/$1.cdl" >&2; return 2; }
+           grep -q "^\.SUBCKT $1__comparator_bin " "$MD/$1/$1.cdl"; }
+B0=; bincmp "$K0"; case $? in 0) B0=1 ;; 1) ;; *) exit 2 ;; esac
+B1=; bincmp "$K1"; case $? in 0) B1=1 ;; 1) ;; *) exit 2 ;; esac
 if [ -n "${NEG:-}" ]; then export OF_ADC2ND=0
 else
     export OF_ADC2ND=1 XRUN_OPTS="${XRUN_OPTS:-} +define+OF_HARDEN_ADC2ND"
-    MON=
+    MON=" +define+OF_ADC2ND_TRIMS"
     [ -n "$Z0" ] && MON="$MON +define+OF_ADC2ND_Z0"
     [ -n "$Z1" ] && MON="$MON +define+OF_ADC2ND_Z1"
     [ -n "$G0" ] && MON="$MON +define+OF_ADC2ND_G0"
@@ -116,6 +132,16 @@ if [ $rc -eq 0 ]; then
             echo "    converter 0 ($K0): lift went to 10 and back to 00, each time while it waited"
         else echo "    ERROR: converter 0 ($K0): lift did not go to 10 and back to 00"; rc=1; fi
     fi
+    # the dither's trims, by each macro's comparator (see the header)
+    grep -a -q '^dither2 ' "$RL" || { echo "    ERROR: the program did not print dither2"; rc=1; }
+    for c in 0 1; do
+        if [ $c = 0 ]; then K=$K0; B=$B0; else K=$K1; B=$B1; fi
+        if [ -n "$B" ]; then CMP=comparator_bin; WANT="15/16 17/14 16/15 15/16 14/17 13/18"
+        else CMP="the team's comparator"; WANT="15/16 12/20 14/18 16/16 18/14 20/12"; fi
+        GOT="$(grep -a "^\[ADC2ND\] converter $c: trims " "$RL" | sed 's/.* trims \([0-9x]*\/[0-9x]*\) .*/\1/' | paste -s -d ' ')"
+        if [ "$GOT" = "$WANT" ]; then echo "    converter $c ($K, $CMP): the dither's trims $GOT"
+        else echo "    ERROR: converter $c ($K, $CMP): the dither's trims were '$GOT', not '$WANT'"; rc=1; fi
+    done
 fi
 if [ -n "${AUXNEG:-}" ]; then
     [ $rc -ne 0 ] && { echo "NEGATIVE CONTROL ($AUXNEG held): failed, as it must"; exit 0; }

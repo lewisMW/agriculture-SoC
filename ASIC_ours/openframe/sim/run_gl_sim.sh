@@ -269,7 +269,7 @@ if [ -n "${RTL:-}" ]; then
     fi
 else
     [ -n "${OF_ADC2ND:-}" ] && { echo "OF_ADC2ND needs RTL=1 (a netlist has the peripherals it was built with)"; exit 2; }
-    A2ND=0; grep -q -E "^ *sar_macro[a-z_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
+    A2ND=0; grep -q -E "^ *sar_macro[a-z0-9_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
 fi
 [ "$A2ND" = 1 ] || A2ND=0
 if [ "$A2ND" = 1 ] && [ -z "${BOARD:-}" ]; then
@@ -397,7 +397,7 @@ fi
               5) pat='sensor2_wrapper[^ ]*u_adc/g_adc\[1\]\.u_afe';;
               *) pat="sensor_wrapper[^ ]*u_adc/g_adc\\[$i\\]\\.u_afe";;
           esac
-          line="$(grep -o -E "^ *sar_macro[a-z_]* +\\\\[^ ]*${pat} " "$OPENFRAME_GL_NETLIST" | head -1)"
+          line="$(grep -o -E "^ *sar_macro[a-z0-9_]* +\\\\[^ ]*${pat} " "$OPENFRAME_GL_NETLIST" | head -1)"
           [ -n "$line" ] || continue
           cell="$(echo $line | awk '{print $1}')"; n="$(echo $line | awk '{print $2}')"
           sfx=""; [ "$cell" != sar_macro ] && sfx=".u_core "

@@ -25,6 +25,10 @@
  *     one with all bits 0 again as "plain2 0x...". Judged here: they arrive, no lane 1 at a rail where it is
  *     not a zero. What the words must be depends on the macros of the build: sim/run_adc2nd.sh judges that (a
  *     zero reads mid-scale on sar_macro_z and sar_macro_zg).
+ *  7. the dither of sensing_adc.h on the second peripheral's two lanes (h = 2, about the reset code), printed as
+ *     "dither2 <clipped>": judged here, no clipping and the override registers put back; the trims each macro got
+ *     at its samplings are judged by sim/run_adc2nd.sh by the macro's comparator (on comparator_bin, sar_macro_zg2:
+ *     the code stepped by one, the two pins complementary; on the team's comparator: units, two codes a step).
  * Ends with "** TEST PASSED **" or "** TEST FAILED **". (The check texts are short: the program must fit
  * 4 kbyte.)
  *
@@ -216,6 +220,17 @@ int main(void)
     if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 2u)) bad++;
     sp_str_hex_nl("plain2 ", s2);
     SC_CHECK(bad == 0u, "aux bits: 5 conversions");
+
+    /* 7. the dither (sensing_adc.h) on the second peripheral, both lanes, h = 2 about the reset code: on a lane
+     *    of sensing_adc_bin_lanes() (comparator_bin) the code steps by one with the two pins complementary.
+     *    of_adc2nd_aux_mon.sv prints each converter's trims at its samplings and run_adc2nd.sh judges the
+     *    sequence by the macro's comparator; here: no clipping, the override registers put back */
+    d1 = R(BASE2, SENSING_ADC_TRIM_A_OVR_OFFSET); d2 = R(BASE2, SENSING_ADC_TRIM_B_OVR_OFFSET);
+    presc = R(BASE2, SENSING_ADC_TRIM_OVR_EN_OFFSET);
+    n = (uint32_t)sensing_adc_dither_mean(BASE2, 0x3u, 2u, SENSING_ADC_CENTRE_BAL, (int32_t *)tt);
+    sp_str("dither2 "); sp_dec(n); sp_nl();
+    SC_CHECK(n == 0u && R(BASE2, SENSING_ADC_TRIM_A_OVR_OFFSET) == d1 && R(BASE2, SENSING_ADC_TRIM_B_OVR_OFFSET) == d2
+             && R(BASE2, SENSING_ADC_TRIM_OVR_EN_OFFSET) == presc, "2nd dither, put back");
 
     /* as found: the second's converters off again, polling as it was */
     sensing_adc_select(BASE2, 0u);
