@@ -442,7 +442,7 @@ signoff/run_scan_check.sh $R/scan                      # scan chains, gate-level
 python3 signoff/reset_struct_check.py $R/scan/net/openframe_project_wrapper.sim.v   # reset and test-mode capture path, structure
 signoff/run_sta.sh $R/sta                              # timing in every view; slow-cold set-up at 100 ns; the comparator gates; ~8 min
 signoff/run_lec.sh $R/lec both                         # equivalence: RTL to synthesis, synthesis to routed, ~8 min
-NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, patterns simulated with SDF, ~1 h (most of it the ADC part's serial patterns)
+NET_DIR=$R/scan/net signoff/run_atpg.sh $R/atpg        # Modus stuck-at ATPG, every test simulated with SDF at two corners, about 8 min of tool time
 NET_DIR=$R/scan/net signoff/run_adc_scan_test.sh $R/adcconv   # ADC: 16 conversions, 6 calibrations through scan, ~5 min
 signoff/run_ir_drop_analog.sh $R/irdrop_analog          # the ADC's rails and reference at the measured currents, one CPU, ~14 min
 signoff/run_signal_reff.sh $R/signal_reff               # the ADC inputs' route resistance, pad pin to macro pin
@@ -503,14 +503,15 @@ database whose build inputs are not its checkout's.
 | `lvs` (`check_macro_supplies.py`), `lvsfull` (`lvs_isolate_macros.py`) | as many placements of each macro kind as configured; each supply pin on its rail; the substrate marker over every macro | a macro left without the marker; a kind too many |
 | `antenna` (`antenna_adc.py`), `macrogds` (`adc_macro_gds_check.py`) | the placements per kind; the known item per macro kind (a kind without an entry has none: every net of it over a limit fails) | a macro the check did not find, and so did not check |
 | `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening the database holds); a block without a record: none; nothing in our routing; no item of a memory block over twice its limit (`MEMORY_LIMIT_FACTOR`, default 2; `none` judges by the records alone and does not pass the verdict) | a new block or macro kind with items nobody judged; a memory block that does not meet the hardened chip's criterion |
-| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; every scan flop on no chain is in the mode-capture block (16 cells) | a scan cell stitched nowhere |
+| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; the scan cells on no chain are exactly the build's list (`build_config.py offchain`): the mode-capture block's 16 and, for each flip-flop memory kept off the chains, its address register by name and width (8 cells for 256 words: synthesis uses their scan multiplexer as the register's enable) | a scan cell stitched nowhere, by name |
 | `rom` (`run_romcheck.sh`) | the image's sha256 is the recorded one; every word of the synthesised ROM (as many as its address width gives) equals the image | a ROM that changed without its record |
 | `adcscan` (`adc_scan_map.py`, `tb_adc_scan.v`) | the macros are the configuration's; one run per sensing peripheral, each with its converters enabled | a peripheral that was never exercised |
 | `sta` (`run_sta.sh`) | one comparator clock gate per converter, each with its check lines; one ADC clock divider per sensing peripheral; every expected view | a gate or a divider that was not timed |
 | `io`, `iojudge` (`io_timing_summary.py`) | a table, and on a chip with the flash read block one judged line: clock to `gpio_out[40]`, the output pad (15 ns into 90 pF), the flash's clock to output (7 ns), the board (1 ns), the input pad (2.1 ns) and the set-up of `gpio_in[42]` within the board's 100 ns period; the same sum against the 50 ns constraint clock and the system clock it allows | a read from the flash that cannot close on the board |
+| `sampleedges` (`run_adc_sample_edges.sh`) | at each macro with the zero on the input side (`sar_macro_z` kinds) the falling edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every view, and the order they come in (the measurement script comes with the first build that has such a macro); `NONE`, with no run made, on a build without one | the two enables ending the sampling apart from the core's own switch |
 | `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
 | `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
-| `atpg` (`atpg_cutpoints.py`) | one stand-in per configured converter; one block per sensing peripheral | a converter whose decision ATPG saw as unknown |
+| `atpg` (`atpg_cutpoints.py`, `atpg_ffmem.py`) | one stand-in per configured converter; one block per sensing peripheral; a flip-flop memory's cells set apart from the fault model exactly as its size predicts; every generated test simulated | a converter whose decision ATPG saw as unknown; logic hidden in the memory's exclusion |
 | the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
 
 `signoff/chain_verdict.sh <out>` reads the result: one line per step, from the status
@@ -580,6 +581,55 @@ clocks with its comparators mocked; and the timing verdict covers shift and capt
 set-up and hold, at three corners. ATPG adds the stuck-at coverage figure (floors
 95 % for the chip, 99 % for an ADC block) and the patterns simulated with the slow
 and the fast-cold delays. No function of the chip depends on it.
+
+How the ATPG step runs since 8 Dec (`signoff/run_atpg.sh`). It took about an hour, and
+nearly all of that was two simulations of the ADC block's tests with every bit shifted
+through the scan pins, one SDF corner after the other (27 of 33 minutes on build 6; the
+tool itself generates the whole chip's 500 tests in under a minute). Now every test is
+simulated with parallel scan load (the flops loaded and unloaded directly, so a test
+costs its capture cycles: the ADC block's 74 tests are 898 cycles, under a minute), and
+the first tests are also simulated serially, every bit through the scan pins (three for
+an ADC block: the scan chain test, which shifts both transitions through every flop of
+every chain, and two logic tests with their load, capture and unload hand-overs: 8601
+cycles, three to five minutes on a loaded machine). Both sets run at both corners, the
+corners side by side, each simulation under the first simulator licence slot it gets.
+The verdict is as strict as it was: the coverage floors, every generated test simulated
+(the count is compared), no miscompare, no corner left out. On build 7's routed netlist the whole step passes in 17
+minutes on a loaded machine, about 7 of them the tools' own time and the rest waiting
+for a simulator slot: the chip 518 tests at 98.82 %, 4904 cycles a corner; the ADC block
+74 tests at 99.98 %, 898 cycles a corner, and its first three tests serially; no
+miscompare anywhere. The same tests simulated on a copy of the netlist with one gate of
+the ADC block changed fail in the parallel set (13 failed tests, 41 miscompares at each
+corner). A simulation takes the simulator lock its lane has (`CHAIN_LOCK_XCELIUM`); two
+corners run side by side only when `ATPG_XCELIUM_LOCKS` names two locks.
+
+A memory built from flip-flops is off the scan chains, and scan can neither load nor
+observe it: left in the whole-chip ATPG, the 256-word data memory is 110,000 faults no
+scan test can reach, and the coverage stops near 67 %. `signoff/atpg_ffmem.py` gives it
+the treatment a memory block has always had, openly: the storage flops, their clock
+gates and the read multiplexer (found by the wiring: the cells between the storage
+flops and the 32 read-data nets) are set apart from the fault model by a fault rule,
+counted, and checked against the memory's size so that nothing else can hide in the
+exclusion (the storage flops must be exactly the records' 32 a word; every cell of the
+read multiplexer and of the write paths is verified after the search; an ordinary cell
+put into either set fails; the tool must have taken out exactly the rule's instances and
+the predicted faults, 2 a connected pin). The write paths into the array, the address
+register with its decode and the pins that take the read data stay in the fault model
+and their coverage is printed apart. The floor of 95 % is judged on the tool's own
+test-mode figure, as for a chip with memory blocks, whose write-side logic the tool
+holds inactive in the same way; the figure with the write paths counted in is printed
+beside it and has no floor. The tool generates on a copy of the netlist in which the
+storage flops are black boxes (on the netlist as it is the generation does not end in
+15 minutes); every test is simulated on the true netlist, the first two serially as
+well. On the synthesis netlist of build 10 (Modus only, no routed netlist yet): 14,688
+cells and 109,888 faults set apart, to the fault as predicted; 98.58 % by the tool's
+figure, 95.92 % with the write paths (7,786 faults, none testable by scan) counted in;
+the address decode 15.5 % tested. What tests the array, its write paths, the rest of
+the decode and the read data is what tests the memory blocks: the boot ROM's read-back
+sum of the program it loads (the instruction memory), the firmware memory test and the
+gate-level runs: a functional test, not a scan test. (Putting the array on the scan
+chains instead, which would test those faults by scan, is being tried behind a switch of
+its own and is not merged as this is written.)
 
 `run_stream_out.sh` has no default for `PDK_ROOT=` and stops without it: it merges
 the standard cells' GDS from that PDK copy. For the ChipFoundry run it is
