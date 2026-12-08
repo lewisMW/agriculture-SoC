@@ -128,8 +128,9 @@
 # The VALUES: every line of the logger's form ("t=<n> adc 1h=<code> ...") is
 # checked by board_value_check.py: against the ideal codes of the inputs with
 # BOARD_ADCV=1, otherwise against the codes the converters' model reports; one
-# capture a line, in order (a repeated or stale sample fails). A line that
-# matches no capture is FAIL.
+# capture a line, in order (a repeated or stale sample fails), and the RTC
+# seconds the lines print step by the program's period. A line that matches no
+# capture, or a step that is not the period, is FAIL.
 # Exits 0 on PASS (with EXPECT_FAIL=1: on the expected FAIL), 1 otherwise, 2
 # when nothing was simulated.
 # =====================================================================
@@ -324,7 +325,9 @@ grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration
 ENDS=; [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}${XIP_HELD:-}" ] && ENDS="no end of test"
 grep -a "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" | grep -v -e "${ENDS:-^\$}" | grep -q . && fail "errors (above)"
 # what the program printed: each logger line's codes against the converters (board_value_check.py)
-python3 "$SD/board_value_check.py" "$RL" || fail "a printed ADC value is not what its converter converted from its input (above)"
+# (not the RTC period for a program run from the flash: it may print a line slower than one period)
+PERIOD_ARG=--period; [ -n "${XIP:-}${XIP_TEST:-}" ] && PERIOD_ARG=
+python3 "$SD/board_value_check.py" "$RL" $PERIOD_ARG || fail "what the program printed is not what the converters converted from their inputs, or not at the RTC period (above)"
 [ -n "${BOARD_ADCV:-}" ] && ! grep -a -q "^\[ADCV\] [0-9]" "$RL" && fail "BOARD_ADCV=1 and no converter input was reported"
 
 if [ -n "${EXPECT_FAIL:-}" ]; then

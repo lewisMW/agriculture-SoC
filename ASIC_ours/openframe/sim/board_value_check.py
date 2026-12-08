@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board_value_check.py <run log> [--tol <codes>]: the VALUES a board program printed on UART2.
+"""board_value_check.py <run log> [--tol <codes>] [--period]: the VALUES a board program printed on UART2.
 
 run_board_sim.sh's own verdict counts the program's lines; this checks what they say. Every line of
 the logger's form ("t=<n> adc 1h=<code> 3h=<code>", any converters, 'h' or not) is checked against
@@ -11,7 +11,11 @@ the converters themselves, in order:
     a line must be the code that converter converted at one capture (the sample times are the frame
     model's sines, 5 kHz + 700 Hz a converter, so the converters differ).
 Successive lines must come from successive captures (a capture strictly later than the one of the line
-before): a sample printed twice, or a stale one, fails. A converter is taken from the model's instance
+before): a sample printed twice, or a stale one, fails. With --period, the RTC's seconds the lines print
+("t=<n>", read when the line is printed) must step by the program's own period ("a sample every <p> s" in
+its first line) to within one second: a sample taken by anything but the RTC's alarm at that period (the
+missed-alarm watchdog standing in for an alarm that is never re-armed, a wrong prescale) fails. (Not for a
+program too slow to print a line within one period, as one run from the flash may be.) A converter is taken from the model's instance
 path: u_adc/u_afe is converter 0, g_adc[<i>] converter i (the first sensing peripheral only).
 Exit 0: every line matched, or the program printed no such line (nothing to check: said so); 1: a line
 matches no capture, or lines were printed and the run has no capture to check them against.
@@ -21,6 +25,7 @@ import sys
 
 ADCV = re.compile(r'^\[ADCV\] (\d+)(?: ns)? adc(\d) vd (-?[0-9.]+) ideal (-?[0-9.]+)')
 REP = re.compile(r'sar_macro_model: (\d+)(?: ns)? (.*?) +conversion \d+ code 0x([0-9a-fA-F]{2})')
+PERIOD = re.compile(r'^\[BOARD\] UART2 prog: .*a sample every (\d+) s')
 PROG = re.compile(r'^\[BOARD\] UART2 prog: t=(\d+) adc((?: \d+h?=\d+)+)\s*$')
 VAL = re.compile(r' (\d+)(h?)=(\d+)')
 
@@ -113,6 +118,17 @@ def main():
             if mode == 'adcv' else "against the codes the converters converted")
     print("    BOARD VALUES: %d lines, %d values checked %s, %d captures; %d lines match none"
           % (len(prog), nval, kind, len(caps), bad))
+    # the RTC's seconds: the program's period between two lines
+    per = [int(m.group(1)) for m in (PERIOD.match(x) for x in lines) if m]
+    if '--period' in a and per and len(prog) > 1:
+        ts = [int(m.group(1)) for _, m in prog]
+        off = [(a, b) for a, b in zip(ts, ts[1:]) if abs(b - a - per[0]) > 1]
+        if off:
+            bad += 1
+            print("    BOARD VALUES: ERROR: the lines' RTC seconds %s do not step by the program's period, %d s (%s)"
+                  % (' '.join(map(str, ts)), per[0], ', '.join('%d -> %d' % ab for ab in off[:3])))
+        else:
+            print("    BOARD VALUES: the lines' RTC seconds step by the program's period, %d s (%s)" % (per[0], ' '.join(map(str, ts))))
     return 1 if bad else 0
 
 
