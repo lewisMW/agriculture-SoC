@@ -43,6 +43,13 @@ set_db $hold_flops .dft_dont_scan true
 define_test_signal -name TEST  -active high -shared_input -hookup_pin u_nanosoc_chip/test_i -function test_mode -index 0 $TEST
 # a test clock's hookup must be a driver: u_gpio_cfg_38/io_in drives pad_clk_i (u_nanosoc_chip/clk_i is a load)
 define_test_clock -name CLK -hookup_pin u_gpio_cfg_38/io_in $CLK
+# The debug port's clock, SWDCK (gpio 20), clocks the debug logic's flops, which make
+# up chain_TOP_1 (107 flops on build 6; constraints_scan.sdc times it as scan_swdclk).
+# Defined here as CLK is; until 8 Dec Genus inferred it from the flops it reaches, as
+# a test clock domain named after the port ("gpio_in[20]"): the same port and chain,
+# now under its own name.
+set SWDCK gpio_in[20]
+define_test_clock -name SWDCK $SWDCK
 # NRST is held high (test_mode), not async_set_reset: pulsing it clears cfg_scan in
 # u_nanosoc_chip_cfg and drops the chip out of scan mode (DFT-320 on SE). Reset tree is not ATPG-covered.
 define_test_signal -name NRST  -active high -hookup_pin u_nanosoc_chip/nrst_i -function test_mode -index 1 $NRST
