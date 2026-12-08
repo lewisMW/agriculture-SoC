@@ -5,6 +5,10 @@ ChipFoundry's development board (the Caravel development board, revision 5B, wit
 your own. It gathers the board and firmware rules that the design reviews of 28 Nov to 8 Dec 2026 found, each
 with the condition it was measured or derived at, and the bring-up sequence that follows from them.
 
+**Changed on 8 Dec 2026 (afternoon)**, after three studies of the converters' accuracy and input range
+(called below "the common-mode study", "the accuracy study" and "the pad-sharing study"): rules A2, A5, T2, C1, U1,
+U2 and F1 changed; A7, A8 and U5 are new; section 3 has new circuits. Changed and new rows are marked so.
+
 **Nothing here has been measured on silicon.** Every number comes from simulation of the macros' transistor-level
 netlists (Spectre, the PDK's models), from the gate-level netlist of the layout, or from the PDK's own data, as
 each rule says. Where silicon may differ, the rule says how to check it on the bench.
@@ -27,11 +31,13 @@ supply where they matter. One LSB is 1.8 V / 128 = 14.1 mV of differential input
 | Rule | What | Measured at | Why |
 |---|---|---|---|
 | A1 | Nothing above 1.8 V and nothing below 0 V on pads 12, 13, 15, 16 and 17, for **both** macro kinds, at any time, the board unpowered included. Divide every sensor whose output can exceed 1.8 V, and clamp every input that can be driven from outside: a series resistor and low-leakage diodes to the 1.8 V rail and to ground (for example a BAV199 pair behind 1-10 kohm). | Spectre, both macros on one pad, 150 ohm pad resistor; tt, ss, ff agree within 0.02 V | The thick-oxide switch protects only itself: the comparator behind the top plate is a 1.8 V device and sees the input during sampling (3.31 V at a 3.3 V input on both kinds). The pads clamp only at VDDIO (3.3 V) plus a diode. Below about -0.3 V the switches' junctions inject into the substrate that all four converters share. |
-| A2 | Source resistance of each input: **at most about 15 kohm** while both converters of the pair sample (the reset setting), **about 30 kohm** with one converter of the pair switched on (`adc_inst_en`), **or at least 10 nF from each input pin to ground** (100 nF recommended), **or** a longer sampling phase (`adc_samplediv` 60 for 100 kohm, 255 for about 500 kohm, both converters on). With a capacitor, space the samples by several times the source resistance times the capacitor. | Spectre, both macros' netlists on one pair, 150 ohm pad, 9.6 ohm route, 1.6 us sampling, full-range step 0.2 -> 1.6 V; half an LSB at 15 kohm (tt), 14 kohm (ss 100 C); 10 nF: 0.17 LSB at 1 Mohm, 100 nF: 0.01 LSB | Each pin drives two sampling arrays at once (about 9.7 pF each) whose top plates still hold the previous conversion's voltage; the step must settle through the source within the sampling phase. 47 kohm without a capacitor reads 18 LSB wrong. |
+| A2 (changed) | **100 nF from every ADC input pin to ground** (pads 12, 13, 16, 17), next to the pin: the rule, not one choice among several. After a step of the source, space the samples by several times the source resistance times 100 nF (47 kohm: 4.7 ms). Only a board that cannot take the capacitor falls back to: one converter per pair, the thick-oxide one (U1), with a source of at most about 30 kohm (15 kohm with both converters of the pair on), or several quick triggers keeping the last sample. A longer `adc_samplediv` helps converters 1 and 3 only. | Spectre, both macros' switch netlists on one pair, 150 ohm pad, 9.65 pF per macro, 1.4 V step: with 100 nF the pin moves at most 0.27 mV (0.02 LSB). Without it, ff 100 C, 15 kohm, the reset 1.6 us sampling: converters 0/2 read 97 mV (6.9 LSB) off, converters 1/3 3.3 mV (0.2 LSB); ff 60 C, 47 kohm: 65 mV off on 0/2 after 8 us of sampling and still 65 mV after 51 us. Held top plates drift between triggers (tt 27 C: 1.2 V to 0.74 V in 3 s; ff 100 C: to 0.32 V). Earlier figures (tt, ss): half an LSB at 15 kohm with both converters, 30 kohm with one (the accuracy study; review round 4) | Each pin drives two sampling arrays at once whose top plates hold an old voltage, so every sample starts with a kick that must settle through the source. On fast silicon from about 60 C the 1.8 V switch (converters 0 and 2) loses its gate boost within 1 to 8 us of sampling and turns itself off, so a longer sampling phase does not rescue a high source resistance there. Because the held plates drift between triggers, the first sample of every trigger sees a full step even from a sensor at DC. |
 | A3 | The reference (pad 15) from a **stiff 1.8 V source: 100 ohm or less at DC**, with **10 uF and 100 nF at the pin**. **Never a resistor divider.** Use the same 1.8 V supply that feeds `vccd2`, or a reference IC powered from the board's supplies; never above `vccd2`. | ngspice model of board, package and on-chip routes with the macros' measured charge (23 pC a conversion each); Spectre of four cores on the routed reference network, ss 100 C | Four converters take about 13 uA from the reference at the fastest rate; 500 ohm already costs half an LSB of gain at full scale, 10 kohm nine LSB. The reference drives the bit-switch devices directly. |
 | A4 | The reference present **from power-up**, before the first conversion (the chip converts by itself about 7 s after reset, see F1). If it must be switched: polling off first, then one discarded conversion after it settles. | Spectre, `sar_macro` schematic, reference applied after a sample | A reference applied after a conversion sampled without it lifts the held top plate by 1.9 V, putting 2.2-3.4 V on a thin-oxide sampling transistor until the next sample. |
-| A5 | Input common mode `(VINP + VINN) / 2` **at least 0.70 V**. For a single-ended sensor on VINP, bias VINN at about **1.40 V** from the same 1.8 V (for example 100 kohm from 1.8 V and 357 kohm to ground, 100 nF at the pin): VINP from 0 to 1.8 V then gives codes 28 to 156. | Spectre, the comparator, buffers and latch of the candidate's core, 0.5 mV input, 400 ns window: decision in 81-109 ns at 0.70 V (fs, ss, -40 C), none at 0.65 V | Below about 0.7 V the comparator does not decide within the half period at cold slow corners. VINN at 1.2 V (an older note) lets the common mode fall below the floor for VINP under 0.2 V. |
+| A5 (changed) | Input common mode `(VINP + VINN) / 2` **at or above the floor of the `adc_clkdiv` in use** (T2): about **0.67 V at 4** (the reset value), 0.64 V at 8, 0.62 V at 16, **0.59 V at 32** (worst corner, fs -40 C; about 0.45 V at room temperature). For a single-ended sensor on VINP: either VINN at about **1.40 V** with `adc_clkdiv` 4, or VINN at **1.20 V** with `adc_clkdiv` **32** (16 is enough from a common mode of 0.62 V, VINP at or above 0.04 V); either way VINP may then run from 0 to 1.8 V at every corner. Bias VINN from the same 1.8 V (1.40 V: 100 kohm from 1.8 V and 357 kohm to ground; 1.20 V: 100 kohm and 200 kohm), 100 nF at the pin. | Spectre on the core's comparator, buffers and latch (schematic, times 1.6 for extraction), 0.5 mV input: decision at CM 0.70 / 0.65 / 0.60 / 0.55 V in 117 ns / 0.38 us / 1.5 us / 7.5 us (fs -40 C), 12.9 ns / 28 ns / 74 ns / 0.22 us (tt 27 C), every decision right. Closed loop, fs -40 C, VINN 1.2 V, VINP 0 V: 6 LSB off at 400 ns, exact at 3.2 us. The extracted core at fs -40 C and a 3.2 us half period converts at CM 0.60 V and 0.55 V within 1 LSB of ideal (the extraction's known gain and offset) (the common-mode study) | The comparator is slow at a low common mode, not stuck: below the floor it has not decided by the end of the half period. A longer half period lowers the floor. |
 | A6 | Unused input pair: tie both of its pins to the VINN bias, and switch its converters off (`adc_inst_en`). | design | Its converters would otherwise sample a floating node at every capture. |
+| A7 (new) | **A zero switch per pair:** an analog switch (one GPIO each) that joins VINP to the pair's VINN bias. Firmware closes it to calibrate (C1) and to measure the offset digitally (U5), at bring-up and in the field. | design; the accuracy study: the switch's own Ron and leakage stay inside the zero (at most 0.3 mV with 50 ohm and 5 uA) | The chip has no input short: no other way to show a converter a known zero. |
+| A8 (new) | **Codes of a single-ended sensor.** A 0-1.8 V sensor against a fixed VINN gets **128 of the 256 codes wherever VINN sits** (full scale is +/- VREF across the two inputs). For more: VREF and VINN both at a stiff **1.3-1.4 V** (codes 0-177 at 1.3 V, 0-165 at 1.4 V; `adc_clkdiv` at least 16 at 1.3 V, 8 at 1.4 V); or **one op-amp per pair as a differential driver** (all 256 codes, common mode fixed at 0.9 V): section 3. | the common-mode study: the bit drivers run on VREF and reach a quarter LSB in 167 / 337 / 678 ns at VREF 1.8 / 1.4 / 1.2 V (schematic, ss -40 C; extraction adds 30-60 %); the op-amp driver is derived, not simulated | Codes are set by VREF and the input range; the comparator's offset in LSB grows by 1.4 at a 1.3 V reference (the trim still covers it). |
 
 ### Supplies, reset and test pins
 
@@ -49,7 +55,7 @@ supply where they matter. One LSB is 1.8 V / 128 = 14.1 mV of differential input
 | Rule | What | Measured at | Why |
 |---|---|---|---|
 | T1 | Clock on pad 38: a 3.3 V CMOS square wave, 10 MHz as designed (the boot ROM's 38,400 baud, the RTC's reset prescaler and the ADC's reset dividers assume it). Timing holds to about a 57 ns period at the worst corner. | static timing of the layout, all corners | The pad's input threshold is 70 % of 3.3 V: a 1.8 V clock does not toggle it. At another frequency the serial port runs at f/260 baud and firmware must set `rtc_prescale` to f/2. |
-| T2 | Half a period of the ADC clock **at least 400 ns**: `adc_clkdiv` (0x110) **at least 4** at 10 MHz (the reset value is 4). | Spectre, four cores on the routed reference network, ss 100 C, pad resistor 215-300 ohm: 0.012-0.100 LSB at 400 ns, 0.11-0.48 LSB at 300 ns | The reference recovers through the pad's series resistor (about 150 ohm of poly plus up to about 60 ohm of contacts) between decisions. |
+| T2 (changed) | Half a period of the ADC clock **at least 400 ns**: `adc_clkdiv` (0x110) **at least 4** at 10 MHz (the reset value is 4). For a sensor whose common mode goes below 0.67 V: **16 to 32** (floors in A5; a conversion then takes about 30 to 64 us instead of 9 us). **Never above 32 on a warm board** with the thick-oxide converters: their held sample droops over a long conversion. | Spectre, four cores on the routed reference network, ss 100 C, pad resistor 215-300 ohm: 0.012-0.100 LSB at 400 ns, 0.11-0.48 LSB at 300 ns. Hold over a conversion, `sar_macro_hv`: 1.3 LSB at `adc_clkdiv` 255 (520 us) at ff 85 C, 6.2 LSB at ff 125 C; about 0.16 LSB at 32, ff 85 C (`sar_macro`: 0.12 and 0.47 LSB at 255) (the common-mode study) | The reference recovers through the pad's series resistor between decisions; a longer half period gives the comparator time at a low common mode; the held sample leaks away over a long conversion on hot silicon. |
 | T3 | Sampling phase **at least 400 ns**: it is 2 x `adc_samplediv` (0x114) clock cycles, so `adc_samplediv` at least 2 at 10 MHz (at least 4 when `adc_clkdiv` is 1). The reset value 8 gives 1.6 us. | Spectre, both macros on one pair, stiff source: at 200 ns the 1.8 V switch errs by up to 5.9 LSB (ss 100 C) | The 1.8 V switch settles more slowly than the thick-oxide one, so a short phase shows on converters 0 and 2 only. |
 | T4 | Change `adc_clkdiv`, `adc_samplediv`, `adc_inst_en` and the trim override (0x138-0x140) only with polling paused (`rtc_ctrl` 0x228 bit 0 = 0) and the ADC idle (status 0x004 bits [3:2] = 0). | RTL simulation of the peripheral | A converter enabled while a capture waits can deliver its old result in its lane. |
 
@@ -57,7 +63,7 @@ supply where they matter. One LSB is 1.8 V / 128 = 14.1 mV of differential input
 
 | Rule | What | Measured at | Why |
 |---|---|---|---|
-| C1 | Calibrate a pair **only with its two inputs held equal** (VINP = VINN, at a common mode of 0.9-1.3 V), for example a mux channel or an analog switch that joins the pair to the VINN bias. The chip has no input short of its own. | RTL and Spectre: the calibration keeps the sampling switches closed and nulls whatever difference the pins carry; a converter calibrated on a live input read 9-10 LSB off its uncalibrated partner (behavioural model) | Both converters of the pair then agree on the same wrong code, so comparing them does not reveal it. |
+| C1 (changed) | Calibrate a pair **only with its two inputs held equal** (VINP = VINN, at a common mode of 0.9-1.3 V): close the pair's zero switch (A7). The chip has no input short of its own. | RTL and Spectre: the calibration keeps the sampling switches closed and nulls whatever difference the pins carry; a converter calibrated on a live input read 9-10 LSB off its uncalibrated partner (behavioural model) | Both converters of the pair then agree on the same wrong code, so comparing them does not reveal it. |
 | C2 | `adc_cal` (0x10C) is a level: set the pair's bits, trigger once, wait until the sample arrives, **clear `adc_cal`**, then take one more conversion and discard it. | RTL | Every conversion that starts while a bit is set calibrates (and returns 0x00 in that lane); each trigger runs two conversions. |
 | C3 | After a calibration read the code of each converter (`adc_trimb`, 0x134, `SENSING_TRIM_LANE`). **Reject 0 or 31** (`SENSING_TRIM_AT_END`): see the bring-up step 11 below. The range is **about +/-34 mV** (extracted macros, tt; 34-40 mV at ss and ff), about 3.5 times the comparator's offset sigma of 9.6 mV. | mixed-signal runs of the extracted macros; Monte Carlo of the comparator (56 dies) | An end stop means the inputs were not equal, a supply was missing, or (rarely, about 0.1-1 % of converters) the offset exceeds the range; that converter then reads with a constant offset that firmware can subtract. |
 | C4 | **Recalibrate after every reset**, warm resets included, or store the codes once and **restore them through the override** (`adc_trima_ovr` = 31 - code, `adc_trimb_ovr` = code in the converter's lane, then its bit in `adc_trim_ovr`, 0x138-0x140) at every boot. | RTL | A system reset clears the calibration and the override registers; `adc_inst_rst` clears that converter's calibration (not the override). The override is what lets a board that cannot short its inputs in the field calibrate once, at bring-up. Keep the two codes complementary: two high codes slow the comparator. |
@@ -67,16 +73,17 @@ supply where they matter. One LSB is 1.8 V / 128 = 14.1 mV of differential input
 
 | Rule | What | Measured at | Why |
 |---|---|---|---|
-| U1 | For continuous logging use **converters 1 and 3** (the thick-oxide switch); switch 0 and 2 off (`adc_inst_en` = 0b1010) when they are not needed. A converter that is off does not sample. | the 1.8 V switch's netlist: one transistor sees the input plus `vdda`, up to about 3.6 V, on 4.15 nm oxide while it tracks | Its lifetime under that stress is not known; the thick-oxide switch is rated for it. One converter per pair also doubles the source resistance allowed (A2). |
-| U2 | The gain is about **+1.5 %** (codes up to 2 LSB from ideal at full scale): calibrate two points in firmware (two known inputs) where it matters. | mixed-signal runs of the extracted macros, both kinds | Parasitic capacitance on the arrays' top plates. |
+| U1 (changed) | **One converter per pair for sensors: converters 1 and 3** (the thick-oxide switch), `adc_inst_en` (0x11C) = **0b1010**, written early (F1). Both converters of a pair only for runs that compare the two switch kinds. A converter that is off, or held in `adc_inst_rst`, never samples. | the 1.8 V switch's netlist: one transistor sees the input plus `vdda`, up to about 3.6 V, on 4.15 nm oxide while it tracks. Measured, the idle switch (switched off or held in reset; Spectre, ff 100 C at 1.95 V, tt, ss -40 C; 3 s idle; power-up with the pad already at 1.8 V): no device sees more than the supply or the pad (at most 1.95 V), and it loads the pad with at most 0.25 nA (the accuracy study) | The 1.8 V switch's lifetime under the tracking stress is not known; idle, it is within its rating. One converter per pair doubles the source resistance allowed (A2) and removes the 1.8 V switch's leakage load from the pin. At reset all four converters are on and the peripheral polls by itself (U4): until firmware writes 0x11C the 1.8 V switches track for 3.2 us every 5 s. |
+| U2 (changed) | The gain is about **+1.46 %** (codes up to 2 LSB from ideal at full scale). Convert codes to volts with it: `VINP - VINN = (code + 0.5 - 128) x 2 x VREF / 256 / (1 + 0.0146)`. What is left is about +/-0.35 % from process (+/-0.45 LSB at full scale); calibrate two points in firmware where that matters. | mixed-signal runs of the extracted macros, both kinds (+1.25 to +1.7 %); the top-plate capacitances from the extraction (fixed 138-140 fF of 9.65-9.76 pF); MIM density +/-11.5 % at the capacitor corners (the accuracy study) | Parasitic capacitance on the arrays' top plates divides the input charge. |
 | U3 | Inputs near 0.2 V against a VINN of 1.2-1.4 V read 0.7-1.5 LSB high, on both kinds. | Spectre, both macros, tt and ss | Input-dependent charge injection; an end effect, not a fault. |
 | U4 | Each trigger converts twice; the FIFO receives one sample per trigger, all four lanes from one capture. With no program at all the peripheral polls by itself every 5 s (from about 7 s after reset) and fills its FIFO in about 80 s. | RTL and mixed-signal runs | Firmware that starts late finds old, uncalibrated samples: clear the FIFO first (F1). |
+| U5 (new) | **For a slow sensor, average with the trim dithered:** N conversions with the converter's trim stepped symmetrically about its calibrated (or balanced) value through the override registers (0x138-0x140), then the mean code; the trims restored afterwards. Measure the offset the same way with the zero switch closed (A7) and subtract it: that also covers the converters whose offset is beyond the trim range (C3). Worst static error about **8.5 mV with one conversion, 3.1 mV with 7** (trim steps -6 to +6 units), **2.8 mV with 9, 1.9 mV with 17** (-16 to +16). | model of 60 dies with 10-20 % trim-unit errors; transistor level (schematic core, tt): the mean of 33 dithered conversions moves 0.242 code for a quarter-LSB input step, where one conversion moves a whole code or none (the accuracy study). One trim unit moves the threshold about 2.1 mV (extracted macros) | The 14 mV code is coarse for a slow sensor (an NTC divider moves about 20 mV per kelvin); the trim moves the comparator's threshold in steps much finer than a code. Change the override only with the ADC idle (T4) and keep the two codes' units summing to 16 (C4). |
 
 ### Firmware, at start
 
 | Rule | What |
 |---|---|
-| F1 | `rtc_ctrl` = 0 (polling off), `fifo_clear`, write `adc_inst_en` with the converters the board uses, calibrate (C1-C3) or restore the stored codes (C4), then set the period and switch polling back on. |
+| F1 (changed) | First: `rtc_ctrl` = 0 (polling off), wait for the ADC to be idle, write `adc_inst_en` (0x11C) with the converters the board uses (0b1010 for sensors, U1), `fifo_clear`; then `adc_clkdiv`/`adc_samplediv` for the sensors' common mode (T2, A5), calibrate with the zero switch (C1-C3) or restore the stored codes (C4), and only then set the period and switch polling back on. |
 | F2 | After a calibration check every lane with `SENSING_TRIM_AT_END`, and convert a known input once: all lanes 0x00 means C5. |
 | F3 | Print on UART2 (`sw/board_uart.h`), not on the stream port: with no host on the host-link pins the stream port takes nothing and a program waits there for ever. |
 | F4 | If samples stop or status bit 6 (conversion timed out) is set: pulse `adc_inst_rst` (0x124) for the converters concerned (write their bits, then 0), then recalibrate or restore. |
@@ -106,16 +113,29 @@ differs on J10.1-7 and in its UART buffers).
 
 ## 3. Sensor circuits
 
-- **Single-ended sensor, 0 to 1.8 V output, source under 15 kohm:** sensor -> 1 kohm -> VINP, 100 nF from VINP to
-  ground; VINN at 1.40 V from 100 kohm / 357 kohm on the 1.8 V and 100 nF. Codes 28 (0 V) to 156 (1.8 V).
-- **Sensor on 3.3 V (output up to 3.3 V):** divide by 2 (two 10 kohm resistors, so about 5 kohm of source), 100 nF
-  at VINP, and a BAV199 to +1V8 and ground behind the divider if the sensor can be powered while the chip is not.
+Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero switch per pair (A7).
+
+- **Single-ended sensor, 0 to 1.8 V output:** sensor -> 1 kohm -> VINP; VINN at 1.40 V (100 kohm / 357 kohm on the
+  1.8 V) with `adc_clkdiv` 4, codes 28 (0 V) to 156 (1.8 V); or VINN at 1.20 V (100 kohm / 200 kohm) with
+  `adc_clkdiv` 32 (A5), codes 43 (0 V) to 171 (1.8 V). Either way 128 codes (A8).
+- **More codes, single-ended (new):** VREF and VINN both from a stiff 1.3-1.4 V reference (a reference IC on the
+  board's supply, 100 ohm or less, 10 uF and 100 nF at pad 15; VINN through 1 kohm from that node with its own
+  100 nF), `adc_clkdiv` at least 16 (1.3 V) or 8 (1.4 V). Codes 0 to 177 (1.3 V) or 0 to 165 (1.4 V) for 0-1.8 V.
+  Not yet simulated on the extracted macros.
+- **All 256 codes (new; derived, not simulated):** one dual op-amp per pair on the 1.8 V rail (rail-to-rail input and
+  output): a follower drives VINP with the sensor, an inverting stage around 0.9 V (two equal resistors, the
+  non-inverting input at 0.9 V from the reference) drives VINN = 1.8 V - sensor. The difference spans +/-1.8 V, the
+  common mode stays at 0.9 V (no floor), the source impedance is low, and the op-amp's rail limits the inputs to
+  1.8 V. Each output through about 100 ohm into the pin's 100 nF (isolation). Expected errors: about 0.2 % of gain
+  from 0.1 % resistors and 0.1-0.7 LSB of offset from the op-amp: remove both with a two-point calibration (U2).
+- **Sensor on 3.3 V (output up to 3.3 V):** divide by 2 (two 10 kohm resistors, so about 5 kohm of source), and a
+  BAV199 to +1V8 and ground behind the divider if the sensor can be powered while the chip is not.
 - **Resistive sensor (NTC, LDR, soil probe):** a divider from the reference node, so that the reading is
-  ratiometric; at most about 15 kohm seen from the pin, or 100 nF at the pin.
-- **High-impedance sensor (100 kohm to 1 Mohm):** 100 nF at the pin and samples spaced by several times
-  R x 100 nF, or one converter per pair and `adc_samplediv` up to 255.
-- **Calibration input:** an analog switch (or a jumper at bring-up) that joins VINP to VINN of the pair, so that
-  firmware can calibrate (C1).
+  ratiometric.
+- **High-impedance sensor (100 kohm to 1 Mohm):** the 100 nF at the pin carries it; space the samples by several
+  times R x 100 nF.
+- **Zero switch (new, A7):** a low-leakage analog switch (Ron about 50 ohm or less) from VINP to the pair's VINN node,
+  driven by a spare GPIO: closed for calibration (C1) and for the digital offset (U5), open otherwise.
 
 ## 4. Bringing the chip up, step by step
 
@@ -137,15 +157,17 @@ differs on J10.1-7 and in its UART buffers).
    board's UART buffer off, and leaves ACBUS1, the chip's reset, alone; `sw/README.md`, "Writing the board's
    flash", has the recipe, the SWD commands and what is still untested). Fallback: hold RESET (J10.1 to ground) and program the flash with any
    3.3 V SPI programmer on J7. After writing, RESET: `flash: loaded`, then the program.
-6. **Firmware's first lines:** F1 to F5; drive the LED (pad 43) high, drive unused port pins low (not pads 1-4, which
-   the USB chip drives, nor the flash's 39-42).
-7. **Converters alive.** With polling off, trigger once: four lanes, none 0x00 or 0xFF with the inputs at mid-range.
-   All 0x00: C5 (`vccd2` missing).
-8. **Calibrate.** Join each pair's VINP to VINN (C1), set both of its `adc_cal` bits, trigger, wait, clear, discard
-   one conversion (C2). Read 0x134: each code between 1 and 30 (C3). Convert the joined input: every lane 127 to 129.
+6. **Firmware's first lines:** F1 to F5 (0x11C = 0b1010 among the first writes); drive the LED (pad 43) high, drive
+   unused port pins low (not pads 1-4, which the USB chip drives, nor the flash's 39-42).
+7. **Converters alive.** With polling off and all four converters on for this step only, trigger once: four lanes,
+   none 0x00 or 0xFF with the inputs at mid-range. All 0x00: C5 (`vccd2` missing). Then back to 0b1010 (U1).
+8. **Calibrate.** Close each pair's zero switch (A7, C1), set the `adc_cal` bits of the converters in use, trigger,
+   wait, clear, discard one conversion (C2). Read 0x134: each code between 1 and 30 (C3). Convert the zero: 127 to
+   129. With the dithered average (U5) the zero's mean code is the offset to subtract; store it with the codes (C4).
 9. **Linearity check.** VINP at the reference node against VINN at 1.40 V: about 156; VINP at 0.3 V: about 50; between
    them the codes follow `128 + 128 x (VINP - VINN) / 1.8` to within about 2 LSB (U2, U3).
-10. **Sensors.** Connect them last, within A1 and A2. Log on converters 1 and 3 (U1).
+10. **Sensors.** Connect them last, within A1 and A2 (100 nF at every input pin). Log on converters 1 and 3 (U1);
+    for a sensor whose common mode goes below 0.67 V set `adc_clkdiv` 16 to 32 (A5, T2).
 11. **A calibration ended at 0 or 31.** Check, in order: `vccd2` at J11.21 (C5); the reference at J10.26; the
     pair's two pins equal and their common mode 0.9-1.3 V during the calibration (C1, A5); `adc_clkdiv` at least 4
     (T2). Calibrate again with the pair joined. Still at the same end while the other converter of the pair is not:
@@ -166,5 +188,6 @@ differs on J10.1-7 and in its UART buffers).
 
 The pad's series resistance (150 to about 290 ohm), the comparator's offset spread and the trim range, the real
 power-on-reset delay and supply ramps on the board, the source-resistance limits (simulated on the schematic;
-extraction adds about 10 %), the flash programming path at speed on a real board, and the lifetime of the 1.8 V
-switch (U1).
+extraction adds about 10 % and slows the 1.8 V switch), how often real dies reach the fast corner where the 1.8 V
+switch loses its boost, the trim law's uniformity on silicon (U5), the 1.3-1.4 V reference and the op-amp driver
+(section 3), the flash programming path at speed on a real board, and the lifetime of the 1.8 V switch (U1).
