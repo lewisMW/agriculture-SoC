@@ -1,12 +1,17 @@
 // =====================================================================
 // of_dead_mem.sv -- memory blocks that do not work, and a start without the boot
-// ROM, for sim/run_board_sim.sh ROMLESS=1 (a second top module beside the SoC
-// Labs testbench; it reaches into the design by name).
+// ROM, for sim/run_board_sim.sh DEADMEM= and ROMLESS=1 (a second top module
+// beside the SoC Labs testbench; it reaches into the design by name; RTL and
+// gate level, the blocks as models or as their gate netlists).
 //
 // Plusargs:
 //   +OF_KILL_DMEM, +OF_KILL_IMEM_HI, +OF_KILL_IMEM_LO, +OF_KILL_EXPRAM (both)
 //        that block's read data (Do0) is forced to +OF_DEADVAL=<hex> (default 0)
-//        from time 0: a block that does not work;
+//        from time 0: a block that does not work. Where the data memory is two
+//        blocks (the path macros OF_DMEM_LO and OF_DMEM_HI in place of OF_DMEM)
+//        +OF_KILL_DMEM kills both, +OF_KILL_DLO and +OF_KILL_DHI one each.
+//        Only the pre-hardened blocks are killed: flip-flops that stand in for
+//        part of a memory keep working, which is the point of them;
 //   +OF_ROMLESS
 //        the remap control is held at 0 from time 0, so that the processor
 //        takes its stack pointer and first instruction from the image in the
@@ -17,7 +22,7 @@
 //        The SWD path itself is not simulated.
 // =====================================================================
 `timescale 1ns/1ps
-`ifndef OF_DMEM
+`ifndef OF_IMEM_LO
 `include "openframe_gl_paths.vh"
 `endif
 
@@ -27,10 +32,21 @@ module of_dead_mem;
   initial begin
     deadval = 32'h0;
     if ($value$plusargs("OF_DEADVAL=%h", deadval)) ;
+`ifdef OF_DMEM
     if ($test$plusargs("OF_KILL_DMEM")) begin
       force `ODM_CHIP.`OF_DMEM .Do0 = deadval;
       $display("[DEADMEM] the data memory reads %08h", deadval);
     end
+`else
+    if ($test$plusargs("OF_KILL_DMEM") || $test$plusargs("OF_KILL_DLO")) begin
+      force `ODM_CHIP.`OF_DMEM_LO .Do0 = deadval;
+      $display("[DEADMEM] the data memory's lower block reads %08h", deadval);
+    end
+    if ($test$plusargs("OF_KILL_DMEM") || $test$plusargs("OF_KILL_DHI")) begin
+      force `ODM_CHIP.`OF_DMEM_HI .Do0 = deadval;
+      $display("[DEADMEM] the data memory's upper block reads %08h", deadval);
+    end
+`endif
     if ($test$plusargs("OF_KILL_IMEM_LO")) begin
       force `ODM_CHIP.`OF_IMEM_LO .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's lower block reads %08h", deadval);
@@ -49,4 +65,6 @@ module of_dead_mem;
       $display("[DEADMEM] start without the boot ROM: remap held at 0, the image's own vectors");
     end
   end
+  // what the boot ROM did with the flash, for the dead-memory verdicts
+  final $display("[DEADMEM] at the end: the flash was read %0d times", `ODM_CHIP.u_flash.reads);
 endmodule
