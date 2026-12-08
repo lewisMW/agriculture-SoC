@@ -142,7 +142,16 @@ case "${OF_MEM:-prebuilt}" in
                   [ -s "$D512/layout/gds/DFFRAM512x32.gds" ] || { echo "no $D512/layout/gds/DFFRAM512x32.gds (../fetch_dffram.sh; DFFRAM512_ROOT)"; exit 2; }
                   MEMGDS="$D512/layout/gds $MEMGDS"
               fi
-              echo "run_stream_out.sh: DFFRAM512x32 is the $("$SD/dffram512.sh" which) block, from $D512/layout/gds" ;;
+              echo "run_stream_out.sh: DFFRAM512x32 is the $("$SD/dffram512.sh" which) block, from $D512/layout/gds"
+              # ... and that has to be the block the DATABASE was built with: the two
+              # hardenings have one cell name, and this script reads the choice from this
+              # tree's config.tcl, which need not be the tree that built the database (a
+              # chain run on another build's database). The database keeps the LEFs it
+              # read (libs/lef); the 512-word block's must be this directory's.
+              if [ -e "$DB/libs/lef/DFFRAM512x32.lef" ] && ! cmp -s "$DB/libs/lef/DFFRAM512x32.lef" "$D512/layout/lef/DFFRAM512x32.lef"; then
+                  echo "run_stream_out.sh: $DB was built with another DFFRAM512x32 ($(grep -m1 SIZE "$DB/libs/lef/DFFRAM512x32.lef" | tr -s ' ')) than this tree's config.tcl names ($("$SD/dffram512.sh" which):$(grep -m1 SIZE "$D512/layout/lef/DFFRAM512x32.lef" | tr -s ' ')). Nothing streamed: its GDS would not be the block of the layout."
+                  exit 2
+              fi ;;
   compiler_*) MEMROOT="${DFFRAM_COMPILER_ROOT:-$SD/../ip/DFFRAM_${OF_MEM#compiler_}}"
               MEMGDS="$MEMROOT/RAM1024/gds $MEMROOT/RAM512/gds" ;;
   *) echo "OF_MEM is '${OF_MEM}'"; exit 2 ;;

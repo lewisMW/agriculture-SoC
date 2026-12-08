@@ -106,6 +106,10 @@
 #                 REMAP until it reads 0), loads the program over the host link,
 #                 writes the skip word to 0x30000000 and resets with ADP's reset
 #                 bit: the ROM must start it          "flash: skipped, host";
+#      FLASH_TINY=1 (with FLASH set) puts a 12-byte program in the flash in place
+#      of the test's: for scenarios in which the ROM must not start anything, or
+#      in which only the ROM's own lines matter (the program is a branch to
+#      itself and prints nothing), so that the three reads take 36 bytes' time;
 #      BOARD=1 holds the mode strap high with the host still connected: FT1248
 #      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
 #      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
@@ -210,6 +214,27 @@ else
     PAIRS=("OF_IMEM:$SRAM:region_imem_0" "OF_DMEM:$SRAM:region_dmem_0" "OF_EXPRAM_L:$SRAM:region_expram_l" "OF_EXPRAM_H:$SRAM:region_expram_h")
 fi
 [ -f "$MEMMODEL" ] || { echo "no memory model $MEMMODEL"; exit 2; }
+# The second sensing peripheral (two converters of its own on pads 22/23 and
+# 10/11; the switch OF_HARDEN_ADC2ND): a netlist has it or not; an RTL run takes
+# it from config.tcl's adc_2nd, or from OF_ADC2ND=0|1 for this run.
+if [ -n "${RTL:-}" ]; then
+    A2ND="${OF_ADC2ND:-$(sed -n 's/^set adc_2nd \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl" | head -1)}"
+    # (config.tcl may have the switch on before the RTL has the peripheral: then there is none)
+    if [ "$A2ND" = 1 ] && ! grep -q "g_adc2nd" "$SOCLABS_PROJECT_DIR/system/src/accelerator_subsystem.v"; then
+        echo "    note: adc_2nd is 1 but accelerator_subsystem.v has no g_adc2nd: no second sensing peripheral in this RTL"
+        A2ND=0
+    fi
+else
+    [ -n "${OF_ADC2ND:-}" ] && { echo "OF_ADC2ND needs RTL=1 (a netlist has the peripherals it was built with)"; exit 2; }
+    A2ND=0; grep -q -E "^ *sar_macro[a-z_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
+fi
+[ "$A2ND" = 1 ] || A2ND=0
+if [ "$A2ND" = 1 ] && [ -z "${BOARD:-}" ]; then
+    # with the second peripheral the mode strap is tied high inside the chip: there is no
+    # HOSTIO4 mode, and the testbench as a host must use FT1248, as with BOARD=1
+    echo "    note: the design has the second sensing peripheral (mode strap tied high inside): run as with BOARD=1 (FT1248 + UART2)"
+    BOARD=1
+fi
 # hsw <X>: the value of the wrapper's hardening switch OF_HARDEN_<X> in an RTL run
 hsw () {
     local v kv
@@ -228,12 +253,26 @@ case "${SDF_CORNER:-slow}" in
     *) echo "SDF_CORNER: slow, typical or fast"; exit 2;;
 esac
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
+# The 512-word block may be another hardening than the repository's (the released
+# DFFRAM512x32 v1.0.1 has its own gate netlist and SDF, named as the small blocks'):
+# the directory of the hardening the flow is set to use (signoff/dffram512.sh dir, which
+# reads config.tcl: the repository's is DFFRAM_ROOT, the release's DFFRAM512_ROOT or
+# DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT); in a tree without that script, DFFRAM512_ROOT.
+if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+else D512="${DFFRAM512_ROOT:-}"; fi
+if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
+    # never the other hardening's netlist and delays in silence
+    echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
+fi
+[ -n "$D512" ] && [ -d "$D512" ] || D512="$DFFRAM_DIR"
+GL512="$D512/hdl/gl/DFFRAM512x32.v"
 if [ -n "${MEM_GATES:-}" ]; then
     [ "$MEMDEF" = OF_MEM_DFFRAM ] || { echo "MEM_GATES=1 needs a netlist with the pre-hardened DFFRAM blocks"; exit 2; }
-    SDF512="$DFFRAM_DIR/timing/sdf/$C512/DFFRAM512x32__$C512.sdf"
+    SDF512="$D512/timing/sdf/$CDIR/DFFRAM512x32.$CNAME.sdf"                                   # the release's name
+    [ -f "$SDF512" ] || SDF512="$D512/timing/sdf/$C512/DFFRAM512x32__$C512.sdf"               # the repository's
     SDF256="$DFFRAM_DIR/timing/sdf/$CDIR/DFFRAM256x32.$CNAME.sdf"
     SDF128="$DFFRAM_DIR/timing/sdf/$CDIR/DFFRAM128x32.$CNAME.sdf"
-    for f in "$DFFRAM_DIR"/hdl/gl/DFFRAM{512,256,128}x32.v "$SDF512" "$SDF256" "$SDF128"; do
+    for f in "$GL512" "$DFFRAM_DIR"/hdl/gl/DFFRAM{256,128}x32.v "$SDF512" "$SDF256" "$SDF128"; do
         [ -f "$f" ] || { echo "MEM_GATES=1: no $f (run ../fetch_dffram.sh --sim)"; exit 2; }
     done
 fi
@@ -257,9 +296,12 @@ fi
   # uses the tasks and wires of openframe_ff_preload.vh (written below)
   for t in ${FFMEM[@]+"${FFMEM[@]}"}; do printf '`define %s_FLOPS\n' "${t%%:*}"; done
   [ ${#FFMEM[@]} -gt 0 ] 2>/dev/null && echo '`define OF_FF_PRELOAD'
-  # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv
-  # and the mirrored cells are wrappers around it, as u_core): the frame model
-  # gives each converter its own input, and adc_lane_check.py reads their codes
+  # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv,
+  # the improved macros and the mirrored cells are wrappers around it, as u_core):
+  # the frame model gives each converter its own input, and adc_lane_check.py reads
+  # their codes. Converters 0-3 are the first sensing peripheral's (sensor_wrapper);
+  # 4 and 5 are the second peripheral's two (g_adc2nd.sensor2_wrapper), when the
+  # design has it (A2ND, above).
   if [ -n "${RTL:-}" ]; then
       A=u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.u_adc
       NA=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
@@ -268,9 +310,21 @@ fi
           [ $((i % 2)) = 1 ] && n="$n.u_core"      # odd converters: sar_macro_hv (unmirrored)
           printf '`define OF_ADC_MODEL_%s %s \n' $i "$n"
       done
+      if [ "$A2ND" = 1 ]; then
+          # (both of its macros are wrapper cells: sar_macro_hv, or an improved macro)
+          A2=u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.g_adc2nd.sensor2_wrapper.u_adc
+          printf '`define OF_ADC_MODEL_4 %s \n' "$A2.u_afe.u_core"
+          printf '`define OF_ADC_MODEL_5 %s \n' "$A2.\\g_adc[1] .u_afe.u_core"
+      fi
   else
-      for i in 0 1 2 3; do
-          if [ $i = 0 ]; then pat='u_adc/u_afe'; else pat="u_adc/g_adc\\[$i\\]\\.u_afe"; fi
+      for i in 0 1 2 3 4 5; do
+          # (sensor2_wrapper does not contain sensor_wrapper: each pattern finds its own peripheral)
+          case $i in
+              0) pat='sensor_wrapper[^ ]*u_adc/u_afe';;
+              4) pat='sensor2_wrapper[^ ]*u_adc/u_afe';;
+              5) pat='sensor2_wrapper[^ ]*u_adc/g_adc\[1\]\.u_afe';;
+              *) pat="sensor_wrapper[^ ]*u_adc/g_adc\\[$i\\]\\.u_afe";;
+          esac
           line="$(grep -o -E "^ *sar_macro[a-z_]* +\\\\[^ ]*${pat} " "$OPENFRAME_GL_NETLIST" | head -1)"
           [ -n "$line" ] || continue
           cell="$(echo $line | awk '{print $1}')"; n="$(echo $line | awk '{print $2}')"
@@ -314,7 +368,8 @@ fi
 if [ -n "${MEM_GATES:-}" ]; then
     # the blocks' gate netlists in place of the models, and the backdoor to their latches
     { echo "// written by run_gl_sim.sh: the DFFRAM blocks' gate netlists"
-      for n in 512 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
+      printf '`include "%s"\n' "$GL512"
+      for n in 256 128; do printf '`include "%s"\n' "$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; done
     } > "$OPENFRAME_GL_RUN/openframe_mem_model.v"
     # (one argument per block the netlist has: <macro>=`<macro> :<words>)
     BLK=()
@@ -352,6 +407,8 @@ if [ -n "${RTL:-}" ]; then
     NADC=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
     [ -n "$NADC" ] || { echo "no adc_instances in Cadence/scripts/config.tcl"; exit 2; }
     printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n`define OF_ADC_INSTANCES %s\n' "$NADC" > "$OPENFRAME_GL_RUN/of_mem_config.vh"
+    # (as config.tcl writes it for the flow when adc_2nd is 1)
+    [ "$A2ND" = 1 ] && echo '`define OF_HARDEN_ADC2ND' >> "$OPENFRAME_GL_RUN/of_mem_config.vh"
     ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all
     { make -C "$SD/../sw/bootrom" OUT="$B" $ROMT &&
       make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" ASIC=yes NODE=SKY130 BOOTROM_ADDRW=9 \
@@ -366,6 +423,9 @@ if [ -n "${RTL:-}" ]; then
     grep -a "^boot ROM: " "$RUN/rtl_build_$TEST.log" || echo "boot ROM: NOT compared with the reference image (BOOTROM_UNCHECKED)"
     export OPENFRAME_BOOTROM_SV="$B/bootrom/verilog" OPENFRAME_RTL_DEFINES="$B/defines"
 fi
+# the frame model is told of the second peripheral (pads 22, 23, 10, 11 are then analog);
+# in an RTL run the same define is the wrapper's switch (of_mem_config.vh has it as well)
+[ "$A2ND" = 1 ] && DEFS="$DEFS +define+OF_HARDEN_ADC2ND"
 # FLASH: what the flash holds, whether the program is preloaded, and the line the boot ROM must print
 MON=
 case "${FLASH:-}" in
@@ -449,7 +509,14 @@ if [ -n "${FLASH:-}" ]; then
     # the program first (image.hex in the simulation directory), then the flash's contents from it
     make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
-    python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
+    FIMG="$OPENFRAME_GL_RUN/image.hex"
+    if [ -n "${FLASH_TINY:-}" ]; then
+        # 12 bytes in place of the test program: a stack pointer at the top of the data
+        # memory, the entry at 8 (Thumb) and a branch to itself
+        printf '%s\n' 00 04 00 30 09 00 00 00 fe e7 fe e7 > "$OPENFRAME_GL_RUN/image_tiny.hex"
+        FIMG="$OPENFRAME_GL_RUN/image_tiny.hex"
+    fi
+    python3 "$SD/../sw/mkflashimg.py" "$FIMG" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
     if [ "$FLASH" = prog ] && [ -n "${FLASH_TOOL:-}" ]; then
         # the programming tool's own transfers (against its flash model), replayed through the chip
@@ -514,8 +581,11 @@ CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
 if [ -z "${TIMEOUT_NS:-}" ]; then
     TRY=0; [ -f "$OPENFRAME_GL_RUN/flash.hex" ] && TRY=$(( 420 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") ))
     case "${FLASH:-}" in
-        "")     TIMEOUT_NS=3300000;;
-        blank)  TIMEOUT_NS=$(( 3300000 + 400000 * CYC_NS ));;
+        # (with the strap high the host link is FT1248, one bit at a time where HOSTIO4
+        # carries four: a program's output takes many times longer to reach the testbench;
+        # the run ends when the test does, so the longer limit costs a passing run nothing)
+        "")     TIMEOUT_NS=3300000; [ -n "${BOARD:-}" ] && TIMEOUT_NS=200000000;;
+        blank)  TIMEOUT_NS=$(( 3300000 + 400000 * CYC_NS )); [ -n "${BOARD:-}" ] && TIMEOUT_NS=$(( 200000000 + 400000 * CYC_NS ));;
         # three reads and the stop message twice; or, with a debugger's reset at the stop, one more read
         badsum|swapped|memfault)
                 TIMEOUT_NS=$(( (3 * TRY + 400000 + 1750000) * CYC_NS ))

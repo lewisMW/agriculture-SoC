@@ -8,6 +8,10 @@
 ;   MACRO_VARIANT=r                 -> <name>_r: mirrored, analog inputs on the
 ;                                      right edge, digital pins on the left
 ;   MACRO_NAME=<cell>               overrides the name
+;   MACRO_CORE=<cell>               the core cell (default sar): a copy of the
+;                                   team's core with something added, e.g. sar_g
+;   MACRO_FILL_SKIP=<regexp>        instances of the core, by name, that the
+;                                   fill block over the comparator leaves out
 ;   MACRO_OLD_FILLBLOCK=0           leaves out the older fill-obstruction layers
 ;
 ; Run (batch) from a dir whose cds.lib includes analog/cadence/cds.lib:
@@ -43,8 +47,10 @@
 
 load(strcat(getShellEnvVar("MACRO_DIR") "/schgen.il"))
 
-let((lib view variant name oldBlocks core cb sch dx dy ext W H G cv tf pinsOut dirs edgeR edgeL straps decaps decInfo)
+let((lib coreName fillSkip view variant name oldBlocks core cb sch dx dy ext W H G cv tf pinsOut dirs edgeR edgeL straps decaps decInfo)
 lib = "sar_adc"
+coreName = getShellEnvVar("MACRO_CORE") || "sar"
+fillSkip = getShellEnvVar("MACRO_FILL_SKIP")
 view = getShellEnvVar("MACRO_VIEW") || "layout"
 variant = lowerCase(getShellEnvVar("MACRO_VARIANT") || "l")
 unless(member(variant '("l" "r")) error("MACRO_VARIANT must be l or r"))
@@ -52,8 +58,8 @@ name = getShellEnvVar("MACRO_NAME") ||
        strcat(if(view == "layout_hv" "sar_macro_hv" "sar_macro") if(variant == "r" "_r" ""))
 oldBlocks = getShellEnvVar("MACRO_OLD_FILLBLOCK") != "0"
 
-core = dbOpenCellViewByType(lib "sar" view nil "r")
-unless(core error("no sar_adc/sar/%s" view))
+core = dbOpenCellViewByType(lib coreName view nil "r")
+unless(core error("no sar_adc/%s/%s" coreName view))
 cb = core~>prBoundary~>bBox
 edgeL = caar(cb)  edgeR = caadr(cb)            ; -6.7 and 265.525 (7 Dec)
 procedure(smSnap(v) round(v / 0.005) * 0.005)
@@ -63,10 +69,10 @@ ext = 2.0
 W = smSnap(edgeR + dx + ext)
 H = smSnap(0.01 * ceiling((cadadr(cb) + dy) * 100.0 - 1e-6))
 G = if(variant == "r" list(W:0 "MY" 1.0) list(0:0 "R0" 1.0))
-printf("SARMACRO %s: core sar/%s at (%g, %g), outline %g x %g, variant %s\n" name view dx dy W H variant)
+printf("SARMACRO %s: core %s/%s at (%g, %g), outline %g x %g, variant %s\n" name coreName view dx dy W H variant)
 
 ; pin directions from the core's schematic (the layout calls latch_out inputOutput)
-sch = dbOpenCellViewByType(lib "sar" "schematic" nil "r")
+sch = dbOpenCellViewByType(lib coreName "schematic" nil "r")
 dirs = mapcar(lambda((t0) list(t0~>name t0~>direction)) sch~>terminals)
 
 cv = dbOpenCellViewByType(lib name "layout" "maskLayout" "w")
@@ -152,7 +158,7 @@ let((boxes layers)
   let((u)
     u = nil
     foreach(i core~>instances
-      unless(i~>cellName == "cdac_8b" || i~>libName != lib
+      unless(i~>cellName == "cdac_8b" || i~>libName != lib || (fillSkip && rexMatchp(fillSkip i~>name))
         u = if(u list(min(caar(u) caar(i~>bBox)):min(cadar(u) cadar(i~>bBox))
                       max(caadr(u) caadr(i~>bBox)):max(cadadr(u) cadadr(i~>bBox)))
                  i~>bBox)))
@@ -296,12 +302,12 @@ dbSave(cv) dbClose(cv)
 
 ; ------------------------------------------------------------- schematic --
 let((conns pins y)
-  conns = mapcar(lambda((t0) list(t0~>name t0~>name)) dbOpenCellViewByType(lib "sar" "symbol" nil "r")~>terminals)
+  conns = mapcar(lambda((t0) list(t0~>name t0~>name)) dbOpenCellViewByType(lib coreName "symbol" nil "r")~>terminals)
   y = 3.0
   pins = mapcar(lambda((t0) y = y - 0.25 list(t0~>name t0~>direction -4.0 y)) sch~>terminals)
   m1SymDropStale(lib name mapcar('car pins))
   m1SchBuild(lib name
-    append(list(list("XCORE" lib "sar" 0.0 0.0 conns))
+    append(list(list("XCORE" lib coreName 0.0 0.0 conns))
       ; the decoupling devices, as placed (decaps: their names, last first)
       mapcar(lambda((nm)
                list(nm "sky130_fd_pr_main" "nfet_01v8" 10.0 + 1.5 * atoi(substring(nm 5)) -10.0

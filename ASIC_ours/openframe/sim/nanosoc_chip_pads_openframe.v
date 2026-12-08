@@ -859,6 +859,13 @@ module nanosoc_chip_pads (
       integer kind;
       if (p == 38)                                           kind = 1;
       else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
+`ifdef OF_HARDEN_ADC2ND
+      // the second sensing peripheral's inputs: pads 22/23 and 10/11 are analog; the
+      // mode strap (pad 11) is then tied high inside the chip, so GPIO 5 is as it is
+      // with the strap high
+      else if (p == 10 || p == 11 || p == 22 || p == 23)     kind = 2;
+      else if (p == 5)                                       kind = 5;
+`endif
       else if (p == 11)                                      kind = 4;
       else if (p == 0 || p == 3 || p == 8 || p == 39)        kind = 5;
       else if (p == 5)                                       kind = (gpio_in[11] === 1'b1) ? 5 : 0;
@@ -878,7 +885,8 @@ module nanosoc_chip_pads (
   // own input (a 5 kHz sine; it ignores vp/vn), so all four lanes would carry
   // the same code and a dead or swapped converter could not be told apart.
   // Each model gets its own frequency at time 1 ns (converter i: 5 kHz + i x
-  // 700 Hz), so the lanes differ at nearly every sample; adc_lane_check.py
+  // 700 Hz; a second sensing peripheral's two converters are i = 4 and 5), so
+  // the lanes differ at nearly every sample; adc_lane_check.py
   // then checks every word the firmware prints against what each converter
   // converted. OF_ADC_LANES_SAME keeps the old, equal inputs. The paths are
   // run_gl_sim.sh's (openframe_gl_paths.vh).
@@ -895,6 +903,12 @@ module nanosoc_chip_pads (
 `endif
 `ifdef OF_ADC_MODEL_3
     `OF_ADC_MODEL_3.fin_hz = 7100.0;
+`endif
+`ifdef OF_ADC_MODEL_4
+    // the second sensing peripheral's two converters
+    `OF_ADC_MODEL_4.fin_hz = 7800.0;
+    `OF_ADC_MODEL_5.fin_hz = 8500.0;
+    $display("[OPENFRAME] the second peripheral's converters' inputs: 7.8 kHz and 8.5 kHz");
 `endif
     $display("[OPENFRAME] ADC converters' inputs: 5 kHz + 700 Hz per converter (OF_ADC_LANES_SAME keeps them equal)");
   end
