@@ -84,7 +84,7 @@ The numbers are the parents' unless a line says "measured here".
 | 9 | **No lift for inputs far above its range: stress** on the comparator's 1.8 V input gates (the plates go above `vdda`) | g | unchanged. The three added switches are 5 V devices and add no such limit |
 | 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is about seven times weaker here** (measured here, table under "Proof"): a second open switch stands behind the first, and at 125 °C no code at a code centre is lost up to `adc_clkdiv` 32, where `sar_macro_g` loses 3 to 9 of 22. **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects, by 0.5 to 0.8 mV at `adc_clkdiv` 4 and in proportion to the conversion's length beyond (cold: under 0.1 mV at the normal clock; the longer clocks were not run cold) |
 | 11 | "Both inputs at ground" in mode 1x needs `vref` ≥ 1.5 V | g | unchanged (not simulated here) |
-| 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well |
+| 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well. Measured here below the rule (sf, "Proof"): with `vn` at ground two codes low at 125 °C and one conversion five codes low at −40 °C 1.6 V, on this macro and on `sar_macro_g` alike |
 | 13 | The calibration sequence (`sample` held high while the trim is stepped) cannot be run with the inputs near ground: the lift does nothing while `sample` is high | g | unchanged for the SEQUENCE: run it with `zero` = 1 and the `vn` pad at 0.8 V or more, or keep the reset trim. **New here:** a zero CONVERSION with the lift set works at ground and returns the converter's offset as a code (mid-scale plus the offset in LSB, the lift's own mismatch included): firmware subtracts it. It is also the only way to see what a trim leaves at the lifted common mode: a trim found at one common mode does not hold at another (measured here with a known 28 mV comparator offset, tt: after a calibration at a pad level of 1.2 V, lifted conversions near ground read one code high on this macro and on `sar_macro_g` alike, and the zero with the lift reads that same code) |
 | 14 | The digital pins' high level (the logic's supply) not below `vref`: the bit drivers are inverters on `vref` driven from the logic | every macro | holds, and this macro is the least sensitive of the family: ten of its sixteen control lines pass the lift's two gates (on `vdda`) first. Measured here at fs 125 °C, 1.8 V, with every digital pin's level 0.1 V / 0.18 V under `vref`: no code changes; code and residue move by at most 0.04 / 0.11 LSB; the bottom of the range reads −0.10 / −0.18 LSB against −0.06 with equal levels (`sar_macro_z` −0.29, `sar_macro_g` −0.21 at 0.18 V under, same run); lifted conversions within 0.03 / 0.09 LSB; a zero's plates do not move |
 | 15 | The chip's antenna check: `sample` reaches a thick-oxide gate (read the limit as 254 for the net into `sample`); the lift's 29 thin-oxide gates lie under no fill block (the filled-chip DRC of the first build is the check: window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm) | g | unchanged |
@@ -283,6 +283,7 @@ transfer (gain 1.0157, as the parents').
 | fs −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; ZERO with `vn` 0.3 V (`vp` 0 V) | 128, 128, 128 | the zero's plates +0.91 mV apart at the first decision, the shorted pads' +0.96 mV: the zero reads the lifted converter's own offset (the lift's two halves differ by 0.9 to 1.1 mV on the extraction, `sar_macro_g`'s README) within 0.05 mV; at the top +0.94 mV |
 | sf −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | (6 mV, 0); ZERO with `vn` at ground (`vp` 0.4 V); both pads at ground; (0, 6 mV) | 128, 128, 128, 127 | 4 of 4; zero +0.97 mV, shorted pads +0.99 mV |
 | ss −40 °C 1.6 V | 1x | 15 kΩ, 2 pF | the same | 128, 128, 128, 127 | 4 of 4; zero +0.97 mV, shorted pads +1.02 mV |
+| fs −40 °C 1.6 V | 01 | 15 kΩ, 2 pF | (0.310 V, 0.300 V); ZERO with `vn` 0.3 V (`vp` 0 V); both pads at 0.3 V; (0.589 V, 0.300 V) | 128, 128, 128, 151 | 4 of 4; zero +0.15 mV, shorted pads +0.14 mV at the first decision (0.01 mV apart in code and residue); lifted plates at 0.69 V |
 | ff 125 °C 1.95 V | 1x | 15 kΩ, 2 pF | (8 mV, 0); ZERO with `vn` at ground (`vp` 0.575 V); both pads at ground; (0, 0.5625 V) | 128, 128, 128, 90 | 4 of 4; zero +1.16 mV, shorted pads +1.19 mV at the first decision, 0.26 mV apart in code and residue (the hot drift of a held zero); the last is `sar_macro_g`'s droop case: the code is right |
 
 With `lift` = 00, the four conversions of `sar_macro_z`'s extracted table
@@ -293,13 +294,15 @@ With `lift` = 00, the four conversions of `sar_macro_z`'s extracted table
 | sf −40 °C 1.6 V | 171 / 171, +0.001 LSB | 128 / 128; plates 0.156 mV apart (`sar_macro_z` 0.139) | 0 / 0, −0.010 LSB | 84 / 84, +0.000 LSB |
 | ff 125 °C 1.95 V | 171 / 171, +0.001 LSB | 128 / 128; 0.200 mV (0.171) | 0 / 0, −0.000 LSB | 84 / 84, +0.000 LSB |
 | ss −40 °C 1.6 V | 171 / 171, +0.000 LSB | 128 / 128; 0.137 mV (0.122) | 0 / 0, +0.001 LSB | 84 / 84, −0.000 LSB |
+| tt 27 °C 1.8 V | 171 / 171, +0.001 LSB | 128 / 128; 0.178 mV (0.155) | 0 / 0, +0.001 LSB | 84 / 84, +0.000 LSB |
 
 (codes this macro / `sar_macro_z`, then the difference of code × LSB +
 residue.) With `lift` = 00 the extracted macro is the extracted `sar_macro_z`
 within 0.01 LSB.
 
-Not run on the extraction at the time of this commit (queued): lift 00 at
-tt; mode 01.
+Not run on the extraction: sf 125 °C (the comparator's top); mode 01 at any
+corner but fs −40 °C 1.6 V; the order of the three edges; the hold at slower
+clocks; the calibration sequence.
 
 ### The corner table (schematic)
 
@@ -311,22 +314,31 @@ normal conversions at code centres (within half a code of ground, at the
 ranges' edges, mode 01 with the sensor at ground). The `lift` = 00 part is
 compared, conversion by conversion, with `sar_macro_z`'s stored table.
 
-**At the time of this commit 8 of the 45 are in** (the five corners at
-−40 °C 1.6 V; ff, fs and ss at −40 °C 1.95 V); the other 37 were running or
-queued, the 13 other extreme ones first:
+**All 45 are in** (45 runs, each ended without a simulator error and with
+its 31 conversions; a combination that had not run would show as a missing
+line of the table script, and none is missing):
 
-| | 8 combinations |
+| | 45 combinations |
 |---|---|
-| `lift` = 00 against `sar_macro_z`'s stored table, 120 conversions | no code differs; code and residue within 0.0054 LSB (0.0003 LSB except the bottom of the range at sf) |
-| the same against `sar_macro_hv`'s | −0.62 LSB at sf with `vp` at 0 V (`sar_macro_z`'s known behaviour there), +0.05 LSB elsewhere |
-| `lift` = 00, each code against the code calculated from its inputs | 96 of 96 within one code |
-| zeros, the plates at the first decision | at most 0.30 mV apart; code 127 in all 56 |
-| a zero against its shorted twin (code and residue) | within 0.09 mV with `lift` = 00, 0.04 mV with a lift |
-| lifted normal conversions at code centres | 48 of 48 exact |
+| `lift` = 00 against `sar_macro_z`'s stored table, 675 conversions | no code differs; code and residue within 0.020 LSB (the bottom of the range at sf, hot; under 0.001 LSB at the other four process corners) |
+| the same against `sar_macro_hv`'s | 4 codes of 675 differ, all at sf 1.6 V with `vp` at 0 V (−40 and 27 °C; −0.62 LSB: `sar_macro_z`'s known behaviour there); at the other four process corners within 0.14 LSB |
+| `lift` = 00, each code against the code calculated from its inputs | 534 of 540 within one code. **The six that are not: sf 125 °C at 1.6, 1.8 and 1.95 V, `vp` at 0 V and `vn` at the supply: the macro reads 2 for an ideal 0** (twice a run). `sar_macro_z`'s stored table reads the same 2: it is the plain core's error at the bottom of the range, not this macro's, and it is not cured here |
+| zeros (315: three with `lift` = 00, two with 1x, two with 01 a combination) | code 127 in all 315; the plates at the first decision at most 0.30 mV apart |
+| a zero against its shorted twin (code and residue) | −40 and 27 °C: within 0.09 mV (`lift` = 00), 0.05 mV (with a lift). 125 °C: up to 0.65 mV (`lift` = 00), 0.81 mV (1x), 0.68 mV (01), all three at sf 1.95 V: the drift of a held zero when hot (rule 10) |
+| lifted normal conversions at code centres | 270 of 270 exact |
 
-Not run at the time of this commit: the other 37 combinations of this table;
-on the extraction: `lift` = 00 at tt, and mode 01; mode 01 with `vn` under
-its 0.3 V rule.
+### Mode 01 with `vn` under its 0.3 V rule (schematic)
+
+What rule 12 keeps out, measured so that nobody relaxes it by guess: this
+macro and `sar_macro_g` in one run, mode 01, twelve conversions.
+
+| Corner | `vn` at ground | `vn` = 0.1 V | `vn` = 0.2 and 0.3 V |
+|---|---|---|---|
+| sf 125 °C 1.95 V | **every conversion two codes low, on both macros** (126 for 128, 138 for 140, 168 for 170, 188 for 190); a zero reads 126 too, so it sees the error but the rule is still broken | 0.4 LSB low; this macro's code at a code centre still right (150), `sar_macro_g` 0.5 LSB low and that code wrong (149) | exact |
+| sf −40 °C 1.6 V | **one conversion five codes low on both macros** (135 for 140 with `vp` at 0.156 V: one decision is lost at a common mode of 0.48 V); the others within one code | exact | exact |
+
+So the rule stands as written (0.3 V or more; 0.2 V was right at both corners
+run, and is not claimed beyond them).
 
 ## Files
 
