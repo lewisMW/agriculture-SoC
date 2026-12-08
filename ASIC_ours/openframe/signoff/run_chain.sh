@@ -29,6 +29,8 @@
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
 #   atpg     run_atpg.sh on scan's netlist                         ~1 h / 6 GB     ATPG: PASS (the whole chip, then each sensing peripheral's ADC block; ATPG_TIMEOUT_H for a larger chip)
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
+#   census, drcclass, fillclass   the three short verdicts on their own (to judge an
+#            earlier run's outputs again: CHAIN_JOIN=1 and that run's <out>)
 #   wait:<step>   not a check: wait (up to CHAIN_WAIT_MIN, default 240 min) until <step> of
 #            another lane has ended in <out>/status, and stop this lane if it did not end
 #            with rc=0 (e.g. wait:stream before the steps that read the GDS)
@@ -53,6 +55,11 @@
 #                 <tool> (e.g. CHAIN_LOCK_INNOVUS=innovus2 for a second lane)
 #   CHAIN_GUARD   a command to run every step under (a memory or time guard); none if unset
 #   CHAIN_JOIN    1: join an <out> that exists (lanes)
+#   CHAIN_DB      the sign-off database to check, if not the tree's own (an earlier
+#                 build's, with this tree's scripts; the stream-out still refuses a
+#                 database whose build inputs are not this checkout's)
+#   CHAIN_OUTPUTS that build's synthesis outputs directory (scan report, scan DEF, gate
+#                 netlist, ROM image), if not the tree's Cadence/outputs
 #   ANTENNA_ADC_ARGS  options for antenna_adc.py (e.g. "-rd margin=300": its region is the
 #                 macros' boxes grown by 800 um, which with macros in two rows is most of
 #                 the chip: more memory and time than the 5.3 GB and 5 to 12 min of one row)
@@ -67,11 +74,17 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,59p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,74p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
 STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
-OF=$T/ASIC_ours/openframe; DB=$OF/Cadence/scripts/openframe_project_wrapper_signoff
+OF=$T/ASIC_ours/openframe; DB=${CHAIN_DB:-$OF/Cadence/scripts/openframe_project_wrapper_signoff}
 [ -d "$DB" ] || { echo "no sign-off database $DB"; exit 2; }
+DB="$(cd "$DB" && pwd)"
+# the synthesis outputs of the build (scan report, scan DEF, gate netlist, ROM image)
+OUTS=${CHAIN_OUTPUTS:-$OF/Cadence/outputs}
+if [ -n "${CHAIN_OUTPUTS:-}" ]; then
+    export SCAN_REPORT="${SCAN_REPORT:-$OUTS/openframe_project_wrapper_scan_chains_44pin.rep}" SCAN_DEF="${SCAN_DEF:-$OUTS/openframe_project_wrapper.def}"
+fi
 [ -e "$O" ] && [ "${CHAIN_JOIN:-0}" != 1 ] && mv "$O" "$O.prev-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$O"; O="$(cd "$O" && pwd)"
 export TMPDIR=$O/tmp; mkdir -p "$TMPDIR"
@@ -90,8 +103,9 @@ waitfor () { local s=$1 n=0
 cd "$OF"
 for s in $STEPS; do case $s in
   wait:*)  waitfor "${s#wait:}" || exit 1 ;;
-  stream)  run stream $(lk innovus) signoff/run_stream_out.sh $O/stream PDK_ROOT=${CF_PDK_ROOT:?set CF_PDK_ROOT}
+  stream)  run stream $(lk innovus) signoff/run_stream_out.sh $O/stream $DB PDK_ROOT=${CF_PDK_ROOT:?set CF_PDK_ROOT}
            judge census python3 signoff/block_census.py $O/stream/openframe_project_wrapper.pg.flat.v ${CENSUS_EXPECT:-} ;;
+  census)  judge census python3 signoff/block_census.py $O/stream/openframe_project_wrapper.pg.flat.v ${CENSUS_EXPECT:-} ;;
   lvs)     run lvs $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/run1
            python3 signoff/lvs_port_ties.py $O/stream/openframe_project_wrapper.pg.v $O/lvs/run1/openframe_project_wrapper.lvsrpt.shorts > $O/porttie.out 2>&1
            echo "porttie rc=$?" | tee -a $O/status ;;
@@ -100,7 +114,7 @@ for s in $STEPS; do case $s in
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   scan)    run scan $(lk innovus) $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
-  rom)     run rom signoff/run_romcheck.sh $OF/Cadence/outputs/openframe_project_wrapper_gate.v $OF/Cadence/outputs/bootrom/of_bootrom.bin $O/rom ;;
+  rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
   lec)     run lec $(lk innovus) $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
@@ -110,8 +124,10 @@ for s in $STEPS; do case $s in
   io)      run io $(lk innovus) signoff/run_io_timing.sh $O/io_timing $DB ;;
   drc)     run drc $(lk pegasus) ../Cadence/signoff/run_chip_drc.sh $GDS openframe_project_wrapper $O/drc ${CHAIN_DRC_ARGS:-}
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
+  drcclass) judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc
            judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+  fillclass) judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
   atpg)    NET_DIR=$O/scan/net run atpg signoff/run_atpg.sh $O/atpg $DB ;;
   cf)      run cfprj signoff/make_cf_project.sh $O/stream $O/cf_project
            echo "then: the shuttle's precheck on a project directory of its own, in its container (signoff/run_precheck_cf.sh)" ;;
