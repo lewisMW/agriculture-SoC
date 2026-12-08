@@ -15,18 +15,19 @@
 #   stream   run_stream_out.sh, the shuttle's PDK copy; census     2 min / 4 GB    exit 0; check_gds: every macro pin reached; CENSUS: PASS (the blocks of the layout's netlist are the configuration's)
 #   lvs      run_lvs.sh, macros as black boxes; port ties          3 min / 10 GB   MATCH, macro supplies PASS, port ties PASS
 #   lvsfull  run_lvs.sh --bb-default --full adc                    3 min / 2 GB    MATCH, every macro at transistor level
-#   antenna  antenna_adc.py, adc_macro_gds_check.py               6 min / 3 GB    ANTENNA_ADC: PASS (KNOWN COUNT PASS, MACROS as expected); ADC_MACRO_GDS: PASS
+#   antenna  antenna_adc.py, adc_macro_gds_check.py               5-9 min / 5.3 GB  ANTENNA_ADC: PASS (KNOWN COUNT PASS, MACROS as expected); ADC_MACRO_GDS: PASS
 #   antchip  run_antenna_chip.sh, the whole chip                  25 min / 3.3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' recorded items exactly)
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
 #   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=<n> mismatches=0 x=0 (Icarus on PATH)
 #   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
-#   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS
+#   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS (one run of the bench per sensing peripheral)
 #   lec      run_lec.sh both                                       10 min / 6 GB   lec1 and lec2 PASS (read the unmapped counts)
-#   sta      run_sta.sh                                            8 min / 5 GB    every view, the comparator gates (one per converter), slow-cold set-up at the board's 100 ns
+#   sta      run_sta.sh                                            8 min / 5 GB    every view, the comparator gates (one per converter), the ADC clock dividers (one per sensing peripheral), slow-cold set-up at the board's 100 ns
 #   reff     run_signal_reff.sh, run_ir_drop_analog.sh (1 CPU)     17 min / 5 GB   SIGNAL_REFF: PASS (every converter on its pads); IR_ANALOG: PASS (rails within 3.5 mV, 7 with the pad; every supply within 10 ohm of each macro)
+#   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
-#   atpg     run_atpg.sh on scan's netlist                         ~1 h / 6 GB     ATPG: PASS
+#   atpg     run_atpg.sh on scan's netlist                         ~1 h / 6 GB     ATPG: PASS (the whole chip, then each sensing peripheral's ADC block; ATPG_TIMEOUT_H for a larger chip)
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
 #   wait:<step>   not a check: wait (up to CHAIN_WAIT_MIN, default 240 min) until <step> of
 #            another lane has ended in <out>/status, and stop this lane if it did not end
@@ -41,6 +42,7 @@
 # needs drc; reset, adcscan and atpg need scan's netlist (wait:scan in another lane);
 # scan, rom, lec, sta and reff need only the database and the tree. Three lanes that fit
 # 32 GB beside the container precheck are in ../README.md ("The chain in lanes").
+# The lec step writes a netlist with Innovus first: it takes the Innovus lock as well.
 #
 # Environment (nothing machine-specific is written here):
 #   DFFRAM_ROOT   the memory blocks' views (required by stream, lvs, lec)
@@ -51,6 +53,12 @@
 #                 <tool> (e.g. CHAIN_LOCK_INNOVUS=innovus2 for a second lane)
 #   CHAIN_GUARD   a command to run every step under (a memory or time guard); none if unset
 #   CHAIN_JOIN    1: join an <out> that exists (lanes)
+#   ANTENNA_ADC_ARGS  options for antenna_adc.py (e.g. "-rd margin=300": its region is the
+#                 macros' boxes grown by 800 um, which with macros in two rows is most of
+#                 the chip: more memory and time than the 5.3 GB and 5 to 12 min of one row)
+#   CHAIN_DRC_ARGS  options for run_chip_drc.sh (e.g. "--min-free-gb 12": it waits until
+#                 20 GB of memory are available by default, which lanes beside it may
+#                 not leave for a long time)
 #   CENSUS_EXPECT the blocks expected in the netlist, "<cell>=<n> ..." (e.g. the memory
 #                 blocks of a build with the two-block data memory); the ADC macros are
 #                 always compared with config.tcl's adc_macros
@@ -61,7 +69,7 @@ set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 2 ] || { sed -n '2,59p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
-STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff drc fill atpg cf}"
+STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=$OF/Cadence/scripts/openframe_project_wrapper_signoff
 [ -d "$DB" ] || { echo "no sign-off database $DB"; exit 2; }
 [ -e "$O" ] && [ "${CHAIN_JOIN:-0}" != 1 ] && mv "$O" "$O.prev-$(date +%Y%m%d-%H%M%S)"
@@ -88,18 +96,19 @@ for s in $STEPS; do case $s in
            python3 signoff/lvs_port_ties.py $O/stream/openframe_project_wrapper.pg.v $O/lvs/run1/openframe_project_wrapper.lvsrpt.shorts > $O/porttie.out 2>&1
            echo "porttie rc=$?" | tee -a $O/status ;;
   lvsfull) run lvsfull $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/full --bb-default --full adc --mem-gb 12 ;;
-  antenna) run antenna klayout -b -r signoff/antenna_adc.py -rd gds=$GDS -rd out=$O/antenna_adc.txt
+  antenna) run antenna klayout -b -r signoff/antenna_adc.py -rd gds=$GDS -rd out=$O/antenna_adc.txt ${ANTENNA_ADC_ARGS:-}
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   scan)    run scan $(lk innovus) $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
   rom)     run rom signoff/run_romcheck.sh $OF/Cadence/outputs/openframe_project_wrapper_gate.v $OF/Cadence/outputs/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
-  lec)     run lec $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
+  lec)     run lec $(lk innovus) $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
   sta)     run sta $(lk innovus) signoff/run_sta.sh $O/sta $DB ;;
   reff)    run sigreff $(lk innovus) signoff/run_signal_reff.sh $O/signal_reff $DB
            run iranalog $(lk innovus) signoff/run_ir_drop_analog.sh $O/ir_analog $DB ;;
-  drc)     run drc $(lk pegasus) ../Cadence/signoff/run_chip_drc.sh $GDS openframe_project_wrapper $O/drc
+  io)      run io $(lk innovus) signoff/run_io_timing.sh $O/io_timing $DB ;;
+  drc)     run drc $(lk pegasus) ../Cadence/signoff/run_chip_drc.sh $GDS openframe_project_wrapper $O/drc ${CHAIN_DRC_ARGS:-}
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc
            judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;

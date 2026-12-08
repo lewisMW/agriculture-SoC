@@ -3,6 +3,7 @@
 #
 #   antenna_chip_judge.py [--cells <file>] <report.lyrdb> [<report.lyrdb> ...] [--log <log> ...]
 #                         [--dffram512 repository|release] [--memory-limit-factor <f>]
+#                         [--print-record <cell>]
 #
 # Every report item is one error shape of a net over its limit, in the cell that holds the net.
 #   - In our own routing (the top cell) and in any cell not listed below: every item FAILS.
@@ -35,6 +36,10 @@
 #   - The memory blocks' worst ratio over its limit (the limit of each item as the deck
 #     reports it) is printed per block; --memory-limit-factor <f> makes an item of a DFFRAM
 #     block over f times its limit a failure (the hardened chip: 2).
+#   - --print-record <cell>: also print the items found in <cell> as a record (JSON,
+#     "<check>|<cell>": [ratios]), to enter a new block or macro kind once its items have
+#     been looked at: run the deck on the block's own GDS (run_antenna_chip.sh <block.gds>
+#     <out> <cell>) and on a chip that holds it; the two give the same items.
 #   - Every check of the deck must have run (its category in a report) and every log given must
 #     end with the deck's ANTENNA_CHIP line, so that a stage that died cannot pass.
 # Exit 0 only on PASS.
@@ -109,7 +114,7 @@ def records(which512):
 
 
 def main(argv):
-    reports, logs, cells_file, which512, mem_factor = [], [], None, None, None
+    reports, logs, cells_file, which512, mem_factor, record_cell = [], [], None, None, None, None
     it = iter(argv)
     for a in it:
         if a == "--log":
@@ -120,6 +125,8 @@ def main(argv):
             which512 = next(it)
         elif a == "--memory-limit-factor":
             mem_factor = float(next(it))
+        elif a == "--print-record":
+            record_cell = next(it)
         else:
             reports.append(a)
     src512 = "--dffram512" if which512 else "config.tcl's of_dffram512"
@@ -220,6 +227,10 @@ def main(argv):
             if not (worst[c][0] <= mem_factor):
                 fails.append("%s: an item at %.2f times its limit (%s); the limit for the memory blocks is %.2f times (--memory-limit-factor)" % (
                     c, worst[c][0], worst[c][1], mem_factor))
+    if record_cell:
+        rec = {"%s|%s" % (chk, cell): sorted(round(r, 2) for r in rs) for (chk, cell), rs in sorted(items.items()) if cell == record_cell}
+        print("record of %s (%d item(s)):" % (record_cell, sum(len(v) for v in rec.values())))
+        print(json.dumps(rec, indent=1, sort_keys=True))
     for f in fails:
         print("FAIL: %s" % f)
     print("ANTENNA_CHIP_JUDGE: %s (%d failure(s); known items: the blocks' records, %d item(s) in %d block(s) of this layout; DFFRAM512x32: the %s block)" % (

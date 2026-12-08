@@ -12,8 +12,8 @@
 #   stream census lvs porttie lvsfull antenna macrogds antchip scan rom reset adcscan
 #   lec sta sigreff iranalog drcclass fillclass
 # drc and fill themselves end with status 1 on every build (the standard-cell library's
-# own two rules): their verdicts are drcclass and fillclass. atpg and cfprj are reported
-# and not required. --before-submission requires only the steps without which nothing
+# own two rules): their verdicts are drcclass and fillclass. io (the pin timing table),
+# atpg and cfprj are reported and not required. --before-submission requires only the steps without which nothing
 # may be sent (not: antchip's last stages if still running, fill/fillclass, lvsfull,
 # atpg), and names the others as owed: see ../README.md, "The chain in lanes".
 # Prints one line per step and CHAIN: PASS, FAIL or INCOMPLETE; exit 0 only on PASS.
@@ -71,7 +71,7 @@ done <<< "$MARKS"
 # the scan step's second verdict
 if grep -q "^STEP scan rc=0" "$O/status" && ! grep -q "^SCAN_MEMBERSHIP: PASS" "$O/scan.out" 2>/dev/null; then
     bad=$((bad+1)); echo "  scan: FAIL (no SCAN_MEMBERSHIP: PASS)"; fi
-for s in drc fill atpg cfprj; do
+for s in io drc fill atpg cfprj; do
     line=$(grep -E "^STEP $s rc=" "$O/status" | tail -1)
     echo "  ($s: ${line:-not run}; not part of the verdict$( [ $s = drc ] && echo ': see drcclass'; [ $s = fill ] && echo ': see fillclass'))"
 done
