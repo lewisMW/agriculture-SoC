@@ -746,6 +746,13 @@ module nanosoc_chip_pads (
     for (p = 0; p < 44; p = p + 1) begin : chk
       integer kind;
       if (p == 38)                                           kind = 1;
+`ifdef OF_HARDEN_ADC2ND
+      // the second sensing peripheral: pads 10, 11 and 23 are analog inputs like 22
+      // (input pairs 2 and 3), and the mode strap is tied high inside the chip, so
+      // GPIO 5 has its pull-up setting whatever pad 11 reads
+      else if (p == 10 || p == 11 || p == 23)                kind = 2;
+      else if (p == 5)                                       kind = 5;
+`endif
       else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
       else if (p == 11)                                      kind = 4;
       else if (p == 0 || p == 3 || p == 8 || p == 39)        kind = 5;
