@@ -60,6 +60,8 @@
 //          OF_HEARTBEAT_NS=<n> prints the simulation time every n ns;
 //          OF_PADLOG writes every change on the P1[7:0] pads (the host link) and
 //          their output enables to padlog.txt, for comparing two runs.
+//          OF_NO_VCCD2, OF_NO_ADC_VREF leave the ADC macros' supply or reference
+//          out (below; run_supply_missing.sh);
 //          OF_VCCD_LATE_NS=<n> brings the 1.8 V rails up n ns after the 3.3 V,
 //          after the frame's power-on reset has released, so that no reset
 //          reaches the wrapper; OF_RESET_PRESS_NS=<t> then presses RESET for
@@ -146,8 +148,9 @@ module nanosoc_chip_pads (
   // The ADC macro's supplies as the board gives them: vccd2/vssd2 (a jumper on the
   // board) and the reference on pad 15. The macro's model reads its supply pins
   // and ends the simulation when it is clocked without them, so these three have
-  // to be driven here. OF_NO_VCCD2 and OF_NO_ADC_VREF leave one out: the run must
-  // then end with "sar_afe_model: ERROR" and without the test's pass line.
+  // to be driven here. OF_NO_VCCD2 and OF_NO_ADC_VREF leave one out: the macros'
+  // model then reports "sar_macro_model: ERROR" (and ends the run unless told to
+  // carry on, +sar_macro_supply_nofatal); run_supply_missing.sh runs both.
 `ifdef OF_NO_VCCD2
   wire vccd2_brd;                       // jumper not fitted: floating
 `else
