@@ -67,8 +67,15 @@ define_test_signal -name SE  -active high -shared_input -hookup_pin u_nanosoc_ch
 # (a value above 0 on a `define OF_HARDEN_<memory>_FF line of ../../rtl/sl_sram_dffram.v)
 # and no such array is found, the run stops: an array under another module name would
 # go on the chains without a word.
+# The other way (the memory wrapper's switch OF_HARDEN_FF_SCAN 1, off by default; the
+# code for it is in dft_ffscan.tcl beside this file): the arrays go ON the chains.
+# Their clock gates then have a test enable, which is put on the scan enable below, so
+# that no gated clock is left for fix_dft_violations to repair with a multiplexer. The
+# guard that follows holds either way.
+source [file dirname [info script]]/dft_ffscan.tcl
+set _ff_scan [ffscan_switch]
 set _ff_mem [get_db hinsts -if {.module.name == sl_sram_ff*}]
-if {[llength $_ff_mem]} {
+if {[llength $_ff_mem] && !$_ff_scan} {
     set_db $_ff_mem .dft_dont_scan true
     puts "dft_setup.tcl: [llength $_ff_mem] flip-flop memory arrays kept out of scan: [get_db $_ff_mem .name]"
 }
@@ -84,7 +91,10 @@ if {[llength $_ff_asked] && ![llength $_ff_mem]} {
 }
 puts "dft_setup.tcl: flip-flop memories asked for by sl_sram_dffram.v: [expr {[llength $_ff_asked] ? [join $_ff_asked {, }] : {none}}]; arrays found: [llength $_ff_mem]"
 
+# (the scan enable's pin is the one SE's define_test_signal names above)
+if {$_ff_scan} { ffscan_hookup u_nanosoc_chip_cfg/soc_scan_enable }
 check_dft_rules
+if {$_ff_scan} { ffscan_check }
 fix_dft_violations -test_control TEST -clock -async_reset -add_observe_scan -scan_clock_pin $CLK
 fix_dft_violations -test_control TEST -async_set
 
