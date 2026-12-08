@@ -1215,3 +1215,75 @@ supply of the lines the lift gates take (`RELATED_POWER_PIN`).
 | `signoff/antenna_adc.py` on the macro alone | no net of the lift over its limit. Over: the four XI9 items of the arrays (as in `sar_macro_hv`; the script's known-item patterns must admit the new cell names) and the six control lines the lift does not gate (946.7 at met3 on the macro alone; the same script on `sar_macro_hv` alone gives the four XI9 items and all sixteen control lines; on the chip the route completes them) | the same |
 | Antenna trace of the export, the gated control pins, worst layer | 77 (met1 or met3), against 896 for an ungated line; `lift<0>` 165, `lift<1>` 114 | |
 | `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree; size and all 34 pins of `sar_macro_hv` identical in the LEF, plus `lift[0]`, `lift[1]` | the same |
+
+## `sar_macro_zg`: the zero of `sar_macro_z` on the lift's core (8 Dec 2026)
+
+`sar_macro_zg` has both additions of the two sections above: the three series
+switches of the on-chip zero, round the core with the common-mode lift
+(`ASIC_ours/macros/sar_macro_zg/README.md` has the pins, the rules it inherits
+from both parents and the proofs). No cell of the analog team and no existing
+cell or generator of ours is edited. What is new:
+
+| Cell | What | Made by |
+|---|---|---|
+| `sar_zg` | a COPY of `sar_g:layout` whose two input wires end at the arrays (the met3 line from the left edge, its pin and six vias removed per input; the met1 stub at the array becomes the pin): the edit `sar_z` makes on the plain core. Schematic and symbol are copies of `sar_g`'s | `macro/sar_zg_core.il` |
+| `sar_macro_zg`, `sar_macro_zg_r` | `sar_zg` under the top cell of `sar_macro_z` (decoupling, met1 under the arrays, fill blocks, the three switches `XMA`, `XMN`, `XMB`) | `macro/sar_macro_zg.il` (`MACRO_VARIANT=r` the mirrored cell; `MACRO_GUARD=1` the tie strips of `sar_guard.il`, no cell made with it) |
+
+**What had to move.** `XMN` and `XMB` stand where `sar_macro_z` has them: both
+places are empty in `sar_g` on every layer. The lift's delay row and decode
+stand where `sar_macro_z` has `XMA`, and the strip right of the arrays has
+room for exactly one more switch: above `XMB`, under the core's three met3
+supply lines (core frame y 421.8). `XMA` is there as `XMB`'s mirror image about
+the `vdda` run the two share. Its ground run is 2 µm further out than the
+mirror image would put it: at the mirror image's place the core has its own
+vias from the vssa met3 line into the strap (the first DRC run found the cut
+spacing, `CDR.via3.2`). `vp` goes up a met4 riser (x 202.0 in the core's
+frame) beside `vn`'s, over the met3 stubs of the P array's input wire, which
+is carried on from `XMB` to `XMA`. `samplep` keeps its pin and reaches `XMA`'s
+enable by a met2 riser at x 282.8, right of everything the lift has on met2
+(a column that is free on met2 over the whole height), and a met2 line above
+`XMA`. As in
+`sar_macro_z.il`, every shape of the zero (154) is checked against all other
+metal through the hierarchy before anything is drawn; the lift's own wires in
+the core carry no net name, so of those only its two supply trunks under the
+straps may be met, by the stacks of the same supply.
+
+| Check (8 Dec 2026) | `sar_macro_zg` | `sar_macro_zg_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`): "Run Result: MATCH" AND "Extraction Clean" | both, 38 pins | both, 38 pins |
+| The same layout against the netlist with one connection moved (enables of `XMA` and `XMB` swapped; `XMA`'s input on `vn`; one gate of the lift on the wrong trunk; the two `lift` pins swapped) | MISMATCH, four of four | |
+| The layout with one substrate tie added on `vdda`, the netlist unchanged | MATCH, but "Extraction Clean" is gone and the extraction report has "Stamping conflict in SCONNECT": the comparison cannot see a tie or well on the wrong net, the pass line above can | |
+| The delivered GDS against the delivered CDL (the black box under its prefixed name) | MATCH and Extraction Clean | the same |
+| Pegasus DRC, real violations | 0 (the 17 density and fill rules of the parents) | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction (`LVS_SCH_VIEWS=schematic_hv run_pex.sh sar_adc sar_macro_zg --gnd vssa --filter-source "C (CP)"`) | 770 FETs, 733 MIM caps, 49.8k C, 35.4k R; every MOS at its extracted finger width | |
+| `signoff/antenna_adc.py` on the macro alone | 10 over the limit, the parents' own (the four of the arrays' termination driver, the six control pins the lift does not gate); none of the zero or the lift | the same |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree | the same |
+
+The schematic's Spectre netlist equals `sar_macro_g`'s with `sar_macro_z`'s
+three switches round the core, statement for statement.
+
+**A note on every extracted netlist of these macros.** About 2.7 pF of
+parasitic capacitance (1.5 pF of it to vssa, 96 fF to each array's MSB bottom
+plate, 45 to 47 fF to each top plate and to `sample`, 16 to 25 fF to each
+input wire in the gap between the arrays) hangs on the PIN node of one supply
+(the node with the bare name, no sub-node number), and which supply differs
+by core: `vref` in `sar_macro_hv` and `sar_macro_z`, `vdda` in `sar_macro_g`
+and `sar_macro_zg`. The devices are on the right nets in all four. It looks
+like the capacitance to the substrate, which the extraction does not stamp
+(its log: "Lvs stamped by ptap layers pwell_all are not mapped"); the cause
+has not been found. With both supplies driven by ideal sources it changes no
+result. A simulation with an impedance in the reference would see it on
+`vref` in two of the netlists and not in the other two.
+
+**Regenerate** (after `sar_g` is as committed):
+```
+virtuoso -nograph -replay macro/sar_zg_core.il
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zg.il
+MACRO_DIR=$PWD/macro MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro_zg.il
+./run_lvs.sh sar_adc sar_macro_zg --blackbox sarcta__C0 --sch-views schematic_hv     # and sar_macro_zg_r
+./run_drc.sh sar_adc sar_macro_zg
+./netlist_spectre.sh sar_adc sar_macro_zg runs/sar_macro_zg.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zg --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro_zg SCH=runs/sar_macro_zg.sch.scs macro/export_macro.sh --cell sar_macro_zg --cell sar_macro_zg_r
+```
