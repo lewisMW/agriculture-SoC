@@ -63,11 +63,26 @@ define_test_signal -name SE  -active high -shared_input -hookup_pin u_nanosoc_ch
 # flops with write enables, which to the test are what the block they replace is, a
 # memory behind the same wrapper. In the chains they would make them several times
 # longer for no logic gained. Nothing happens here when the netlist has no such array.
+# And the other way round: where the memory wrapper's switches ask for flip-flops
+# (a value above 0 on a `define OF_HARDEN_<memory>_FF line of ../../rtl/sl_sram_dffram.v)
+# and no such array is found, the run stops: an array under another module name would
+# go on the chains without a word.
 set _ff_mem [get_db hinsts -if {.module.name == sl_sram_ff*}]
 if {[llength $_ff_mem]} {
     set_db $_ff_mem .dft_dont_scan true
     puts "dft_setup.tcl: [llength $_ff_mem] flip-flop memory arrays kept out of scan: [get_db $_ff_mem .name]"
 }
+set _ff_asked {}
+if {[file exists ../../rtl/sl_sram_dffram.v]} {
+    set _f [open ../../rtl/sl_sram_dffram.v r]; set _txt [read $_f]; close $_f
+    foreach {_all _sw _val} [regexp -all -inline -line {^\s*`define\s+(OF_HARDEN_[A-Z0-9]+_FF)\s+([0-9]+)} $_txt] {
+        if {$_val > 0} { lappend _ff_asked "$_sw $_val" }
+    }
+}
+if {[llength $_ff_asked] && ![llength $_ff_mem]} {
+    error "dft_setup.tcl: ../../rtl/sl_sram_dffram.v asks for flip-flop memories ([join $_ff_asked {, }]) but the design has no instance of a module sl_sram_ff*: their flops would go on the scan chains"
+}
+puts "dft_setup.tcl: flip-flop memories asked for by sl_sram_dffram.v: [expr {[llength $_ff_asked] ? [join $_ff_asked {, }] : {none}}]; arrays found: [llength $_ff_mem]"
 
 check_dft_rules
 fix_dft_violations -test_control TEST -clock -async_reset -add_observe_scan -scan_clock_pin $CLK
