@@ -740,11 +740,14 @@ hot silicon fast enough to matter. Spectre on the netlist of `sar_macro_hv`'s
 schematic, sf and ff (in this model library the first letter is the PMOS),
 1.6 to 1.95 V; a conversion after a long sampling against the same conversion
 after the usual 1.6 µs, and a second set in which `vp` moves by 100 mV halfway
-through the sampling:
+through the sampling. The extracted netlist of `sar_macro_hv` gives the same
+gate drives to 0.05 V and the same conversion errors to 0.005 LSB at the eight
+points run on it (70 and 300 µs at sf 125 °C, 150 and 300 µs at ff 125 °C, 300
+and 600 µs at sf 85 °C, 0.6 and 1.2 ms at ff 85 °C):
 
 | | sf 125 °C | ff 125 °C | sf 85 °C | ff 85 °C |
 |---|---|---|---|---|
-| Gate drive of a switch with its input at the supply falls by | 11 mV/µs | 4.8 | 2.4 | 1.1 |
+| Gate drive (gate minus input) of a switch with its input at the supply: 1.62 V when `sample` rises, falling by | 8.6 mV/µs | 4.5 | 2.3 | 1.1 |
 | An input at the supply that moves is still followed after | 80 µs | 200 µs | 350 µs | 600 µs |
 | ... and no longer after | 120 µs | 350 µs | 600 µs | 1.2 ms |
 | A steady input: conversion within 0.05 LSB of the usual one up to | 600 µs | 600 µs | 5 ms | 5 ms |
