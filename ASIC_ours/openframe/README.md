@@ -1004,8 +1004,8 @@ have the tag's git blob hashes).
 | Supply straps (met4) | 20 VPWR, 20 VGND | 20 VPWR, 19 VGND |
 | Nets over the process-antenna limit inside the block (our whole-chip deck) | 89; worst 2.05 times its limit (819 against 400 on met1; 4215 against 2952 on met3) | 27; worst 1.79 times (718 against 400 on met1; 2972 against 2904 on met3) |
 | A pin's net inside the block (side area, overlay generator) | up to 302.8 um2 (A0[0], met2) | at most 25.4 um2: every pin is buffered at the edge |
-| Clock to Do0, slow corner | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
-| A0 set-up, slow corner, to the falling / rising clock | up to 5.44 / 6.6 ns | up to 5.90 / 8.1 ns |
+| Clock to Do0, slow corner (scalar libraries, over the output load) | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
+| A0 set-up, slow corner, to the falling / rising clock (the scalar libraries' worst pin) | 5.44 / 6.6 ns | 5.90 / 8.1 ns (its extracted model, which the flow uses: 3.2 to 6.4 / 4.7 to 8.6 ns over the data and clock transitions) |
 | Clock path inside the block, slow corner | 2.9 to 3.0 ns | 3.1 to 4.5 ns |
 | Timing libraries | one per corner (`timing/lib/<corner>/`) | as the two small blocks: `timing/lib` Slowest/Typical/Fastest scalars, and extracted models `timing/pt-etm` (the files main still carries for this block are the release's) |
 | Behavioural model (`hdl/sim`) | the same file | the same file |
