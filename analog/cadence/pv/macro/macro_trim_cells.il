@@ -13,7 +13,7 @@
 ; plate's junction and wiring), largest per unit on the single-finger bits, so the team's bits act as
 ; 9.0 : 4.5 : 2.2 : 1 (bits 4..1) and a half unit on bit 0's 1 um switch acts as 0.41 of bit 1. A 3/4 unit acts as
 ; 0.69 of bit 1, which splits the big bits' excess evenly: 32 strictly monotonic levels with the evenest steps
-; this array allows (extracted, tt: 1.3 .. 3.1 mV at CM 0.9 V; today 0 .. 4.4). MT_FRAC 0.5 with MT_W0 0.5 builds
+; this array allows (extracted, tt: 1.3 .. 3.1 mV at CM 0.9 V; today 0 .. 4.4). MT_FRAC 0.5 MT_YTOP 2.01 MT_W0 0.5 builds
 ; the textbook half unit on a 0.5 um switch instead (acts as 0.49 of bit 1; steps 1.9 .. 3.9 mV).
 ; Same footprint, pins and pin places as the parents.
 ;
