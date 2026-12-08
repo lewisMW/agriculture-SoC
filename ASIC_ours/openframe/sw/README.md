@@ -406,6 +406,16 @@ board with no flash, or a data line that floats at 0 or at 1, is not "busy": it 
 and reaches the verdict a few clock cycles EARLIER than before (the question replaces a slightly longer piece of
 the wait). Nothing in the stop state changes: once stopped, the ROM does not touch the flash again.
 
+What the wait covers, and a rule for a node that rewrites its own program (from the independent review of this
+ROM, 8 Dec): the cap of about 1 s covers a 4 kbyte sector erase (0.4 s at most on the board's W25Q32JV) and page
+programs. It does NOT cover a 32 or 64 kbyte block erase (1.6 and 2.0 s at most) or a chip erase (up to 50 s): a
+reset during one of those still ends, after the cap, in the verdict the flash's contents give at that moment. And
+because the ROM now waits for an interrupted erase to end and then READS the image, a node that replaces its boot
+image in place must make the old image's header invalid FIRST and write the new header LAST (or keep a second
+program at 0x2000 for the ROM to fall back to): an intact header over a half-written body is read as a bad image,
+and the ROM stops with `flash: BAD SUM, stopped`, where the ROM of 8 Dec, finding the flash busy, would have gone
+on with the copy still in memory after a reset without a power cycle.
+
 **A flash left in its power-down.** A program may put the flash into deep power-down (0xB9). After a reset the boot
 ROM wakes it (0xAB, then 40 us) before it reads anything, the hand-over included, so the ROM's start is not
 affected. A debug probe that switches the hand-over on by itself meets a flash that may still be asleep: the block
