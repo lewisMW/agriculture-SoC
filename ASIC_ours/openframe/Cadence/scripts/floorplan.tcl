@@ -81,18 +81,50 @@ proc of_cell_size {cell} {
 }
 if {$of_mem eq "prebuilt"} {
     # ChipFoundry's pre-hardened blocks: data pins on the right edge, address, clock
-    # and control on the bottom edge (the 512 byte block: address and data out on
-    # the top edge). Two columns: the instruction memory's two 2 kbyte blocks on
-    # the left, the three small ones 400 um to the right of their data pins.
+    # and control on the bottom edge (the 512 byte block DFFRAM128x32 and the released
+    # 2 kbyte block, config.tcl's of_dffram512 release: address and data out on the
+    # top edge). Two columns: the instruction memory's two 2 kbyte blocks on
+    # the left, the small ones 400 um to the right of their data pins.
+    #
+    # Which blocks there are is the RTL's choice (../../rtl/sl_sram_dffram.v: each
+    # memory is built from blocks or from flip-flops, by its OF_HARDEN_* switches), and
+    # this table follows the netlist, not a setting that could disagree with it: every
+    # place below is taken by the block named for it if the netlist has that block,
+    # ANY subset of them, none included; a place without its block is left to the rows
+    # (the flip-flops of that memory need about that area). Every
+    # memory block of the netlist must find a place here (checked after the table), and
+    # no two may overlap (checked after placing: the data memory's two arrangements
+    # share their place).
+    #   instruction memory  two 2 kbyte blocks (ram_lo, ram_hi), either, or none
+    #   data memory         one 1 kbyte block DFFRAM256x32; or two 512 byte blocks
+    #                       (g_1k.u_ram_lo, g_1k.u_ram_hi) side by side where it
+    #                       stood, placed as the expansion pair above them is, one row
+    #                       lower so that the channel between the two rows (their top
+    #                       pins, the expansion pair's bottom pins) is as wide as the
+    #                       one the 1 kbyte block left; or none
+    #   expansion memories  a 512 byte block each, or none
     set col_1 190.0
     set col_2 1789.0
-    #                 cell          instance         llx                               lly
-    set of_mem_place [list \
-        DFFRAM512x32 *imem*ram_lo*   $col_1                            1100.0 \
-        DFFRAM512x32 *imem*ram_hi*   $col_1                            2260.0 \
-        DFFRAM256x32 *dmem*          $col_2                            1100.0 \
-        DFFRAM128x32 *expram_h*      $col_2                            1760.0 \
-        DFFRAM128x32 *expram_l*      [expr {$col_2 + 551.115 + 110.0}] 1760.0]
+    set col_3 [expr {$col_2 + 551.115 + 110.0}]
+    #                 cell          instance            llx      lly
+    set _mem_table [list \
+        DFFRAM512x32 *imem*ram_lo*      $col_1   1100.0 \
+        DFFRAM512x32 *imem*ram_hi*      $col_1   2260.0 \
+        DFFRAM256x32 *dmem*             $col_2   1100.0 \
+        DFFRAM128x32 *dmem*ram_lo*      $col_2   1072.0 \
+        DFFRAM128x32 *dmem*ram_hi*      $col_3   1072.0 \
+        DFFRAM128x32 *expram_h*         $col_2   1760.0 \
+        DFFRAM128x32 *expram_l*         $col_3   1760.0]
+    set of_mem_place {}
+    set _have {}
+    set _absent {}
+    foreach {cell pat x y} $_mem_table {
+        set _m [get_db insts -if ".base_cell.name == $cell && .name == $pat"]
+        if {[llength $_m] > 1} { error "floorplan.tcl: [llength $_m] blocks $cell match $pat; one place is planned" }
+        if {[llength $_m] == 1} { lappend of_mem_place $cell $pat $x $y; lappend _have "$cell $pat" } else { lappend _absent "$cell $pat" }
+    }
+    puts "floorplan.tcl: memory blocks in the netlist, [llength $_have] of the [expr {[llength $_mem_table] / 4}] places (DFFRAM512x32: the $of_dffram512 block): [join $_have {, }]"
+    puts "floorplan.tcl: places without a block (that memory is flip-flops, or in its other arrangement): [join $_absent {, }]"
 } else {
     # Blocks from the DFFRAM compiler: address, clock and control pins on the right
     # edge, data in on the bottom edge, data out on the top edge. Three rows from
@@ -135,18 +167,53 @@ foreach {cell pat x y} $of_mem_place {
     create_route_blockage -layers met4 -rects [list [list $_bx $_by $_bx2 $_by2]] -except_pg_nets
     if {[string match "DFFRAM*x32" $cell]} {
         # The pre-hardened blocks' pins are 4 um stubs on the edges: met2 on the
-        # bottom (and on the top of the 512 byte block), met3 on the right. So
+        # bottom (and on the top of the blocks that have pins there: the 512 byte
+        # block and the released 2 kbyte block), met3 on the right. So
         # no signal on met1 anywhere over the block; met3 only in the 4.5 um at
         # the right edge; met2 only in the 4.5 um at the bottom edge (and at the
-        # top of the 512 byte block). The pins are then reached from outside.
+        # top of a block with pins there). The pins are then reached from outside.
+        # Read from the block's LEF, not assumed: every shape of every signal pin
+        # must lie in one of those strips, or the blockages below would shut the pin
+        # in (the two hardenings of DFFRAM512x32 differ exactly in this).
+        set _m2top $_by2
+        set _npin 0
+        set _pg [get_db [get_db insts $n] .base_cell.pg_base_pins.base_name]
+        foreach _bp [get_db [get_db insts $n] .base_cell.base_pins] {
+            if {[lsearch -exact $_pg [get_db $_bp .base_name]] >= 0} continue   ;# (the supply straps: power_plan.tcl)
+            foreach _ls [get_db $_bp .physical_pins.layer_shapes] {
+                set _ly [get_db $_ls .layer.name]
+                foreach _r [get_db $_ls .shapes.rect] {
+                    lassign $_r _p1 _q1 _p2 _q2
+                    set _w [expr {$_bx2 - $_bx}]; set _h [expr {$_by2 - $_by}]
+                    if {$_ly eq "met2" && $_q1 >= -0.001 && $_q2 <= 4.5} {
+                    } elseif {$_ly eq "met2" && $_q1 >= $_h - 4.5 && $_q2 <= $_h + 0.001} { set _m2top [expr {$_by2 - 4.5}]
+                    } elseif {$_ly eq "met3" && $_p1 >= $_w - 4.5 && $_p2 <= $_w + 0.001} {
+                    } else { error "floorplan.tcl: $cell pin [get_db $_bp .base_name] has a shape on $_ly at $_r: not met2 within 4.5 um of the bottom or top edge, nor met3 within 4.5 um of the right edge" }
+                    incr _npin
+                }
+            }
+        }
+        if {$_npin == 0} { error "floorplan.tcl: no signal pin shapes found for $cell" }
         create_route_blockage -layers met1 -rects [list [list $_bx $_by $_bx2 $_by2]] -except_pg_nets
         create_route_blockage -layers met3 -rects [list [list $_bx $_by [expr {$_bx2 - 4.5}] $_by2]] -except_pg_nets
-        set _m2top $_by2
-        if {$cell eq "DFFRAM128x32"} { set _m2top [expr {$_by2 - 4.5}] }
         create_route_blockage -layers met2 -rects [list [list $_bx [expr {$_by + 4.5}] $_bx2 $_m2top]] -except_pg_nets
+        puts "floorplan.tcl: $cell $n: $_npin signal pin shapes, all in the edge strips; met2 [expr {$_m2top < $_by2 ? {open at the bottom and the top edge} : {open at the bottom edge only}}]"
     }
     puts "floorplan.tcl: $cell $n at [get_db [get_db insts $n] .bbox]"
 }
+# no two memory blocks overlap, halos included (two arrangements of one memory in the
+# netlist at once, or a place that a block of another size does not fit)
+set _mems [of_mem_insts]
+for {set _i 0} {$_i < [llength $_mems]} {incr _i} {
+    lassign [lindex [get_db [lindex $_mems $_i] .place_halo_bbox] 0] _a1 _b1 _a2 _b2
+    for {set _j [expr {$_i + 1}]} {$_j < [llength $_mems]} {incr _j} {
+        lassign [lindex [get_db [lindex $_mems $_j] .place_halo_bbox] 0] _c1 _d1 _c2 _d2
+        if {$_a1 < $_c2 && $_a2 > $_c1 && $_b1 < $_d2 && $_b2 > $_d1} {
+            error "floorplan.tcl: memory blocks [get_db [lindex $_mems $_i] .name] and [get_db [lindex $_mems $_j] .name] overlap (halos [list $_a1 $_b1 $_a2 $_b2] and [list $_c1 $_d1 $_c2 $_d2])"
+        }
+    }
+}
+puts "floorplan.tcl: [llength $_mems] memory blocks placed, no two overlapping"
 
 # The ADC macros, one per instance (config.tcl's adc_instances and adc_macros):
 # instance 0 is .../u_adc/u_afe, instance i > 0 .../u_adc/g_adc[i].u_afe.
