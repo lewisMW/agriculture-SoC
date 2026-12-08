@@ -169,7 +169,12 @@ fi
 # the blocks of_dead_mem.sv killed (one line a block), against what was asked for
 KILLED="$(grep -a "^\[DEADMEM\] .* reads\? [0-9a-f]\{8\}$" "$RL" | wc -l)"
 NASK="$(echo ${DEADMEM:-} | wc -w)"
-if [ "$KILLED" -lt "$NASK" ]; then fail "of_dead_mem killed $KILLED block(s), DEADMEM=\"$DEADMEM\" asks for $NASK"; fi
+# (a block the design does not have, because that memory is flip-flops, cannot be killed)
+NABS="$(grep -a -c "^\[DEADMEM\] ABSENT: " "$RL")"
+if [ $((KILLED + NABS)) -lt "$NASK" ]; then fail "of_dead_mem killed $KILLED block(s), DEADMEM=\"$DEADMEM\" asks for $NASK"; fi
+DNOTE=""
+[ "$NABS" != 0 ] && DNOTE="; NOTE: $NABS block(s) of DEADMEM=\"$DEADMEM\" are not in this design (flip-flops there), $KILLED killed"
+[ -n "${DEADMEM:-}" ] && [ "$NABS" = 0 ] && DNOTE="; $KILLED block(s) dead: $DEADMEM"
 if [ -n "${EXPECT_DEAD:-}" ]; then
     # The negative control: only the failure a chip without the stand-ins shows is exit 0.
     grep -a -E "^\[BOARD\] UART2 (rom |prog)" "$RL" | sed 's/^/    /' | head -12
@@ -189,7 +194,7 @@ if [ -n "${EXPECT_DEAD:-}" ]; then
               [ "$ROMSEQ" = "$WANT" ] || nok="the boot ROM's lines on UART2 were \"$ROMSEQ\", not \"$WANT\"";;
     esac
     [ "$NPL" = 0 ] || nok="${nok:+$nok; }a program printed $NPL lines"
-    [ "$KILLED" -ge "$NASK" ] && [ "$KILLED" != 0 ] || nok="${nok:+$nok; }of_dead_mem killed $KILLED block(s) of the $NASK asked for"
+    [ "$KILLED" -ge "$NASK" ] && [ "$KILLED" != 0 ] || nok="${nok:+$nok; }of_dead_mem killed $KILLED block(s) of the $NASK asked for ($NABS not in this design)"
     grep -a -q "pad configuration check PASSED" "$RL" || nok="${nok:+$nok; }the pad configuration check did not pass"
     grep -a -v "no end of test" "$RL" | grep -a -q "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" && nok="${nok:+$nok; }errors (above)"
     FR="$(sed -n 's/^\[DEADMEM\] at the end: the flash was read \([0-9]*\) times/\1/p' "$RL")"
@@ -217,6 +222,6 @@ if [ -n "${EXPECT_FAIL:-}" ]; then
     [ -n "$SILENT" ] && { echo "RESULT: FAIL, as expected: $why"; exit 0; }
     echo "RESULT: FAIL, but not the expected way: $why"; exit 1
 fi
-[ -z "$why" ] && { echo "RESULT: PASS ($NPL program lines on UART2${EXPECT_RE:+, all matching \"$EXPECT_RE\"})"; exit 0; }
+[ -z "$why" ] && { echo "RESULT: PASS ($NPL program lines on UART2${EXPECT_RE:+, all matching \"$EXPECT_RE\"}$DNOTE)"; exit 0; }
 echo "RESULT: FAIL: $why"
 exit 1

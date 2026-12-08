@@ -11,7 +11,9 @@
 //        blocks (the path macros OF_DMEM_LO and OF_DMEM_HI in place of OF_DMEM)
 //        +OF_KILL_DMEM kills both, +OF_KILL_DLO and +OF_KILL_DHI one each.
 //        Only the pre-hardened blocks are killed: flip-flops that stand in for
-//        part of a memory keep working, which is the point of them;
+//        part of a memory keep working, which is the point of them. A block
+//        the design does not have (its path macro is not defined: that part
+//        of the memory is flip-flops) is reported as absent, not killed;
 //   +OF_ROMLESS
 //        the remap control is held at 0 from time 0, so that the processor
 //        takes its stack pointer and first instruction from the image in the
@@ -22,7 +24,8 @@
 //        The SWD path itself is not simulated.
 // =====================================================================
 `timescale 1ns/1ps
-`ifndef OF_IMEM_LO
+`ifndef OF_GL_PATHS_VH
+`define OF_GL_PATHS_VH
 `include "openframe_gl_paths.vh"
 `endif
 
@@ -39,31 +42,54 @@ module of_dead_mem;
     end
 `else
     if ($test$plusargs("OF_KILL_DMEM") || $test$plusargs("OF_KILL_DLO")) begin
+  `ifdef OF_DMEM_LO
       force `ODM_CHIP.`OF_DMEM_LO .Do0 = deadval;
       $display("[DEADMEM] the data memory's lower block reads %08h", deadval);
+  `else
+      $display("[DEADMEM] ABSENT: the data memory has no lower block (flip-flops)");
+  `endif
     end
     if ($test$plusargs("OF_KILL_DMEM") || $test$plusargs("OF_KILL_DHI")) begin
+  `ifdef OF_DMEM_HI
       force `ODM_CHIP.`OF_DMEM_HI .Do0 = deadval;
       $display("[DEADMEM] the data memory's upper block reads %08h", deadval);
+  `else
+      $display("[DEADMEM] ABSENT: the data memory has no upper block (flip-flops)");
+  `endif
     end
 `endif
     if ($test$plusargs("OF_KILL_IMEM_LO")) begin
+`ifdef OF_IMEM_LO
       force `ODM_CHIP.`OF_IMEM_LO .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's lower block reads %08h", deadval);
+`else
+      $display("[DEADMEM] ABSENT: the instruction memory has no lower block (flip-flops)");
+`endif
     end
     if ($test$plusargs("OF_KILL_IMEM_HI")) begin
+`ifdef OF_IMEM_HI
       force `ODM_CHIP.`OF_IMEM_HI .Do0 = deadval;
       $display("[DEADMEM] the instruction memory's upper block reads %08h", deadval);
+`else
+      $display("[DEADMEM] ABSENT: the instruction memory has no upper block (flip-flops)");
+`endif
     end
     if ($test$plusargs("OF_KILL_EXPRAM")) begin
+`ifdef OF_EXPRAM_L
       force `ODM_CHIP.`OF_EXPRAM_L .Do0 = deadval;
       force `ODM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
       $display("[DEADMEM] both expansion RAMs read %08h", deadval);
+`else
+      $display("[DEADMEM] ABSENT: the expansion RAMs have no block (flip-flops)");
+`endif
     end
+`ifdef OF_RTL_SIM
+    // (an RTL name: a netlist has no such hierarchy, and run_board_sim.sh asks for RTL=1)
     if ($test$plusargs("OF_ROMLESS")) begin
       force `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.SYSIO_REMAP_CTRL = 1'b0;
       $display("[DEADMEM] start without the boot ROM: remap held at 0, the image's own vectors");
     end
+`endif
   end
   // what the boot ROM did with the flash, for the dead-memory verdicts
   final $display("[DEADMEM] at the end: the flash was read %0d times", `ODM_CHIP.u_flash.reads);
