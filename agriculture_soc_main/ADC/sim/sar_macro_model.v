@@ -96,6 +96,8 @@
 //     For a bench, the cell counts its samplings by kind: n_norm, n_zero,
 //     n_neither, n_mixed (both pins in turn within one sampling) and n_both
 //     (the two pins high at the same instant).
+//   sar_macro_zb (and sar_macro_zb_r): sar_macro_z with a booster on the P array's
+//     MSB plate; the same pins and, here, the same model under its own names.
 //   sar_macro_g (and sar_macro_g_r): sar_macro_hv + a common-mode lift, pins
 //     lift[1:0]. Once sample has fallen both top plates are lifted by VREF/4
 //     (lift = 01) or VREF/2 (1x); 00 is sar_macro_hv exactly. The differential
@@ -564,6 +566,88 @@ module sar_macro_z #(
 endmodule
 
 module sar_macro_z_r #(
+    parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    // its samplings by kind, for a bench that looks at the cell (u_afe.n_zero ...): normal, zero, neither
+    // pin, both in turn within one sampling, and the times both pins were high at the same instant
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth;
+endmodule
+
+// sar_macro_zb (and sar_macro_zb_r): the zero macro with a booster on the P array's MSB plate
+// (it cures an error at the bottom of the input range on slow-n fast-p silicon, far below what
+// this model resolves): the same pins as sar_macro_z and, in the model's terms, the same cell:
+// the two modules below are sar_macro_z's and sar_macro_z_r's text under the other names.
+module sar_macro_zb #(
+    parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    // its samplings by kind, for a bench that looks at the cell (u_afe.n_zero ...): normal, zero, neither
+    // pin, both in turn within one sampling, and the times both pins were high at the same instant
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth;
+endmodule
+
+module sar_macro_zb_r #(
     parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0): a bench's negative control
 )(
 `ifdef USE_POWER_PINS
