@@ -12,7 +12,12 @@
  *   (at the bottom) and its stack at the top of the 1 kbyte data memory
  *   (../../openframe.ld puts it there; with the SoC Labs linker script it is
  *   at 0x30003C00, which a 1 kbyte memory also sees at its top, the address
- *   wrapping). Both are checked first; build small (SMALL_SW=1).
+ *   wrapping). Both are checked first; build small (SMALL_SW=1);
+ *   the data memory's upper half, 0x30000200 to 0x300002BF, below the stack
+ *   (main's frame is near 0x3000036C in a small build):
+ *   where the data memory is two 128-word blocks this is the second block
+ *   (the first range is all in the first), and where its top is flip-flops
+ *   it is part of them.
  * 512 bytes is the size of the smallest configuration of the expansion
  * memories; the RTL's default memories are larger and behave the same here.
  *
@@ -165,6 +170,14 @@ int main(void)
         failures++;
         ps("FAIL: data ends at "); ph((uint32_t)&__end__); ps(" and the stack is at "); ph((uint32_t)&marker);
         ps(": no room for the data-memory range under test (build with SMALL_SW=1)\n");
+    }
+    /* the upper half (128 bytes at least are left between the range and this frame for the stack) */
+    if (sp_in_1k >= 0x340u)
+        region("dmem 0x30000200, 48 words", 0x30000200u, 48u);
+    else {
+        failures++;
+        ps("FAIL: the stack is at "); ph((uint32_t)&marker);
+        ps(": no room for the upper data-memory range under test (build with SMALL_SW=1)\n");
     }
 
     imem();

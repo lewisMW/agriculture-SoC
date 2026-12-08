@@ -95,13 +95,16 @@ else
     done
     echo "== judged again, no KLayout run: ${#REPORTS[@]} report(s) of an earlier run in $OUT ($(date +%T))"
 fi
-# an item of a memory block over MEMORY_LIMIT_FACTOR times its limit fails (default 2, the
-# hardened chip's criterion; "none": reported only)
-MLF="${MEMORY_LIMIT_FACTOR:-2}"; MLFOPT=()
-case "$MLF" in
-  none) echo "MEMORY_LIMIT_FACTOR=none: the memory blocks' items are judged by their records alone, not by a factor of the limit" ;;
-  *)    MLFOPT=(--memory-limit-factor "$MLF") ;;
-esac
+# The memory blocks against a factor of their limit (the judge's --memory-limit-factor): the
+# criterion of the hardened chip is 2, "every block within twice the limit", for which the
+# instruction memory went onto the released 512-word block. It is ON, at 2, for every layout
+# (one rule, whatever this tree's config.tcl or the database says of the block: a layout
+# with the repository's block, build 7's arrangement, does not meet it and fails here).
+# MEMORY_LIMIT_FACTOR=<f> sets another factor; MEMORY_LIMIT_FACTOR=none reports only, and
+# chain_verdict.sh then does not pass the step.
+MLF="${MEMORY_LIMIT_FACTOR:-2}"
+[ "$MLF" = none ] && MLF=""
+echo "run_antenna_chip.sh: memory blocks' limit factor: ${MLF:-not judged (reported only: MEMORY_LIMIT_FACTOR=none)}"
 python3 "$SD/antenna_chip_judge.py" ${ANTENNA_JUDGE_ARGS:-} --cells "$OUT/cells.txt" "${REPORTS[@]}" "${LOGS[@]}" \
-    ${MLFOPT[@]+"${MLFOPT[@]}"} | tee "$OUT/antenna_chip.txt"
+    ${MLF:+--memory-limit-factor "$MLF"} | tee "$OUT/antenna_chip.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] && [ $rc -eq 0 ]

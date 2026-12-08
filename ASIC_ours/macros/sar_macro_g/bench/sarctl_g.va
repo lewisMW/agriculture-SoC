@@ -1,0 +1,111 @@
+// sarctl_g.va -- a Verilog-A copy of sarlogic's conversion and calibration (analog/cadence/
+// sar_adc/sarlogic/functional/verilog.v) plus sar_adc.v's clock divider, to close the loop
+// round the transistor-level `sar` core in Spectre alone.
+//   KEEP_ON_ONE = 1: team-code's calibration test (68b6873: keep a trial bit when most of the
+//                    7 votes are comp = 1); 0: main's (d8c8f59: keep when most are comp = 0)
+//   CROSS       = 1: sarlogic's trima drives the core's trimb pin and vice versa
+// Inputs per conversion come from the arrays VPS/VNS; conversion k uses element k.
+// Each result is printed with $strobe: "SARCTL k vp vn code trim calibrate lift".
+// lift1, lift0: the lift pins of sar_macro_g, one setting per conversion (LFS), changed when a sampling starts.
+`include "constants.vams"
+`include "disciplines.vams"
+
+module sarctl_g(clkc, sample, ctlp, ctln, trima, trimb, vp, vn, latch_out, lift1, lift0);
+  output lift1, lift0; electrical lift1, lift0;
+  output clkc, sample; electrical clkc, sample;
+  output [7:0] ctlp, ctln; electrical [7:0] ctlp, ctln;
+  output [4:0] trima, trimb; electrical [4:0] trima, trimb;
+  output vp, vn; electrical vp, vn;
+  input latch_out; electrical latch_out;
+
+  parameter real vdd = 1.8;
+  parameter real thalf = 400e-9;        // adc_clkdiv x PCLK
+  parameter real thalf_s = 800e-9;      // adc_samplediv x PCLK (sampling and calibration)
+  parameter integer KEEP_ON_ONE = 1;
+  parameter integer CROSS = 0;
+  parameter integer CAL_FIRST = 0;      // 1: conversion 0 is a calibration
+  parameter integer NCONV = 4;
+  parameter real VPS[0:15] = {0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9};
+  parameter real VNS[0:15] = {0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9};
+  parameter real tr = 0.2e-9;
+  parameter integer LFS[0:15] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};   // lift setting per conversion (0..3)
+  integer lfv;
+
+  integer state, mask, dig_result, result_q, calibrate, en_co_clk;
+  integer trim_val, trim_mask, cal_count, cal_itt, comp, k, ctlv, trv, clk;
+  genvar i;
+  real next_t, vpv, vnv;
+  // states as sarlogic: 0 init, 1 wait, 2 sample, 3 conv, 4 done, 5 cal
+  analog begin
+    @(initial_step) begin
+      state = 0; mask = 0; dig_result = 0; result_q = 0; calibrate = 0; en_co_clk = 0;
+      trim_val = 0; trim_mask = 0; cal_count = 7; cal_itt = 0; k = -1; clk = 0;
+      next_t = thalf; vpv = VPS[0]; vnv = VNS[0]; lfv = 0;
+    end
+    @(timer(next_t)) begin
+      clk = 1 - clk;
+      if (clk == 1) begin
+        comp = (V(latch_out) > vdd / 2) ? 1 : 0;
+        case (state)
+          0: begin trim_val = 16; state = 1; end
+          1, 4: begin
+            if (state == 4) begin
+              result_q = dig_result;
+              if (k >= 0) $strobe("SARCTL %d %g %g %d %d %d %d", k, vpv, vnv, result_q, trim_val | trim_mask, calibrate, lfv);
+            end
+            if (k + 1 < NCONV) begin
+              k = k + 1; vpv = VPS[k]; vnv = VNS[k]; lfv = LFS[k];
+              dig_result = 0; cal_itt = 0; cal_count = 7; state = 2; mask = 128; en_co_clk = 1;
+              calibrate = (CAL_FIRST == 1 && k == 0) ? 1 : 0;
+            end else begin
+              state = 1; en_co_clk = 0;
+            end
+          end
+          2: begin
+            if (calibrate) begin state = 5; trim_val = 0; trim_mask = 16; end
+            else state = 3;
+          end
+          3: begin
+            if (comp) dig_result = dig_result | mask;
+            if (mask == 1) begin state = 4; en_co_clk = 0; end
+            mask = mask / 2;
+          end
+          5: begin
+            if (cal_itt == 7) begin
+              if ((KEEP_ON_ONE == 1 && cal_count < 7) || (KEEP_ON_ONE == 0 && cal_count > 7))
+                trim_val = trim_val | trim_mask;
+              if (trim_mask == 1) begin
+                state = 4; en_co_clk = 0; trim_mask = 0;
+                $strobe("SARCAL done trim %d", trim_val);
+              end else begin
+                trim_mask = trim_mask / 2; cal_itt = 0;
+              end
+              cal_count = 7;
+            end else begin
+              if (comp) cal_count = cal_count - 1; else cal_count = cal_count + 1;
+              cal_itt = cal_itt + 1;
+            end
+          end
+        endcase
+      end
+      // the divider: the half period follows `sample` (sampling state and calibration)
+      next_t = next_t + (((state == 2) || (state == 5)) ? thalf_s : thalf);
+    end
+    ctlv = dig_result | mask;
+    trv = trim_val | trim_mask;
+    V(clkc) <+ transition(((clk == 0) && (en_co_clk == 1)) ? vdd : 0, 0.5e-9, tr);
+    V(sample) <+ transition(((state == 2) || (state == 5)) ? vdd : 0, 0.5e-9, tr);
+    for (i = 0; i < 8; i = i + 1) begin
+      V(ctlp[i]) <+ transition(((ctlv >> i) & 1) ? vdd : 0, 0.5e-9, tr);
+      V(ctln[i]) <+ transition(((ctlv >> i) & 1) ? 0 : vdd, 0.5e-9, tr);
+    end
+    for (i = 0; i < 5; i = i + 1) begin
+      V(trima[i]) <+ transition((((CROSS ? (31 - trv) : trv) >> i) & 1) ? vdd : 0, 0.5e-9, tr);
+      V(trimb[i]) <+ transition((((CROSS ? trv : (31 - trv)) >> i) & 1) ? vdd : 0, 0.5e-9, tr);
+    end
+    V(lift1) <+ transition(((lfv >> 1) & 1) ? vdd : 0, 0, tr);
+    V(lift0) <+ transition((lfv & 1) ? vdd : 0, 0, tr);
+    V(vp) <+ transition(vpv, 0, 10e-9);
+    V(vn) <+ transition(vnv, 0, 10e-9);
+  end
+endmodule
