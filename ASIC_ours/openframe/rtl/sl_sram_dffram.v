@@ -62,6 +62,25 @@
 //                           1  a clock gate (sky130_fd_sc_hd__dlclkp_1) for each
 //                              word and byte lane, plain flops behind it
 //                           0  flops with a write enable on the one clock
+//   OF_HARDEN_FF_SCAN    are the flip-flop memories on the scan chains:
+//                           0  no: the scan set-up keeps every flop of them out
+//                              (Cadence/scripts/dft_setup.tcl), the clock gates
+//                              are sky130_fd_sc_hd__dlclkp_1. The chip as built
+//                              until now.
+//                           1  yes: each clock gate is the library's gate with
+//                              a test-enable pin (sky130_fd_sc_hd__sdlclkp_1:
+//                              the pin SCE is ORed with the write enable in
+//                              front of the latch). In this file every such
+//                              pin of an array is on one net, held at 0 through
+//                              the array's cell g_te.u_te; the scan set-up puts
+//                              the chip's scan-enable signal on that cell's
+//                              input (the signal the scan flops' SCE pins are
+//                              on, which is 0 whenever the chip is not in scan
+//                              mode) and lets the storage flops become scan
+//                              flops. With the pin at 0 the gate is dlclkp_1's
+//                              function exactly. At 1 every gate is open: each
+//                              clock edge then writes the data bus into every
+//                              word (in a scan shift: moves the chain on by one).
 // Any other value of a byte count stops elaboration.
 //-----------------------------------------------------------------------------
 `ifndef OF_HARDEN_DMEM_128
@@ -79,6 +98,9 @@
 `ifndef OF_HARDEN_FF_CG
 `define OF_HARDEN_FF_CG 1
 `endif
+`ifndef OF_HARDEN_FF_SCAN
+`define OF_HARDEN_FF_SCAN 0
+`endif
 
 module sl_sram #(
   parameter AW = 13,
@@ -86,7 +108,8 @@ module sl_sram #(
   parameter OF_HARDEN_DMEM_FF   = `OF_HARDEN_DMEM_FF,
   parameter OF_HARDEN_IMEM_FF   = `OF_HARDEN_IMEM_FF,
   parameter OF_HARDEN_EXPRAM_FF = `OF_HARDEN_EXPRAM_FF,
-  parameter OF_HARDEN_FF_CG     = `OF_HARDEN_FF_CG
+  parameter OF_HARDEN_FF_CG     = `OF_HARDEN_FF_CG,
+  parameter OF_HARDEN_FF_SCAN   = `OF_HARDEN_FF_SCAN
  )
  (
   `ifdef POWER_PINS
@@ -102,6 +125,7 @@ module sl_sram #(
   );
 
 localparam CG = OF_HARDEN_FF_CG;
+localparam SC = OF_HARDEN_FF_SCAN;
 localparam FA = (OF_HARDEN_DMEM_FF == 512) ? 7 : 6;    // AW 10 with a block and flip-flops: address bits of the flip-flop part
 
 generate
@@ -112,8 +136,8 @@ generate
         reg         hi_q;
         wire [31:0] do_lo, do_hi;
         always @(posedge CLK) if (CS) hi_q <= hi;
-        sl_sram_ff #(.AW(9), .CG(CG)) u_ff_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_lo));
-        sl_sram_ff #(.AW(9), .CG(CG)) u_ff_hi (.CLK(CLK), .WE0(WREN), .EN0(CS &  hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_hi));
+        sl_sram_ff #(.AW(9), .CG(CG), .SCAN(SC)) u_ff_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_lo));
+        sl_sram_ff #(.AW(9), .CG(CG), .SCAN(SC)) u_ff_hi (.CLK(CLK), .WE0(WREN), .EN0(CS &  hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_hi));
         assign RDATA = hi_q ? do_hi : do_lo;
     end else if (AW == 12 && OF_HARDEN_IMEM_FF == 2048) begin : g_4k
         // lower 2 kbyte flip-flops, upper 2 kbyte one macro
@@ -121,7 +145,7 @@ generate
         reg         hi_q;
         wire [31:0] do_lo, do_hi;
         always @(posedge CLK) if (CS) hi_q <= hi;
-        sl_sram_ff #(.AW(9), .CG(CG)) u_ff_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_lo));
+        sl_sram_ff #(.AW(9), .CG(CG), .SCAN(SC)) u_ff_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_lo));
         DFFRAM512x32 u_ram_hi (.CLK(CLK), .WE0(WREN), .EN0(CS &  hi), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(do_hi));
         assign RDATA = hi_q ? do_hi : do_lo;
     end else if (AW == 12 && OF_HARDEN_IMEM_FF == 0) begin : g_4k
@@ -140,7 +164,7 @@ generate
         DFFRAM512x32 u_ram (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[10:2]), .Di0(WDATA), .Do0(RDATA));
     // ---------------------------------------------------------------- 1 kbyte
     end else if (AW == 10 && OF_HARDEN_DMEM_FF == 1024) begin : g_1k
-        sl_sram_ff #(.AW(8), .CG(CG)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[9:2]), .Di0(WDATA), .Do0(RDATA));
+        sl_sram_ff #(.AW(8), .CG(CG), .SCAN(SC)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[9:2]), .Di0(WDATA), .Do0(RDATA));
     end else if (AW == 10 && OF_HARDEN_DMEM_FF == 512 && OF_HARDEN_DMEM_128 != 0) begin : g_1k
         // lower half one 512 byte macro, upper half flip-flops
         wire        hi = ADDR[9];
@@ -148,7 +172,7 @@ generate
         wire [31:0] do_lo, do_ff;
         always @(posedge CLK) if (CS) hi_q <= hi;
         DFFRAM128x32 u_ram_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(do_lo));
-        sl_sram_ff #(.AW(7), .CG(CG)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & hi), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(do_ff));
+        sl_sram_ff #(.AW(7), .CG(CG), .SCAN(SC)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & hi), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(do_ff));
         assign RDATA = hi_q ? do_ff : do_lo;
     end else if (AW == 10 && OF_HARDEN_DMEM_FF == 256 && OF_HARDEN_DMEM_128 != 0) begin : g_1k
         // two 512 byte macros; the top quarter is flip-flops, and the upper
@@ -160,7 +184,7 @@ generate
         always @(posedge CLK) if (CS) begin hi_q <= hi; ff_q <= ff; end
         DFFRAM128x32 u_ram_lo (.CLK(CLK), .WE0(WREN), .EN0(CS & ~hi),       .A0(ADDR[8:2]), .Di0(WDATA), .Do0(do_lo));
         DFFRAM128x32 u_ram_hi (.CLK(CLK), .WE0(WREN), .EN0(CS &  hi & ~ff), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(do_hi));
-        sl_sram_ff #(.AW(6), .CG(CG)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & ff), .A0(ADDR[7:2]), .Di0(WDATA), .Do0(do_ff));
+        sl_sram_ff #(.AW(6), .CG(CG), .SCAN(SC)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & ff), .A0(ADDR[7:2]), .Di0(WDATA), .Do0(do_ff));
         assign RDATA = ff_q ? do_ff : hi_q ? do_hi : do_lo;
     end else if (AW == 10 && (OF_HARDEN_DMEM_FF == 256 || OF_HARDEN_DMEM_FF == 512)) begin : g_1k
         // the 1 kbyte macro, never enabled for the top 256 or 512 bytes: flip-flops
@@ -169,7 +193,7 @@ generate
         wire [31:0] do_ram, do_ff;
         always @(posedge CLK) if (CS) ff_q <= ff;
         DFFRAM256x32 u_ram (.CLK(CLK), .WE0(WREN), .EN0(CS & ~ff), .A0(ADDR[9:2]), .Di0(WDATA), .Do0(do_ram));
-        sl_sram_ff #(.AW(FA), .CG(CG)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & ff), .A0(ADDR[FA+1:2]), .Di0(WDATA), .Do0(do_ff));
+        sl_sram_ff #(.AW(FA), .CG(CG), .SCAN(SC)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS & ff), .A0(ADDR[FA+1:2]), .Di0(WDATA), .Do0(do_ff));
         assign RDATA = ff_q ? do_ff : do_ram;
     end else if (AW == 10 && OF_HARDEN_DMEM_FF == 0 && OF_HARDEN_DMEM_128 != 0) begin : g_1k
         // two 512 byte macros, as the 4 kbyte memory is built from two of 2 kbyte
@@ -187,7 +211,7 @@ generate
     // --------------------------------------------------------------- 512 byte
     end else if (AW == 9 && OF_HARDEN_EXPRAM_FF == 512) begin : g_512
         // (IDLE0: Do0 is 0 after a cycle with CS low, as the 128-word macro's is)
-        sl_sram_ff #(.AW(7), .CG(CG), .IDLE0(1)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(RDATA));
+        sl_sram_ff #(.AW(7), .CG(CG), .SCAN(SC), .IDLE0(1)) u_ff (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[8:2]), .Di0(WDATA), .Do0(RDATA));
     end else if (AW == 9 && OF_HARDEN_EXPRAM_FF == 0) begin : g_512
         DFFRAM128x32 u_ram (.CLK(CLK), .WE0(WREN), .EN0(CS), .A0(ADDR[8:2]),  .Di0(WDATA), .Do0(RDATA));
     end else if (AW == 9) begin : g_unsupported
@@ -221,13 +245,15 @@ endmodule
 // the block's latches the flops power up unknown, and like the block's output
 // register Do0 is unknown until the first access. The memory itself is the
 // instance m, so that m.RAM is the array a bench preloads, as in the block's
-// simulation model. The flops are not meant for the scan chains (the blocks
+// simulation model. By default the flops are not on the scan chains (the blocks
 // they replace are black boxes to the test patterns): the scan set-up leaves
-// the instances of sl_sram_ff out (Cadence/scripts/dft_setup.tcl).
+// the instances of sl_sram_ff out (Cadence/scripts/dft_setup.tcl). With
+// OF_HARDEN_FF_SCAN 1 they are (SCAN 1 here: see the switch above).
 //-----------------------------------------------------------------------------
 module sl_sram_ff #(
   parameter AW = 9,                     // address bits: 2**AW words of 32 bits
   parameter CG = 1,                     // 1: a clock gate per word and byte lane; 0: enable flops
+  parameter SCAN = 0,                   // 1: clock gates with a test enable (OF_HARDEN_FF_SCAN)
   parameter IDLE0 = 0                   // 1: Do0 is 0 after a cycle with EN0 low; 0: it holds
  )
  (
@@ -239,13 +265,14 @@ module sl_sram_ff #(
   output wire [31:0]   Do0
   );
 
-sl_sram_ff_array #(.AW(AW), .CG(CG), .IDLE0(IDLE0)) m (.CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
+sl_sram_ff_array #(.AW(AW), .CG(CG), .SCAN(SCAN), .IDLE0(IDLE0)) m (.CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
 
 endmodule
 
 module sl_sram_ff_array #(
   parameter AW = 9,
   parameter CG = 1,
+  parameter SCAN = 0,
   parameter IDLE0 = 0
  )
  (
@@ -271,13 +298,33 @@ supply0 cg_vgnd;
 
 always @(posedge CLK) if (EN0) a_q <= A0;
 
+// The clock gates' test enable (OF_HARDEN_FF_SCAN 1 and clock gates): one net,
+// g_te.cg_te, 0 here. Its driver is a cell of its own with one input, so that the
+// scan set-up has ONE pin per array to move from the constant onto the scan enable
+// (g_te.u_te/i; Cadence/scripts/dft_ffscan.tcl stops if it does not find it).
+// Without the switch none of this exists.
+generate
+    if (CG != 0 && SCAN != 0) begin : g_te
+        wire cg_te;
+        sl_sram_ff_te u_te (.i(1'b0), .te(cg_te));
+    end
+endgenerate
+
 genvar w, b;
 generate
     for (w = 0; w < NW; w = w + 1) begin : g_w
         wire sel = EN0 & (A0 == w);
         for (b = 0; b < 4; b = b + 1) begin : g_b
             wire we = sel & WE0[b];
-            if (CG != 0) begin : g_cg
+            if (CG != 0 && SCAN != 0) begin : g_cg
+                wire gclk;
+                sky130_fd_sc_hd__sdlclkp_1 u_cg (
+`ifdef USE_POWER_PINS
+                    .VPWR(cg_vpwr), .VGND(cg_vgnd), .VPB(cg_vpwr), .VNB(cg_vgnd),
+`endif
+                    .CLK(CLK), .GATE(we), .SCE(g_te.cg_te), .GCLK(gclk));
+                always @(posedge gclk) RAM[w][8*b +: 8] <= Di0[8*b +: 8];
+            end else if (CG != 0) begin : g_cg
                 wire gclk;
                 sky130_fd_sc_hd__dlclkp_1 u_cg (
 `ifdef USE_POWER_PINS
@@ -301,5 +348,16 @@ generate
         assign Do0 = RAM[a_q];
     end
 endgenerate
+
+endmodule
+
+// The driver of an array's clock-gate test enable (see sl_sram_ff_array): the
+// value of its input, which is 0 in this file.
+module sl_sram_ff_te (
+  input  wire i,
+  output wire te
+  );
+
+assign te = i;
 
 endmodule

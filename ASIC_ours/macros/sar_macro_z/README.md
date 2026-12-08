@@ -71,10 +71,42 @@ converter is idle:
 .samplez(sample &  zero)
 ```
 
-- The three must move together (outputs of the same logic, same clock edge).
+- The three move together: outputs of the same logic on the same clock edge.
+  At the macro's pins their FALLING edges (the end of sampling) must be within
+  5 ns of each other, the widest skew simulated. Inside that, what counts is
+  the order, not the distance (35 Spectre runs at five corners, 1, 2 and 5 ns
+  either way; an independent set of 45 runs from 0.2 to 20 ns agrees):
+
+  | Falling edges of `samplep` / `samplez` | Offset of the converter moves by | A zero against the conversions it corrects |
+  |---|---|---|
+  | both after `sample` (the case to build: the array's own switch opens first) | +0.2 to +0.7 mV (0.05 LSB) | the same within 0.10 mV |
+  | both before `sample` | -0.2 to -1.3 mV, 0.8 mV of it input-dependent | within 0.21 mV |
+  | one before, one after | as above, each on its side | off by up to 2.0 mV (0.14 LSB): the case to avoid |
+
+  With `samplep = sample & ~zero` and `samplez = sample & zero` one gate
+  behind `sample`, a build is in the first row unless its routes undo it; the
+  sign-off reports the three arrival times per macro.
 - Never `samplep` and `samplez` high together: the two pads would be joined
-  through about 2 kΩ (no damage, a wrong result).
+  through about 2.6 kΩ (under 1 mA, no damage, a wrong result).
 - With neither high while `sample` is high the P array is not refreshed.
+- The sampling phase: at least 0.8 µs with a low-impedance source
+  (`adc_samplediv` ≥ 4 at a 10 MHz clock), and the reset value 8 (1.6 µs) or
+  more with 15 kΩ in the source. There are two switches in series, so this
+  macro is further from settled than `sar_macro_hv` when the time is short
+  (schematic, against the same conversion at 1.6 µs):
+
+  | Source | Sampling | `sar_macro_hv` | `sar_macro_z` |
+  |---|---|---|---|
+  | stiff, ss 125 °C 1.6 V | 0.4 µs | up to 0.18 LSB off | up to 1.2 LSB off; a zero's plates 4.2 mV apart |
+  | stiff, ss -40 and 125 °C, tt | 0.8 µs | 0.00 | 0.00; zero within 0.35 mV |
+  | 15 kΩ + 2 pF at the pin, ss and tt | 0.8 µs | 1.1 to 4.2 LSB off | 1.4 to 6.0 LSB off; zero 1.0 to 1.5 mV |
+  | 15 kΩ + 2 pF | 1.6 µs (reset) | the reference | within 0.16 LSB of `sar_macro_hv` |
+
+  (An independent review's 24 runs with a 150 Ω source give the same picture:
+  at 0.4 µs on slow silicon -0.4 to -0.7 LSB for `sar_macro_hv`, -0.9 to -1.5
+  for this macro and a zero after a full-scale conversion up to 9 mV off; at
+  0.8 µs both within 0.01 LSB.) With a 15 kΩ source the time constant is the
+  source's, about 11 % longer here than in `sar_macro_hv`.
 - Feature not wanted: `samplep = sample`, `samplez = 0`.
 - The zero needs the `vn` pad where a normal conversion works (the comparator's
   common-mode floor, about 0.7 V at the reset clock): it is a conversion of
@@ -85,6 +117,12 @@ Using it from firmware: set `zero`, trigger; the code is 127 or 128 plus the
 converter's offset in LSB (average with the trim dither for finer than one
 LSB); or run the calibration with `zero` set; clear `zero`.
 
+On the board, the zero needs what a normal conversion needs, on the `vn` pad:
+a source of 15 kΩ or less, or a capacitor at the pin. With 15 kΩ the plates
+of a zero are 0.05 to 0.7 mV apart; with 47 kΩ and no pin capacitor up to
+2.5 mV, at a common mode 0.2 V off `vn`'s (the code is still 127): the arrays'
+own drivers disturb a pad that has not settled, not the new switches.
+
 ## What it costs, and what it buys
 
 Measured against `sar_macro_hv` (`analog/cadence/pv/README.md`, last section,
@@ -94,8 +132,9 @@ has the tables and how they were made).
 |---|---|---|
 | Normal conversions (Spectre, schematic netlists, tt/ss/ff/fs/sf, -40 to 125 °C, 1.6 to 1.95 V) | reference | within +0.14 LSB; at sf with `vp` at 0 V, where `sar_macro_hv` reads 2 LSB high, 0.4 to 0.6 LSB less high |
 | Zero conversion | none | code 127; plates within 0.30 mV; within 0.65 mV of a conversion with both pads on `vn`'s voltage |
+| The same on the extracted netlists (tt, ss -40 °C 1.6 V, ff 125 °C 1.95 V, sf -40 °C 1.6 V; 15 kΩ in each input, 2 pF at each pin) | reference | every normal conversion within 0.25 LSB (codes equal; residues 0.00 to 0.10 LSB apart, 0.20 LSB at sf with `vp` at 0 V, where this macro draws less through its off switches); zero with the pads more than 1 V apart: code 128, plates 0.12 to 0.17 mV apart |
 | A long conversion (half period 3.2 µs, `adc_clkdiv` 32), hold error | 0.5 to 0.75 LSB at ff 125 °C, 0.14 to 0.2 at ff 85 °C | under 0.05 LSB, under 0.02 |
-| Top-plate parasitic (extracted, P / N) | 142.3 / 142.5 fF | 143.4 / 143.7 fF (0.014 LSB of gain at full scale) |
+| Top-plate parasitic (extracted, P / N) | 146.4 / 146.3 fF | 147.5 / 147.6 fF (0.014 LSB of gain at full scale) |
 | Capacitance on the `vp` / `vn` pins (extracted wire) | 17.5 / 17.5 fF | 45 / 64 fF |
 | `sample` pin, liberty capacitance | 0.084 pF (two switches' enable inverters) | 0.094 pF (three); `samplep` and `samplez` 0.017 pF each |
 | Sampling path | one switch | two in series: the time constant with a 15 kΩ source is unchanged (the source dominates); codes within 0.16 LSB |
@@ -104,3 +143,24 @@ The zero's own limits: it is a conversion of `vn` against `vn`, so it needs
 `vn` above the comparator's common-mode floor, and it measures the offset at
 that common mode. With `vp` at 0 V on hot fast silicon the held zero drifts as
 any held sample does (0.65 mV in 9 µs at sf 125 °C, the worst found).
+
+Three more things to know:
+
+- **Corner names.** In this model library the first letter of `sf` and `fs` is
+  the PMOS: `sf` is slow PMOS with fast NMOS (measured: 0.58 mA and 0.14 mA
+  for a 1 µm NMOS and PMOS at `sf`, 0.42 and 0.27 mA at `fs`). The error at the
+  bottom of the range lives at `sf`: fast NMOS bit drivers and switches, a slow
+  PMOS on the MSB.
+- **Fill.** The fill blocks over the three added switches stop at met4, on
+  purpose: the switches are under the macro's met5 obstruction (no route can
+  cross them), but the chip's met5 fill may lie over their boost capacitors: a
+  few fF on 269 fF, alike on the three. The core's own two switches have the
+  met5 block.
+- **A long sampling on hot silicon** (the team's switch, so `sar_macro_hv` as
+  well): while `sample` stays high the boosted gate leaks down. See
+  `analog/cadence/pv/README.md` for the times; a calibration, with or without
+  the zero, is not affected (the plates hold what they took).
+
+The behavioural model for digital simulation is `sar_macro_z` / `sar_macro_z_r`
+in `agriculture_soc_main/ADC/sim/sar_macro_model.v` (the three pins as here;
+both enables or neither in one sampling is reported).

@@ -25,6 +25,14 @@
  *     that (a zero reads mid-scale on sar_macro_z).
  * Ends with "** TEST PASSED **" or "** TEST FAILED **". (The check texts are short: the program must fit
  * 4 kbyte.)
+ *
+ * THE SHORT PROGRAM (built with -DOF_ADC2ND_QUICK: sim/run_gl_sim.sh SW_DEFS=OF_ADC2ND_QUICK), for runs with
+ * the netlist's delays, where a clock cycle costs seconds and a printed character about 560 cycles: ONE
+ * trigger of each peripheral with every converter enabled, the two words printed as the full program prints
+ * them ("sample 0x...", "sample2 0x...": sim/adc_lane_check.py holds every lane against its converter's own
+ * code, as for the full program), both interrupt lines seen pending, each after its own peripheral's sample
+ * (checks 3 and 4 above, once), and nothing else: no start line, no register test, no RTC alarm, no control
+ * bits. The full program stays the test at unit delay; this one is what the timing-annotated runs can afford.
  */
 #ifdef CORTEX_M0
 #include "CMSDK_CM0.h"
@@ -72,6 +80,41 @@ int main(void)
     uint32_t was, was2, i, s, s2, bad = 0, cross = 0, d1, d2, n, presc, al1, tt[4], ss[4];
 
     UartStdOutInit();
+#ifdef OF_ADC2ND_QUICK
+    /* the short program: see the header. s, s2: the two words; d1, d2: the pending lines after each sample */
+    sensing_quiesce();
+    SC_CHECK(sensing_adc_2nd_present(), "2nd there");
+    was = sensing_adc_quiet(BASE);
+    was2 = sensing_adc_quiet(BASE2);
+    sensing_adc_select(BASE2, 0x3u);
+    NVIC_CLRP = (1u << 11) | (1u << 12);
+    R(BASE, R_IRQEN) = 1u;
+    fire(BASE);
+    d1 = NVIC_PEND;
+    R(BASE, R_IRQEN) = 0u;
+    if (R(BASE2, SENSING_ADC_R_STATUS) & 0x3u) cross++;          /* nothing stored in the second */
+    s = R(BASE, SENSING_ADC_R_SAMPLE);
+    R(BASE2, R_IRQEN) = 1u;
+    fire(BASE2);
+    d2 = NVIC_PEND;
+    R(BASE2, R_IRQEN) = 0u;
+    if (R(BASE, SENSING_ADC_R_STATUS) & 0x3u) cross++;           /* nothing more stored in the first */
+    s2 = R(BASE2, SENSING_ADC_R_SAMPLE);
+    R(BASE, SENSING_ADC_R_FIFO_CLEAR) = 1u; R(BASE2, SENSING_ADC_R_FIFO_CLEAR) = 1u;
+    NVIC_CLRP = (1u << 11) | (1u << 12);
+    sp_str_hex_nl("sample ", s);
+    sp_str_hex_nl("sample2 ", s2);
+    SC_CHECK(rails(s, 4u) == 0u && rails(s2, 2u) == 0u && (s2 >> 16) == 0u, "2 samples, no rail");
+    SC_CHECK(cross == 0u, "triggers apart");
+    SC_CHECK((d1 >> 11) & 1u, "irq1 pends");
+    SC_CHECK((d2 >> 12) & 1u, "irq2 pends");
+    sensing_adc_select(BASE2, 0u);
+    sensing_adc_resume(BASE2, was2);
+    sensing_adc_resume(BASE, was);
+    (void)i; (void)bad; (void)n; (void)presc; (void)al1; (void)tt; (void)ss;
+    sc_finish("of_adc2nd_test");
+    return 0;
+#else
     sp_str("of_adc2nd_test: start\n");
     sensing_quiesce();
 
@@ -175,4 +218,5 @@ int main(void)
     sensing_adc_resume(BASE, was);
     sc_finish("of_adc2nd_test");
     return 0;
+#endif
 }

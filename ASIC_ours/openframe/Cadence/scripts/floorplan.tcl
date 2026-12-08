@@ -230,18 +230,30 @@ puts "floorplan.tcl: [llength $_mems] memory blocks placed, no two overlapping"
 ### or a part of one, built from flip-flops has its array as standard cells inside the
 ### memory's wrapper (instance u_ff* of sl_sram: ..._u_sram_g_*.u_ff* in the flattened
 ### netlist) and no block in the place planned above. The placer is free to put those
-### cells anywhere. OF_FF_GUIDES 1 gives each array a SOFT guide (a group of type
-### guide: its cells are preferred inside, it may overflow and other cells may come
-### in) over the planned places of its memory that hold no block, so that the array
-### stands where its block would, beside the bus logic that addresses it in the channel
-### between the two columns, and clear of the rows under the ADC macros' rings (their
-### rails have no via stack: floorplan of the ADC macros, below). Not a region or a
-### fence: preplace.tcl caps the placer's local density at 0.4, at which an array needs
-### about as much area as its place has. An array whose memory has a block in every
-### place (a flip-flop window beside the blocks) gets no guide.
-### OF_FF_GUIDES_MIN: fewer array cells than this are left alone.
+### cells anywhere: a 1 kbyte array alone it put where the block had stood (build 9);
+### with every memory an array (a stand-in, 8 Dec) it spread the 4 kbyte one over the
+### lower half of the core, ran 1,450 cells of another under an ADC macro's rings, whose
+### rows have rails without via stacks, and centred a third where the second ADC row
+### stands. OF_FF_GUIDES says what the placer is told about each array:
+###   0       nothing (the script prints the array's cell count and area)
+###   guide   (or 1) a SOFT guide, an Innovus group of type guide, over the planned
+###           places of its memory that hold no block: its cells are preferred inside,
+###           may overflow, and other cells may come in. It promises nothing.
+###   region  a HARD region, a group of type region, over the same places less the
+###           keep-out round the ADC macros (the end of this file, where the macros
+###           are placed): every cell of the array MUST lie inside; other cells are
+###           not affected, the converters' own logic included. An array whose
+###           memory has a block in every place (a flip-flop window beside the
+###           blocks) gets the whole core less the keep-out and the blocks.
+### preplace.tcl caps the placer's local density at 0.4; the real arrays fill their
+### places to 35-37 % (0.923 mm2 for the 4 kbyte memory by synthesis), so they fit.
+### OF_FF_GUIDES_MIN: fewer array cells than this are left alone (guide only; a region
+### holds every array, however small).
 set OF_FF_GUIDES 0
 set OF_FF_GUIDES_MIN 1000
+set _ff_mode [expr {$OF_FF_GUIDES eq "1" ? "guide" : $OF_FF_GUIDES}]
+if {[lsearch -exact {0 guide region} $_ff_mode] < 0} { error "floorplan.tcl: OF_FF_GUIDES is '$OF_FF_GUIDES'; 0, guide (or 1) or region" }
+set _ff_regions {}
 if {$of_mem eq "prebuilt"} {
     #         memory    its array's cells              the places it may take
     set _ff_table [list \
@@ -267,7 +279,11 @@ if {$of_mem eq "prebuilt"} {
             if {!$_taken} { lappend _free $_r; set _farea [expr {$_farea + ($_p2 - $_p1) * ($_q2 - $_q1)}] }
         }
         set _what "no guide"
-        if {!$OF_FF_GUIDES} { set _what "no guide (OF_FF_GUIDES 0)"
+        if {$_ff_mode eq "0"} { set _what "no guide (OF_FF_GUIDES 0)"
+        } elseif {$_ff_mode eq "region"} {
+            # made at the end of this file, when the ADC macros stand
+            lappend _ff_regions [list $_mem $_cells $_free $_area]
+            set _what "a region follows (OF_FF_GUIDES region)"
         } elseif {[llength $_cells] < $OF_FF_GUIDES_MIN} { set _what "no guide (fewer than $OF_FF_GUIDES_MIN cells)"
         } elseif {[llength $_free] == 0} { set _what "no guide (a block stands in every place of this memory)"
         } else {
@@ -724,5 +740,87 @@ foreach _inst $adc_insts {
         lappend _done [get_db $sar_afe_net .name]
         set_dont_touch $sar_afe_net true
         puts "floorplan.tcl: analog net [get_db $sar_afe_net .name] dont_touch [get_db $sar_afe_net .dont_touch]: [get_db [concat [get_db $sar_afe_net .drivers] [get_db $sar_afe_net .loads]] .name]"
+    }
+}
+
+
+### Flip-flop memories kept away from the ADC macros (OF_FF_GUIDES region, above).
+### The keep-out is the ADC section's: adc_ff_keepout, one box per ROW of ADC macros,
+### ADC_FF_KEEPOUT (200 um) from the macros' edges, cut at the core (agreed with the
+### ADC flow, 8 Dec: 200 um is the stand-off the signed-off chip had by itself; with
+### six macros {501.12 3360.0 3126.62 4329.32} and {1901.12 2560.0 3126.62 3529.32}).
+### Where the ADC section does not give the list (an older one), the same boxes are
+### made here from the macros' places. Each array's region is its memory's free places
+### less the keep-out, in horizontal slabs (the places end 260 um under the top row's
+### macros and 438 um under the second row's, so nothing is cut today); an array with
+### no free place gets the core less the keep-out and the memory blocks. The script
+### stops if a region comes out empty or too small for its cells.
+# a rectangle less a list of boxes, as rectangles (slabs between the boxes' y edges)
+proc of_rect_minus {rect boxes} {
+    lassign $rect x1 y1 x2 y2
+    set ys [list $y1 $y2]
+    foreach b $boxes { lassign $b a c d e; foreach v [list $c $e] { if {$v > $y1 && $v < $y2} { lappend ys $v } } }
+    set ys [lsort -real -unique $ys]
+    set out {}
+    for {set i 0} {$i < [llength $ys] - 1} {incr i} {
+        set ya [lindex $ys $i]; set yb [lindex $ys [expr {$i + 1}]]
+        set segs [list $x1 $x2]
+        foreach b $boxes {
+            lassign $b a c d e
+            if {$c >= $yb || $e <= $ya} continue
+            set ns {}
+            foreach {u v} $segs {
+                if {$d <= $u || $a >= $v} { lappend ns $u $v; continue }
+                if {$a > $u} { lappend ns $u $a }
+                if {$d < $v} { lappend ns $d $v }
+            }
+            set segs $ns
+        }
+        foreach {u v} $segs { if {$v - $u > 5.0 && $yb - $ya > 5.0} { lappend out [list $u $ya $v $yb] } }
+    }
+    return $out
+}
+if {[llength $_ff_regions]} {
+    if {[info exists adc_ff_keepout]} {
+        set _keep $adc_ff_keepout
+        set _kfrom "the ADC section's adc_ff_keepout"
+    } else {
+        set _kd 200.0
+        if {[info exists ADC_FF_KEEPOUT]} { set _kd $ADC_FF_KEEPOUT }
+        array unset _row
+        foreach _inst $adc_insts {
+            lassign [lindex [get_db $_inst .bbox] 0] _a1 _b1 _a2 _b2
+            set _key [format %.1f $_b2]         ;# a row: the macros whose tops are level
+            if {![info exists _row($_key)]} { set _row($_key) [list $_a1 $_b1 $_a2 $_b2]
+            } else { lassign $_row($_key) _p1 _q1 _p2 _q2; set _row($_key) [list [expr {min($_p1,$_a1)}] [expr {min($_q1,$_b1)}] [expr {max($_p2,$_a2)}] [expr {max($_q2,$_b2)}]] }
+        }
+        set _keep {}
+        foreach _key [lsort -real -decreasing [array names _row]] {
+            lassign $_row($_key) _p1 _q1 _p2 _q2
+            lappend _keep [list [expr {max($_cx1, $_p1 - $_kd)}] [expr {max($_cy1, $_q1 - $_kd)}] [expr {min($_cx2, $_p2 + $_kd)}] [expr {min($_cy2, $_q2 + $_kd)}]]
+        }
+        set _kfrom "made here, $_kd um round each row of ADC macros"
+    }
+    set _blocks {}
+    foreach _m [of_mem_insts] { lappend _blocks [lindex [get_db $_m .place_halo_bbox] 0] }
+    puts "floorplan.tcl: flip-flop memories: keep-out round the [llength $adc_insts] ADC macros ($_kfrom): $_keep"
+    foreach _e $_ff_regions {
+        lassign $_e _mem _cells _free _area
+        set _rects {}
+        if {[llength $_free]} {
+            foreach _r $_free { lappend _rects {*}[of_rect_minus $_r $_keep] }
+            set _how "its memory's free places less the keep-out"
+        } else {
+            set _rects [of_rect_minus [list $_cx1 $_cy1 $_cx2 $_cy2] [concat $_keep $_blocks]]
+            set _how "the core less the keep-out and the memory blocks (no free place of its memory)"
+        }
+        set _rarea 0.0
+        foreach _r $_rects { lassign $_r _p1 _q1 _p2 _q2; set _rarea [expr {$_rarea + ($_p2 - $_p1) * ($_q2 - $_q1)}] }
+        if {[llength $_rects] == 0 || $_area > 0.8 * $_rarea} {
+            error [format "floorplan.tcl: flip-flop memory %s: its region (%s) is %.3f mm2 for %.3f mm2 of cells: it does not fit" $_mem $_how [expr {$_rarea / 1e6}] [expr {$_area / 1e6}]]
+        }
+        create_group -name ffmem_$_mem -type region -rects $_rects
+        update_group -name ffmem_$_mem -add -objs [get_db $_cells .name]
+        puts [format "floorplan.tcl: flip-flop memory %s: HARD region ffmem_%s, %d cells, %s: %d rectangle(s), %.3f mm2 (%.0f %% full): %s" $_mem $_mem [llength $_cells] $_how [llength $_rects] [expr {$_rarea / 1e6}] [expr {100.0 * $_area / $_rarea}] [lrange $_rects 0 3]]
     }
 }
