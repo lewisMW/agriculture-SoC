@@ -301,9 +301,32 @@ within 0.01 LSB.
 Not run on the extraction at the time of this commit (queued): lift 00 at
 tt; mode 01.
 
-Still to be added to this file when they are in (runs queued at the time of
-this commit): the corner table (the
-parents' 45 combinations); the rest of the extracted runs.
+### The corner table (schematic)
+
+The parents' 45 combinations (tt, ss, ff, fs, sf at −40, 27 and 125 °C and
+1.6, 1.8 and 1.95 V), this macro alone, 31 conversions a combination:
+`sar_macro_z`'s own fifteen with `lift` = 00 (three of them zeros), then
+`lift` = 1x and 01, each with two zeros followed by their shorted twins and
+normal conversions at code centres (within half a code of ground, at the
+ranges' edges, mode 01 with the sensor at ground). The `lift` = 00 part is
+compared, conversion by conversion, with `sar_macro_z`'s stored table.
+
+**At the time of this commit 8 of the 45 are in** (the five corners at
+−40 °C 1.6 V; ff, fs and ss at −40 °C 1.95 V); the other 37 were running or
+queued, the 13 other extreme ones first:
+
+| | 8 combinations |
+|---|---|
+| `lift` = 00 against `sar_macro_z`'s stored table, 120 conversions | no code differs; code and residue within 0.0054 LSB (0.0003 LSB except the bottom of the range at sf) |
+| the same against `sar_macro_hv`'s | −0.62 LSB at sf with `vp` at 0 V (`sar_macro_z`'s known behaviour there), +0.05 LSB elsewhere |
+| `lift` = 00, each code against the code calculated from its inputs | 96 of 96 within one code |
+| zeros, the plates at the first decision | at most 0.30 mV apart; code 127 in all 56 |
+| a zero against its shorted twin (code and residue) | within 0.09 mV with `lift` = 00, 0.04 mV with a lift |
+| lifted normal conversions at code centres | 48 of 48 exact |
+
+Not run at the time of this commit: the other 37 combinations of this table;
+on the extraction: `lift` = 00 at tt, and mode 01; mode 01 with `vn` under
+its 0.3 V rule.
 
 ## Files
 
