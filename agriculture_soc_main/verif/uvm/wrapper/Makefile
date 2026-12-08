@@ -5,7 +5,6 @@
 # ../../sens_rtl.mk).
 #
 #   make                          build + run sensing_full_test (ARM IP needed)
-#   make STUB_RTC=1               use the PL031 stand-in (no ARM IP; smoke only)
 #   make TEST=sensing_smoke_test  pick a test
 #   make SEED=1234                different random seed
 #   make run / make report        re-run / coverage holes
@@ -25,11 +24,10 @@ SEED  ?= 1
 VERB  ?= UVM_LOW
 
 ifeq ($(STUB_RTC),1)
-  RTC_FILES = ../../stubs/pl031_stub.v
-  RTC_INC   =
+  $(error STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 else
   ifeq ($(wildcard $(RTC_IP)),)
-    $(error ARM PL031 not found at '$(RTC_IP)'. Set ARM_IP_LIBRARY_PATH, or use STUB_RTC=1 for a no-ARM smoke run)
+    $(error ARM PL031 not found at '$(RTC_IP)'. Set ARM_IP_LIBRARY_PATH)
   endif
   RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v")
   RTC_INC   = -I$(RTC_IP)

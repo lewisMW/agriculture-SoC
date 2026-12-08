@@ -34,7 +34,7 @@
 #                 random run (equiv/equiv_long_tb.sv; EQ_SEEDS, EQ_OPS), also
 #                 with 2 and 4 ADC instances (EQ_SEEDS16)
 #
-#   STUB_RTC=1    PL031 stand-in (no ARM IP; NOT sign-off)
+#   (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 # Explicit file lists - never glob (rev0 and both files of module
 # adc_apb_wrapper_rev2 and other benches live here).
 # One core / BUILD_ROOT: see ../verif/block_tb.mk.

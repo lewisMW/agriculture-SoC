@@ -2,8 +2,7 @@
 """lint_check.py - lint gate for the sensing peripheral.
 
 Runs verilator --lint-only -Wall on module adc_apb_wrapper_rev2 and everything
-under it (the PL031 stand-in with STUB_RTC=1, else the ARM PL031 from
-ARM_IP_LIBRARY_PATH) and checks every warning in the peripheral RTL against
+under it (the ARM PL031 from ARM_IP_LIBRARY_PATH) and checks every warning in the peripheral RTL against
 the `lint` waivers in verif/cov/waivers.txt (pattern file:CODE:signal).
 Warnings in simulation models and vendor IP are reported as information.
 
@@ -39,14 +38,13 @@ files = [WRAP, "RTC/rtc_control_2.v", "FIFO/fifo_apb_adc.v", FSM,
          "ADC/sim/sar_macro_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
 extra = []
 if os.environ.get("STUB_RTC") == "1":
-    files.append("verif/stubs/pl031_stub.v")
-else:
-    arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
-    ip = os.path.join(arm, "PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source")
-    if not os.path.isdir(ip):
-        print("lint_check: no PL031 at %s (set ARM_IP_LIBRARY_PATH or STUB_RTC=1)" % ip); sys.exit(2)
-    files += sorted(glob.glob(os.path.join(ip, "*.v")))
-    extra = ["-I" + ip]
+    sys.exit("lint_check: STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open")
+arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
+ip = os.path.join(arm, "PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source")
+if not os.path.isdir(ip):
+    print("lint_check: no PL031 at %s (set ARM_IP_LIBRARY_PATH)" % ip); sys.exit(2)
+files += sorted(glob.glob(os.path.join(ip, "*.v")))
+extra = ["-I" + ip]
 
 cmd = ["verilator", "--lint-only", "-Wall", "-Wno-fatal", "--top-module", "adc_apb_wrapper_rev2"] + extra + files
 out = subprocess.run(cmd, cwd=AGRI, capture_output=True, text=True)
@@ -83,7 +81,7 @@ for w in warns:
         info.append(w)
 
 print("===== LINT (verilator -Wall, top adc_apb_wrapper_rev2, %s, %s: %s %s) =====" % (
-    "PL031 stand-in" if os.environ.get("STUB_RTC") == "1" else "real PL031", CFG, WRAP, FSM))
+    "real PL031", CFG, WRAP, FSM))
 for e in errors: print("ERROR  " + e)
 for w in hole:   print("HOLE   %s:%d %s %s" % (w[0], w[1], w[2], w[4]))
 for i, w in waived: print("WAIVED %-5s %s:%d %s %s" % (i, w[0], w[1], w[2], w[3]))

@@ -18,7 +18,6 @@ cd agriculture_soc_main
 # ---- no ARM IP needed ----
 make cov-free                       # FIFO + FSM functional coverage, merged report
 make uvm-fifo                       # FIFO UVM bench (first build is slow, see §2)
-make uvm-sensing STUB_RTC=1         # whole peripheral, PL031 stand-in (smoke only)
 
 # ---- needs ARM IP ----
 export ARM_IP_LIBRARY_PATH=/path/to/nanosoc_arm_ip
@@ -48,7 +47,6 @@ agriculture_soc_main/verif/
 │   ├── apb/                    reusable APB3 master agent (driver/monitor/seqs)
 │   ├── fifo/                   FIFO UVM bench          (runs without ARM IP)
 │   └── wrapper/                whole-peripheral UVM bench over APB (ARM IP)
-├── stubs/pl031_stub.v          NOT ARM IP: behavioural PL031 for compile/smoke
 └── sensing_assertions.sv       (pre-existing) bound SVA assertions
 ```
 
@@ -401,9 +399,9 @@ an alarm pending), `random_reg_seq`. `CLK1HZ` is sped up to one "second" every
 5. Expect the first `make uvm-sensing` to take a long time on one core (§5.2).
    Re-runs with a different test/seed don't rebuild: `make -C verif/uvm/wrapper run TEST=... SEED=...`.
 
-If something fails to compile against the real PL031 but works with
-`STUB_RTC=1`, the difference is in the PL031 port list / behaviour — the stub
-follows the public PL031 register map, not ARM's RTL.
+(The `STUB_RTC=1` PL031 stand-in this guide used to describe was never in the
+repository; the option is refused now. Without the licensed RTC block,
+`SENS_CFG=open` builds the first team's RTC control, which needs no PL031.)
 
 ---
 
@@ -411,8 +409,9 @@ follows the public PL031 register map, not ARM's RTL.
 
 ### 7.0 Closure round (2026-11-15) — current numbers
 
-Without the ARM IP: Verilator 5.052, one core, `STUB_RTC=1` (to be re-run with the real PL031). One
-command: `make signoff STUB_RTC=1` (report `verif/cov/SIGNOFF_REPORT.txt`).
+Without the ARM IP: Verilator 5.052, one core, with a PL031 stand-in that is not in the repository
+(numbers of 15 Nov; re-run with the real PL031 since). One command: `make signoff` (report
+`verif/cov/SIGNOFF_REPORT.txt`).
 
 | Gate | Result |
 |---|---|
@@ -549,7 +548,7 @@ Also check in the reports:
 
 | Symptom | Cause / fix |
 |---|---|
-| `ARM PL031 not found at ...` | `ARM_IP_LIBRARY_PATH` unset or wrong; or use `STUB_RTC=1` for a smoke run |
+| `ARM PL031 not found at ...` | `ARM_IP_LIBRARY_PATH` unset or wrong; without the licensed block use `SENS_CFG=open` |
 | build killed / `virtual memory exhausted` | raise `MEMCAP_KB=4500000`; keep `JOBS=1` on a small machine |
 | UVM run ends at time 0 with `UVM_FATAL [RAND]` | a `dist` constraint hit the Verilator limit in §3.2 |
 | `BADVLTPRAGMA` compile error | a comment line starts with the word "Verilator" (§3.2) |
