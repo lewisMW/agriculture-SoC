@@ -14,11 +14,15 @@ and so are the rule for the logic and every rule of the README of
 extracted layout it removes the kick at the fast and typical process corners
 and cuts it, in height, time and injected charge, at the two skewed corners
 (one transistor type fast, the other slow), without removing it there; and it
-adds short excursions of a bit-6 or bit-5 bottom plate during the first bit
-trials that `sar_macro_zg` does not have. The figures are below. The project
-lead decided (9 December) to build it, knowing the cure is partial, on three
-conditions this README answers: the corner table, the reference on a pad of
-its own, the extracted skewed corners.
+adds short excursions of a bit-6 or bit-5 bottom plate, and a top-plate
+overshoot, during the first bit trials that `sar_macro_zg` does not have. The
+figures are below. The project lead decided (9 December) to build it, knowing
+the cure is partial, on three conditions, answered here on this cell:
+**the corner table** (every code `sar_macro_zg` gets right, this macro gets
+right: section "Codes"), **two macros on one reference pad** (the reference
+at the decisions within 0.1 code at full scale at every corner: section
+"What the helpers cost"), **the extracted skewed corners** (nothing of the
+kick worse than in `sar_macro_zg`: section "What the helpers do").
 
 | Cell | Analog inputs | Digital pins |
 |---|---|---|
@@ -152,32 +156,38 @@ input levels. The schematic overstates every excursion about twofold.
 
 ## What the helpers do
 
-Same bench, same cases:
+Same bench, same cases, on the extracted netlists (`sar_macro_zg`: macro-c's
+extraction; `sar_macro_zg2`: this cell as delivered, one case a run;
+`k/macro_zg2_kicktab.py` writes these rows). Times are beyond supply + 0.3 V,
+`vref` + 0.3 V or −0.3 V:
 
 | | `sar_macro_zg` | `sar_macro_zg2` |
 |---|---|---|
-| ff −40 °C 1.95 V, extracted: plate; N MSB | 2.44 V (4.8 ns); −0.86 V (5.7 ns) | 1.96 V (0); −0.16 V (0) |
-| ff 125 °C 1.95 V, extracted: plate; N MSB; substrate | 2.70 V (11.9 ns); −0.74 V (6.0 ns); 0.12 pC | 2.34 V (1.5 ns); −0.12 V (0); 0.002 pC |
-| ff 125 °C, extracted, lift 1x after code 128: the dragged MSB; substrate | −0.83 V (11.7 ns); 0.21 pC | −0.38 V (1.5 ns); 0.002 pC |
-| tt 27 °C 1.8 V, extracted: plate; N MSB | 2.41 V (11.2 ns); −0.84 V (8.5 ns) | 1.80 V (0); −0.16 V (0) |
-| sf −40 °C 1.6 V (slow pfet), extracted, after code 126: plate; N MSB; substrate | 1.67 V; −0.92 V (10.3 ns); 0.045 pC | 1.68 V; −0.42 V (2.4 ns), bit 5 −0.60 V (3.1 ns); 0.001 pC |
-| sf −40 °C 1.6 V, extracted, bottom of range: the top plate's dip in the first trial | −0.63 V | −0.11 V |
-| sf 125 °C 1.95 V, extracted, after code 127: plate; N MSB; substrate | 2.32 V (3.6 ns); −0.83 V (8.6 ns); 282 µA, 0.37 pC | 1.98 V (0); −0.20 V (0); 0.002 pC |
-| sf 125 °C, extracted, lift 1x after code 128: the dragged MSB; substrate | −0.83 V (11.5 ns); 0.20 pC | −0.38 V (1.5 ns); 0.002 pC |
-| fs −40 °C 1.95 V (fast pfet), extracted, after code 126: plate; P / N MSB | 2.80 V (18.5 ns); +0.64 V (8.6 ns) / −0.76 V (6.7 ns) | 2.49 V (3.2 ns); within 0.12 V of the rails |
-| fs −40 °C, extracted, lift 1x after code 128: the dragged plate | P MSB −0.80 V (11.9 ns) | bit 6 −0.38 V (2.2 ns) |
-| fs 125 °C 1.95 V, extracted, after code 126: plate; P / N MSB; into the `vref` well | 2.94 V (27.5 ns); +0.78 V (12.1 ns) / −0.61 V (6.1 ns); 0.22 pC | 2.69 V (4.0 ns); within 0.08 V; 0.005 pC |
-| fs 125 °C, extracted, lift 1x after code 128: the dragged plate; substrate | P MSB −0.78 V (17.9 ns); 0.22 pC | bit 6 −0.43 V (3.2 ns); 0.003 pC |
+| sf −40 °C 1.6 V (slow pfet), after code 126: top plate; highest bottom plate above `vref`; lowest bottom plate; bit-7 NMOS bulk charge | 1.67 V (0.0 ns); +0.01 V bp0 (0.0 ns); −0.92 V bn7 (10.3 ns); 0.045 pC | 1.67 V (0.0 ns); +0.07 V bp0 (0.0 ns); −0.59 V bp6 (3.1 ns); 0.001 pC |
+| sf −40 °C 1.6 V (slow pfet), lift 1x after code 128: lowest bottom plate; bit-7 NMOS bulk charge | −0.69 V bp7 (8.0 ns); 0.000 pC | −0.23 V bp7 (0.0 ns); 0.001 pC |
+| sf 125 °C 1.95 V, after code 127: top plate; highest bottom plate above `vref`; lowest bottom plate; bit-7 NMOS bulk charge | 2.32 V (3.5 ns); +0.24 V bp7 (0.0 ns); −0.83 V bn7 (8.6 ns); 0.374 pC | 1.98 V (0.0 ns); +0.03 V bp0 (0.0 ns); −0.24 V bp6 (0.0 ns); 0.002 pC |
+| sf 125 °C 1.95 V, lift 1x after code 128: lowest bottom plate; bit-7 NMOS bulk charge | −0.83 V bp7 (11.5 ns); 0.203 pC | −0.38 V bp7 (1.5 ns); 0.002 pC |
+| fs −40 °C 1.95 V (fast pfet), after code 126: top plate; highest bottom plate above `vref`; lowest bottom plate; bit-7 NMOS bulk charge | 2.80 V (18.4 ns); +0.64 V bp7 (8.6 ns); −0.76 V bn7 (6.7 ns); 0.003 pC | 2.43 V (2.8 ns); +0.04 V bp0 (0.0 ns); −0.17 V bp6 (0.0 ns); 0.003 pC |
+| fs −40 °C 1.95 V (fast pfet), lift 1x after code 128: lowest bottom plate; bit-7 NMOS bulk charge | −0.80 V bp7 (11.8 ns); 0.000 pC | −0.38 V bn6 (2.2 ns); 0.003 pC |
+| fs 125 °C 1.95 V, after code 126: top plate; highest bottom plate above `vref`; lowest bottom plate; bit-7 NMOS bulk charge | 2.94 V (27.5 ns); +0.78 V bp7 (12.1 ns); −0.61 V bn7 (6.1 ns); 0.020 pC | 2.72 V (4.1 ns); +0.29 V bn6 (0.0 ns); −0.10 V bp6 (0.0 ns); 0.003 pC |
+| fs 125 °C 1.95 V, lift 1x after code 128: lowest bottom plate; bit-7 NMOS bulk charge | −0.78 V bp7 (17.9 ns); 0.217 pC | −0.43 V bn6 (3.2 ns); 0.003 pC |
+| ff −40 / ff 125 / tt 27 °C | section above | running on this cell (the first build, L 0.15 helpers: no top plate beyond supply + 0.3 V, the N MSB within −0.16 V) |
 
-(`sf` and `fs` name the pfet first in this model library.) What is NEW and
-worse than in `sar_macro_zg` in one measure: in the first bit trials a bit-6
-or bit-5 bottom plate goes up to 0.34 V above `vref` (extracted, ff) or 0.88 V
-(schematic, fs −40 °C), or 0.33 V below ground (extracted, lift), for 1 to
-2 ns (`sar_macro_zg`: within 0.23 V); and the top plate of a top-rail
-conversion overshoots its trial level by about 0.2 V for 2 to 3 ns (extracted
-ff: 2.62 / 2.68 V against 2.42 V). The comparator's gate-to-source voltage is
-unchanged (2.456 V, its value by design for top-rail inputs), and its oxide is
-not what these excursions stress.
+(`sf` and `fs` name the pfet first in this model library.) The bit-7 NMOS bulk
+charge of `sar_macro_zg2` (0.001 to 0.003 pC in every window) is mostly the
+larger helper drains' own junction capacitance being charged as the plates
+swing; `sar_macro_zg`'s forward injection, where its plates go below ground
+hot, is 0.2 to 0.37 pC.
+
+What is NEW and worse than in `sar_macro_zg`, in the conversion window (not
+at the sampling start): a top-rail conversion's top plate overshoots its trial
+level (fs −40 °C 2.83 V, 5.4 ns above 2.55 V; fs 125 °C 2.86 V; sf 125 °C
+2.52 V; `sar_macro_zg` 2.42 V), and in the first trials a bit-6 or bit-5
+bottom plate goes 0.30 to 0.46 V over `vref` for up to 1.9 ns
+(`sar_macro_zg`: within 0.17 V). The comparator's gate-to-source and
+gate-to-drain voltages are those of `sar_macro_zg` (2.462 / 2.441 V, their
+values by design for top-rail inputs); its oxide is not what these excursions
+stress.
 
 No set of helpers removes the kick at both skewed corners: their nfet / pfet
 balance moves with the process. Of the sets simulated (schematic, ff −40 °C
@@ -186,17 +196,79 @@ and sf −40 °C: bit 7 alone at 2, 4, 8, 16 times; bits 7 / 6 together; 7 / 6 /
 sets), this one is the best single choice; plain copies at 8 / 4 / 2 are better
 at the fast-pfet corner and worse at the slow-pfet and fast-fast ones.
 
+## Why the helper pfets are 0.18 µm long
+
+The set first built had its pfets at L 0.15 µm (4 × 2.065 / 4 × 0.965 /
+3 × 0.55 µm). Off, those narrow fingers leak from `vref`: in each bit pair one
+array's pfet and the other array's nfet are off whatever the code, so the
+leakage is a static current from the reference. Spectre on the PDK's cards,
+|Vds| 1.95 V, the helpers' real fingers (`k/leak/macro_zg2_leak2.py`):
+
+| Helper pfets of one macro | Off at fs 125 °C | ff 125 °C | tt 125 °C | −40 °C, any corner | On at fs 125 °C / sf −40 °C |
+|---|---|---|---|---|---|
+| L 0.15 µm (first built) | 6.67 µA | 2.63 µA | 0.36 µA | < 0.01 µA | 4150 / 2140 µA |
+| `pfet_01v8_hvt`, L 0.15 µm, widths × 1.35 | 0.10 µA | 0.027 µA | 0.001 µA | < 0.001 µA | 4523 / 2287 µA |
+| **L 0.18 µm, widths × 1.25 (built)** | **0.52 µA** | **0.23 µA** | **0.018 µA** | **< 0.001 µA** | **4178 / 2464 µA** |
+| The team's eight inverter pfets, for scale | 1.59 µA | 0.71 µA | 0.07 µA | < 0.004 µA | |
+
+Two macros on one reference pad behind 150 Ω, both converting (schematic),
+fs 125 °C 1.95 V, the reference at every decision: L 0.15 helpers 2.40 mV
+low (0.157 code at full scale), `pfet_01v8_hvt` 0.51 mV (0.033), L 0.18
+0.63 mV (0.041), `sar_macro_zg` 0.48 mV (0.031). It is the same at every
+decision and every code: a gain error, growing with temperature.
+
+The kick of the three sets, simulated as three instances of one Spectre run
+at fs −40, sf −40, ff −40 and sf 125 °C (`k/var/`): the high-threshold pfets
+are worse at the slow-pfet corners (sf −40 °C: a bit-5 plate −0.816 V for
+2.53 ns against −0.790 V for 2.32 ns; sf 125 °C: the MSB plate 0.56 ns below
+−0.3 V against 0.13 ns), where the cure is already partial; the L 0.18 set
+is within 0.04 V and 0.2 ns of the L 0.15 set in every measure, some better,
+some worse, with the same substrate charge. Hence L 0.18.
+
+## Codes
+
+macro-c's table bench (`k/macro_zg2_tab.py`, its 31 points a corner: 12
+plain conversions with both full scales and the bottom of the range, 12 lifted
+1x / 2x, 7 zero conversions), this cell's schematic netlist (comparator_bin at
+its reset trim code 16), against `sar_macro_zg`'s table from the same bench
+and points (macro-c's run). Right = within one code of the calculated code
+(plain), the calculated code centre (lifted), 127 / 128 (zero, or equal
+inputs). Nine corners (sf, fs, ff, ss at −40 and 125 °C, tt 27 °C; 1.6 V at the
+cold slow ones and ss, 1.95 V hot and at ff):
+
+| | Conversions | `sar_macro_zg` right | `sar_macro_zg2` right | Right on zg, wrong on zg2 |
+|---|---|---|---|---|
+| 9 corners | 279 | 277 | 279 | **0** |
+
+The only codes that differ are the bottom of the range at the slow-pfet
+corners: `sar_macro_zg` reads 1 (sf −40 °C) and 2 (sf 125 °C, one code
+too many), `sar_macro_zg2` 0 (`k/macro_zg2_tab45.py`). The other 36 of the 45
+corners: running.
+
+The logic's offset calibration with `comparator_bin` in this macro
+(`k/cal/`: the comparator as macro-trim extracted it, a 28.1 mV offset put in
+front of its `vp` input, the logic's search, the calibration with the zero
+and a lift): it ends at trim code 22 (tt 27 °C 1.8 V) and 26 (ss −40 °C
+1.6 V), the codes macro-trim's own closed-loop runs on `sar_macro_zg` with
+the same comparator and offset end at. After it the plain conversions are
+exact; the lifted ones read one code high at both corners (equal inputs at
+0 V: 129). Without the bench offset (the corner table, trim 16) every lifted
+conversion is exact, so this is the trim's correction at the lifted
+conversions' common mode; the same bench on `sar_macro_zg` with the same
+comparator: running.
+
 ## What the helpers cost
 
 | | Measured |
 |---|---|
-| Codes | The bottom-of-range conversion (`vp` 0 V, `vn` at the supply) at sf −40 °C 1.6 V reads 0 (`sar_macro_zg`: 1, the plain core's error there); the corner table: running |
+| Codes | none lost (section "Codes") |
 | Settling at each bit decision | under 0.001 mV in every run, as `sar_macro_zg` (400 ns a trial is far longer than any driver's settling) |
-| `vref`'s peak current (ideal source) | about 4 times (4.7 mA against 1.1 to 1.3 mA, ff) |
-| `vref`'s charge a conversion | the same cold (39.6 against 39.5 pC, ff −40 °C, extracted); hot it is the helpers' LEAKAGE that costs: +23 pC a conversion at ff 125 °C (69.0 against 45.7 pC), +59 pC at fs 125 °C (111.8 against 53.2 pC): about 2.6 and 6.6 µA more static current from `vref` per macro at the full conversion rate. Behind a pad's 150 Ω that is about 0.4 and 1 mV of drop per macro, changing with the bit drivers' states |
-| Two macros on one reference pad behind 150 Ω, both converting, with and without a lift: the reference at each decision | running (ff −40 °C, ss −40 °C, tt, sf −40 °C, ff 125 °C, fs 125 °C) |
-| A helper switching later than the team's inverter (0.5 and 2 ns) | running |
-| Pins | `ctlp[7]` 35.0 fF (was 11.2), `ctln[5]` 17.9 fF (was 11.0), `samplep` 38.7 fF (was 30.1: its riser now runs over the right guard strip) (liberty, tt 25 °C); LEF gate area `ctlp[7]` 1.83 µm², `ctln[5]` 0.46 µm² |
+| `vref`'s peak current (ideal source, extracted) | 3 to 4.5 times: 1.4 to 4.4 mA against 0.3 to 1.1 mA (sf, fs, −40 and 125 °C) |
+| `vref`'s charge a conversion (extracted, top-rail case) | the same within 1.5 % (32.2 / 39.6 / 39.7 pC against 32.0 / 39.1 / 39.7 pC at sf −40, sf 125, fs −40 °C); +5 pC at fs 125 °C (58.2 against 53.2 pC: the leakage below) |
+| `vref`'s static current (the helpers' leakage) | with the L 0.18 pfets about 0.5 µA a macro at fs 125 °C, 0.2 µA at ff 125 °C, nothing cold (`sar_macro_zg`'s own: 1.6 / 0.7 µA); the same whatever the code, so on a pad's 150 Ω a static gain error (section above) |
+| Two macros on one reference pad behind 150 Ω (nothing on the node but the two macros' own decoupling), both converting the same case, with and without a lift: the reference at each of the 8 decisions, the worst | ff −40 °C 0.000 mV, ss −40 °C 1.6 V 0.000 mV, ff 125 °C 0.28 mV (0.019 code at full scale), fs 125 °C 0.63 mV (0.041 code); `sar_macro_zg`: 0.000 / 0.000 / 0.21 / 0.48 mV (0.014 / 0.031 code); tt 27 °C and sf −40 °C 1.6 V: 0.000 mV (`sar_macro_zg` 0.000). Between decisions the pin dips 0.24 V for an instant (`sar_macro_zg` 0.09 V; pad peak current 1.6 against 0.6 mA) and is back within 0.1 code in about 75 ns of a 400 ns trial: with the comparator deciding on one clock edge and every driver switching on the other, a dip cannot meet a decision of a macro on the same clock; macros on one reference pad must therefore share their clock (from unrelated clocks one's dip could fall on another's decision, for `sar_macro_zg` too) |
+| The fight: shoot-through of the bit-7 drivers (team's inverter and helpers), sampling start and conversion, both arrays | extracted, this cell: 0.017 to 0.067 pC a conversion cold and at sf 125 °C (`sar_macro_zg` 0.002 to 0.007 pC), against 32 to 40 pC a conversion from `vref`; hot at fs / ff the figure is the off devices' leakage, not a fight (fs 125 °C 2.8 / 3.0 pC, `sar_macro_zg` 1.5 / 1.7 pC). A helper switching LATER than the team's inverter (schematic, `k/fight/`, ff and sf −40 °C): on time 0.03 to 0.06 pC, 0.5 ns late 0.07 to 0.27 pC, 2 ns late 0.29 to 1.3 pC, with no plate going further beyond its rail. In the layout the helpers' gates hang on the same control line as the team's inverter (a met2 riser from it), so a skew of that size is not there |
+| Pins | `ctlp[7]` 41.5 fF (`sar_macro_zg` 11.2), `ctln[5]` 19.2 fF (11.0), `samplep` 38.7 fF (30.1: its riser now runs over the right guard strip) (liberty, tt 25 °C); LEF gate area `ctlp[7]` 2.44 µm², `ctln[5]` 0.58 µm² (0.15). Only these two control pins reach a helped bit directly; the other helped bits are driven inside the core |
 
 ## Proof
 
@@ -206,7 +278,7 @@ round's status file `macro-zg2.md`).
 | What | Result |
 |---|---|
 | Pegasus LVS (`--blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv`), both cells, and the delivered GDS against the delivered CDL | MATCH and Extraction Clean, 38 pins; the helpers' fingers reduced to one device a bit and type, matched; the clamp diodes compared by area and perimeter |
-| LVS negative controls (one CDL line changed each) | a helper's gate on the wrong bit, a helper's drain on the wrong plate, a helper absent, a helper's width; a clamp diode on the other pin, a clamp's well on `vssa`, a clamp absent, a clamp's area: MISMATCH, nine of nine. A substrate tie added on `vdda` (layout only): MATCH without Extraction Clean |
+| LVS negative controls (one CDL line changed each) | a helper's gate on the wrong bit, a helper's drain on the wrong plate, a helper absent, a helper's width (the L 0.15 set's), a helper's length (150 nm); a clamp diode on the other pin, a clamp's well on `vssa`, a clamp absent, a clamp's area: MISMATCH, nine of nine. A substrate tie added on `vdda` (layout only): MATCH without Extraction Clean |
 | Pegasus DRC, both cells | no real violation; the 17 density / fill rules of the parents |
 | Shuttle decks FEOL / BEOL / off-grid on the delivered GDS | 0 / 0 / 0, both cells |
 | Antenna (`signoff/antenna_adc.py`, each GDS alone) | 4 over the limit: the bare control pins `ctln<4:1>` at 946.7 (closed by the chip's driving cells, as in the parents). The four termination-driver items are gone; the same cell built without the tap (a negative control) has them back (35,971 / 34,369 against 5290). `ctlp<7>` and `ctln<5>` are no longer over (the helpers' gates) |
@@ -217,11 +289,13 @@ round's status file `macro-zg2.md`).
 
 ## Not proven
 
-The corner table (9 corners with `sar_macro_zg` in the same run, then all
-45), the reference on a shared pad, the calibration in the macro with
-`comparator_bin`, the fight between a helper and the team's inverter, the
-sampling time, the hold and the edge order on this netlist (running); noise
-and mismatch; what the
+Running when this was written: the other 36 of the corner table's 45
+corners; the extracted kick at ff −40, ff 125 and tt on this cell;
+the same calibration bench on `sar_macro_zg` with the same extracted
+comparator (`k/cal/*_calzg.out`) and on this cell's schematic comparator
+(`k/cal/*_cals.out`); the sampling time, the hold and the edge order on this
+netlist (`k/ths/`, `k/hold/`, `k/sk/`). Not simulated at all: noise and mismatch;
+two macros on one reference pad clocked from unrelated clocks; what the
 substrate does with what is still injected; the reference pin's network;
 chip-level LVS, antenna, filled DRC and the sign-off's check of fill inside
 the macros (`fill_in_macros.py` needs a filled chip with this cell; its table
@@ -246,7 +320,8 @@ AFE_NAME=sar_macro_zg2 SCH=runs/sar_macro_zg2.sch.scs macro/export_macro.sh --ce
 ```
 
 `sar_zg2_core.il` switches: `ZG2_HELP` (the helpers, bit:type:fingers:width;
-"none": no helpers), `ZG2_TAPS=0` (no antenna tap: the negative control),
+"none": no helpers), `ZG2_PL` (the helper pfets' length, default 0.18),
+`ZG2_PMODEL` (`pfet_01v8` or `pfet_01v8_hvt`), `ZG2_TAPS=0` (no antenna tap: the negative control),
 `ZG2_CMP` (default `comparator_bin`; "none": the team's comparator), `ZG2_ARR` /
 `ZG2_CORE` (scratch names). `sar_macro_zg2.il`: `MACRO_VARIANT=r`,
 `MACRO_GUARD=0` (no tie strips, scratch only), `MACRO_CLAMPS=0` (no input
