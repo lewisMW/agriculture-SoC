@@ -118,7 +118,20 @@ run() {        # <name> <golden files> <revised files> <expect: eq | neq:<count>
     else nf=$((nf+1)); echo "$c ($what): NOT as expected ($exp): $s"; fi
 }
 
-REV1="$HERE/adc_apb_wrapper_rev1.v"; SEC="$HERE/adc_apb_wrapper_2nd.v"
+# What is compared with the first peripheral is what mk_2nd.py writes with both
+# converters sar_macro_hv (its --trial output, in the work directory). While
+# KINDS in the script is that, these are the copies in the tree, byte for byte
+# (checked here). With an improved macro in KINDS the tree's copies have that
+# macro's extra pins and control bits on top, which no comparison with the
+# first peripheral can cover: this script then says so, and their proof is the
+# simulation of those pins.
+python3 "$HERE/mk_2nd.py" --trial sar_macro_hv,sar_macro_hv "$W/base" > /dev/null || { echo "lec_2nd.sh: mk_2nd.py --trial failed"; exit 2; }
+REV1="$HERE/adc_apb_wrapper_rev1.v"; SEC="$W/base/adc_apb_wrapper_2nd.v"; SEC_TREE="$HERE/adc_apb_wrapper_2nd.v"
+if cmp -s "$SEC" "$SEC_TREE" && cmp -s "$W/base/sar_adc_2nd.v" "$AGRI/ADC/sar_adc_2nd.v"; then
+    echo "(the copies in the tree are the script's output with both converters sar_macro_hv: they are what is compared)"
+else
+    echo "(the copies in the tree have an improved macro: compared below is the script's output with both converters sar_macro_hv)"
+fi
 for cfg in 1:12 2:12 2:16; do
     n="${cfg%%:*}"; aw="${cfg##*:}"
     wrap_top "wg_n${n}_aw${aw}.v" adc_apb_wrapper_rev2 "$aw" "$n" ""
@@ -130,7 +143,7 @@ wrap_top wr_neg.v adc_apb_wrapper_2nd 12 2 ", .ADC_INST_EN_RESET(4'b0000)"
 run wrap_neg_enreset "wg_n2_aw12.v $REV1" "wr_neg.v $SEC" 'neq:2:adc_inst_en_reg' \
     "negative control: the second peripheral with its converters off at reset" /sensor_wrapper/u_adc
 
-ADC1="$AGRI/ADC/sar_adc.v"; ADC2="$AGRI/ADC/sar_adc_2nd.v"
+ADC1="$AGRI/ADC/sar_adc.v"; ADC2="$W/base/sar_adc_2nd.v"
 for n in 1 2; do
     adc_top "ag_n${n}_tied.v" sar_adc     "$n" "{vinp[0], vinp[0]}" "{vinn[0], vinn[0]}"
     adc_top "ar_n${n}_tied.v" sar_adc_2nd "$n" "{vinp[0], vinp[0]}" "{vinn[0], vinn[0]}"
@@ -213,7 +226,7 @@ if [ -n "${SUB_GOLDEN:-}" ] && [ -n "${SUB_GENDEF:-}" ]; then
     run_sub sub_off "$SUB" eq "subsystem with ADC2ND = 0 against the subsystem before the second peripheral"
     sed 's/^  parameter ADC2ND     = 0$/  parameter ADC2ND     = 1/' "$SUB" > sub_on.v
     if cmp -s "$SUB" sub_on.v; then echo "sub_on: the parameter line was not found"; nf=$((nf+1))
-    else run_sub sub_on "$W/sub_on.v $HERE/sens_apb_split.v $SEC" on \
+    else run_sub sub_on "$W/sub_on.v $HERE/sens_apb_split.v $SEC_TREE" on \
              "subsystem with ADC2ND = 1: only the bridge's read-back and EXP_IRQ[1] differ, the first peripheral's inputs do not"; fi
 else
     echo "(subsystem not compared: set SUB_GOLDEN to accelerator_subsystem.v as it was before the second peripheral, and SUB_GENDEF)"
