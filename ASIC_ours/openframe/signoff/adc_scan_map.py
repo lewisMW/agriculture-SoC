@@ -36,7 +36,8 @@ instance that does not exist gets instance 0's, unused);
 the chip's macros must be the configuration's, converter by converter through the
 peripherals (config.tcl's adc_macros as the build resolved it, adc_macros.py: a converter
 missing, one too many, or on another macro kind than configured stops here);
-P_CAL is the per-instance cal bus; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
+P_CAL is the per-instance cal bus; P_INST_EN the per-instance enable bits (P_INST_EN_W of
+them: NADC, or 0 for a wrapper without the register), which the bench sets in every load; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
 (5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
 bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
 Every chain must have polarity 0 throughout (no inverting link); the bench assumes it.
@@ -216,6 +217,17 @@ def main():
         cal = [find("cal_reg_reg")] if nadc == 1 else sys.exit("adc_scan_map: no cal_reg_reg[i] for every instance")
     o.append("integer P_CAL [0:%d];   // instance i's cal bit" % (nadc - 1))
     o.append("initial begin %s end" % " ".join("P_CAL[%d] = %d;" % (i, k) for i, k in enumerate(cal)))
+    # the per-converter enables (adc_inst_en, 0x11C): all 1 after reset in the first peripheral,
+    # all 0 in a second one (its converters take part in nothing until firmware enables
+    # them), so the bench sets them in every state it loads. Not in older wrappers: width 0.
+    en = [find("adc_inst_en_reg_reg[%d]" % i, False) for i in range(nadc)]
+    if None in en:
+        en = [find("adc_inst_en_reg_reg", False)] if nadc == 1 else []
+        en = [] if None in en else en
+    o.append("localparam integer P_INST_EN_W = %d;   // converter enables found (0: a wrapper without them)" % len(en))
+    o.append("integer P_INST_EN [0:%d];   // instance i's enable bit" % max(len(en) - 1, 0))
+    if en:
+        o.append("initial begin %s end" % " ".join("P_INST_EN[%d] = %d;" % (i, k) for i, k in enumerate(en)))
     # every instance's trim and result
     def pre(i):
         return "u_adc/u_logic_" if i == 0 else "u_adc/g_adc[%d].u_logic_" % i

@@ -19,7 +19,12 @@ Counts the instances of every memory block (DFFRAM<w>x<b>, RAM<n>) and ADC macro
     memory on two 128-word blocks. Without any, the memory blocks are listed, not judged
     (their words are added up, so that a memory that fell back to another arrangement
     shows in the line).
-Prints the blocks, the standard-cell flops (scan and plain) as information, and
+  - the sensing peripherals found to hold the converters the configuration gives each
+    (adc_macros.py groups: four in the first; with six converters two in the second).
+Prints the blocks, the standard-cell flops (scan and plain), and the round's features as
+the netlist shows them (information, for the record of what a build holds): the second
+sensing peripheral (flops named g_adc2nd.*), the flash read block (g_xip.*), the
+flip-flop memories (<memory>.u_sram.g_*.u_ff*: the storage flops per memory), and
 CENSUS: PASS or FAIL; exit 0 only on PASS.
 """
 import collections
@@ -45,16 +50,28 @@ def main(argv):
         want[c] = int(n)
     blocks = collections.OrderedDict()      # cell -> [instance names]
     nsff = nff = 0
+    feat = collections.Counter()            # feature -> flops
+    ffmem = collections.Counter()           # memory instance -> flops of its flip-flop array
+    flop = re.compile(r"^\s*sky130_fd_sc_hd__(s?)d(?:f|l)\w*\s+(\\\S+|\S+)")
+    ffm = re.compile(r"u_region_(\w+?)_u_\w+?_u_sram[_/]g_\w+\.(u_ff\w*?)[_/]")
     pat = re.compile(r"^\s*((?:DFFRAM|RAM\d|sar_macro|sar_afe)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\(")
     with open(net, errors="replace") as fh:
         for line in fh:
             if "sky130_fd_sc_hd__" in line:
-                m = re.match(r"^\s*sky130_fd_sc_hd__(s?)d(?:f|l)\w*\s", line)
+                m = flop.match(line)
                 if m:
                     if m.group(1):
                         nsff += 1
                     else:
                         nff += 1
+                    name = m.group(2)
+                    if "g_adc2nd." in name:
+                        feat["second sensing peripheral (g_adc2nd.*)"] += 1
+                    if "g_xip." in name:
+                        feat["flash read block (g_xip.*)"] += 1
+                    fm = ffm.search(name)
+                    if fm:
+                        ffmem["%s.%s" % (fm.group(1), fm.group(2))] += 1
                 continue
             m = pat.match(line)
             if m and (MEM.match(m.group(1)) or ADC.match(m.group(1))):
@@ -79,6 +96,10 @@ def main(argv):
     print("expected (%s): %s" % (adc_macros.source(), " ".join(exp)))
     if got != exp:
         fails.append("the ADC macros are not the configuration's (number or kind: the two lines above): %d found, %d expected" % (len(got), len(exp)))
+    sizes, want_sizes = [len(i) for _, i in per], adc_macros.groups()
+    if sizes != want_sizes:
+        fails.append("the converters per sensing peripheral are %s, expected %s (adc_macros.py groups)" % (
+            " + ".join(map(str, sizes)) or "none", " + ".join(map(str, want_sizes))))
     conv = got
     words = 0
     for cell, insts in sorted(blocks.items()):
@@ -90,6 +111,9 @@ def main(argv):
         print("memory block %-14s x%d (%d words each): %s" % (cell, len(insts), w, "; ".join(re.sub(r"^.*u_region_", "", i) for i in insts)))
     print("memory blocks: %d words in all (%d kbyte)" % (words, words * 4 // 1024))
     print("standard-cell flops and latches: %d scan cells, %d others" % (nsff, nff))
+    print("features in the netlist: %s" % ("; ".join(
+        ["%s: %d flops" % kv for kv in sorted(feat.items())] +
+        ["flip-flop memory %s: %d flops" % kv for kv in sorted(ffmem.items())]) or "none of the round's (no second peripheral, no flash read block, no flip-flop memory)"))
     for cell, n in sorted(want.items()):
         have = len(blocks.get(cell, ()))
         ok = have == n

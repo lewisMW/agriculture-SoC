@@ -10,15 +10,16 @@ config.tcl's adc_macro_file does): <macro>.lef, .gds, .cdl, .v, <macro>__<corner
 Which converters a build has (instances(), resolved as config.tcl resolves it):
   1. ADC_MACROS (environment), a space-separated list, if set: for a database built from
      another configuration;
-  2. else the build's own record, ../Cadence/outputs/of_mem_config.vh, when it is there
-     (config.tcl writes it in every flow stage): `OF_ADC_INSTANCES converters, the first
-     that many names of config.tcl's adc_macros, converters 4 and 5 by `OF_ADC_MACRO_4/5
-     when the record has them. So a build made with OF_ADC_INSTANCES in the environment
-     is checked against what it was built as, not against the file's default;
+  2. else the build's own record, ../Cadence/outputs/of_adc_macros.txt, when it is there
+     (config.tcl writes its resolved list there in every flow stage: one line, converter
+     0 first). So a build made with OF_ADC_INSTANCES in the environment is checked
+     against what it was built as, not against the file's default;
   3. else config.tcl alone: the adc_macros list cut to `set adc_instances` (OF_ADC_INSTANCES
-     in the environment overrides), converters 4 and 5 replaced by OF_ADC_MACRO_4/5
-     (environment) or by config.tcl's adc_macros_improved names whose views exist (.lef,
-     .gds and the four .lib files), as config.tcl does.
+     in the environment overrides; 4 = the first sensing peripheral only, 6 = with the
+     second peripheral's two). Converters 4 and 5 are the second peripheral's: their
+     macro cells are read from its source, agriculture_soc_main/ADC/sar_adc_2nd.v (the
+     `<cell> u_afe (` lines, as config.tcl reads them); a tree without that file has no
+     second peripheral and builds four whatever the number says.
 
 Where a converter is in the netlist: under a sensing peripheral's sar_adc instance,
 <peripheral>u_adc/u_afe (its converter 0) and <peripheral>u_adc/g_adc[i].u_afe (i > 0;
@@ -44,6 +45,8 @@ Used as a module (import adc_macros) and from the shell:
   adc_macros.py pins <macro>  inputs=<vp vn> output=<latch_out> (from its LEF)
   adc_macros.py vref          pad 15's port the reference is on (config.tcl adc_vref_pin)
   adc_macros.py count         the number of ADC instances (converters)
+  adc_macros.py groups        the converters per sensing peripheral instance, the first
+                              peripheral first (e.g. "4", or "4 2" with six converters)
   adc_macros.py pads          per converter, converter 0 first: <plus pad>,<minus pad> (the
                               analog_io pads its inputs must be on: INPUT_PADS below, the
                               board's contract; ADC_INPUT_PADS (environment) overrides)
@@ -69,8 +72,9 @@ def _config_text():
     return open(CONFIG).read()
 
 
-IMPROVED_VIEWS = (".lef", ".gds", "__tt_025C_1v80.lib", "__tt_100C_1v80.lib", "__ss_100C_1v60.lib", "__ff_100C_1v95.lib")
-VH = os.path.join(HERE, "..", "Cadence", "outputs", "of_mem_config.vh")
+PERIPHERAL_MAX = 4      # converters one sensing peripheral holds (see groups())
+RESOLVED = os.path.join(HERE, "..", "Cadence", "outputs", "of_adc_macros.txt")
+SECOND_RTL = os.path.join(HERE, "..", "..", "..", "agriculture_soc_main", "ADC", "sar_adc_2nd.v")
 _resolved = None
 
 
@@ -83,34 +87,29 @@ def _resolve():
     if env:
         _resolved = (env, "ADC_MACROS (environment)")
         return _resolved
+    if os.path.exists(RESOLVED):
+        names = open(RESOLVED).read().split()
+        if names:
+            _resolved = (names, "the build's of_adc_macros.txt (config.tcl's resolved list)")
+            return _resolved
     cfg = _config_text()
     m = re.search(r"^set adc_macros\s+\{([^}]*)\}", cfg, re.M)
     if not m:
         sys.exit("adc_macros.py: no 'set adc_macros {...}' in %s" % CONFIG)
     names = m.group(1).split()
-    vh = open(VH).read() if os.path.exists(VH) else ""
-    mv = re.search(r"^`define\s+OF_ADC_INSTANCES\s+(\d+)", vh, re.M)
-    if mv:
-        n, src = int(mv.group(1)), "the build's of_mem_config.vh and config.tcl's adc_macros"
-        for i in (4, 5):
-            mi = re.search(r"^`define\s+OF_ADC_MACRO_%d\s+(\w+)" % i, vh, re.M)
-            if mi and i < len(names):
-                names[i] = mi.group(1)
-    else:
-        mn = re.search(r"^set adc_instances\s+(\d+)", cfg, re.M)
-        n = int(os.environ.get("OF_ADC_INSTANCES") or (mn.group(1) if mn else len(names)))
-        src = "config.tcl's adc_macros" + (", OF_ADC_INSTANCES (environment)" if os.environ.get("OF_ADC_INSTANCES") else "")
-        mi = re.search(r"^set adc_macros_improved\s+\{([^}]*)\}", cfg, re.M)
-        improved = mi.group(1).split() if mi else []
-        for k, i in enumerate((4, 5)):
-            if i >= len(names):
-                continue
-            e = os.environ.get("OF_ADC_MACRO_%d" % i)
-            if e:
-                names[i] = e
-            elif k < len(improved) and improved[k] and all(
-                    len(glob.glob(os.path.join(MACROS_ROOT, "*", improved[k] + s))) == 1 for s in IMPROVED_VIEWS):
-                names[i] = improved[k]
+    mn = re.search(r"^set adc_instances\s+(\d+)", cfg, re.M)
+    n = int(os.environ.get("OF_ADC_INSTANCES") or (mn.group(1) if mn else len(names)))
+    src = "config.tcl's adc_macros" + (", OF_ADC_INSTANCES (environment)" if os.environ.get("OF_ADC_INSTANCES") else "")
+    if n > PERIPHERAL_MAX:
+        if not os.path.exists(SECOND_RTL):
+            n, src = PERIPHERAL_MAX, src + " (no second peripheral in this tree: the first %d)" % PERIPHERAL_MAX
+        else:
+            cells = [c for c in re.findall(r"^\s*((?:sar_macro|sar_afe)\w*)\s+u_afe\s*\(", open(SECOND_RTL).read(), re.M)
+                     if not c.endswith("_r")]
+            for k, c in enumerate(cells[:n - PERIPHERAL_MAX]):
+                if PERIPHERAL_MAX + k < len(names):
+                    names[PERIPHERAL_MAX + k] = c
+            src += " and the second peripheral's macro cells (sar_adc_2nd.v)"
     if n > len(names):
         sys.exit("adc_macros.py: %d converters configured, config.tcl's adc_macros names %d" % (n, len(names)))
     _resolved = (names[:n], src)
@@ -120,6 +119,22 @@ def _resolve():
 def instances():
     """[macro of converter 0, of converter 1, ...] of this build"""
     return list(_resolve()[0])
+
+
+# How the converters are spread over sensing peripheral instances: one peripheral holds up
+# to PERIPHERAL_MAX converters (sar_adc's NUM_ADC_INSTANCES is 1 to 4, the 2 x 2 arrangement);
+# a chip with more has them in a second peripheral (g_adc2nd.sensor2_wrapper, module
+# sar_adc_2nd), each of those on a pad pair of its own, with that peripheral's own ADC
+# clock divider and FIFO (decided 8 Dec).
+def groups():
+    """[converters in the first sensing peripheral, in the second, ...] for this build.
+    ADC_GROUPS (environment, e.g. "4 2") overrides, for a database built otherwise."""
+    env = os.environ.get("ADC_GROUPS", "").split()
+    n = len(instances())
+    g = [int(x) for x in env] if env else [min(n, PERIPHERAL_MAX)] + ([n - PERIPHERAL_MAX] if n > PERIPHERAL_MAX else [])
+    if sum(g) != n or any(x < 1 for x in g):
+        sys.exit("adc_macros.py: peripherals of %s converters for %d configured (ADC_GROUPS)" % (" + ".join(map(str, g)), n))
+    return g
 
 
 def peripherals(names):
@@ -259,6 +274,8 @@ def main(argv):
         print(" ".join("%d,%d" % p for p in input_pads()))
     elif cmd == "source":
         print(source())
+    elif cmd == "groups":
+        print(" ".join(map(str, groups())))
     elif cmd == "count":
         print(len(instances()))
     elif cmd == "expect":
