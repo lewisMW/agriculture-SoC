@@ -24,6 +24,24 @@
 #   make trim     sens_trim_tb: trim read-back (0x130, 0x134) and override
 #                 (0x138, 0x13C, 0x140) at NUM_ADC_INSTANCES = 4 (+SVA)
 #
+# The second sensing peripheral (adc_apb_wrapper_2nd, sar_adc_2nd: copies of
+# adc_apb_wrapper_rev1.v and ../ADC/sar_adc.v written by mk_2nd.py):
+#   make check2nd   the two copies are what mk_2nd.py writes from the sources
+#   make second     2ND-1..6 (sens_2nd_tb): both peripherals behind one APB port
+#                   (sens_apb_split) as the subsystem holds them, the first
+#                   peripheral alone beside them: reset values, off at reset,
+#                   the address window, six converters on six inputs, the input
+#                   pairs at the macros' pins, the first unchanged in every cycle
+#   make second-neg the same bench on changed copies of the new files
+#                   (second_neg.sh): each must FAIL
+#   make multi2nd   the multi-converter bench (sens_multi_adc_tb, unchanged) on
+#                   the second peripheral's modules, 1 and 2 converters (+SVA)
+#   make equiv2nd   the first peripheral's wrapper and the second's side by side
+#                   on the same inputs (the benches of "make equiv"), 1 and 2
+#                   converters: every output and 21 registers, twice a cycle
+#   make lec2nd     Conformal: the second peripheral's modules against the
+#                   first's (lec_2nd.sh; needs Conformal)
+#
 #   make lec      Conformal RTL-to-RTL equivalence of adc_apb_wrapper_rev1.v
 #                 against adc_apb_wrapper_rev2.v (submodules black-boxed),
 #                 ADDR_WIDTH 12 and 16, NUM_ADC_INSTANCES 1, 2 and 4
@@ -49,6 +67,14 @@ SOAK_FILES = ./sens_soak_tb.sv $(SENS_DUT) $(SVA_FILE)
 ROB_FILES  = ./sens_rob_tb.sv $(SENS_DUT)
 MULTI_FILES = ./sens_multi_adc_tb.sv $(SENS_DUT) $(SVA_FILE)
 TRIM_FILES = ./sens_trim_tb.sv $(SENS_DUT) $(SVA_FILE)
+# The second peripheral: its two modules and the APB split (second-neg gives changed copies)
+SEC_DIR    = $(OBJ)/second
+SEC_WRAP  ?= ./adc_apb_wrapper_2nd.v
+SEC_ADC   ?= $(AGRI)/ADC/sar_adc_2nd.v
+SEC_SPLIT ?= ./sens_apb_split.v
+SEC_TAG   ?= wrap_2nd
+SEC_G     ?=
+SEC_FILES  = $(SENS_DUT) $(SEC_WRAP) $(SEC_ADC) $(SEC_SPLIT)
 
 SEEDS     ?= 10
 SEED_LIST  = $(shell seq 1 $(SEEDS))
@@ -56,7 +82,8 @@ ADC_DIVS  ?= 1 2 8 255
 ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
-.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean
+.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean \
+        check2nd second second-neg second-sva multi2nd equiv2nd lec2nd
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -102,6 +129,55 @@ rob:
 trim:
 	$(call tb_run,wrap_trim,sens_trim_tb,$(TRIM_FILES),$(RTC_INC) --assert,)
 
+# ---- the second sensing peripheral ---------------------------------------------
+# Pass: "=== MK-2ND: 2 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src).
+check2nd:
+	python3 ./mk_2nd.py --check
+
+# The assertions' binds to the first peripheral's two modules, repeated for the
+# second's (the checkers themselves are in $(SVA_FILE), which is not changed).
+second-sva:
+	@mkdir -p $(SEC_DIR)
+	@python3 ./mk_2nd.py --sva $(SVA_FILE) $(SEC_DIR)/sva_2nd.sv
+
+# Pass: "=== SENS-2ND: n PASSED, 0 FAILED ===".
+second: second-sva
+	$(call tb_run,$(SEC_TAG),sens_2nd_tb,./sens_2nd_tb.sv $(SEC_FILES) $(SVA_FILE) $(SEC_DIR)/sva_2nd.sv,$(RTC_INC) --assert $(SEC_G),)
+
+# Pass: "=== SENS-2ND-NEG: n of n changed designs FAILED the bench ===".
+second-neg: second-sva
+	@bash ./second_neg.sh "$(MAKE)" "$(abspath $(SEC_DIR))/neg" "$(abspath $(SEC_WRAP))" "$(abspath $(SEC_ADC))" "$(abspath $(SEC_SPLIT))"
+
+# The multi-converter bench as it is, on the second peripheral's modules: its DUT's
+# module name, and the path to converter 0's macro model (sar_macro_hv holds the
+# model as u_core). Pass: the same counts as "make multi" at 1 and 2 converters.
+multi2nd: second-sva
+	@python3 ./mk_2nd.py --bench ./sens_multi_adc_tb.sv $(SEC_DIR)/sens_multi_2nd_tb.sv
+	$(foreach n,1 2,$(call tb_run,wrap_multi2nd_n$(n),sens_multi_adc_tb,$(SEC_DIR)/sens_multi_2nd_tb.sv $(SEC_FILES) $(SVA_FILE) $(SEC_DIR)/sva_2nd.sv,$(RTC_INC) --assert -GN=$(n),)$(newline))
+
+# The first peripheral's wrapper (uut: $(WRAP_RTL), module adc_apb_wrapper_rev2) and
+# the second's (uut_x: adc_apb_wrapper_2nd under the name the equivalence benches
+# use) side by side, each with its own ADC module. Pass: "EQUIV: <n> comparisons,
+# 0 mismatches" in every run and "=== WRAP-EQUIV2ND: n PASSED, 0 FAILED ===".
+EQ2_SEEDS ?= 1 2
+EQ2_OPS   ?= 20000
+EQ2_X     ?= $(SEC_WRAP)
+EQ2_TAG   ?= eq2
+equiv2nd:
+	@mkdir -p $(SEC_DIR)
+	@python3 ./mk_2nd.py --dut $(EQ2_X) $(SEC_DIR)/$(EQ2_TAG)_dut.v
+	python3 equiv/mk_dual.py ./adc_apb_wrapper_rev2_tb.v $(SEC_DIR)/eq_dir_tb.v
+	python3 equiv/mk_dual.py ./adc_apb_wrapper_rand_tb.v $(SEC_DIR)/eq_rand_tb.v
+	$(call eq2_run,$(EQ2_TAG)_dir,adc_apb_wrapper_rev2_tb,$(SEC_DIR)/eq_dir_tb.v,)
+	$(call eq2_run,$(EQ2_TAG)_rand,adc_apb_wrapper_rand_tb,$(SEC_DIR)/eq_rand_tb.v,)
+	$(call eq2_run,$(EQ2_TAG)_long,equiv_long_tb,equiv/equiv_long_tb.sv,)
+	$(call eq2_run,$(EQ2_TAG)_long16n2,equiv_long_tb,equiv/equiv_long_tb.sv,-GADDR_WIDTH=16 -GN=2)
+	@bash ./equiv2nd_run.sh "$(SEC_DIR)" "$(EQ2_TAG)" "$(EQ2_OPS)" $(EQ2_SEEDS)
+
+lec2nd:
+	@mkdir -p $(SEC_DIR)/lec
+	@bash ./lec_2nd.sh "$(abspath $(SEC_DIR))/lec" "$(LEC)"
+
 # ROB-2: no dependence on uninitialised state.
 xsafe:
 	@mkdir -p $(OBJ)
@@ -124,6 +200,13 @@ EQ_SEEDS16 ?= 3
 EQ_OPS     ?= 20000
 LEC        ?= lec
 LEC_NUMS   ?= 1 2 4
+
+# the same for equiv2nd: bench, the second's wrapper as uut_x, both ADC modules
+define eq2_run
+	@mkdir -p $(SEC_DIR)
+	( $(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) $(4) -I$(CURDIR)/equiv --Mdir $(SEC_DIR)/obj_$(1) \
+	    --top $(2) -o V$(1) $(3) $(SEC_DIR)/$(EQ2_TAG)_dut.v $(SENS_DUT) $(SEC_ADC) ) > build_$(1).log 2>&1 || { echo "BUILD FAILED: $(1), see build_$(1).log"; false; }
+endef
 
 # like tb_run, but the build log is not printed (it may quote licensed sources)
 define eq_run

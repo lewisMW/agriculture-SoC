@@ -67,6 +67,14 @@
 //                   instances 2 and 3. Analog mode, input buffer off.
 //   22              unused: analog mode, input buffer off (ChipFoundry's setting
 //                   for an unused OpenFrame pad)
+// With OF_HARDEN_ADC2ND (a second sensing peripheral with two more converters,
+// each on an input pair of its own; see the switch below) four pads change:
+//   22, 23  top     ADC_VINP[2], ADC_VINN[2] (analog_io): input pair 2, the second
+//                   peripheral's converter 0. P1[12] then has no pad (it reads 0).
+//   10, 11  right   ADC_VINP[3], ADC_VINN[3] (analog_io): input pair 3, the second
+//                   peripheral's converter 1. P1[6] then has no pad (it reads 0),
+//                   and the host-link mode strap P1[7] is tied high in here: FT1248 +
+//                   UART2 always, no HOSTIO4 mode.
 // Reset: nrst = resetb_l AND porb_l AND NOT FLASH_PROG: the frame's 1.8 V master
 // reset and its power-on reset (both active low), and the programming strap,
 // held low for 64 more edges of the clock (the frame's pads may pass no clock
@@ -224,8 +232,11 @@ wire pad_se_i;
 // SAR ADC analog inputs, two pairs: analog pad -> nanosoc_chip ADC_VINP[k]/ADC_VINN[k]
 // -> sar_adc u_adc vinp[k]/vinn[k] -> the ADC macros of instances 2k (sar_macro) and 2k+1 (sar_macro_hv).
 // Pair 0 is pads 16/17, pair 1 pads 12/13. Analog nets: P&R must not buffer them.
-wire [1:0] pad_adc_vinp;
-wire [1:0] pad_adc_vinn;
+// Pairs 2 and 3 are the second sensing peripheral's (OF_HARDEN_ADC2ND: pads 22/23
+// and 10/11, one pair for each of its two converters); without it they are
+// connected to nothing at either end.
+wire [3:0] pad_adc_vinp;
+wire [3:0] pad_adc_vinn;
 // VREF for the ADC - again should not buffer
 wire ADC_VREF;
 
@@ -317,6 +328,17 @@ defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
 // config.tcl's adc_instances. Nothing between here and the peripheral passes it
 // down, so it is set on the peripheral itself.
 defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.NUM_ADC_INSTANCES = `OF_ADC_INSTANCES;
+// OF_HARDEN_ADC2ND: a second sensing peripheral beside the first, with two more
+// converters, each on a pad pair of its own (nanosoc/system/src/accelerator_subsystem.v,
+// parameter ADC2ND; agriculture_soc_main/Wrapper/mk_2nd.py). The switch is one line of
+// the same generated file, `define OF_HARDEN_ADC2ND, written by config.tcl (and by
+// the simulation runner) when the build has the second peripheral. Without the
+// line this file is, after the preprocessor, what it was before the switch
+// existed, apart from the width of the unused analog bus above; with it, the
+// subsystem gets the second peripheral and the four pads below become its inputs.
+`ifdef OF_HARDEN_ADC2ND
+defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.ADC2ND = 1;
+`endif
 
   nanosoc_chip u_nanosoc_chip (
 //`ifdef ASIC_TEST_PORTS
@@ -354,7 +376,7 @@ defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.se
   .swdio_e(soc_swd_dio_e),
   .swdio_z(soc_swd_dio_z),
   .swdclk_i(pad_swdclk_i),
-  .ADC_VINP(pad_adc_vinp), // SAR ADC analog inputs: pair 0 pads 16/17, pair 1 pads 12/13
+  .ADC_VINP(pad_adc_vinp), // SAR ADC analog inputs: pair 0 pads 16/17, pair 1 pads 12/13 (pairs 2, 3: OF_HARDEN_ADC2ND)
   .ADC_VINN(pad_adc_vinn)
 );
 
@@ -468,10 +490,23 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 // pad changes with every turn-round of the line.
 `OF_GPIO_PU(8, pad_gpio_port1_o[2], pad_gpio_port1_i[2], gpio_loopback_zero[8], pad_gpio_port1_z[2])
 `OF_P1(9, 3)
+`ifdef OF_HARDEN_ADC2ND
+// GPIO 10 and 11: ADC input pair 3 (the second sensing peripheral's converter 1):
+// analog pads as 12 and 13 below. P1[6] (HOSTIO4 data 3 only) has no pad and reads
+// 0; the host-link mode strap P1[7] is tied high, the level its pull-up gave it
+// with nothing connected: FT1248 + UART2, and no HOSTIO4 mode any more.
+`OF_GPIO(10, 3'd0, 1'b0, , 1'b1)
+`OF_GPIO(11, 3'd0, 1'b0, , 1'b1)
+assign pad_adc_vinp[3] = analog_io[10];
+assign pad_adc_vinn[3] = analog_io[11];
+assign pad_gpio_port1_i[6] = 1'b0;
+assign pad_gpio_port1_i[7] = 1'b1;
+`else
 `OF_P1(10, 6)
 // the host-link mode strap: an input with the pad's pull-up, so that it reads 1
 // (FT1248 + UART2, the mode the board's USB UART needs) with nothing connected
 `OF_GPIO(11, 3'd3, 1'b1, pad_gpio_port1_i[7], 1'b1)
+`endif
 // ADC input pair 1 (instances 2 and 3): analog pads, digital buffers off (DM 000,
 // input buffer off, output off); the pad reaches the core on analog_io
 `OF_GPIO(12, 3'd0, 1'b0, , 1'b1)
@@ -497,8 +532,18 @@ assign pad_adc_vinn[0] = analog_io[17];
 `OF_GPIO(19, 3'd2, 1'b0, pad_se_i,     1'b1)
 `OF_GPIO(20, 3'd2, 1'b0, pad_swdclk_i, 1'b1)
 `OF_GPIO(21, 3'd5, pad_swdio_o, pad_swdio_i, pad_swdio_z)
+`ifdef OF_HARDEN_ADC2ND
+// GPIO 22 and 23: ADC input pair 2 (the second sensing peripheral's converter 0):
+// analog pads as 16 and 17 above. P1[12] (a header pin) has no pad and reads 0.
+`OF_GPIO(22, 3'd0, 1'b0, , 1'b1)
+`OF_GPIO(23, 3'd0, 1'b0, , 1'b1)
+assign pad_adc_vinp[2] = analog_io[22];
+assign pad_adc_vinn[2] = analog_io[23];
+assign pad_gpio_port1_i[12] = 1'b0;
+`else
 `OF_GPIO(22, 3'd0, 1'b0, , 1'b1)
 `OF_P1(23, 12)
+`endif
 
 // left edge
 `OF_P0(24, 0)
