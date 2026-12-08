@@ -60,6 +60,10 @@
 //          OF_HEARTBEAT_NS=<n> prints the simulation time every n ns;
 //          OF_PADLOG writes every change on the P1[7:0] pads (the host link) and
 //          their output enables to padlog.txt, for comparing two runs.
+//          OF_VCCD_LATE_NS=<n> brings the 1.8 V rails up n ns after the 3.3 V,
+//          after the frame's power-on reset has released, so that no reset
+//          reaches the wrapper; OF_RESET_PRESS_NS=<t> then presses RESET for
+//          20 us at t (below).
 // =====================================================================
 `timescale 1ns/1ps
 `include "openframe_gl_paths.vh"
@@ -161,10 +165,50 @@ module nanosoc_chip_pads (
   // It also enables the pads (enh above).
   reg porb;
   initial begin porb = 1'b0; #53 porb = 1'b1; end
+`ifdef OF_VCCD_LATE_NS
+  // The 1.8 V rails (vccd, vccd1) up OF_VCCD_LATE_NS after the 3.3 V, after the
+  // frame's power-on reset has released: ChipFoundry's POR watches the 3.3 V
+  // only. The frame hands the 1.8 V domain its POR and the reset pin through
+  // level shifters on vccd, which give X while vccd is down and the pin's level
+  // once it is up: the wrapper sees no reset at all, only X and then 1, and its
+  // pads' inputs are X until then. Nobody presses RESET at power-up here: the
+  // testbench's NRST resets the testbench's models only, the reset pin stays on
+  // the pad's pull-up. OF_RESET_PRESS_NS presses it for 20 us at that time
+  // (the board's rule: RESET after every power-up, or a supervisor), and the
+  // frame's checks start once it is released; the pads still unknown just
+  // before the press are counted. ChipFoundry's frame RTL shows the same
+  // (run_frame_sim.sh, run C). What silicon does without the press is unknown.
+  reg of_v18 = 1'b0, of_press = 1'b0, of_chk = 1'b0;
+  wire of_porb_l = of_v18 ? porb : 1'bx;
+  wire of_resetb = of_press ? 1'b0 : (of_v18 ? 1'b1 : 1'bx);
+  integer of_nx, of_k;
+  initial begin
+    #(`OF_VCCD_LATE_NS) of_v18 = 1'b1;
+    $display("[OPENFRAME] 1.8 V rails up at %0t, after the frame's power-on reset (released at 53 ns): no reset reaches the wrapper", $time);
+  end
+`ifdef OF_RESET_PRESS_NS
+  initial begin
+    #(`OF_RESET_PRESS_NS);
+    of_nx = 0;
+    for (of_k = 0; of_k < 44; of_k = of_k + 1)
+      if (of_k != 38 && gpio_oeb[of_k] === 1'b0 && gpio_out[of_k] !== 1'b0 && gpio_out[of_k] !== 1'b1) of_nx = of_nx + 1;
+    for (of_k = 0; of_k < 44; of_k = of_k + 1)
+      if (gpio_oeb[of_k] !== 1'b0 && gpio_oeb[of_k] !== 1'b1) of_nx = of_nx + 1;
+    $display("[OPENFRAME] RESET pressed at %0t; pads with an unknown output or output enable just before it: %0d", $time, of_nx);
+    of_press = 1'b1;
+    #20000 of_press = 1'b0;
+    $display("[OPENFRAME] RESET released at %0t", $time);
+    of_chk = 1'b1;
+  end
+`endif
+`else
+  wire of_porb_l = porb;
+  wire of_chk = 1'b1;
   // The reset pad as the frame hands it to the wrapper. A net of its own, so
   // that a test can hold the pad high from time zero (run_por_mode.sh) while
   // the testbench's NRST still resets the testbench's own models.
   wire of_resetb = NRST;
+`endif
   // TEST and SE likewise: a test can hold the pads high (floating, until the
   // pads' pull-downs win) without touching the testbench's own nets
   wire of_test = TEST;
@@ -187,11 +231,11 @@ module nanosoc_chip_pads (
     end
   endgenerate
   // GPIO 3 must never float or be unknown once the pads are on
-  always @(P0[14] or porb) #2 if (porb === 1'b1 && P0[14] !== 1'b0 && P0[14] !== 1'b1)
+  always @(P0[14] or porb or of_chk) #2 if (porb === 1'b1 && of_chk === 1'b1 && P0[14] !== 1'b0 && P0[14] !== 1'b1)
     $display("[OPENFRAME] ERROR: GPIO 3 (the USB chip's select for the flash) is %b at %0t", P0[14], $time);
   // the flash's select must never float or be unknown once the supplies are up
   // (while the power-on reset is active the pads are off and nothing holds it)
-  always @(P1[8]) if (porb === 1'b1 && $time > 60 && P1[8] !== 1'b0 && P1[8] !== 1'b1)
+  always @(P1[8] or of_chk) if (porb === 1'b1 && of_chk === 1'b1 && $time > 60 && P1[8] !== 1'b0 && P1[8] !== 1'b1)
     $display("[OPENFRAME] ERROR: the flash's CSB (GPIO 39) is %b at %0t", P1[8], $time);
   pullup (weak1) (SWDIO);
 
@@ -375,12 +419,16 @@ module nanosoc_chip_pads (
     .vddio (vpwr), .vssio (vgnd),
 `endif
     .porb_h             (porb),
-    .porb_l             (porb),
-    .por_l              (~porb),
+    .porb_l             (of_porb_l),
+    .por_l              (~of_porb_l),
     .resetb_h           (of_resetb),
     .resetb_l           (of_resetb),
     .mask_rev           (32'h0),
+`ifdef OF_VCCD_LATE_NS
+    .gpio_in            (of_v18 ? gpio_in : {44{1'bx}}),
+`else
     .gpio_in            (gpio_in),
+`endif
     .gpio_in_h          (gpio_in),
     .gpio_out           (gpio_out),
     .gpio_oeb           (gpio_oeb),
@@ -586,7 +634,11 @@ module nanosoc_chip_pads (
 
   integer p, of_bad;
   initial begin
+`ifdef OF_VCCD_LATE_NS
+    wait (of_chk === 1'b1);          // the reset press's release (none: no check)
+`else
     @(posedge NRST);
+`endif
     // past the wrapper's reset hold (64 clocks) and nanosoc_chip_cfg's own (8)
     repeat (100) @(posedge CLK);
     #1;
