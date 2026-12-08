@@ -199,6 +199,23 @@ module tb_xip_flash;
     rd_chk(24'h003000, "after the reset", 1);
     for (i = 1; i < 8; i = i + 1) rd_chk(24'h003000 + 4 * i, "after the reset", 0);
 
+    // The flash left in its deep power-down when the hand-over is switched on. The controller's own 0xAB wakes
+    // it, but its first read command follows inside the part's wake-up time and is not heard: the first read
+    // returns what the released data line holds (0 here), not the flash's word. A read at another address
+    // after that time is a new command and is right. (The boot ROM wakes the flash itself long before it
+    // switches the hand-over on; a debug probe's procedure makes the first read a dummy: of_start_xip.)
+    ahb(1'b1, 28'h8000000, 32'h58495000, got, waits);
+    repeat (4) @(posedge clk);
+    force u_flash.powered = 1'b0; #1 release u_flash.powered;
+    ahb(1'b1, 28'h8000000, 32'h58495001, got, waits);
+    ahb(1'b0, 28'h0005000, 32'd0, got, waits);
+    if (half >= 15.0)       // (at 30 ns and slower the command byte ends inside the 3 us)
+      chk(got !== expect_word(24'h005000), "asleep at the hand-over: the first read is not heard by the flash");
+    repeat (60) @(posedge clk);
+    rd_chk(24'h002000, "asleep: after a jump", 1);
+    rd_chk(24'h002004, "asleep: sequence", 0);
+    rd_chk(24'h005000, "asleep: the first word again", 1);
+
     chk(u_flash.timing_errors == 0, "the flash model's timing checks");
     $display("wait cycles: at most %0d for the next word in sequence, at most %0d after a jump; flash commands: %0d read commands",
              max_seq, max_jump, u_flash.reads);
