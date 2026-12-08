@@ -14,6 +14,12 @@ between chains by place and route. --only CHAIN=PATTERN also requires every flop
 of that chain to have PATTERN in its name (e.g. chain_ACCEL=u_ss_accelerator).
 --order <file> also writes every chain's flops in shift order with the polarity of
 each relative to the chain's head (for a bench that loads chosen flops).
+--off-chain PATTERN[,PATTERN...]: the scan flops that are on NO chain of the report must
+all have one of the patterns in their name (e.g. u_nanosoc_chip_cfg/: the mode-capture
+block's self-looped cells, the only ones on this chip); any other scan flop left off the
+chains fails (synthesis mapped it to a scan cell and stitched it nowhere: no pattern can
+load or observe it). Without the option they are counted and not judged.
+The summary line states the chip's scan flops, those on the report's chains and those off.
 Prints one line per chain and SCAN_MEMBERSHIP: PASS or FAIL; exit 0 only on PASS.
 """
 import re
@@ -107,11 +113,13 @@ def read_report(path):
 
 def main():
     args = sys.argv[1:]
-    only, rest, defpath, orderpath = [], [], None, None
+    only, rest, defpath, orderpath, offchain = [], [], None, None, None
     i = 0
     while i < len(args):
         if args[i] == "--only":
             only.append(args[i + 1].split("=", 1)); i += 2
+        elif args[i] == "--off-chain":
+            offchain = [x for x in args[i + 1].split(",") if x]; i += 2
         elif args[i] == "--def":
             defpath = args[i + 1]; i += 2
         elif args[i] == "--order":
@@ -196,6 +204,23 @@ def main():
                     print("SCAN_MEMBERSHIP: %s: FAIL, %d flops outside %s (e.g. %s)" % (cname, len(bad), pat, bad[:2]))
                 else:
                     print("SCAN_MEMBERSHIP: %s: PASS, all %d flops in %s" % (cname, len(chains[k]), pat))
+    # the scan flops on no chain of the report
+    on = set()
+    for cname, _ in report:
+        on.update(traced.get(cname, ()))
+    nsff = sum(1 for c, _ in inst.values() if SFF.match(c))
+    off = sorted(i for i, (c, _) in inst.items() if SFF.match(c) and i not in on)
+    line = "SCAN_MEMBERSHIP: %d scan flops in the netlist = %d on the report's %d chain(s) (synthesis: %d) + %d on none" % (
+        nsff, len(on - {"<branch>"}), len(report), sum(len(b) for _, b in report), len(off))
+    if offchain is None:
+        print(line + " (not judged: no --off-chain)")
+    else:
+        stray = [f for f in off if not any(p in f for p in offchain)]
+        if stray:
+            fails += 1
+            print("%s: FAIL, %d of them outside %s (e.g. %s)" % (line, len(stray), " ".join(offchain), stray[:3]))
+        else:
+            print("%s: PASS, all of those in %s" % (line, " ".join(offchain)))
     print("SCAN_MEMBERSHIP: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
     return 0 if fails == 0 else 1
 
