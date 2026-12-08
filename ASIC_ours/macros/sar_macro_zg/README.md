@@ -16,7 +16,8 @@ and `samplez` low it is `sar_macro_z`; with `samplep` tied to `sample` and
 `../sar_macro_g/README.md`; the list with what changes is under "Rules").
 **Not proven:** noise and mismatch (no Monte Carlo); what the substrate does
 when the nodes between the two switches of an input at ground go below ground
-at the end of every sampling (−0.35 to −0.61 V in simulation; the junctions are
+at the end of every sampling (−0.35 to −0.63 V in the schematic simulations,
+−0.626 V at sf −40 °C 1.95 V with `vp` at 0 V; the junctions are
 in the models, collection by neighbours is not); the reference pin's network;
 place and route with these views and everything at chip level (routes to the
 four new pins, antenna on them, the order of the three sampling edges at the
@@ -87,7 +88,23 @@ The numbers are the parents' unless a line says "measured here".
 | 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well. Measured here below the rule (sf, "Proof"): with `vn` at ground two codes low at 125 °C and one conversion five codes low at −40 °C 1.6 V, on this macro and on `sar_macro_g` alike |
 | 13 | The calibration sequence (`sample` held high while the trim is stepped) cannot be run with the inputs near ground: the lift does nothing while `sample` is high | g | unchanged for the SEQUENCE: run it with `zero` = 1 and the `vn` pad at 0.8 V or more, or keep the reset trim. **New here:** a zero CONVERSION with the lift set works at ground and returns the converter's offset as a code (mid-scale plus the offset in LSB, the lift's own mismatch included): firmware subtracts it. It is also the only way to see what a trim leaves at the lifted common mode: a trim found at one common mode does not hold at another (measured here with a known 28 mV comparator offset, tt: after a calibration at a pad level of 1.2 V, lifted conversions near ground read one code high on this macro and on `sar_macro_g` alike, and the zero with the lift reads that same code) |
 | 14 | The digital pins' high level (the logic's supply) not below `vref`: the bit drivers are inverters on `vref` driven from the logic | every macro | holds, and this macro is the least sensitive of the family: ten of its sixteen control lines pass the lift's two gates (on `vdda`) first. Measured here at fs 125 °C, 1.8 V, with every digital pin's level 0.1 V / 0.18 V under `vref`: no code changes; code and residue move by at most 0.04 / 0.11 LSB; the bottom of the range reads −0.10 / −0.18 LSB against −0.06 with equal levels (`sar_macro_z` −0.29, `sar_macro_g` −0.21 at 0.18 V under, same run); lifted conversions within 0.03 / 0.09 LSB; a zero's plates do not move |
-| 15 | The chip's antenna check: `sample` reaches a thick-oxide gate (read the limit as 254 for the net into `sample`); the lift's 29 thin-oxide gates lie under no fill block (the filled-chip DRC of the first build is the check: window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm) | g | unchanged |
+| 15 | The chip's antenna check: `sample` reaches a thick-oxide gate (read the limit as 287 for the net into `sample`: 2.5455 µm² of thin gate and 1.0 µm² of thick, 400 × 2.5455 / 3.5455; `sar_macro_g`'s figure, 254, does not apply here); the lift's 29 thin-oxide gates lie under no fill block (the filled-chip DRC of the first build is the check: window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm) | g | unchanged |
+
+**The kick at the start of every sampling** (`../sar_macro/README.md`, 9
+December 2026) applies here: this macro has the same capacitor arrays, bit
+drivers and sampling switch. With `lift` = 00 a sampling starts from the same
+control words as in `sar_macro_hv`. With a lift the gates force 0xFF/0xFE (1x)
+or 0xC0/0xBF (01) from the first instant of the sampling, and the top plate
+reaches its pad through two switches in series. Neither case has been measured
+on this macro. The parenthesis under "The order of the three sampling edges"
+is replaced by this section: the plates' excursion at a sampling start is not
+made by a late `sample` and no order of the edges cures it.
+
+Inherited and not repeated in the table above (see the parents' READMEs): the
+trim's sense (the core's `trima` loads its `vn` side: cross `trima` and
+`trimb` at the instance, as the stub's comment says); `sar_macro_g`'s extra
+charge from `vref` when the lift is released (about 8 pC a conversion, an
+estimate) and its P plate's overshoot at the release.
 
 ## How it is laid out
 
@@ -186,16 +203,15 @@ twin; ff −40 °C 1.95 V (the lift's smallest margin: its first driver moves
 
 | Enables | Codes | Offset of the converter against "with `sample`" | A zero against its shorted twin |
 |---|---|---|---|
-| 5 ns after `sample` | none changed | +0.20 to +0.72 mV over the four corners, the same for zeros and normal conversions | as with `sample` (within 0.04 mV cold; the hot drift of a held zero unchanged) |
+| 5 ns after `sample` | none changed | +0.20 to +0.74 mV over the four corners (normal conversions +0.20 to +0.72, zeros +0.23 to +0.74) | as with `sample` (within 0.04 mV cold; the hot drift of a held zero unchanged) |
 | 10 ns after (at ff −40 °C the switch opens AFTER the lift has started) | none changed | the same to 0.001 mV: a step, not a slope | the same |
 | 5 ns before | none changed | −0.24 to −1.27 mV, dependent on the input | the same (within 0.05 mV cold) |
 
 (In this bench "before" is made by delaying `sample` itself against the
-control words. At the start of a sampling the plates then float for those
-5 ns while the words reset, and peak at 2.60 V with a 1.95 V supply against
-2.15 V: `sar_macro_g` and `sar_macro_z` do exactly the same with the same
-late `sample`, so it is the core's behaviour, in every macro of the family,
-and one more reason to keep `sample` with the control words.)
+control words. The plate peaks this bench reported at the start of a sampling
+are replaced by the section "The kick at the start of every sampling" under
+"Rules": the plates' excursion at a sampling start is not made by a late
+`sample`, and no order of the edges cures it.)
 
 ### The digital pins' level under `vref` (schematic)
 
@@ -322,10 +338,10 @@ line of the table script, and none is missing):
 |---|---|
 | `lift` = 00 against `sar_macro_z`'s stored table, 675 conversions | no code differs; code and residue within 0.020 LSB (the bottom of the range at sf, hot; under 0.001 LSB at the other four process corners) |
 | the same against `sar_macro_hv`'s | 4 codes of 675 differ, all at sf 1.6 V with `vp` at 0 V (−40 and 27 °C; −0.62 LSB: `sar_macro_z`'s known behaviour there); at the other four process corners within 0.14 LSB |
-| `lift` = 00, each code against the code calculated from its inputs | 534 of 540 within one code. **The six that are not: sf 125 °C at 1.6, 1.8 and 1.95 V, `vp` at 0 V and `vn` at the supply: the macro reads 2 for an ideal 0** (twice a run). `sar_macro_z`'s stored table reads the same 2: it is the plain core's error at the bottom of the range, not this macro's, and it is not cured here |
+| `lift` = 00, each code against the code calculated from its inputs | 534 of 540 within one code. **The six that are not: sf 125 °C at 1.6, 1.8 and 1.95 V, `vp` at 0 V and `vn` at the supply: the macro reads 2 for an ideal 0** (twice a run). `sar_macro_z`'s stored table reads the same 2: it is the plain core's error at the bottom of the range, not this macro's, and it is not cured here. **Within one code but not right: twelve more at sf −40 °C and 27 °C (all three supplies, twice a run), the same inputs: the macro reads 1 for an ideal 0, 1.35 to 1.76 LSB off the exact input** (the same cause; `sar_macro_z`'s stored table reads the same codes) |
 | zeros (315: three with `lift` = 00, two with 1x, two with 01 a combination) | code 127 in all 315; the plates at the first decision at most 0.30 mV apart |
 | a zero against its shorted twin (code and residue) | −40 and 27 °C: within 0.09 mV (`lift` = 00), 0.05 mV (with a lift). 125 °C: up to 0.65 mV (`lift` = 00), 0.81 mV (1x), 0.68 mV (01), all three at sf 1.95 V: the drift of a held zero when hot (rule 10) |
-| lifted normal conversions at code centres | 270 of 270 exact |
+| lifted normal conversions at code centres | 360 of 360 exact |
 
 ### Mode 01 with `vn` under its 0.3 V rule (schematic)
 
