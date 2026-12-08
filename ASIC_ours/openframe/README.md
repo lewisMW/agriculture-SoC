@@ -1055,6 +1055,89 @@ layout fails (DFFRAM256x32 4.50 times, the repository's DFFRAM512x32 2.05), a
 layout on the released 512-word block and 128-word blocks only does not (1.79
 and 1.50).
 
+### The flip-flop memories (8 Dec 2026)
+
+`rtl/sl_sram_dffram.v` can build each memory, or the part of one that a boot needs,
+from flip-flops in place of a pre-built block (`sl_sram_ff`). The switches
+`OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF` and `OF_HARDEN_EXPRAM_FF` (bytes from
+flip-flops) and their values are in that file's header, the one place where they are
+set. As merged, the 1 kbyte data memory is all flip-flops (`g_1k.u_ff`, 256 words)
+and the other memories are blocks.
+
+**What it is.** One 32-bit register per word, without a reset. The address is
+registered when the memory is selected and a multiplexer reads the addressed word, so
+the read data comes as a block's does, in the cycle after the access. Each byte lane
+of each word has a clock gate (`sky130_fd_sc_hd__dlclkp_1`, instantiated in the RTL)
+with plain flops behind it (`OF_HARDEN_FF_CG` 1; 0 gives flops with a write enable on
+the one clock: larger, and eight times the clock loads). Every path into the array is
+checked at the rising edge: a memory built this way has none of the blocks'
+half-cycle address and enable paths. The flops are kept off the scan chains
+(`Cadence/scripts/dft_setup.tcl`, before the rule check; it stops if the switches ask
+for an array and the netlist has none). The address register is the exception in
+kind, not in function: Genus builds a register with an enable that is off the chains
+from a scan cell, with the cell's multiplexer as the enable, so a netlist has eight
+`sdfxtp_1` per array on no chain.
+
+**The same at the pins.** `sim/run_sram_harden.sh <run_dir> <case>` runs the wrapper
+with a setting beside the wrapper with every switch 0, cycle by cycle (20,399 to
+23,087 random cycles a case, the blocks as ChipFoundry's gate netlists): no
+difference in the cycle after an access for any case, flip-flops with clock gates or
+with enables; a fourth argument `NEG` changes one side and must fail. Two things
+differ from what a reader of the benches' block model might expect, and neither is
+the flip-flops': after a cycle without an access the 128-word block returns 0 where
+the larger blocks hold their last word (the flip-flop expansion memory copies that;
+the bus bridge takes read data only in the cycle after a read, shown at chip level
+with `sim/of_mem_harden_mon.sv` and `+OF_IDLE_X +OF_WRITE_X`, which make the read data
+unknown in every other cycle), and after a write the gate netlists and the flip-flop
+memory both show the word as written, where `sim/dffram_pg_models.v` shows the old
+one. `sim/run_ffram_gl_unit.sh <run_dir> <netlist.v> <AW>` repeats the check on a
+mapped netlist of the wrapper (1 kbyte: 6,775 checks, 512 byte: 6,391, 4 kbyte:
+9,079; none failed; with one bit deposited wrong, its fourth argument, the run
+fails: shown for 1 kbyte and 512 byte).
+
+**What it costs** (Genus, slow corner, 50 ns clock; flops, clock gates, cell area
+with the read multiplexer): 512 byte 0.114 mm2; 1 kbyte 8,200 flops, 1,024 gates,
+0.231 mm2 (0.265 mm2 and 8,200 clock loads in place of 1,032 with enable flops);
+4 kbyte 32,787 flops, 4,096 gates, 67,787 cells, 0.923 mm2.
+
+**In a layout.** The first routed layout with the 1 kbyte array (commit ea2510e, no
+placement guide): the placer puts its 9,224 flops and gates (0.182 mm2) into
+0.81 mm2 where the data memory's blocks stood; the clock tree (14,449 sinks, the
+array's 1,024 clock gates in it) meets its skew target (0.349 ns against 0.362); the
+router ends with 0 DRC violations. On the routed database the array has +22.14 ns of
+set-up slack at its clock gates' enables, +30.04 ns at its data pins and +23.85 ns on
+the way out to the processor; hold +0.916, +0.427 and +0.175 ns (the chip's worst:
+set-up +0.103 ns at an instruction-memory block's address pin, hold +0.074 ns). The
+4 kbyte array is another matter: in a trial without a guide the placer spread its
+36,882 cells over 3.3 mm2 as far as the rows under the converters, a congestion
+hotspot stayed after placement and the clock tree as built (37,871 sinks, 4,096
+gates) missed the skew target (0.488 ns). It needs the guide of
+`Cadence/scripts/floorplan.tcl` (`OF_FF_GUIDES`) before a build takes it.
+
+**Simulating it.** At RTL, `HARDEN="DMEM_FF=0"` or
+`HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"` on `sim/run_gl_sim.sh` (with
+`RTL=1`) sets the switches for one run. In a gate netlist a flip-flop memory has no
+instance to load: the runner finds its flops by name (`...RAM_reg[word][bit]`) and
+`sim/ffram_gl_preload.py` writes a back door that puts each word on its flops 16 clock
+cycles in and reads it back 4 cycles later: "n words put into flip-flop memories by
+the back door are in their flops at ...". That is how the host's skip word, and a
+program for an instruction memory of flip-flops, get into a netlist. Its control is
+`XRUN_OPTS=+define+OF_FF_CONTROL` (one bit wrong: the read-back says so and the ROM
+does not skip). Run at unit delay on the synthesis, placed, clock-tree and routed
+netlists of that layout: hello under the host link, the control (fails as it must),
+hello loaded from the flash, `of_mem_test`. Not run to its end as this is written:
+the same with the netlist's delays (a chip with the second peripheral prints its
+ROM's lines on UART2 first: 150,000 clock cycles, hours of simulation with delays).
+
+**A chip whose blocks are all dead** (RTL only; no build has this setting). With
+`OF_HARDEN_IMEM_FF` 2048 and `OF_HARDEN_DMEM_FF` 512, a program of at most 2 kbyte
+linked with `sw/openframe_ffram.ld` (data and stack in the top 512 bytes of the data
+memory; the ROM and `of_logger` use 92 bytes of stack each) never reads a block:
+with every block's read data held at 0 (`+OF_DFFRAM_DEAD` of the monitor) the ROM
+loads `of_logger` from the flash and it prints. The controls fail: no flip-flops (the
+banner only), the data memory's alone ("memory: BAD SUM, stopped"), and the same
+program linked the ordinary way (silent).
+
 ### Using a block in the layout
 
 - The LEFs declare no symmetry: Innovus places the blocks unrotated only
