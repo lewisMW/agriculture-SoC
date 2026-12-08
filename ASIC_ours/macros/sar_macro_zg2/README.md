@@ -98,6 +98,17 @@ regenerate them, don't edit them.
    behavioural model, the firmware's dither and the calibration's table must
    use it on a converter with this macro. LVS black boxes: `sarcta__C0` and
    `sarcta__C0b` (its 3/4 unit).
+   THE LAW AS THE CHIP USES IT (the behavioural model's TRIM_LAW 2): a side's
+   shift is the sum over its code's set bits of the effective weights 9.09,
+   4.49, 2.21, 1, 0.69 times a unit, PLUS the comparator's own offset at the
+   trims' balance (vp side); the unit and the offset are the least-squares fit
+   to the extracted comparator's 32 thresholds (tt 27 C): 2.048 mV and +2.03 mV
+   at a common mode of 0.9 V, 3.957 mV and +3.68 mV at 1.2 V (largest error
+   0.44 / 0.87 mV); linear between the two, the end value held beyond them.
+   The round figures quoted before (about 2.2 / 4.2 mV a unit, no offset) make
+   the logic's calibration against 28.1 mV at 1.2 V end on 21; the fitted law
+   ends on 22, as this macro's own calibration does (below), and reproduces
+   the lifted conversions' one code high after it.
 
 Not changed: the switches, the lift, the zero, the core's wiring outside the
 arrays' driver column, every pin.
@@ -268,7 +279,7 @@ comparator: running.
 | `vref`'s static current (the helpers' leakage) | with the L 0.18 pfets about 0.5 µA a macro at fs 125 °C, 0.2 µA at ff 125 °C, nothing cold (`sar_macro_zg`'s own: 1.6 / 0.7 µA); the same whatever the code, so on a pad's 150 Ω a static gain error (section above) |
 | Two macros on one reference pad behind 150 Ω (nothing on the node but the two macros' own decoupling), both converting the same case, with and without a lift: the reference at each of the 8 decisions, the worst | ff −40 °C 0.000 mV, ss −40 °C 1.6 V 0.000 mV, ff 125 °C 0.28 mV (0.019 code at full scale), fs 125 °C 0.63 mV (0.041 code); `sar_macro_zg`: 0.000 / 0.000 / 0.21 / 0.48 mV (0.014 / 0.031 code); tt 27 °C and sf −40 °C 1.6 V: 0.000 mV (`sar_macro_zg` 0.000). Between decisions the pin dips 0.24 V for an instant (`sar_macro_zg` 0.09 V; pad peak current 1.6 against 0.6 mA) and is back within 0.1 code in about 75 ns of a 400 ns trial: with the comparator deciding on one clock edge and every driver switching on the other, a dip cannot meet a decision of a macro on the same clock; macros on one reference pad must therefore share their clock (from unrelated clocks one's dip could fall on another's decision, for `sar_macro_zg` too) |
 | The fight: shoot-through of the bit-7 drivers (team's inverter and helpers), sampling start and conversion, both arrays | extracted, this cell: 0.017 to 0.067 pC a conversion cold and at sf 125 °C (`sar_macro_zg` 0.002 to 0.007 pC), against 32 to 40 pC a conversion from `vref`; hot at fs / ff the figure is the off devices' leakage, not a fight (fs 125 °C 2.8 / 3.0 pC, `sar_macro_zg` 1.5 / 1.7 pC). A helper switching LATER than the team's inverter (schematic, `k/fight/`, ff and sf −40 °C): on time 0.03 to 0.06 pC, 0.5 ns late 0.07 to 0.27 pC, 2 ns late 0.29 to 1.3 pC, with no plate going further beyond its rail. In the layout the helpers' gates hang on the same control line as the team's inverter (a met2 riser from it), so a skew of that size is not there |
-| Pins | `ctlp[7]` 41.5 fF (`sar_macro_zg` 11.2), `ctln[5]` 19.2 fF (11.0), `samplep` 38.7 fF (30.1: its riser now runs over the right guard strip) (liberty, tt 25 °C); LEF gate area `ctlp[7]` 2.44 µm², `ctln[5]` 0.58 µm² (0.15). Only these two control pins reach a helped bit directly; the other helped bits are driven inside the core |
+| Pins | `ctlp[7]` 41.5 fF (`sar_macro_zg` 11.2), `ctln[5]` 19.2 fF (11.0), `samplep` 38.7 fF (30.1: its riser now runs over the right guard strip) (liberty, tt 25 °C); LEF gate area `ctlp[7]` 2.44 µm², `ctln[5]` 0.58 µm² (0.15). Only these two control pins reach a helped bit directly; the other helped bits are driven inside the core. The analog inputs: the liberty's `vp` / `vn` 66.5 / 73.4 fF leave out the clamps' junctions; extracted with the models (tt 27 C) they are 97.0 / 103.0 fF (`sar_macro_zg` 60.2 / 65.8): about 30 fF more than the liberty says (the liberty is a generated view and is left as it is; every control pin's liberty value is above its extraction) |
 
 ## Proof
 
@@ -282,7 +293,7 @@ round's status file `macro-zg2.md`).
 | Pegasus DRC, both cells | no real violation; the 17 density / fill rules of the parents |
 | Shuttle decks FEOL / BEOL / off-grid on the delivered GDS | 0 / 0 / 0, both cells |
 | Antenna (`signoff/antenna_adc.py`, each GDS alone) | 4 over the limit: the bare control pins `ctln<4:1>` at 946.7 (closed by the chip's driving cells, as in the parents). The four termination-driver items are gone; the same cell built without the tap (a negative control) has them back (35,971 / 34,369 against 5290). `ctlp<7>` and `ctln<5>` are no longer over (the helpers' gates) |
-| Latch-up spacing (the latch-up review's own script, delivered GDS) | n+ to a contacted p-tap at most 14.85 µm (was 15.85 µm on 472 decoupling fingers); every one of the 84 wells tapped with a contacted tap (p+ to its n-tap at most 2.63 µm: the clamps' wells carry a tap strip of their own, the diode pcell ties its well with an n+ diffusion only) |
+| Latch-up spacing (the latch-up review's own script, delivered GDS) | n+ to a contacted p-tap at most 14.85 µm (was 15.85 µm on 472 decoupling fingers); every one of the 84 wells tapped with a contacted tap (p+ to its n-tap at most 2.92 µm, the review's run of the same script on the delivered GDS (2.63 µm was written here first): the clamps' wells carry a tap strip of their own, the diode pcell ties its well with an n+ diffusion only) |
 | Fill blocks over gates (gate = poly over diffusion) | helpers, the zero's switches, comparator, arrays: under the block of every layer diffusion to met5. The lift's gates: as in `sar_macro_zg` (29 logic gates under no block, the delay row's under diffusion to met1 only) |
 | Views | `_r` the exact mirror (XOR 0 on 44 layers, 25,689 labels); 151 cells a GDS, all prefixed, none shared with the other macro GDS; LEF = GDS; LEF against `sar_macro_zg`'s: SIZE, 38 of 38 pins (direction, use, layer, rectangles) and the obstructions on li1 to met5 identical, both cells |
 | Extraction (`run_pex.sh` with `pex_props.il`) | 806 FETs (`sar_macro_zg` 770: the helpers' fingers), 733 MIM, the four clamp diodes; every MOS at its extracted finger width; 38 ports = the schematic's |

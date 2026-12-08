@@ -51,7 +51,8 @@ names, the macro of each converter, converter 1's own input pair, a parameter fo
 enables) and why copies are needed (a macro's cell cannot follow a parameter without renaming the instance
 the constraints and the physical flow know).
 
-**Its macros (from 9 Dec): both converters are `sar_macro_zg`** (`ASIC_ours/macros/sar_macro_zg/README.md`):
+**Its macros (from 9 Dec): both converters are `sar_macro_zg2`** (`ASIC_ours/macros/sar_macro_zg2/README.md`),
+the revision of `sar_macro_zg` (`ASIC_ours/macros/sar_macro_zg/README.md`) with the same pins and logic:
 the zero of `sar_macro_z` and the lift of `sar_macro_g`, described below, in one macro, so each converter has
 both, set by three bits of the second peripheral's register 0x100 (reset 0 = `sar_macro_hv` behind one more
 switch a side): **bit 0 converter 0's zero, bits [3:2] its lift; bits [9:8] converter 1's lift, bit 10 its
@@ -60,10 +61,16 @@ so a program written for it does the same here; bits 2, 3 and 10 were plain stor
 converter has both blocks below side by side (the selection flops and the lift flops, all taken only while the
 converter waits, the start held while any of them differs from its bit), and the macro gets `.samplep`,
 `.samplez` and `.lift` (`Wrapper/mk_2nd.py`, kind "zerolift"; the script writes the earlier kinds as before).
-The script, the macros' model and the benches also know `sar_macro_zg2`, the macro's revision with the same pins
-(stronger top-bit drivers; a binary comparator trim, 32 levels in place of 17, whose step the model ASSUMES at
-1.05 mV until the trim cell's figure is in): the switch to it is `KINDS` alone, once its views exist.
-Everything asked below by `sar_macro_z` and by `sar_macro_g` is asked by `sar_macro_zg` on each converter; and
+`sar_macro_zg2` differs for the logic only in its comparator, `comparator_bin`: a trim of 32 levels (bits weighted
+9.09, 4.49, 2.21, 1, 0.69 in effect) where `sar_macro_zg`'s has 17. The model (`ADC/sim/sar_macro_model.v`,
+TRIM_LAW 2) takes that law with a unit and the comparator's own offset fitted to the trim cell's extracted
+thresholds (tt 27 C, common modes 0.9 and 1.2 V: 2.048 mV and +2.03 mV, 3.957 mV and +3.68 mV; linear between
+the two, the end value held beyond them); its steps are 1.3 to 3.1 mV and its range +34.1 / -38.3 mV at 0.9 V,
+about twice at 1.2 V. `make -C ADC cal2nd` (with `cal2nd-neg`, `cal2nd-cmneg`) runs the logic's calibration on it:
+against +28.1 mV at 1.2 V it ends on trim 22, as in the macro, and lifted conversions after it read a code high,
+as measured. The switch between the two kinds is `KINDS` alone (`sar_macro_zg` twice gives the copies of 8 Dec
+byte for byte); the firmware's dither must know which comparator a lane has (`sw/README.md`).
+Everything asked below by `sar_macro_z` and by `sar_macro_g` is asked by `sar_macro_zg2` on each converter; and
 with both set at once a zero works with the vn pad at ground (inside the lift's range), giving the offset at the
 lifted common mode: a calibration at the lifted level needs that zero, taken with the same lift (`sw/README.md`).
 **Its reference (from 9 Dec) is pad 14**, its own; the first peripheral's four converters keep pad 15. In RTL
