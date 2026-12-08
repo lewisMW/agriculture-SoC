@@ -182,8 +182,8 @@ set adc_instances 4
 # instantiates (sar_adc_2nd.v, written from mk_2nd.py's KINDS): the names are read
 # from that file, so this list follows the RTL, and the last two names here are only
 # what is expected (sar_macro_hv; or an improved variant with sar_macro_hv's outline
-# and pin places: sar_macro_z, one more control pin samplez for an on-chip zero;
-# sar_macro_g, two more, lift[1:0], for a common-mode lift). OF_ADC_MACRO_4 /
+# and pin places: sar_macro_z, two more control pins samplep and samplez for a
+# zero on the input side; sar_macro_g, two more, lift[1:0], for a common-mode lift). OF_ADC_MACRO_4 /
 # OF_ADC_MACRO_5 (environment) name the cell outright. The list as resolved is
 # printed, and written to ../outputs/of_adc_macros.txt for the scripts after the
 # build. floorplan.tcl finds the macros in the netlist and stops if they are not
