@@ -102,6 +102,26 @@
  * 20 for say). Of the rest of the data memory the ROM reads the first word,
  * and writes it only to clear the skip word.
  *
+ * A program run straight from the flash (built with OF_XIP only: a chip with
+ * the flash read block, rtl/of_xip_flash.v; without OF_XIP this file compiles
+ * to the image it was before). Where the ROM would stop, it first looks for a
+ * second program in the flash, at 0x2000, behind a header like the one above
+ * with the first word 0x5049584E ("NXIP") and any length that is a multiple
+ * of 4 (mkflashimg.py --xip). It hands the flash's pads to the read block
+ * (0x58495001 to 0x78000000), through which the flash is memory at 0x70000000,
+ * checks the header and the CRC-32 of the whole program as read there, prints
+ * "flash: in place" and starts it where it stands: stack pointer and entry
+ * from its first two words, at 0x70002010. Nothing is copied, so this needs no
+ * instruction memory: it is what a chip whose instruction memory does not
+ * hold a program ("memory: BAD SUM") still does. REMAP stays set: address 0
+ * remains this ROM, whose vectors stop in a loop, so such a program uses no
+ * interrupts (sw/openframe_xip.ld). With no good program there, the pads are
+ * taken back and the ROM stops as described above; if there is a header but
+ * the program's sum is wrong, as read through the block, it first says so
+ * once: "flash: BAD SUM at 0x2000". (With OF_XIP the stop
+ * path's stack is 8 bytes deeper than the figure below: 108 bytes, from
+ * 0x30000394.)
+ *
  * No C library, no initialised data: see of_boot.ld and of_boot_start.c.
  */
 #include <stdint.h>
@@ -201,6 +221,49 @@ static uint32_t say(uint32_t ch, const char *s)
     return ch;
 }
 
+#ifdef OF_XIP
+/* -------------------------------------------- a program run from the flash */
+#define XIP_CTRL  (*(volatile uint32_t *)0x78000000u)   /* the flash read block's hand-over bit */
+#define XIP_ON    0x58495001u
+#define XIP_OFF   0x58495000u
+#define XIP_HDR   ((volatile uint32_t *)0x70002000u)     /* flash address 0x2000 */
+#define XIP_MAGIC 0x5049584Eu
+#define XIP_MAX   0x00FFDFF0u                            /* to the end of the read block's 16 Mbyte */
+
+static uint32_t crc32_word(uint32_t crc, uint32_t w);
+
+/* stack pointer and entry from the two words at v */
+static void __attribute__((naked, noreturn)) start_at(volatile uint32_t *v __attribute__((unused)))
+{
+    __asm volatile ("ldr  r1, [r0]\n"
+                    "mov  sp, r1\n"
+                    "ldr  r1, [r0, #4]\n"
+                    "bx   r1\n");
+}
+
+/* Starts the program the flash holds at 0x2000, if it holds one that is whole;
+ * returns, with the pads the port's again, if not. */
+static void xip_run(uint32_t ch)
+{
+    volatile uint32_t *h = XIP_HDR;
+    uint32_t n, crc, i;
+
+    XIP_CTRL = XIP_ON;
+    n = h[1];
+    if (h[0] == XIP_MAGIC && h[3] == ~n && n >= 8u && n <= XIP_MAX && (n & 3u) == 0) {
+        crc = ~0u;
+        for (i = 0; i < n / 4u; i++) crc = crc32_word(crc, h[4u + i]);
+        if (crc == ~h[2]) {
+            ch = say(ch, "flash: in place\n");
+            if (ch & CH_UART2) pause(UART2_WAIT);
+            start_at(h + 4);
+        }
+        (void)say(ch, "flash: BAD SUM at 0x2000\n");     /* a header, and not the program it describes */
+    }
+    XIP_CTRL = XIP_OFF;
+}
+#endif
+
 /* The end: the same line for ever, on every channel that was in use at the
  * start (a host may have connected since), with a pause in between. Debug
  * access and the host link's memory access go on working meanwhile, and the
@@ -209,6 +272,9 @@ static uint32_t say(uint32_t ch, const char *s)
  * the ROM's own address, 0x10000000, and does not depend on REMAP.) */
 static void __attribute__((noreturn)) stop(uint32_t ch, const char *s)
 {
+#ifdef OF_XIP
+    xip_run(ch);                /* does not return if the flash holds a program to run in place */
+#endif
     CMSDK_SYSCON->REMAP = 0;
     for (;;) {
         (void)say(ch, s);

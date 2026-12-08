@@ -17,6 +17,9 @@
 #   of_adc_drain                 read the FIFO until it is empty; returns the samples
 #   of_start_romless image.bin   start a program without the boot ROM: load at 0x20000000, REMAP 0, SP and PC from
 #                                the image's first two words, resume
+#   of_start_xip                 start the program that stands in the flash to be run from there (mkflashimg.py
+#                                --xip): the flash read block's hand-over on, header checked, SP and PC from the
+#                                program's first two words, resume. Needs no memory block (a chip with the block)
 
 transport select swd
 adapter speed 1000
@@ -142,6 +145,33 @@ proc of_start_romless {image} {
     set pc [expr {[of_rd 0x20000004] & ~1}]
     reg msp $sp
     reg pc $pc
+    reg xPSR 0x01000000
+    resume
+}
+
+# ----------------------------------------------------------------------- start the program that runs from the flash
+# The flash read block (../rtl/of_xip_flash.v, the chip's OF_HARDEN_XIP): 0x58495001 to 0x78000000 hands the flash's
+# pads to it, and the flash is then memory at 0x70000000. The program stands at flash 0x2010 behind its header at
+# 0x2000 (mkflashimg.py --xip, flashprog.py --xip). This is what the boot ROM does where it cannot start a program
+# from the instruction memory; the ROM also checks the program's CRC-32, which this does not (read the flash back
+# with flashprog.py --verify). REMAP is written 1 first, so that address 0 is the boot ROM, whose vectors stop in a
+# loop (if the register does not take the write, address 0 stays the instruction memory: the same for a program
+# that takes no exception). Such a program uses no interrupts.
+proc of_start_xip {} {
+    halt
+    of_wr 0x4001F000 1
+    of_wr 0x78000000 0x58495001
+    if {[of_rd 0x78000000] != 1} {
+        error "0x78000000 does not read 1: no flash read block (a chip built without OF_HARDEN_XIP)"
+    }
+    set magic [of_rd 0x70002000]
+    set n [of_rd 0x70002004]
+    if {$magic != 0x5049584E || [of_rd 0x7000200C] != (~$n & 0xFFFFFFFF) || $n < 8 || ($n & 3) != 0} {
+        of_wr 0x78000000 0x58495000
+        error [format "no program to run from the flash: header 0x%08x, length 0x%08x at flash 0x2000" $magic $n]
+    }
+    reg msp [of_rd 0x70002010]
+    reg pc [expr {[of_rd 0x70002014] & ~1}]
     reg xPSR 0x01000000
     resume
 }

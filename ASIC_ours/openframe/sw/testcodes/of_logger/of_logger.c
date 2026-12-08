@@ -38,6 +38,10 @@
  *                           the host link's stream port, and not on UART2
  *   OF_LOGGER_ALL_CONVERTERS  all converters on (the comparison campaign);
  *                           without it, the thick-oxide ones only
+ *   OF_LOGGER_POLL          no interrupt and no sleep: the program looks at the
+ *                           FIFO in a loop. For a program run straight from the
+ *                           flash (../of_logger_xip), whose interrupt vectors
+ *                           are the boot ROM's
  *
  * Build it for the real memories, 4 kbyte and 1 kbyte (../../openframe.ld):
  * sim/run_board_sim.sh does. It is about 1.9 kbyte. For a chip whose data
@@ -127,11 +131,14 @@ int main(void)
     SENSING_IP_REGS->adc_inst_en = on_mask;
     SENSING_IP_REGS->rtc_ctrl = poll;
     sensing_clear_fifo();                       /* samples from before this program started */
+#ifndef OF_LOGGER_POLL
     SENSING_IP_REGS->irq_enable = SENSING_IRQ_SAMPLE_READY;
     NVIC_ClearPendingIRQ((IRQn_Type)SENSING_IRQn);
     NVIC_EnableIRQ((IRQn_Type)SENSING_IRQn);
+#endif
 
     for (;;) {
+#ifndef OF_LOGGER_POLL
         /* Sleep until the handler has run. The test and the WFI are made with
          * interrupts masked, so an interrupt that comes between the two still
          * ends the sleep; the handler itself runs when they are let in again. */
@@ -140,6 +147,7 @@ int main(void)
         __enable_irq();
         if (!woken) continue;
         woken = 0u;
+#endif
 
         while (!sensing_fifo_empty()) {
             sample = SENSING_IP_REGS->measurement_low;          /* the read takes it out of the FIFO */
@@ -151,7 +159,9 @@ int main(void)
             }
             sp_nl();
         }
+#ifndef OF_LOGGER_POLL
         /* a sample that came in since the last look interrupts at once */
         SENSING_IP_REGS->irq_enable = SENSING_IRQ_SAMPLE_READY;
+#endif
     }
 }
