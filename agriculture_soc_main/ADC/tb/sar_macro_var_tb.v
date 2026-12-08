@@ -118,6 +118,14 @@ module sar_macro_var_tb;
               "Z9 the cell's own count of its samplings: 3 normal, 2 zero, 1 with neither pin, 1 with both");
         check(uzd.n_norm == 4 && uzd.n_zero == 0 && uzd.n_neither == 3 && uzd.n_mixed == 0 && uzd.n_both == 0,
               "Z9n the cell with the dead pin: no zero; the two zeros count as samplings with neither pin, the one with both as normal");
+        // the zero and the common-mode law: while a zero is sampled the comparator sees the vn pad on both sides
+        uz.u_core.cm_law = 1; uh.u_core.cm_law = 1;
+        set_in(0.10, 0.90); g_miss = uh.u_core.n_cm_miss;       // vn at 0.90 V, vp near ground: their mean is 0.50 V
+        sample = 1'b1; samplez = 1'b1; #50; clk = 1'b1; #400; clk = 1'b0; #40;
+        check(uz.u_core.n_cm_miss == 0, "Z10 a decision while a zero is sampled goes by vn's common mode (0.90 V): made in time");
+        check(uh.u_core.n_cm_miss == g_miss + 1, "Z10n the plain cell on the same pads sees their mean (0.50 V): no decision in 400 ns");
+        sample = 1'b0; samplez = 1'b0; #50;
+        uz.u_core.cm_law = 0; uh.u_core.cm_law = 0; uh.u_core.n_cm_miss = 0;
         // ---------------------------------------------------------------- L
         set_vos(0.0);
         uh.u_core.cm_law = 1; ul.u_core.cm_law = 1;

@@ -196,7 +196,7 @@ module sar_macro #(
     reg       report_ideal;
     integer   cm_law, n_cm_miss, n_zero, ideal_code;
     integer   n_znorm, n_zneither, n_zmixed, n_zboth;   // sar_macro_z's samplings by kind, for a bench
-    real      cm_t70, cm_efold, vz_res, cm_now, t_dec;
+    real      cm_t70, cm_efold, vz_res, cm_now, t_dec, vn_now;
 
     assign latch_out = (sup_ok && !sup_bad) ? q : 1'bx;
 
@@ -386,7 +386,14 @@ module sar_macro #(
                 dec_tok <= #(TDEC) gen;
             else begin
                 // the common mode the comparator sees at this edge sets its decision time
-                if (sample === 1'b1) cm_now = (mode == 3) ? 0.5 * (vext_p + vext_n) : vcm;
+                if (sample === 1'b1) begin
+                    cm_now = (mode == 3) ? 0.5 * (vext_p + vext_n) : vcm;
+                    // sar_macro_z: its P side is what the two switches choose (as in the decision below)
+                    if (zvar && !(sp_c === 1'b1)) begin
+                        vn_now = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
+                        cm_now = (sz_c === 1'b1) ? vn_now + 0.5 * vz_res : 0.5 * (vsp + vn_now);
+                    end
+                end
                 else cm_now = 0.5 * (vtop(vsp, csp, ctlp) + vtop(vsn, csn, ctln)) + vlift(lift_q);
                 t_dec = TDEC + cm_t70 * $exp((0.70 - cm_now) / cm_efold);
                 if (t_dec > 1.0e9) t_dec = 1.0e9;
