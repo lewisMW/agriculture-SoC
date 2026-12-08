@@ -179,7 +179,7 @@ if [ -n "${RTL:-}" ]; then
 elif grep -q -E "^ *RAM1024 " "$OPENFRAME_GL_NETLIST"; then
     MEMDEF=OF_MEM_COMPILER; MEMMODEL="$SD/dffram_pg_models.v"
     PAIRS=("OF_IMEM:RAM1024:region_imem_0" "OF_DMEM:RAM512:region_dmem_0" "OF_EXPRAM_L:RAM512:region_expram_l" "OF_EXPRAM_H:RAM512:region_expram_h")
-elif grep -q -E "^ *DFFRAM(512|256|128)x32 |u_sram_g_(4k|1k|512)\\.u_ff[^ ]*RAM_reg\\[0\\]\\[0\\] " "$OPENFRAME_GL_NETLIST"; then
+elif grep -q -E "^ *DFFRAM(512|256|128)x32 |g_(4k|1k|512)\\.u_ff[^ ]*RAM_reg\\[0\\]\\[0\\] " "$OPENFRAME_GL_NETLIST"; then
     # ChipFoundry's pre-hardened blocks, any of them replaced by flip-flops (the
     # memory wrapper's OF_HARDEN_*_FF switches, ../rtl/sl_sram_dffram.v). A block is
     # an instance with a model (PAIRS); a memory of flip-flops is flops among the
