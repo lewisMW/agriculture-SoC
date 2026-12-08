@@ -106,6 +106,20 @@
 #                 REMAP until it reads 0), loads the program over the host link,
 #                 writes the skip word to 0x30000000 and resets with ADP's reset
 #                 bit: the ROM must start it          "flash: skipped, host";
+#        xip      the flash holds only the program, linked to run straight from
+#                 it (../sw/openframe_xip.ld, the default linker script here;
+#                 mkflashimg.py --xip; needs SMALL_SW=1). Nothing is in the
+#                 instruction memory but its first two words, which are given
+#                 the program's stack pointer and entry (they matter only to a
+#                 start without the boot ROM, run_board_sim.sh ROMLESS=1). The
+#                 ROM finds no ordinary image and no program in the memory, and
+#                 must start the one in the flash         "flash: in place";
+#      XIP_TEST=<program> (with FLASH=boot and the like, and SMALL_SW=1) a second
+#      program, linked with ../sw/openframe_xip.ld, is put into the flash beside
+#      the first (mkflashimg.py --xip): the one the boot ROM runs straight from
+#      the flash where it cannot start the first; XIP_BAD=1 (with it, or with
+#      FLASH=xip) then makes one bit of that program wrong in the flash: the
+#      ROM must not start it;
 #      BOARD=1 holds the mode strap high with the host still connected: FT1248
 #      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
 #      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
@@ -310,17 +324,23 @@ case "${FLASH:-}" in
     glitch) EXPECT="flash: loaded";        DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD +define+OF_FLASH_BAD_READS=1 +define+OF_FLASH_BAD_ADDR=${FLASH_BAD_ADDR:-20}";;
     none)   EXPECT="flash: no image, memory: no program, stopped"; DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD";;
     upload) EXPECT="flash: no image";      DEFS="$DEFS +define+OF_NO_IMEM_PRELOAD"; XUP="-defparam nanosoc_tb.FAST_LOAD=0";;
+    xip)    EXPECT="flash: in place";      DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"
+            OF_LD="${OF_LD:-$SD/../sw/openframe_xip.ld}"; XIN="-input $OPENFRAME_GL_RUN/imem_vectors.tcl";;
     rescue) EXPECT="flash: skipped, host"; DEFS="$DEFS +define+OF_FLASH +define+OF_NO_IMEM_PRELOAD"
             # (the testbench plays an ADP file in step only with its own upload first)
             XUP="-defparam nanosoc_tb.FAST_LOAD=0"; MKARGS+=("ADP_FILE=$OPENFRAME_GL_RUN/host.cmd");;
-    *) echo "FLASH: blank, boot, prog, skip, staleskip, badsum, swapped, memfault, busy, glitch, none, upload or rescue"; exit 2;;
+    *) echo "FLASH: blank, boot, prog, skip, staleskip, badsum, swapped, memfault, busy, glitch, none, upload, rescue or xip"; exit 2;;
 esac
 # BOARD, PINRESET, DBGRESET: of_boot_mon as a second top-level module, told what to do by plusargs
 [ -n "${BOARD:-}" ] && MON="$MON +OF_STRAP_HI"
 case "${PINRESET:-}" in "") ;; remap0) MON="$MON +OF_NRST_ON_REMAP0";; *) MON="$MON +OF_NRST_AT_NS=$PINRESET";; esac
 case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
 case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 and DBGRESET need RTL=1"; exit 2; };; esac
-XIN=
+[ "${FLASH:-}" = xip ] || XIN=
+if [ "${FLASH:-}" = xip ] || [ -n "${XIP_TEST:-}" ]; then
+    [ -n "${SMALL_SW:-}" ] || { echo "FLASH=xip and XIP_TEST need SMALL_SW=1"; exit 2; }
+    [ -n "${FLASH:-}" ] || { echo "XIP_TEST needs FLASH (boot, memfault, ...)"; exit 2; }
+fi
 case "${FLASH:-}" in none|upload|rescue|busy|staleskip)
     # The first two words of the instruction memory, which the ROM reads before it
     # starts anything from there, deposited at time 0 (the rest stays unknown).
@@ -372,8 +392,40 @@ if [ -n "${FLASH:-}" ]; then
     # the program first (image.hex in the simulation directory), then the flash's contents from it
     make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
+    if [ "$FLASH" = xip ]; then
+        # the program is the one to run from the flash; its first two words for the instruction memory
+        python3 "$SD/../sw/mkflashimg.py" --xip "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
+            || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
+        IMEM0="$(sed -n -E 's/^`define (OF_IMEM_LO|OF_IMEM) (.*[^ ]) *$/\2/p' "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" | head -1)"
+        case "$IMEM0" in *\\*) IMEM0="$IMEM0 ";; esac
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" "nanosoc_tb.u_nanosoc_chip_pads.$IMEM0.m.RAM" > "$OPENFRAME_GL_RUN/imem_vectors.tcl" <<'PYEOF' || exit 2
+import sys
+b = bytes(int(line, 16) for line in open(sys.argv[1]))[0x2010:0x2018]
+for k in (0, 1):
+    print("deposit {%s[%d]} = 32'h%08x" % (sys.argv[2], k, int.from_bytes(b[4 * k:4 * k + 4], "little")))
+print("run")
+PYEOF
+    elif [ -n "${XIP_TEST:-}" ]; then
+        XSW=("${SWARGS[@]}"); XSW[${#XSW[@]}-1]="LINKER_SCRIPT=$SD/../sw/openframe_xip.ld"
+        make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$XIP_TEST" SIM_TOP_DIR="$RUN" \
+             ${MAKE_ARGS:-} "${XSW[@]}" < /dev/null > "$RUN/make_sw_$XIP_TEST.log" 2>&1
+        python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --xip "$RUN/$XIP_TEST/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
+            || { echo "no flash image (see $RUN/make_sw_$TEST.log, $RUN/make_sw_$XIP_TEST.log)"; exit 2; }
+    else
     python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
+    fi
+    if [ -n "${XIP_BAD:-}" ]; then
+        # one bit of the program that runs from the flash wrong (its 21st byte; flash address 0x2024)
+        python3 - "$OPENFRAME_GL_RUN/flash.hex" <<'PYEOF' || exit 2
+import sys
+b = open(sys.argv[1]).read().split()
+if len(b) <= 0x2024:
+    sys.exit("XIP_BAD: the flash holds no program to run in place")
+b[0x2024] = "%02x" % (int(b[0x2024], 16) ^ 1)
+open(sys.argv[1], "w").write("".join(x + "\n" for x in b))
+PYEOF
+    fi
     if [ "$FLASH" = prog ] && [ -n "${FLASH_TOOL:-}" ]; then
         # the programming tool's own transfers (against its flash model), replayed through the chip
         python3 "$SD/../sw/flashprog.py" "$OPENFRAME_GL_RUN/image.hex" --trace "$OPENFRAME_GL_RUN/flash_trace.txt" \

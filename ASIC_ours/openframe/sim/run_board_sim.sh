@@ -54,9 +54,34 @@
 #                           read) and the ROM never runs. The SWD path itself is
 #                           not simulated. PASS as above, except that not one
 #                           line may come from the ROM;
-#      DEADMEM="<blocks>"   with ROMLESS: the blocks whose read data is held at
-#                           0 from time 0, any of dmem imem_lo imem_hi expram
-#                           (default dmem); "" for none;
+#      DEADMEM="<blocks>"   the blocks whose read data is held at 0 from time
+#                           0, any of dmem imem_lo imem_hi expram (with ROMLESS
+#                           the default is dmem; "" for none);
+#      XIP_TEST=<program>   (RTL only) a second program in the flash, linked to
+#                           run straight from it (run_gl_sim.sh). With
+#                           DEADMEM naming imem_lo the boot ROM cannot start
+#                           the first program and must run this one from the
+#                           flash: PASS then needs the ROM's lines "nanosoc
+#                           OpenFrame boot", "memory: BAD SUM" and "flash: in
+#                           place" and the program's lines, and no
+#                           "REMAP->IMEM0". With a working memory the first
+#                           program must start as ever;
+#      XIP=1                (RTL only) TESTNAME itself is such a program and
+#                           the only one in the flash (run_gl_sim.sh FLASH=xip):
+#                           the ROM finds no ordinary image ("flash: no
+#                           image") and runs it from the flash ("flash: in
+#                           place"). With ROMLESS=1 the bench starts it as a
+#                           debug probe would, without the ROM: the flash
+#                           block's hand-over bit set, stack pointer and entry
+#                           from the image (of_dead_mem.sv +OF_XIP_HANDOVER;
+#                           DEADMEM then defaults to "dmem imem_hi": the
+#                           bench's start reads the two words through the
+#                           instruction memory's lower block);
+#      XIP_BAD=1            with XIP_TEST or XIP (not ROMLESS): one bit of the
+#                           program in the flash is wrong (run_gl_sim.sh). PASS
+#                           is then that the ROM does NOT run it: its stop line
+#                           on UART2, no "flash: in place", no program line.
+#                           Give TIMEOUT_NS: the run ends there;
 #      OF_LD=<script>       the program's linker script (run_gl_sim.sh); with
 #                           ROMLESS the default is ../sw/openframe_expram.ld.
 # Exits 0 on PASS (with EXPECT_FAIL=1: on the expected FAIL), 1 otherwise, 2
@@ -77,21 +102,34 @@ export TIMEOUT_NS="${TIMEOUT_NS:-400000000}"
 unset NOHOST            # run_gl_sim.sh's own no-host run stops when the program starts
 MON="$SD/of_board_mon.sv -top of_board_mon +define+OF_BOARD_LINES=$NEED"
 MON="$MON +define+OF_BOARD_SILENT_MS=${BOARD_SILENT_MS:-30} +define+OF_BOARD_FLOAT=${BOARD_FLOAT:-1}"
-NDEAD=0
+NDEAD=0; INPLACE=
+if [ -n "${ROMLESS:-}${DEADMEM:-}${XIP:-}${XIP_TEST:-}" ]; then
+    [ -n "${RTL:-}" ] || { echo "ROMLESS, DEADMEM, XIP and XIP_TEST need RTL=1"; exit 2; }
+    MON="$MON $SD/of_dead_mem.sv -top of_dead_mem"
+fi
 if [ -n "${ROMLESS:-}" ]; then
-    [ -n "${RTL:-}" ] || { echo "ROMLESS=1 needs RTL=1"; exit 2; }
-    export FLASH=skip                   # the image preloaded into the instruction memory
-    export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}"
-    MON="$MON +define+OF_BOARD_ROMLESS $SD/of_dead_mem.sv -top of_dead_mem +OF_ROMLESS"
-    for b in ${DEADMEM-dmem}; do
-        case "$b" in
-            dmem|imem_lo|imem_hi|expram) MON="$MON +OF_KILL_$(echo "$b" | tr a-z A-Z)"; NDEAD=$((NDEAD + 1));;
-            *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram"; exit 2;;
-        esac
-    done
+    if [ -n "${XIP:-}" ]; then
+        export FLASH=xip                # the program in the flash only, run from there
+        DEADMEM="${DEADMEM-dmem imem_hi}"
+        MON="$MON +OF_XIP_HANDOVER"
+    else
+        export FLASH=skip               # the image preloaded into the instruction memory
+        export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}"
+    fi
+    MON="$MON +define+OF_BOARD_ROMLESS +OF_ROMLESS"
+    DEADMEM="${DEADMEM-dmem}"
+elif [ -n "${XIP:-}" ]; then
+    export FLASH=xip; INPLACE=1
 else
     export FLASH=boot
+    [ -n "${XIP_TEST:-}" ] && case " ${DEADMEM:-} " in *" imem_lo "*) INPLACE=1;; esac
 fi
+for b in ${DEADMEM:-}; do
+    case "$b" in
+        dmem|imem_lo|imem_hi|expram) MON="$MON +OF_KILL_$(echo "$b" | tr a-z A-Z)"; NDEAD=$((NDEAD + 1));;
+        *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram"; exit 2;;
+    esac
+done
 if [ "$MODE" = sdf ]; then export XRUN_OPTS="${XRUN_OPTS--nonotifier} $MON"
 else                       export XRUN_OPTS="${XRUN_OPTS:-} $MON"; fi
 
@@ -121,7 +159,7 @@ NOK="$(prog | grep -a -c -E -e "${EXPECT_RE:-^}")"
 SILENT=; rom "flash: loaded" && [ "$NPL" = 0 ] && SILENT=1
 [ -n "${ROMLESS:-}" ] && [ "$NPL" = 0 ] && SILENT=1
 if [ -n "$SILENT" ] && [ -n "${ROMLESS:-}" ]; then
-    fail "the program printed nothing on UART2: started without the boot ROM, with DEADMEM=\"${DEADMEM-dmem}\" (a program that needs a dead block stops before its first line)"
+    fail "the program printed nothing on UART2: started without the boot ROM, with DEADMEM=\"${DEADMEM:-}\" (a program that needs a dead block stops before its first line)"
 elif [ -n "$SILENT" ]; then
     fail "the program printed nothing on UART2. A program that prints through UartStdOutInit() and UartPutc(), as the test programs do, is a host-link program: with no host no character ever leaves the stream port and the program waits there for ever. On the board, print through sw/board_uart.h"
 elif [ "$NPL" -lt "$NEED" ]; then
@@ -132,12 +170,31 @@ fi
 if [ -n "${ROMLESS:-}" ]; then
     grep -a -q "^\[BOARD\] UART2 rom :" "$RL" && fail "a line came from the boot ROM: the start without it did not take"
     grep -a -q "^\[DEADMEM\] start without the boot ROM" "$RL" || fail "of_dead_mem did not hold REMAP"
-    [ "$(grep -a -c "^\[DEADMEM\] .* read" "$RL")" = "$NDEAD" ] || fail "of_dead_mem did not kill the $NDEAD block(s) asked for"
+    [ -z "${XIP:-}" ] || grep -a -q "^\[DEADMEM\] the flash's pads handed" "$RL" || fail "of_dead_mem did not set the flash block's hand-over bit"
+elif [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ]; then
+    # the program in the flash is damaged: the ROM must stop as it does without one
+    why=""
+    FIRST="memory: BAD SUM"; LAST="memory: BAD SUM, stopped"
+    [ -n "${XIP:-}" ] && { FIRST="flash: no image"; LAST="flash: no image, memory: no program, stopped"; }
+    for l in "nanosoc OpenFrame boot" "$FIRST" "$LAST"; do
+        rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
+    done
+    rom "flash: in place" && fail "the boot ROM started the damaged program"
+    rom "REMAP->IMEM0" && fail "the boot ROM started the instruction memory's program"
+    [ "$NPL" = 0 ] || fail "$NPL lines came from a program"
+elif [ -n "$INPLACE" ]; then
+    # the ROM could not start a program from the instruction memory and ran the one in the flash
+    FIRST="memory: BAD SUM"; [ -n "${XIP:-}" ] && FIRST="flash: no image"
+    for l in "nanosoc OpenFrame boot" "$FIRST" "flash: in place"; do
+        rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
+    done
+    rom "REMAP->IMEM0" && fail "the boot ROM started the instruction memory's program"
 else
     for l in "nanosoc OpenFrame boot" "flash: loaded" "REMAP->IMEM0"; do
         rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
     done
 fi
+[ "$(grep -a -c -E "^\[DEADMEM\] .* reads? [0-9a-f]{8}$" "$RL")" = "$NDEAD" ] || fail "of_dead_mem did not kill the $NDEAD block(s) asked for"
 grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration check did not pass"
 grep -a -q "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" && fail "errors (above)"
 

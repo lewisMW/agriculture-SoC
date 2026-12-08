@@ -198,7 +198,8 @@ module of_board_mon;
           $display("[BOARD] UART2 rom : %s", line);
           // of_boot.c: after its "flash: " line (unless that says it stopped) the
           // ROM prints "REMAP->IMEM0" and starts the program
-          if (line == "REMAP->IMEM0") rom_done = 1'b1;
+          // (or "flash: in place", and runs a program straight from the flash)
+          if (line == "REMAP->IMEM0" || line == "flash: in place") rom_done = 1'b1;
           else if (line.len() > 7 && line.substr(0, 6) == "flash: " && line.substr(7, 7) != "B") t_flash = $realtime;
         end
         line = "";

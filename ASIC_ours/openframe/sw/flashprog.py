@@ -21,8 +21,12 @@ What it does, in order (the W25Q32JV's datasheet):
      (the UART buffers on again); the USB chip released. Then open the serial port (38,400 8N1) and press RESET:
      "flash: loaded".
 
+A program to be run straight from the flash (--xip; linked with openframe_xip.ld) is written the same way to its
+own place, flash address 0x2000 (mkflashimg.py has the format), before the ordinary one; with --xip alone the
+ordinary image and everything else below 0x2000 is left as it is.
+
 Usage:
-  flashprog.py PROGRAM [--url ftdi://ftdi:232h/1] [--freq 1e6] [--prog-pin ad5|none] [--verify]
+  flashprog.py [PROGRAM] [--xip XIPPROGRAM] [--url ftdi://ftdi:232h/1] [--freq 1e6] [--prog-pin ad5|none] [--verify]
   flashprog.py PROGRAM --trace TRACE.txt     no hardware: against the flash model below; writes the SPI
                                              transactions for the gate-level bench (sim/run_gl_sim.sh FLASH=prog
                                              FLASH_TOOL=1 replays them through the chip into its flash model)
@@ -164,23 +168,25 @@ class Flash:
                              "(ACBUS0), or the wiring; nothing was written" % ident.hex())
         return ident
 
-    def write_image(self, img):
+    def write_image(self, img, base=0, check=rom_check):
+        """img to flash address base (a multiple of the sector size), checked as the boot ROM checks it."""
         for a in range(0, len(img), SECTOR):
-            self.erase_sector(a)
+            self.erase_sector(base + a)
         pages = list(range(0, len(img), PAGE))
         for a in pages[1:] + pages[:1]:                      # the header's page last
-            self.program_page(a, img[a:a + PAGE])
-        self.verify(img)
+            self.program_page(base + a, img[a:a + PAGE])
+        self.verify(img, base, check)
 
-    def verify(self, img):
-        back = self.read(0, len(img))
+    def verify(self, img, base=0, check=rom_check):
+        back = self.read(base, len(img))
         bad = [i for i in range(len(img)) if back[i] != img[i]]
         if bad:
-            raise FlashError("read back: %d of %d bytes differ, the first at 0x%06x" % (len(bad), len(img), bad[0]))
-        problem = rom_check(back)
+            raise FlashError("read back: %d of %d bytes differ, the first at 0x%06x"
+                             % (len(bad), len(img), base + bad[0]))
+        problem = check(back)
         if problem:
             raise FlashError("read back: the boot ROM would refuse it: " + problem)
-        self.log("read back: %d bytes as written; the boot ROM's check passes" % len(img))
+        self.log("read back at 0x%06x: %d bytes as written; the boot ROM's check passes" % (base, len(img)))
 
 
 # --------------------------------------------------------------------------------------------- ports
@@ -324,14 +330,22 @@ class ModelPort:
 
 # --------------------------------------------------------------------------------------------- the session
 
-def program(port, img, force_id=False, verify_only=False, log=print):
+def program(port, img, force_id=False, verify_only=False, log=print, xip=None):
+    """img: the ordinary image, from flash address 0 (None: leave it alone); xip: the image of a program to run
+    straight from the flash, from mkflashimg.XIP_OFFSET (None: leave it alone). xip is written first."""
     fl = Flash(port, log)
     fl.identify(force_id)
     if verify_only:
-        fl.verify(img)
+        if xip is not None:
+            fl.verify(xip, mkflashimg.XIP_OFFSET, mkflashimg.xip_check)
+        if img is not None:
+            fl.verify(img)
         return
     fl.unprotect()
-    fl.write_image(img)
+    if xip is not None:
+        fl.write_image(xip, mkflashimg.XIP_OFFSET, mkflashimg.xip_check)
+    if img is not None:
+        fl.write_image(img)
 
 
 def selftest():
@@ -406,6 +420,33 @@ def selftest():
     m.mem[:len(img)] = img
     program(ModelPort(m), img, verify_only=True, log=lambda s: None)
     case("--verify on a written flash: passes, nothing erased", not m.log)
+    # a program to run straight from the flash, beside the ordinary one
+    X0 = mkflashimg.XIP_OFFSET
+    xprog = bytes(struct.pack("<2I", 0x90000200, mkflashimg.XIP_BUS + X0 + 16 + 0xC1)) + bytes(range(256)) * 20
+    ximg = mkflashimg.xip_image_from_program(bytearray(xprog))
+    m = FlashModel()
+    program(ModelPort(m), img, log=lambda s: None, xip=ximg)
+    order = [a for k, a in m.log if k == "program"]
+    case("--xip with a program: both written, each passes the boot ROM's check",
+         m.mem[:len(img)] == img and m.mem[X0:X0 + len(ximg)] == ximg and rom_check(bytes(m.mem[:len(img)])) is None
+         and mkflashimg.xip_check(bytes(m.mem[X0:X0 + len(ximg)])) is None
+         and all(b == 0xFF for b in m.mem[len(img):X0]))
+    case("--xip: its header's page is the last of its pages, and it is written before the ordinary image",
+         order.index(X0) == len(range(0, len(ximg), PAGE)) - 1 and order[-1] == 0)
+    m = FlashModel()
+    m.mem[:len(img)] = img
+    program(ModelPort(m), None, log=lambda s: None, xip=ximg)
+    case("--xip alone: the ordinary image is left as it is",
+         m.mem[:len(img)] == img and m.mem[X0:X0 + len(ximg)] == ximg and all(a >= X0 for k, a in m.log))
+    try:
+        mkflashimg.xip_image_from_program(bytearray(prog))
+        case("--xip with a program linked for the instruction memory: refused", False)
+    except SystemExit as e:
+        case("--xip with a program linked for the instruction memory: refused", True, str(e)[:60])
+    bad = bytearray(m.mem[X0:X0 + len(ximg)])
+    bad[100] ^= 1
+    case("the check for such an image fails on one wrong bit", mkflashimg.xip_check(bytes(bad)) is not None and
+         mkflashimg.xip_check(bytes(m.mem[X0:X0 + len(ximg)])) is None)
     print("selftest: %d of %d cases pass" % (sum(results), len(results)))
     return all(results)
 
@@ -413,6 +454,7 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("program", nargs="?")
+    ap.add_argument("--xip", help="a program to run straight from the flash (openframe_xip.ld), written at 0x2000")
     ap.add_argument("--url", default="ftdi://ftdi:232h/1")
     ap.add_argument("--freq", type=float, default=1e6, help="SPI clock in Hz (default 1 MHz)")
     ap.add_argument("--prog-pin", choices=("ad5", "none"), default="ad5",
@@ -424,23 +466,31 @@ def main():
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if selftest() else 1)
-    if not a.program:
-        ap.error("a program or a flash image is needed")
+    if not a.program and not a.xip:
+        ap.error("a program or a flash image is needed (or --xip with a program to run from the flash)")
     try:
-        img = flash_image(mkflashimg.read_program(a.program))
-        print("flashprog: image %d bytes (program %d)" % (len(img), len(img) - 16))
+        img = ximg = None
+        if a.program:
+            img = flash_image(mkflashimg.read_program(a.program))
+            print("flashprog: image %d bytes (program %d)" % (len(img), len(img) - 16))
+        if a.xip:
+            ximg = mkflashimg.xip_image_from_program(
+                mkflashimg.read_program(a.xip, mkflashimg.XIP_BUS + mkflashimg.XIP_OFFSET + 16))
+            print("flashprog: image to run from the flash %d bytes (program %d), at 0x%x"
+                  % (len(ximg), len(ximg) - 16, mkflashimg.XIP_OFFSET))
         if a.trace:
             port = ModelPort(FlashModel())
-            program(port, img, a.force_id, a.verify)
+            program(port, img, a.force_id, a.verify, xip=ximg)
             port.write_trace(a.trace)
             print("flashprog: %d transfers written to %s" % (len(port.trace), a.trace))
             return
         port = FtdiPort(a.url, a.freq, a.prog_pin == "ad5")
         try:
-            program(port, img, a.force_id, a.verify)
+            program(port, img, a.force_id, a.verify, xip=ximg)
         finally:
             port.close()
-        print("flashprog: done. Open the serial port (38,400 8N1) and press RESET: \"flash: loaded\"")
+        print("flashprog: done. Open the serial port (38,400 8N1) and press RESET: \"flash: loaded\""
+              + ("" if img is not None else ", or with no ordinary image \"flash: in place\""))
     except FlashError as e:
         sys.exit("flashprog: " + str(e))
 
