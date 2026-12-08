@@ -31,6 +31,12 @@ Counts the instances of every memory block (DFFRAM<w>x<b>, RAM<n>) and ADC macro
   - every <cell>=<n> given as well: exactly n instances of that cell (n = 0: none);
   - the sensing peripherals found to hold the converters the configuration gives each
     (adc_macros.py groups: four in the first; with six converters two in the second).
+  - every flop that is NOT a scan cell to be one of those known to be off scan by design:
+    the wrapper's reset hold register (nrst_hold_reg[*], 64 on the 8 Dec chip), the chip
+    configuration block (u_nanosoc_chip_cfg/: the test-mode capture flops and their reset
+    synchroniser, 6) and the cells of a flip-flop memory's array. Any other plain flop
+    fails: logic that the scan set-up was to bring onto a chain and did not (the scan
+    check itself only follows scan cells, so it cannot see a flop that never became one).
 Prints the blocks, the standard-cell flops (scan and plain), and the round's features as
 the netlist shows them (information, for the record of what a build holds): the second
 sensing peripheral (flops named g_adc2nd.*), the flash read block (g_xip.*), the
@@ -47,6 +53,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adc_macros  # noqa: E402
 import build_config  # noqa: E402
 
+# flops that are not scan cells by design (name of the flop in the flat netlist)
+NONSCAN_OK = (("the wrapper's reset hold register", re.compile(r"^nrst_hold_reg\[")),
+              ("the chip configuration block", re.compile(r"^u_nanosoc_chip_cfg/")))
 MEM = re.compile(r"^(DFFRAM(\d+)x(\d+)\w*|RAM(\d+))$")
 ADC = re.compile(r"^(sar_macro|sar_afe)\w*$")
 
@@ -71,6 +80,8 @@ def main(argv):
     feat = collections.Counter()            # feature -> flops
     ffmem = collections.Counter()           # memory instance -> flops of its flip-flop array
     fftag = collections.Counter()           # memory region (build_config.REGIONS' tag) -> those flops
+    plain = collections.Counter()           # flops that are not scan cells, by the known group
+    stray_plain = []                        # ... and those of no known group
     flop = re.compile(r"^\s*sky130_fd_sc_hd__(s?)d(f|lx|lr|lclk)\w*\s+(\\\S+|\S+)")
     ffm = re.compile(r"u_region_(\w+?)_u_\w+?_u_sram[_/]g_\w+\.(u_ff(?:_lo|_hi)?)[_/.]")
     ncg = 0
@@ -87,6 +98,17 @@ def main(argv):
                     else:
                         nff += 1
                     name = m.group(3)
+                    if not m.group(1):
+                        bare = name.lstrip("\\")
+                        if ffm.search(name):
+                            plain["a flip-flop memory's array"] += 1
+                        else:
+                            for what, rx in NONSCAN_OK:
+                                if rx.search(bare):
+                                    plain[what] += 1
+                                    break
+                            else:
+                                stray_plain.append(bare)
                     if "g_adc2nd." in name:
                         feat["second sensing peripheral (g_adc2nd.*)"] += 1
                     if "g_xip." in name:
@@ -136,6 +158,14 @@ def main(argv):
         print("memory block %-14s x%d (%d words each): %s" % (cell, len(insts), w, "; ".join(re.sub(r"^.*u_region_", "", i) for i in insts)))
     print("memory blocks: %d words in all (%d kbyte)" % (words, words * 4 // 1024))
     print("standard-cell flops and latches: %d scan cells, %d others; %d clock-gate cells" % (nsff, nff, ncg))
+    print("flops that are not scan cells: %d: %s; %d elsewhere%s" % (
+        nff, "; ".join("%d in %s" % (n, w) for w, n in sorted(plain.items())) or "none in a known group", len(stray_plain),
+        ": ok" if not stray_plain else ": FAIL"))
+    if stray_plain:
+        groups = collections.Counter(re.sub(r"(\[\d+\])+$", "", re.sub(r"\[\d+\]", "[*]", s)) for s in stray_plain)
+        for g, n in groups.most_common(8):
+            print("  not a scan cell: %d x %s" % (n, g))
+        fails.append("%d flop(s) that are not scan cells outside the known groups (the reset hold register, the configuration block, a flip-flop memory's array): logic the scan set-up did not bring onto a chain" % len(stray_plain))
     print("features in the netlist: %s" % ("; ".join(
         ["%s: %d flops" % kv for kv in sorted(feat.items())] +
         ["flip-flop memory %s: %d flops" % kv for kv in sorted(ffmem.items())]) or "none of the round's (no second peripheral, no flash read block, no flip-flop memory)"))
