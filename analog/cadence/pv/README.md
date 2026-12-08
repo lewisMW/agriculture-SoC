@@ -1287,3 +1287,33 @@ MACRO_DIR=$PWD/macro MACRO_VARIANT=r virtuoso -nograph -replay macro/sar_macro_z
 LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zg --gnd vssa --filter-source "C (CP)"
 AFE_NAME=sar_macro_zg SCH=runs/sar_macro_zg.sch.scs macro/export_macro.sh --cell sar_macro_zg --cell sar_macro_zg_r
 ```
+
+## `sar_macro_s`: single-ended modes and the late bit 6 (9 Dec 2026)
+
+`sar_macro_s` is `sar_macro_g` with two single-ended modes in place of the
+quarter lift (the N array lifted by half of `vref` and held still, the P array
+alone searching: a code of `vref`/256), and with bit 6 of the P array set
+through a delay line, which cures the array's error at the bottom of the input
+range (`ASIC_ours/macros/sar_macro_s/README.md` has the modes, the ranges, the
+cause of that error and the proofs). The analog team's cells are not edited;
+the leaf cells are `sar_macro_g`'s (`sarg_nor2`, `sarg_dly`, the team's
+`inverter`). What is new:
+
+| Cell | What | Made by |
+|---|---|---|
+| `sar_s` | a COPY of `sar:layout_hv`; fifteen control lines (all but `ctlp<7>`) are cut right of the arrays and taken through gate rows under their own lines; the lift's six delay cells and decode as in `sar_g`; eleven more delay cells in two rows above them delay the setting of `ctlp<6>`; five met2 trunks | `macro/sar_macro_s.il` (schematic; options `SARS_CORE`, `SARS_D6`), `macro/sar_s_lay.py` (layout; it imports `sar_g_lay.py`) |
+| `sar_macro_s`, `sar_macro_s_r` | `sar_s` under the top cell of `sar_macro_hv` | `macro/sar_macro.il` with `MACRO_CORE=sar_s MACRO_VIEW=layout MACRO_NAME=... MACRO_FILL_SKIP='^X'` |
+
+`export_macro.py` knows the cell (every gated line's supply in
+`RELATED_POWER_PIN`, and its own note on `lift` in the liberty header).
+
+| Check (8 and 9 Dec 2026) | `sar_macro_s` | `sar_macro_s_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`) | MATCH, 36 ports; a netlist with the delayed copy's gate on the wrong trunk: MISMATCH | MATCH, 36 ports |
+| Pegasus DRC, real violations | 0 (the 17 density and fill rules of `sar_macro_hv`) | 0 (the same) |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0 | 0 / 0 / 0 |
+| Extraction with the finger-width pass | 819 FETs, 718 MIM caps, 51.4k C, 35.9k R; every MOS at its extracted finger width | |
+| `signoff/antenna_adc.py` on the macro alone | over: the four XI9 items of the arrays and `ctlp<7>`, the one line not gated (946.7), as on `sar_macro_hv`; nothing of the new nets | the same |
+| `check_views.py` | LEF, 4 liberty files, stub, CDL and GDS labels agree; LEF pins and obstructions identical to `sar_macro_g`'s | the same |
+| The gates, evaluated from the schematic netlist over 4096 states against the table | 0 wrong; a trunk swapped in the expectation: 576 wrong | |
+
