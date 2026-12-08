@@ -207,6 +207,17 @@ def main(argv):
                     fails.append("%s: its blocks are %s, the build's records give %s" % (region, " + ".join("%s x%d" % kv for kv in sorted(found.items())) or "none", " + ".join("%s x%d" % kv for kv in sorted(blk.items())) or "none"))
                 if not okf:
                     fails.append("%s: %d flops in a flip-flop array, %s expected" % (region, nff_r, "none" if ffw == 0 else "%d to %d (%d words)" % (32 * ffw, 32 * ffw + build_config.FF_SLACK, ffw)))
+            # are the flip-flop memories on the scan chains, as the build's switch says?
+            words = sum(ffw for _, _, _, ffw in plan)
+            nplain, nall = plain.get("a flip-flop memory's array", 0), sum(fftag.values())
+            if words:
+                on = sw.get("OF_HARDEN_FF_SCAN", 0)
+                ok = (nplain == 0 and nall >= 32 * words) if on else (nplain == 32 * words)
+                print("  flip-flop memories %s the scan chains (OF_HARDEN_FF_SCAN %d): %d of their %d flops are plain flops, %d scan cells: %s" % (
+                    "ON" if on else "off", on, nplain, nall, nall - nplain, "ok" if ok else "FAIL"))
+                if not ok:
+                    fails.append("the flip-flop memories' flops: %d plain and %d scan cells; with OF_HARDEN_FF_SCAN %d the storage flops (%d) must be %s" % (
+                        nplain, nall - nplain, on, 32 * words, "scan cells, none plain" if on else "plain flops, off the chains"))
             stray = [i for cell, insts in blocks.items() if MEM.match(cell) for i in insts if i not in seen]
             if stray:
                 fails.append("memory block(s) outside the four memory regions: %s" % "; ".join(stray))
