@@ -207,7 +207,7 @@ pads and the boot are those of build 7.
 | The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on; built in build 8 (not signed off as this is written); superseded on the branch's tip by the all-flip-flop data memory (next row) |
 | A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged; the data memory all flip-flops (`OF_HARDEN_DMEM_FF` 1024: no data-memory block, its flops kept off the scan chains), the other two at 0 |
 | The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
-| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row; six macros, six comparator clock gates, two ADC clock dividers |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row; six macros, six comparator clock gates, two ADC clock dividers. The four pads cost the host link's HOSTIO4 mode (the strap is tied high inside: FT1248 + UART2 only) and port 1 bits 6 and 12 (they read 0): "Pad map" |
 | A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `localparam OF_HARDEN_XIP` in `rtl/openframe_project_wrapper.v` (the boot ROM's variant follows it) | no | merged, on: the flash read block (`g_xip.*`, 160 flops on the scan chains) at 0x70000000, its hand-over register at 0x78000000, the ROM with the fallback (`sw/bootrom/of_bootrom_xip.ref`); the flash pads' round trip is bounded in the constraints (30 ns each way) and judged in the pin timing against the board's period; in build 10 (not signed off as this is written) |
 | The second peripheral's RTC from the first team's own source instead of a second copy of the licensed block | the second peripheral's source (`RTC/rtc_control_2nd.v`) | no | merged; 39 flops on the 1 Hz tick, brought onto a scan chain by the flow's scan set-up; four register differences at 0x200 and up against the first peripheral (`sw/README.md`); in build 10 |
 | Improved converter macros for the two added converters: `sar_macro_z` (an on-chip zero for the offset) and `sar_macro_g` (a sensor near ground) | the macro cells named in the second peripheral's source | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_z`, `sar_macro_g`) and the sign-off knows both kinds; not instantiated: converters 4 and 5 are `sar_macro_hv` until the macros' reviews pass |
@@ -244,18 +244,25 @@ and 43 to the LED. GPIO 0, 7-35, 36 and 37 reach header pins only (the flash's
 write-protect and hold inputs have pull-ups of their own on the board, not these
 pads). `BOARD.md` section 2 has the header pins.
 
+**With `OF_HARDEN_ADC2ND`** (`adc_2nd 1` in `Cadence/scripts/config.tcl`; build 10 has
+it) four pads change, and the table says so row by row: pads 22/23 and 10/11 are the
+second sensing peripheral's converter inputs (VINP, VINN of its converter 0 and of its
+converter 1), port 1 bits 6 and 12 have no pad (they read 0), and the host-link mode
+strap is tied high inside the chip: the host link is FT1248 + UART2 only, with no
+HOSTIO4 mode.
+
 | GPIO | Edge | Function | On the board |
 | --- | --- | --- | --- |
 | 38 | bottom | CLK | the clock generator, 10 MHz |
 | 5, 6 | right | P1[4], P1[5]: UART2 RXD, TXD when P1[7] is high (HOSTIO4 data 1, 2 when low). GPIO 5 has the pad's pull-up while it is UART2 RXD and the chip does not drive it; with the strap low it is a host-link data line with no pull, and UART2's receiver then sees port 1's own output bit 4, as in the SoC Labs chip | the FTDI's UART, so program output can arrive over USB |
 | 0 | right | P1[0]: FT1248 MISO, an input that is low when the host has data, or HOSTIO4 req1, an output. The pad has its pull-up while the chip does not drive it. In scan mode: the scan output of `chain_ACCEL`, driven strongly | header pin, for the host adapter |
-| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3). GPIO 8 (FT1248 data, HOSTIO4 acknowledge) has the pad's pull-up while the chip does not drive it: with no host it reads 1 and the stream port takes nothing. In scan mode GPIO 7, 8 and 9 are the scan outputs of `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3`, driven strongly | header pins, for the host adapter |
-| 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it | header pin |
+| 7, 8, 9, 10 | right | P1[1], P1[2], P1[3], P1[6]: the rest of the host link (FT1248 clock, data, select; HOSTIO4 req2, ack, data 0, data 3). GPIO 8 (FT1248 data, HOSTIO4 acknowledge) has the pad's pull-up while the chip does not drive it: with no host it reads 1 and the stream port takes nothing. In scan mode GPIO 7, 8 and 9 are the scan outputs of `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3`, driven strongly. **With `OF_HARDEN_ADC2ND` GPIO 10 is an ADC input (row 10, 11 below) and P1[6] reads 0** | header pins, for the host adapter |
+| 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it. **With `OF_HARDEN_ADC2ND` GPIO 11 is an ADC input with no pull-up (row 10, 11 below) and the strap is tied high inside the chip: FT1248 + UART2 always** | header pin |
 | 39, 40, 41, 42 | bottom | P1[8], P1[9], P1[10], P1[11]. The CSB pad has its pull-up while nothing drives it | the flash's CSB, CLK, IO0 (to the flash), IO1 (from it) |
 | 36, 37 | left | P1[13], P1[14] | header pins J10.5, J10.4 (not the flash: its IO2/IO3 are pulled up on the board) |
 | 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash | header pin: tie high to program the flash |
 | 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash. GPIO 3 (the USB chip's CSB) has the pad's pull-up while the chip does not drive it, always with FLASH_PROG high, and GPIO 1 then drives the flash's IO1 back only while GPIO 3 is low | the FTDI's SPI lines: leave them inputs while the FTDI drives |
-| 23 | top | P1[12] | header pin |
+| 23 | top | P1[12]. **With `OF_HARDEN_ADC2ND` an ADC input (row 22, 23 below) and P1[12] reads 0** | header pin |
 | 24-27 | left | P0[0..3]. In scan mode: inputs, the scan inputs of `chain_ACCEL`, `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3` | header pins |
 | 28-35 | left | P0[4..11] | header pins |
 | 43 | bottom | P1[15] | the LED |
@@ -263,12 +270,15 @@ pads). `BOARD.md` section 2 has the header pins.
 | 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up. In scan mode SWD is off and GPIO 20 is the test clock of `chain_TOP_1` (the 107 flops clocked by SWDCK) | header pins, for a debug probe |
 | 15, 16, 17 | top | ADC_VREF, ADC_VINP[0], ADC_VINN[0] (`analog_io`): input pair 0, ADC instances 0 and 1 | header pins |
 | 12, 13 | right | ADC_VINP[1], ADC_VINN[1] (`analog_io`): input pair 1, ADC instances 2 and 3 | header pins |
-| 22 | top | unused: analog mode, input buffer off | header pin |
+| 22 | top | unused: analog mode, input buffer off. **With `OF_HARDEN_ADC2ND` an ADC input (next row)** | header pin |
+| 22, 23 (`OF_HARDEN_ADC2ND`) | top | ADC_VINP[2], ADC_VINN[2] (`analog_io`), analog mode, input buffer off: input pair 2, the second sensing peripheral's converter 0 (`sar_macro_hv`) | header pins J10.19, J10.18 |
+| 10, 11 (`OF_HARDEN_ADC2ND`) | right | ADC_VINP[3], ADC_VINN[3] (`analog_io`), analog mode, input buffer off: input pair 3, the second sensing peripheral's converter 1 (`sar_macro_hv`) | header pins J11.5, J11.4 |
 
 Why this way:
 
 - **Nothing the chip needs at a fixed level can float.** TEST, SE, SWDCK and
-  FLASH_PROG have the pad's pull-down; the mode strap has its pull-up, and so
+  FLASH_PROG have the pad's pull-down; the mode strap has its pull-up (without
+  `OF_HARDEN_ADC2ND`; with it the strap is a constant 1 inside), and so
   has the host link's "host has data" input whenever the chip is not driving that
   pin. A board with nothing on the header pins therefore starts in FT1248 +
   UART2 mode, with a host link that sees no data. The flash's select (GPIO 39)
@@ -292,7 +302,8 @@ Why this way:
   FLASH_PROG high the wrapper connects the FTDI's four SPI pads to the flash's
   pads directly (four multiplexers at the pads), and holds the chip in reset.
 - **The host link is on header pins**, because it needs an adapter the board does
-  not have: HOSTIO4 is seven wires, and in FT1248 mode the chip drives the clock
+  not have: HOSTIO4 is seven wires (not on a chip with `OF_HARDEN_ADC2ND`, which has
+  FT1248 only), and in FT1248 mode the chip drives the clock
   and select, as the board's FTDI does on its SPI lines. Only the two UART pins
   line up with something on the board, and they are placed on it.
 - **The pads next to the three analog ones** (14 on one side, 18-21 on the
@@ -1502,7 +1513,7 @@ be needed.
 | --- | --- | --- | --- |
 | `adc_clkdiv` | 0x110 | 4 | system-clock cycles per half period of the ADC clock (8 bits; 0 also means 4). Was the parameter `ADC_CLK_DIV`. |
 | `adc_samplediv` | 0x114 | 0 (8 since 19 Nov) | the same, but only while the ADC is in its sampling state; 0 means "as `adc_clkdiv`". Lengthens the time the sampling switch is closed without slowing the bit decisions. |
-| `rtc_prescale` | 0x22C | 5,000,000 | system-clock cycles per half period of the RTC's 1 Hz tick: half the clock frequency in Hz. Was `localparam CLK1HZ_DIV = 50`. The reset value is for the development board's 10 MHz clock since 18 Nov (16,666,667, for 33.33 MHz, in the build described here). |
+| `rtc_prescale` | 0x22C | 5,000,000 | system-clock cycles per half period of the RTC's 1 Hz tick: half the clock frequency in Hz. Was `localparam CLK1HZ_DIV = 50`. The reset value is for the development board's 10 MHz clock since 18 Nov (16,666,667, for 33.33 MHz, in the build described here). **Never below 16** (since 8 Dec): with `OF_HARDEN_ADC2ND` the tick is also the second peripheral's, and at 0 or 1 a read of the second peripheral's time register (0x60001200) never completes, so the processor waits on the bus until a reset (`BOARD.md` T5, `sw/README.md`) |
 
 - `sar_adc` has two new ports for the first two; its divider compares with `>=`
   and reads `sample` back from `sarlogic`, which is unchanged. With both ports at
