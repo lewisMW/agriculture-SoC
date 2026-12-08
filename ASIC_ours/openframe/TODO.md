@@ -281,10 +281,13 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
       logic. Settles it: the guard strips in a later macro.
 - [x] **The offset moves with the input common mode** (round 3 adc-comp-9; accepted in the round-4 ledger
       only). Written 9 Dec: `BOARD.md` U6.
-- [ ] **The stale-sample guard needs each converter's `valid` at its first synchroniser flop within half a
-      clock** (round 2 rv2-adc-digital-L2: measured 1.6 ns on 5 Dec and 0.5 ns on the 7 Dec layout; never on the
-      four-converter builds). Bears on build 7: yes. Settles it: one Innovus timing query on build 7's database
-      (the arrival of each `valid` at its first flop against half a clock period).
+- [x] **The stale-sample guard needs each converter's `valid` at its first synchroniser flop within half a
+      clock period** (the 5 December review; measured then on two older layouts only). **Measured 9 Dec on the
+      routed databases, every functional view, the flow's derates:** build 7: `valid` arrives at most 4.30 ns
+      (converter 2, slow cold view; 4.28 / 4.22 ns under the Quantus extraction) against the bound of 25 ns at
+      the constraint's clock (50 ns on the board): at least 19.8 ns in hand for every converter and view; the
+      trial layout of 8 Dec with six converters: at most 5.27 ns, at least 19.2 ns in hand. The bound is in the
+      ADC's constraints (`sar_adc.sdc`), so the flow times it on every build.
 - [ ] **GPIO 7 carries the host link's clock during conversions** (R1-4.4; accepted as the sign of life, its
       effect on the converters never judged). Bears on build 7: yes. Settles it: a coupling estimate (pad 7 is
       on the right edge with pair 1, five pads away), a mixed-signal run with an aggressor, or the bench check
