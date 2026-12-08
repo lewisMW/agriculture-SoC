@@ -2,7 +2,9 @@
 # =====================================================================
 # run_ir_drop_analog.sh -- static IR drop and effective resistance of the ADC's
 # supplies (whichever frame nets its vdda and ground pins are on: vccd2 and vssd2
-# since 28 Nov; and the reference net, pad 15's analog_noesd_io[15] or analog_io[15]), from the
+# since 28 Nov; and the reference net, pad 15's analog_noesd_io[15] or analog_io[15], and with
+# config.tcl's adc_vref2 pad 14's for the second sensing peripheral's macros: each reference
+# net carries its own macros' current and is judged for them), from the
 # wrapper's pins to the ADC macros, every instance (../Cadence/scripts/ir_drop_analog.tcl).
 #
 # Usage: ./run_ir_drop_analog.sh <out_dir> [<routed_db_dir>] [VAR=value ...]
@@ -114,7 +116,14 @@ inst, nvdda, nvref, nvss, ivdda, ivref = m.groups()
 # every macro draws the given currents: the nets carry their sum
 mm = re.search(r"^IR_ANALOG: macros (\d+):", log, re.M)
 nmac = int(mm.group(1)) if mm else 1
-ivdda, ivref = nmac * float(ivdda), nmac * float(ivref)
+ivref_each = float(ivref)
+ivdda, ivref = nmac * float(ivdda), nmac * ivref_each
+# the reference nets and their macros: one net (all macros), or two with config.tcl's
+# adc_vref2 ("IR_ANALOG: vref nets: <net>:<macros> ..."); each net carries its macros' current
+mv = re.search(r"^IR_ANALOG: vref nets: (.*)$", log, re.M)
+vrefs = [(e.rsplit(":", 1)[0], int(e.rsplit(":", 1)[1])) for e in mv.group(1).split()] if mv else [(nvref, nmac)]
+if sum(n for _, n in vrefs) != nmac:
+    sys.exit("the reference nets' macros (%s) are not the %d macros" % (vrefs, nmac))
 lim = float(re.search(r"^IR_ANALOG: limit ([\d.]+) mV", log, re.M).group(1))
 # the rail tool's own counts per net, from its first data preparation (one "Net <name>"
 # block per net): sources placed, current taps and instances matched
@@ -143,22 +152,26 @@ if os.path.exists(rf):
     for r in json.load(open(rf)).get("reff_results", []):
         reff.setdefault(r["net"], {})[r["analysis_mode"]] = float(r["max"])
 rows, bad, drops = [], 0, {}
-for net, kind, cur in ((nvdda, "vdda", ivdda), (nvref, "vref", ivref), (nvss, "vss (return)", ivdda + ivref)):
+nets = [(nvdda, "vdda", ivdda, nmac)] + [(v, "vref", n * ivref_each, n) for v, n in vrefs] + [(nvss, "vss (return)", ivdda + ivref, nmac)]
+for net, kind, cur, nn in nets:
     try:
         res = json.load(open(os.path.join(st, net, "results.json")))
         r0, nom = res["results"][0], float(res["nominal_voltage"])
         drop = 1000.0 * (nom - float(r0["min_node_voltage"]) if nom > 0 else float(r0["max_node_voltage"]))
     except (OSError, ValueError, KeyError, IndexError):
         rows.append("%-14s %-13s no result for this net: FAIL" % (net, kind)); bad += 1; continue
-    drops[kind] = drop
+    # (the reference: each net's drop kept, and the worst under "vref")
+    drops[kind] = max(drops.get(kind, 0.0), drop)
+    if kind == "vref":
+        drops.setdefault("vref_by_net", {})[net] = drop
     bad += drop > lim
     c = counts.get(net, {})
     src, taps, inst = c.get("src", (0, 0)), c.get("taps", (0, 0)), c.get("inst", 0)
-    empty = not (src[1] >= 1 and src[0] == src[1] and taps[0] == taps[1] == nmac and inst == nmac
+    empty = not (src[1] >= 1 and src[0] == src[1] and taps[0] == taps[1] == nn and inst == nn
                  and drop > 0 and cur > 0 and 0.1 <= drop / cur <= 20.0)
     bad += empty
     rows.append("%-14s %-13s sources %d/%d, current taps %d/%d, instances %d of %d macros%s"
-                % (net, kind, src[0], src[1], taps[0], taps[1], inst, nmac,
+                % (net, kind, src[0], src[1], taps[0], taps[1], inst, nn,
                    ": INCOMPLETE ANALYSIS (FAIL)" if empty else ""))
     rb, rw = reff.get(net, {}).get("Best"), reff.get(net, {}).get("Worst")
     rows.append("%-14s %-13s %9.5f mA  worst %s %8.4f mV  drop/I %6.3f ohm  Reff %s ohm  %s"
@@ -174,11 +187,16 @@ hdr = ["%d ADC macro(s) (first %s), each with the given currents; limit %.2f mV 
 # per macro: the effective resistance from each supply's pad pin (ir_drop_analog_reff.tcl)
 per = re.findall(r"^IR_REFF: (\S+) (\S+) (\S+) (\S+)$", log, re.M)
 errs = re.findall(r"^IR_REFF_ERROR: .*$", log, re.M)
-pad_mv = r_pad * ivref
-tot = drops.get("vref", 0.0) + drops.get("vss (return)", 0.0) + pad_mv
+# per reference net: its pad's resistor carries that net's macros' current; the worst net is judged
+tot, pad_mv = 0.0, 0.0
+for v, n in vrefs:
+    pm = r_pad * n * ivref_each
+    tv = drops.get("vref_by_net", {}).get(v, 0.0) + drops.get("vss (return)", 0.0) + pm
+    rows.append("reference %s at the pad (outside the database): %.0f ohm x %.4f mA = %.2f mV mean" % (v, r_pad, n * ivref_each, pm))
+    if tv >= tot:
+        tot, pad_mv = tv, pm
 bad += tot > tot_lim
-rows.append("reference at the pad (outside the database): %.0f ohm x %.4f mA = %.2f mV mean" % (r_pad, ivref, pad_mv))
-rows.append("static total, reference drop + ground rise + pad term: %.2f mV, limit %.1f mV: %s" % (tot, tot_lim, "OVER" if tot > tot_lim else "ok"))
+rows.append("static total, reference drop + ground rise + pad term (the worst reference net): %.2f mV, limit %.1f mV: %s" % (tot, tot_lim, "OVER" if tot > tot_lim else "ok"))
 rows.append("per macro, effective resistance from the supply's pad pin to the macro's pin (Voltus report_resistance):")
 vref_rows = 0
 for net, kind, inst, r in per:

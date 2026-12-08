@@ -9,7 +9,9 @@
 ### grid's own met4 stripes stop at each block. The ADC macro gets a block
 ### ring; its supply and ground, vdda and vssa, are on the frame's second 1.8 V
 ### rail, vccd2/vssd2, and its reference comes from top-edge pad 15, on the net of
-### the pin config.tcl's adc_vref_pin chooses (analog_noesd_io[15] or analog_io[15]).
+### the pin config.tcl's adc_vref_pin chooses (analog_noesd_io[15] or analog_io[15]);
+### with config.tcl's adc_vref2 the second sensing peripheral's two macros take theirs
+### from right-edge pad 14 instead, on a net of its own (adc_vref2.tcl, after the inputs).
 
 ### Global connections
 connect_global_net vccd1 -type pg_pin -pin_base_name VPWR -inst_base_name *
@@ -27,10 +29,18 @@ foreach {_n _is} {vccd2 is_power vssd2 is_ground} {
         error "power_plan.tcl: $_n is not a [string range $_is 3 end] net here: the UPF must give it that function, and config.tcl's power_nets/ground_nets should list it"
     }
 }
-foreach _nm $adc_names {
+# Each macro's reference net, by instance number: config.tcl's adc_vref_nets (pad 15's
+# pin; with adc_vref2, pad 14's for the second peripheral's two macros).
+if {![info exists adc_vref_nets] || [llength $adc_vref_nets] != [llength $adc_insts]} {
+    error "power_plan.tcl: config.tcl's adc_vref_nets names [expr {[info exists adc_vref_nets] ? [llength $adc_vref_nets] : 0}] reference nets for [llength $adc_insts] ADC macros"
+}
+# the reference nets, pad 15's first
+set adc_vref_set [list $vref_net]
+foreach _vn $adc_vref_nets { if {[lsearch -exact $adc_vref_set $_vn] < 0} { lappend adc_vref_set $_vn } }
+foreach _nm $adc_names _vn $adc_vref_nets {
     connect_global_net vccd2 -type pg_pin -pin_base_name vdda -single_inst $_nm
     connect_global_net vssd2 -type pg_pin -pin_base_name vssa -single_inst $_nm
-    connect_global_net $vref_net -type pg_pin -pin_base_name vref -single_inst $_nm -override -netlist_override
+    connect_global_net $_vn -type pg_pin -pin_base_name vref -single_inst $_nm -override -netlist_override
 }
 # Each macro's supply pins and their nets. The check goes by the macro's LEF, not by
 # this list alone: every pin the LEF marks POWER or GROUND (the database's
@@ -38,16 +48,23 @@ foreach _nm $adc_names {
 # on its net, and every pin in the list has to be such a pin. A supply pin that a
 # macro gains, loses or renames stops the flow here instead of being left
 # unconnected. (That a wire reaches each of them is checked at the end.) Every
-# macro is assumed to have sar_afe's three supplies.
+# macro is assumed to have sar_afe's three supplies. adc_supply is instance 0's;
+# adc_supply_of k gives macro k's (its own reference net).
 set adc_supply [dict create vdda vccd2 vssa vssd2 vref $vref_net]
-foreach _inst $adc_insts {
+proc adc_supply_of {k} {
+    global adc_vref_nets
+    return [dict create vdda vccd2 vssa vssd2 vref [lindex $adc_vref_nets $k]]
+}
+for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
+    set _inst [lindex $adc_insts $_k]
+    set _sup [adc_supply_of $_k]
     set _lef_pins [get_db $_inst .base_cell.pg_base_pins.base_name]
     foreach _pin $_lef_pins {
-        if {![dict exists $adc_supply $_pin]} {
-            error "power_plan.tcl: ADC macro [get_db $_inst .name]'s LEF has a supply pin '$_pin' that this plan does not connect (it knows: [dict keys $adc_supply])"
+        if {![dict exists $_sup $_pin]} {
+            error "power_plan.tcl: ADC macro [get_db $_inst .name]'s LEF has a supply pin '$_pin' that this plan does not connect (it knows: [dict keys $_sup])"
         }
     }
-    dict for {_pin _net} $adc_supply {
+    dict for {_pin _net} $_sup {
         if {[lsearch -exact $_lef_pins $_pin] < 0} {
             error "power_plan.tcl: ADC macro [get_db $_inst .name]'s LEF has no POWER or GROUND pin '$_pin' (it has: $_lef_pins)"
         }
@@ -55,8 +72,36 @@ foreach _inst $adc_insts {
         if {$_is ne $_net} { error "power_plan.tcl: ADC macro [get_db $_inst .name]'s $_pin is on '$_is', not on $_net" }
     }
 }
-if {[get_db [get_db ports $vref_net] .net.name] ne $vref_net} { error "power_plan.tcl: port $vref_net is not on its own net" }
-puts "power_plan.tcl: ADC macros' supplies, [llength $adc_insts] macros: $adc_supply (vref with its port)"
+foreach _vn $adc_vref_set {
+    if {[get_db [get_db ports $_vn] .net.name] ne $_vn} { error "power_plan.tcl: port $_vn is not on its own net" }
+}
+if {[llength $adc_vref_set] == 1} {
+    puts "power_plan.tcl: ADC macros' supplies, [llength $adc_insts] macros: $adc_supply (vref with its port)"
+} else {
+    puts "power_plan.tcl: ADC macros' supplies, [llength $adc_insts] macros: vdda vccd2 vssa vssd2; vref by macro: [join $adc_vref_nets { }] (each reference with its port)"
+}
+# Two references: on each reference net, nothing but its macros' vref pins and its port
+# (a pin of another macro, or any other cell's, that the netlist or a global connection
+# put there would join the two converters' groups or load the reference).
+# (supply pins: every instance's, found by their net's name; signal pins and ports: the
+# net's drivers and loads)
+if {[llength $adc_vref_set] > 1} {
+    if {[catch {get_db pg_pins -if {.net.name == analog*io*}} _pgs]} { set _pgs [get_db [get_db insts] .pg_pins -if {.net.name == analog*io*}] }
+    foreach _vn $adc_vref_set {
+        set _want {}
+        for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} { if {[lindex $adc_vref_nets $_k] eq $_vn} { lappend _want "[lindex $adc_names $_k]/vref" } }
+        set _have {}
+        foreach _pg $_pgs { if {[get_db $_pg .net.name] eq $_vn} { lappend _have [get_db $_pg .name] } }
+        set _have [lsort $_have]
+        set _sig {}
+        foreach _o [concat [get_db [get_db nets $_vn] .drivers] [get_db [get_db nets $_vn] .loads]] { lappend _sig [get_db $_o .name] }
+        set _sig [lsort -unique $_sig]
+        if {$_have ne [lsort $_want] || $_sig ne [list $_vn]} {
+            error "power_plan.tcl: reference net $_vn carries supply pins {$_have} and signal pins and ports {$_sig}; only {[lsort $_want]} and its own port are allowed"
+        }
+        puts "power_plan.tcl: reference net $_vn: [llength $_have] supply pins, the vref of [join [lmap _p $_have {file dirname $_p}] {, }]; no signal pin; its port"
+    }
+}
 
 ### Core rings, exactly where the template has them (the connection blocks' vias
 ### land on the right-hand vertical segments at x 3122.62-3142.62 and 3145.02-3165.02)
@@ -110,7 +155,13 @@ set _g_off(met5) 58.03
 ### The ADC macros: a block ring round each (innermost first), then its pins to the ring
 # (net lists as plain strings: these commands do not strip the braces Tcl puts round a
 # name with brackets in it)
-set adc_ring_nets [list $vref_net vssd2 vccd2]
+# adc_ring_nets: every net of the ADC's rings (both references when there are two);
+# adc_ring_nets_of k: macro k's three, innermost first (its own reference)
+set adc_ring_nets [concat $adc_vref_set vssd2 vccd2]
+proc adc_ring_nets_of {k} {
+    global adc_vref_nets
+    return [list [lindex $adc_vref_nets $k] vssd2 vccd2]
+}
 set _adc_blockages {}
 set _adc_gap_blockages {}
 array unset _adc_blk
@@ -122,13 +173,12 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     lassign [lindex [get_db $_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
     # what is this macro's: inside the box its rings can reach
     set _mine [list [expr {$_ax1 - 80}] [expr {$_ay1 - 80}] [expr {$_ax2 + 80}] [expr {$_ay2 + 80}]]
-    set _nbw_before {}
-    foreach _net $adc_ring_nets { lappend _nbw_before [llength [get_db [get_db nets $_net] .special_wires -if {.shape == blockwire}]] }
+    set _rnets [adc_ring_nets_of $_k]
     deselect_obj -all
     select_obj $_inst
-    add_rings -nets [join $adc_ring_nets] -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
+    add_rings -nets [join $_rnets] -type block_rings -around selected -layer {top met5 bottom met5 left met4 right met4} -width 20 -spacing 4.8 -offset 2
     deselect_obj -all
-    route_special -connect {block_pin} -inst $_nm -nets [join $adc_ring_nets] -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1
+    route_special -connect {block_pin} -inst $_nm -nets [join $_rnets] -block_pin all -block_pin_target nearest_target -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5} -allow_jogging 1 -allow_layer_change 1
 
     # route_special has to join every strap of the macro's supply pins to its ring at
     # each end that reaches the macro's edge. (On 19 Nov it joined one end only of each
@@ -138,7 +188,7 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     # block wire besides these (counted within this macro's reach).
     set _nbw 0
     set _nbw_drawn 0
-    dict for {_pin _net} $adc_supply {
+    dict for {_pin _net} [adc_supply_of $_k] {
         set _bws {}
         foreach _w [get_db [get_db nets $_net] .special_wires -if {.shape == blockwire}] {
             lassign [lindex [get_db $_w .rect] 0] _x1 _y1 _x2 _y2
@@ -191,8 +241,8 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
         set _rb [list [expr {min($_bx1,$_x1)}] [expr {min($_by1,$_y1)}] [expr {max($_bx2,$_x2)}] [expr {max($_by2,$_y2)}]]
         incr _nring
     }
-    if {$_nring < 4 * [llength $adc_ring_nets]} {
-        error "power_plan.tcl: $_nring block-ring segments round ADC macro $_nm, expected [expr {4 * [llength $adc_ring_nets]}]"
+    if {$_nring < 4 * [llength $_rnets]} {
+        error "power_plan.tcl: $_nring block-ring segments round ADC macro $_nm, expected [expr {4 * [llength $_rnets]}]"
     }
     set adc_ringbox($_k) $_rb
     puts "power_plan.tcl: ADC macro $_k's block ring ($_nring segments) reaches $_rb"
@@ -705,10 +755,17 @@ if {[llength $adc_insts] > 1} {
 # more than the upper one's is the upper ring's own two sides in parallel (each
 # about 712 um of 20 um met4, 1.7 ohm; 0.85 ohm the pair) and the two links (0.1 to
 # 0.2 ohm the pair): about 1 ohm on each of the three nets; printed below.
+# With two references (config.tcl's adc_vref2) the lower macro's reference ring is on
+# the other reference's net: that ring is NOT joined to the one above (the two nets
+# must stay apart), only vssd2 and vccd2 are, and adc_vref2.tcl brings the second
+# reference to it from pad 14. A ring's side not drawn on leaves its strip of the gap
+# empty (the grid's met4 stays out of it all the same).
 foreach _k [lsort -integer [array names adc_above]] {
     set _j $adc_above($_k)
     set _msg {}
-    foreach _n $adc_ring_nets {
+    set _apart {}
+    foreach _n [adc_ring_nets_of $_k] _nu [adc_ring_nets_of $_j] {
+        if {$_n ne $_nu} { lappend _apart "$_n (macro $_j's: $_nu)"; continue }
         set _rpar 0.0
         foreach _side {left right} {
             lassign [blockring_seg $_n $_side $_k] _l1 _m1 _l2 _m2
@@ -724,6 +781,7 @@ foreach _k [lsort -integer [array names adc_above]] {
         lappend _msg [format "%s +%.2f ohm" $_n [expr {1.0 / $_rpar}]]
     }
     puts "power_plan.tcl: ADC macro $_k: its rings joined to macro $_j's above it, both met4 sides of each ring drawn on across the gap; by squares over macro $_j's own figure (that ring's two sides and the two links, in parallel): [join $_msg {, }]"
+    if {[llength $_apart]} { puts "power_plan.tcl: ADC macro $_k: NOT joined to macro $_j's ring, another net: [join $_apart {, }]" }
 }
 
 # The second row's own way to the vssd2 pad (six converters, 8 Dec). With six macros
@@ -970,7 +1028,10 @@ proc pg_pieces {net} {
     foreach r [array names piece] { lappend out $piece($r) }
     return $out
 }
-foreach _net $adc_ring_nets {
+# adc_one_piece net: the check above for one of the ADC's supply nets (the macros'
+# ports on it: each macro's pins whose net, adc_supply_of, is this one)
+proc adc_one_piece {_net} {
+    global adc_insts
     set _pieces [pg_pieces $_net]
     if {[llength $_pieces] != 1} {
         set _d {}
@@ -989,10 +1050,14 @@ foreach _net $adc_ring_nets {
         lappend _must [list "the frame's pin of $_net" $_alt]
     }
     set _nframe [llength $_must]
-    foreach _inst $adc_insts {
+    set _nmac 0
+    for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
+        set _inst [lindex $adc_insts $_k]
         lassign [lindex [get_db $_inst .bbox] 0] _ox _oy
-        dict for {_pin _pnet} $adc_supply {
+        set _on 0
+        dict for {_pin _pnet} [adc_supply_of $_k] {
             if {$_pnet ne $_net} continue
+            set _on 1
             foreach _pp [get_db [get_db $_inst .base_cell.pg_base_pins -if ".base_name == $_pin"] .physical_pins] {
                 set _alt {}
                 foreach _ls [get_db $_pp .layer_shapes] {
@@ -1004,6 +1069,7 @@ foreach _net $adc_ring_nets {
                 lappend _must [list "port [get_db $_pp .port_number] of ADC macro [get_db $_inst .name]'s $_pin" $_alt]
             }
         }
+        incr _nmac $_on
     }
     if {$_nframe == 0 || [llength $_must] == $_nframe} { error "power_plan.tcl: $_net: $_nframe pins on the frame's boundary and [expr {[llength $_must] - $_nframe}] ports on the macro found; there must be both" }
     foreach _m $_must {
@@ -1017,48 +1083,60 @@ foreach _net $adc_ring_nets {
         }
         if {!$_hit} { error "power_plan.tcl: $_what, $_alt, is not reached by the special wires of $_net" }
     }
-    puts "power_plan.tcl: $_net: one connected piece ([llength $_piece] wires and via pads) with $_nframe pins of the frame and [expr {[llength $_must] - $_nframe}] ports of the [llength $adc_insts] macros on it"
+    puts "power_plan.tcl: $_net: one connected piece ([llength $_piece] wires and via pads) with $_nframe pins of the frame and [expr {[llength $_must] - $_nframe}] ports of the $_nmac macros on it"
+}
+# (a second reference, config.tcl's adc_vref2, is routed after the analog inputs, by
+# adc_vref2.tcl, and checked there)
+set _adc_vref_later [lrange $adc_vref_set 1 end]
+foreach _net $adc_ring_nets {
+    if {[lsearch -exact $_adc_vref_later $_net] >= 0} continue
+    adc_one_piece $_net
 }
 # The grid keeps clear of the ADC's ring and feeders: no wire of vccd1/vssd1, and no
 # wire or via pad of another of the ADC's supplies, within the spacing for wide metal
 # (0.4 um on met3 and met4, 1.6 um on met5) of a wire or via pad of one of the ADC's
 # supply nets. A stripe that the blockage does not stop is caught here, and so is a
 # via stack of one supply that ViaGen spreads towards another's strap.
-foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
-    set _adc {}
-    set _all {}
-    foreach _n [concat $adc_ring_nets {vccd1 vssd1}] {
-        foreach _w [get_db [get_db nets $_n] .special_wires -if ".layer.name == $_ly"] {
-            set _e [list $_n {*}[lindex [get_db $_w .rect] 0]]
-            lappend _all $_e
-            if {[lsearch -exact $adc_ring_nets $_n] >= 0} { lappend _adc $_e }
+proc adc_spacing_check {adc_ring_nets} {
+    foreach {_ly _sp} {met3 0.4 met4 0.4 met5 1.6} {
+        set _adc {}
+        set _all {}
+        foreach _n [concat $adc_ring_nets {vccd1 vssd1}] {
+            foreach _w [get_db [get_db nets $_n] .special_wires -if ".layer.name == $_ly"] {
+                set _e [list $_n {*}[lindex [get_db $_w .rect] 0]]
+                lappend _all $_e
+                if {[lsearch -exact $adc_ring_nets $_n] >= 0} { lappend _adc $_e }
+            }
         }
-    }
-    foreach _n $adc_ring_nets {
-        foreach _v [get_db [get_db nets $_n] .special_vias] {
-            foreach {_side _rects} {bottom_layer bottom_rects top_layer top_rects} {
-                if {[get_db $_v .via_def.$_side.name] ne $_ly} continue
-                foreach _r [get_db $_v .$_rects] {
-                    set _e [list $_n {*}$_r]
-                    lappend _all $_e
-                    lappend _adc $_e
+        foreach _n $adc_ring_nets {
+            foreach _v [get_db [get_db nets $_n] .special_vias] {
+                foreach {_side _rects} {bottom_layer bottom_rects top_layer top_rects} {
+                    if {[get_db $_v .via_def.$_side.name] ne $_ly} continue
+                    foreach _r [get_db $_v .$_rects] {
+                        set _e [list $_n {*}$_r]
+                        lappend _all $_e
+                        lappend _adc $_e
+                    }
                 }
             }
         }
-    }
-    foreach _a $_adc {
-        lassign $_a _an _p1 _q1 _p2 _q2
-        foreach _b $_all {
-            lassign $_b _bn _r1 _s1 _r2 _s2
-            if {$_an eq $_bn} continue
-            # (0.001 um short of the spacing: shapes exactly at it are legal, and sums of decimals are not exact)
-            if {$_r1 < $_p2 + $_sp - 0.001 && $_r2 > $_p1 - $_sp + 0.001 && $_s1 < $_q2 + $_sp - 0.001 && $_s2 > $_q1 - $_sp + 0.001} {
-                error "power_plan.tcl: $_ly: $_bn wire or via pad {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire or via pad {$_p1 $_q1 $_p2 $_q2}"
+        foreach _a $_adc {
+            lassign $_a _an _p1 _q1 _p2 _q2
+            foreach _b $_all {
+                lassign $_b _bn _r1 _s1 _r2 _s2
+                if {$_an eq $_bn} continue
+                # (0.001 um short of the spacing: shapes exactly at it are legal, and sums of decimals are not exact)
+                if {$_r1 < $_p2 + $_sp - 0.001 && $_r2 > $_p1 - $_sp + 0.001 && $_s1 < $_q2 + $_sp - 0.001 && $_s2 > $_q1 - $_sp + 0.001} {
+                    error "power_plan.tcl: $_ly: $_bn wire or via pad {$_r1 $_s1 $_r2 $_s2} is within $_sp um of $_an wire or via pad {$_p1 $_q1 $_p2 $_q2}"
+                }
             }
         }
+        puts "power_plan.tcl: $_ly: [llength $_adc] wires and via pads of the ADC's supplies, no other net's within $_sp um"
     }
-    puts "power_plan.tcl: $_ly: [llength $_adc] wires and via pads of the ADC's supplies, no other net's within $_sp um"
 }
+set _now {}
+foreach _n $adc_ring_nets { if {[lsearch -exact $_adc_vref_later $_n] < 0} { lappend _now $_n } }
+adc_spacing_check $_now
 # every DFFRAM strap must be fed: at least one via4 per strap and net would be
 # strap count x stripe count; require a via on each net for each block and report
 foreach _m [of_mem_insts] {
@@ -1079,6 +1157,16 @@ foreach _m [of_mem_insts] {
 ### drawn here, after the grid, and left alone by the router (adc_inputs.tcl). Sets
 ### adc_input_nets.
 source ../scripts/adc_inputs.tcl
+
+### The second reference (config.tcl's adc_vref2): from pad 14's pin to the second
+### row's reference rings, drawn after the inputs, round what they and the grid took
+### (adc_vref2.tcl); then the checks above for its net, and the spacing check again
+### over all the ADC's supply nets.
+if {[llength $_adc_vref_later]} {
+    source ../scripts/adc_vref2.tcl
+    foreach _net $_adc_vref_later { adc_one_piece $_net }
+    adc_spacing_check $adc_ring_nets
+}
 
 ### The tool's own DRC of what is in the database now: special wires and vias, macros
 ### and pins (cells are not placed yet and are skipped). The loops above see neither
