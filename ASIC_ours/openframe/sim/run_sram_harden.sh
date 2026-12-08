@@ -17,12 +17,15 @@
 #            expramff512   AW  9  all flip-flops
 #          add _en for flops with a write enable in place of the clock gates
 #          (OF_HARDEN_FF_CG 0), e.g. imemff4096_en.
-#          The cases with DFFRAM128x32 in the data memory are marked IDLE=differ:
-#          after a cycle with CS low the 128-word block returns 0 where the
-#          256-word block of the reference holds its last word (the blocks' gate
-#          netlists; their structural source holds in both). expramff512 does
-#          as the 128-word block's netlist does, and so differs there from its
-#          source and its model (IDLE=differ with rtl and pg).
+#          The cases with DFFRAM128x32 in the data memory are marked IDLE=differ
+#          when the blocks are their gate netlists: after a cycle with CS low
+#          the 128-word netlist returns 0 where the 256-word block of the
+#          reference holds its last word. Only that is let through: RDATA of
+#          the wrapper under test all 0 where the reference is not; any other
+#          difference after an idle cycle fails, and with the blocks' source or
+#          model (which hold in both) every difference fails. expramff512 does
+#          as the 128-word block's netlist does, and so shows that same 0
+#          against its source and its model (IDLE=differ with rtl and pg).
 #   model  what the DFFRAM blocks are on both sides:
 #            gl   ChipFoundry's gate netlists (OL-DFFRAM hdl/gl), default;
 #            rtl  the blocks' structural source (OL-DFFRAM hdl/rtl), same cells;
@@ -37,6 +40,8 @@
 # Env: OPS=<n> random operations (default 20000), SEED=<n>,
 #      DUT_PARAMS / REF_PARAMS replace the case's parameter overrides,
 #      DFFRAM_ROOT (default ../ip/OL-DFFRAM),
+#      WRAPPER=<file> another copy of the wrapper for both sides (a mutated one:
+#      does the bench see the change?),
 #      SIMULATOR=iverilog runs Icarus Verilog in place of xrun (slow: minutes).
 # Prints the bench's result lines; exits 0 when 0 mismatches and 0 reference
 # errors were counted over at least 1000 compared cycles (with NEG: when at
@@ -50,11 +55,11 @@ REF=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(0), .OF_HARDEN_IMEM_FF(0), .OF
 CGV=1; BASE="$CASE"; case "$CASE" in *_en) CGV=0; BASE="${CASE%_en}";; esac
 IDLE=
 case "$BASE" in
-    dmem128)      AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(0)"; IDLE=differ;;
+    dmem128)      AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(0)"; [ "$MODEL" = gl ] && IDLE=differ;;
     dmemff256)    AW=10; DUT=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(256)";;
     dmemff512)    AW=10; DUT=", .OF_HARDEN_DMEM_128(0), .OF_HARDEN_DMEM_FF(512)";;
-    dmem128ff256) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(256)"; IDLE=differ;;
-    dmem128ff512) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(512)"; IDLE=differ;;
+    dmem128ff256) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(256)"; [ "$MODEL" = gl ] && IDLE=differ;;
+    dmem128ff512) AW=10; DUT=", .OF_HARDEN_DMEM_128(1), .OF_HARDEN_DMEM_FF(512)"; [ "$MODEL" = gl ] && IDLE=differ;;
     dmemff1024)   AW=10; DUT=", .OF_HARDEN_DMEM_FF(1024)";;
     imemff2048)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(2048)";;
     imemff4096)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(4096)";;
@@ -67,6 +72,7 @@ DUT="$DUT, .OF_HARDEN_FF_CG($CGV)"
 DUT="${DUT_PARAMS-$DUT}"; REF="${REF_PARAMS-$REF}"
 [ "${SIMULATOR:-xrun}" = iverilog ] || command -v xrun > /dev/null || { echo "xrun not on PATH"; exit 2; }
 DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
+WRAPPER="${WRAPPER:-$SD/../rtl/sl_sram_dffram.v}"
 PDKV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 W="$RUN/${CASE}_${MODEL}${NEG:+_neg$NEG}"; mkdir -p "$W"; cd "$W" || exit 2
 printf '// written by run_sram_harden.sh\n`define REF_PARAMS %s\n`define DUT_PARAMS %s\n' "$REF" "$DUT" > harden_cfg.vh
@@ -92,12 +98,12 @@ if [ "${SIMULATOR:-xrun}" = iverilog ]; then
     command -v iverilog > /dev/null || { echo "iverilog not on PATH"; exit 2; }
     IDEFS=(); for d in "${DEFS[@]}"; do IDEFS+=("-D${d#+define+}"); done
     iverilog -g2005 "${IDEFS[@]}" "-DAW=$AW" -I "$W" -s tb_sl_sram_harden -o sim.vvp \
-        "$SD/../rtl/sl_sram_dffram.v" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" > xrun.out 2>&1 &&
+        "$WRAPPER" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" > xrun.out 2>&1 &&
     vvp -n sim.vvp ${OPS:+"+OPS=$OPS"} ${SEED:+"+SEED=$SEED"} ${NEG:+"+NEG=$NEG"} > xrun.log 2>&1
     rm -f sim.vvp
 else
     xrun -64bit -timescale 1ns/1ps -access +r "${DEFS[@]}" "+define+AW=$AW" "+incdir+$W" \
-         "$SD/../rtl/sl_sram_dffram.v" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" \
+         "$WRAPPER" "$SD/tb_sl_sram_harden.v" "$PDKV/primitives.v" "$PDKV/sky130_fd_sc_hd.v" "${SRC[@]}" \
          -top tb_sl_sram_harden ${OPS:+"+OPS=$OPS"} ${SEED:+"+SEED=$SEED"} ${NEG:+"+NEG=$NEG"} -exit -l xrun.log > xrun.out 2>&1
 fi
 rm -f gl_DFFRAM*.v; rm -rf xcelium.d
@@ -107,10 +113,11 @@ RES="$(grep -a '^SIDE BY SIDE' xrun.log | tail -1)"
 [ -n "$RES" ] || { echo "no result (see $W/xrun.log)"; grep -a -m5 -E "\*[EF]," xrun.log; exit 1; }
 N=$(echo "$RES" | sed -E 's/^SIDE BY SIDE: ([0-9]+) cycles.*/\1/'); M=$(echo "$RES" | sed -E 's/.*: ([0-9]+) MISMATCHES.*/\1/')
 I=$(echo "$RES" | sed -E 's/.*access, ([0-9]+) after an idle.*/\1/'); E=$(echo "$RES" | sed -E 's/.*reference errors ([0-9]+).*/\1/')
+Z=$(echo "$RES" | sed -n -E 's/.*idle cycle \(([0-9]+) of them: all 0 at the wrapper under test\).*/\1/p'); Z="${Z:-0}"
 if [ -n "$NEG" ]; then
     [ "$M" -gt 0 ] && { echo "RESULT: the negative control was caught ($M mismatches after an access)"; exit 0; }
     echo "RESULT: FAIL, the negative control was NOT caught"; exit 1
 fi
-[ "${IDLE:-}" = differ ] && [ "$I" != 0 ] && { echo "    ($I cycles after an idle cycle differ: expected in this case, see the header)"; I=0; }
+[ "${IDLE:-}" = differ ] && [ "$I" != 0 ] && { echo "    ($Z of the $I cycles that differ after an idle cycle are the expected zero, see the header)"; I=$(( I - Z )); }
 [ "$N" -ge 1000 ] && [ "$M" = 0 ] && [ "$I" = 0 ] && [ "$E" = 0 ] && { echo "RESULT: PASS"; exit 0; }
 echo "RESULT: FAIL"; exit 1
