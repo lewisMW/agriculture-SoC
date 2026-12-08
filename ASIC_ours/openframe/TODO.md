@@ -4,26 +4,42 @@ Open items found while putting nanosoc in the OpenFrame wrapper and checking it
 (`README.md` has the background for each). Recorded 17 Nov 2026, worked
 through on 20 Nov, again on 28 Nov after the red-team review and the rebuild
 (README, "Red-team review, fixes and rebuild"), and on 5 Dec after the scan
-chains were merged (README, "Scan chains"). Tick an item when it is settled,
-or delete it with a line in the commit message saying why. A ticked item says in
-one line what settled it.
+chains were merged (README, "Scan chains"). **Made the tracker again on 9 Dec**,
+after two audits of the five design reviews (28 Nov to 8 Dec) found that it had
+stopped being kept: settled boxes were left open, and findings that were open,
+accepted or decided lived only in review files, a ledger or an e-mail draft. Tick
+an item when it is settled, or delete it with a line in the commit message saying
+why. A ticked item says in one line what settled it.
+
+## How this list is kept
+
+1. **A finding is closed only by a line here**: a ticked box that says what settled it (a commit, a build and its
+   figure, or a decision and whose), or a box removed with the reason in the commit message. A review file, a
+   ledger, a status file or an e-mail draft is not a record.
+2. **Every review round ends with its open items added here**, each with its origin (the round and the finding's
+   handle), whether it bears on the layout being submitted, and what would settle it. An item that is nobody's
+   gets an owner when it is added; "one README sentence" is an item like any other.
+3. **A decision is written where it will be read**: "accepted", "parked" and "not proposed" go here, and where a
+   user of the chip or the next reader must know them, into README ("Known gaps") or `BOARD.md` as well.
+4. **A tree that has been built still gets the documents' corrections.** What is found after a tree was cut is
+   written into that tree's documents too, on its own branch, documents only (`signoff/git_state.sh same <build
+   commit> HEAD` must stay 0), not only into the newer branch, which describes another chip.
+5. **A build's sign-off boxes are ticked with that build's figures** when its chain has passed; a later build
+   opens them again.
+6. **Questions to outside parties** are listed in README, "Open questions to the shuttle operator", with their
+   status; an answer is written there with its date, and its box here ticked.
+7. **A finding on a part that is replaced is checked again on the replacement**, or carried as a box for it.
 
 ## Which layout
 
-The candidate is **build 6 of 8 Dec, commit bbf4ba1** (README, "The candidate"):
-four converters on `sar_macro` and `sar_macro_hv` (the macros of 994ffbc), signed
-off by the flow and by the chain. A rebuild with the layout fixes of review round 4
-(antenna repair after the last hold repair, antenna data for the memory blocks'
-pins, the stale-lane fix, small items) is being prepared; it replaces build 6 once
-the list below passes on it. Every earlier layout (the 28 Nov one, 64c2be6, no
-scan; the scan layouts of 5 to 7 Dec on `sar_afe`; builds 1 to 5 of 8 Dec) is
-superseded. The sections after the next are kept for their history.
-
-**8 Dec, afternoon:** the rebuild is build 7 (a829971), and after it comes a train of
-builds of the hardening round (README, "The hardening round": it names the newest
-signed-off build and what it holds). The list below was worked through on build 7 by
-the chain (README, the same section, for what each step showed); the sections after it
-are kept for their history.
+**The layout submitted is build 7 of 8 Dec, commit a829971** (the project lead's decision of 9 Dec): four
+converters on `sar_macro` and `sar_macro_hv`, none of the hardening round's features. Its own tree (the pull
+request's branch) has its sign-off table, its board rules and its own `TODO.md`; README here, "The newest signed-off
+build", summarises it. **This tree builds the next trial builds** (README, "The hardening round": a second sensing
+peripheral with two `sar_macro_zg` on pads 22/23 and 10/11 and its own reference on pad 14, FLASH_PROG on pad 35,
+the flip-flop data memory, a program run from the flash). No layout of this tree has passed the sign-off chain yet
+(trial build 11t passed the flow only, on an earlier commit; a rehearsal of this tree's tip is running). Every
+earlier layout is superseded. The sections after "Later builds" are kept for their history.
 
 ## The hardening round (8 Dec): owed on the first build that has each feature
 
@@ -56,7 +72,8 @@ doctored copies. What no layout has shown yet, each with what a failure looks li
       `antenna_adc.py` on the macro's own GDS, the items looked at, then one entry and
       one record (`antenna_chip_judge.py --print-record`). Until then every net of that
       kind over a limit fails, on purpose.
-- [ ] **A chip with `sar_macro_z` or `sar_macro_g`**: no build instantiates them yet.
+- [ ] **A chip with `sar_macro_z`, `sar_macro_g` or `sar_macro_zg`** (this tree: two `sar_macro_zg`; trial build
+      11t carried `sar_macro_g` through the flow only): no build has been through the chain with them.
       Written and proven on stand-ins, owed on the first layout: the census, the macro
       GDS check and the macro antenna check with their known items (six macros of four
       kinds); the step `sampleedges` (at a `sar_macro_z` kind the falling edges of
@@ -88,60 +105,69 @@ doctored copies. What no layout has shown yet, each with what a failure looks li
       160), the six flash pads in the shuttle's output-enable report (expected
       unchanged), the ROM read-back against `of_bootrom_xip.ref`, and the pin timing's
       judged round trip (expected within the board's 100 ns; each leg is bounded at
-      30 ns in the constraints).
+      30 ns in the constraints). Also the gate-level boot set with this ROM (the
+      boot from the flash and the no-image stop at least: review of the waiting
+      ROM, C1) and the essential set with the switch on, on a routed netlist with
+      SDF (review of the flash read block, C1/C2: so far on build 10's synthesis
+      netlist at unit delay only).
 - [ ] **The timing script to its end from the round's tree** (`run_sta.sh` with the
       divider line: stopped by a time limit on a loaded machine after the gate lines;
       the first chain run from the merged tree is its test).
 
-## Sign-off of a layout on the new ADC macros (done on build 6; owed on the rebuild)
+## Sign-off of build 7 (8 Dec), the list every build of this tree owes again
 
-`signoff/run_chain.sh <tree> <out>` runs these in order on one build, each into the
-new output directory; each line says what build 6 showed.
+`signoff/run_chain.sh <tree> <out>` runs these in order on one build, each into a
+new output directory; each line says what build 7 showed (the chain's stored results; build 7's own README has
+the table). **Owed again, every box, on the first build of this tree that is to be submitted** (next box).
 
-- [ ] **The build** (`Cadence/scripts/run_flow.sh`) to the end of its sign-off
-      stage: no failing endpoint in any view at the hold target (0.10 ns), Innovus
-      DRC and process antennas 0 under the rules of our own, no pin over
-      max_transition. (Build 6: DRC 0, antenna 0, set-up +0.145, hold +0.100 ns.
-      Build 4 showed that a hold buffer added after routing can leave one antenna
-      violation: the rebuild's sign-off stage repairs antennas after its last
-      optimisation.)
-- [ ] **Stream-out** (`signoff/run_stream_out.sh`): every master found, the
-      four macros' GDS merged, every macro pin reached. (Build 6: PASS.)
-- [ ] **Pegasus DRC** before and after fill (`../Cadence/signoff/run_chip_drc.sh`,
-      `run_fill.sh`): nothing in our routing or on a macro. (Build 6: the known
-      standard-cell and memory-internal results only; after fill every windowed
-      density rule passes, the met1 rule round the macros included, which builds 2
-      and 3 failed: the macros of 994ffbc draw grounded met1 under their unit
-      capacitors; the whole-chip met1 32.1 % and met3 30.3 % minimums of 33 % are
-      short, as on every layout.)
-- [ ] **Pegasus LVS** (`signoff/run_lvs.sh`): MATCH with the macros as black
+- [ ] **The whole list below on a build of this tree**, with the hardening round's own items above; until then
+      no build of this tree is signed off.
+
+- [x] **The build** (`Cadence/scripts/run_flow.sh`) to the end of its sign-off
+      stage: Innovus DRC and process antennas 0 under the rules of our own (the
+      repair pass after the last optimisation found 0 nets), no pin over
+      max_transition, no failing endpoint in any view. (Build 7: DRC 0, antenna
+      0, max transition 0, set-up +0.157 ns at 50 ns, hold +0.073 ns. The hold
+      target of 0.10 ns was not met in the cold view: next item.)
+- [ ] **Build 7's hold is +0.073 ns in the cold view, under the flow's own 0.10 ns target** (build 6: +0.100;
+      trial 11t of this tree +0.092).
+      Positive after every sign-off margin and with every wire resistance at 0.8 and 1.2 times (+0.067 /
+      +0.080 ns), so not a failure; but no record says whether the target was relaxed or the shortfall
+      accepted. Origin: audit of 9 Dec (observation on round 1's R1-1.2). Bears on build 7: yes (as built).
+      Settles it: one line from the project lead (accepted for build 7, or the target kept for later builds).
+- [x] **Stream-out** (`signoff/run_stream_out.sh`): every master found, the
+      four macros' GDS merged, every macro pin reached. (Build 7: PASS, "database of commit a829971".)
+- [x] **Pegasus DRC** before and after fill (`../Cadence/signoff/run_chip_drc.sh`,
+      `run_fill.sh`): nothing in our routing or on a macro. (Build 7: the known
+      standard-cell and block-internal results only; the step ends non-zero on them,
+      as on every layout. After fill every windowed density rule passes; the
+      whole-chip met1 32.1 % and met3 30.3 % minimums of 33 % are short, as on
+      every layout: "Fill and density round the ADC macro", below.)
+- [x] **Pegasus LVS** (`signoff/run_lvs.sh`): MATCH with the macros as black
       boxes, `check_macro_supplies.py` PASS, port ties PASS; and `--bb-default
       --full adc` (every macro at transistor level, on an LVS-only copy with the
-      substrate-isolation marker over each macro). (Build 6: all PASS, MATCH.)
-- [ ] **ChipFoundry's precheck** in their container on exactly the GDS to be
-      submitted (`signoff/make_cf_project.sh`). (Build 6: 14 of 14, 1.4.0, local.
-      Since 8 Dec the project's LVS configuration also lists the macros for the
-      substrate cut, `EXTRACT_CREATE_SUBCUT`: not yet run in the container.)
-- [ ] **The rails and the reference's route** (`signoff/run_ir_drop_analog.sh`,
+      substrate-isolation marker over each macro). (Build 7: all PASS, MATCH;
+      88 port-tie groups identical.)
+- [x] **ChipFoundry's precheck** in their container on exactly the GDS to be
+      submitted (`signoff/make_cf_project.sh`). (Build 7: 14 of 14, cf-precheck
+      1.4.0 with cf 2.8.0, on the staged GDS, sha1 0ec267c8; the precheck's own
+      Magic DRC step reported SKIP. The macros are abstract there, so the substrate
+      cut that `EXTRACT_CREATE_SUBCUT` asks for was not exercised.)
+- [x] **The rails and the reference's route** (`signoff/run_ir_drop_analog.sh`,
       one CPU, the measured currents): every drop within 3.5 mV, with the pad term
       within 7 mV; each supply's route from its pad pin to each macro's pin within
-      10 ohm (for the reference the bound of the 8 Dec decision, whose 15 ohm is
-      the route to the worst node, about twice the pin-to-pin figure; the pad's
-      resistor sets the error, the route does not); an empty analysis fails.
-      (Build 6: 0.001 / 0.040 / 0.032 mV, 2.17 mV with the pad; reference 4.3 to
-      5.8, `vccd2` 3.5 to 4.5, `vssd2` 4.7 to 5.0 ohm.)
-- [ ] **The inputs' routes** (`signoff/run_signal_reff.sh`): `vp`/`vn` per
-      converter. (Build 6: 9.5 to 21.0 ohm, pair 1's `vp` 1.3 ohm above its `vn`.)
-- [ ] **Antenna in and round the macros** (`signoff/antenna_adc.py`):
+      10 ohm; an empty analysis fails. (Build 7: 0.001 / 0.040 / 0.032 mV, 2.17 mV
+      with the pad; reference 4.3 to 5.8, `vccd2` 3.5 to 4.5, `vssd2` 4.7 to 5.0 ohm.)
+- [x] **The inputs' routes** (`signoff/run_signal_reff.sh`): `vp`/`vn` per
+      converter. (Build 7: 9.5 to 21.0 ohm, pair 1's two sides within 7 %.)
+- [x] **Antenna in and round the macros** (`signoff/antenna_adc.py`):
       `ANTENNA_ADC: PASS` with the known item below found exactly eight times.
-      (Build 6: PASS with the script of e020717.)
-- [ ] **Antenna over the whole chip** (`signoff/run_antenna_chip.sh`):
+      (Build 7: PASS, 0 over the limit, 8 of 8.)
+- [x] **Antenna over the whole chip** (`signoff/run_antenna_chip.sh`):
       `ANTENNA_CHIP_JUDGE: PASS`: nothing in our own routing, the memory blocks'
-      and the macros' known items exactly as recorded. (Build 6: FAIL on exactly
-      five of our routes into memory pins at met3: two into the 128-word memory's
-      data pins, 531 and 593 against 400, three into the 512-word instruction
-      memory's pins over our 2200 + 400 A rule only: the rebuild's antenna data for
-      the memories' pins is to remove them.)
+      and the macros' known items exactly as recorded. (Build 7: PASS. Build 6
+      had failed on five of our routes into memory pins; build 7's antenna data
+      for the memories' pins removed them.)
 - [x] **Antenna, one known item: our judgment (8 Dec), not a waiver from anyone
       else.** In every new macro (both arrays, both switch kinds, mirrored or
       not), the gate of the termination-capacitor driver `XI9` in each
@@ -158,9 +184,10 @@ new output directory; each line says what build 6 showed.
       `<macro>__sar`: grounded met1 squares under the unit capacitors join the
       plane through via1 cuts drawn there. Same gate, same plane, same ratios
       (measured on the builds of 76dde1d and bbf4ba1); the squares reach the gate
-      only through met2 and add nothing. A rule-by-the-letter antenna check at
-      the shuttle or the foundry may still flag it. The array's owner has been
-      told in #163.
+      only through met2 and add nothing. The array's owner has been told in #163.
+      **9 Dec: the shuttle operator's answer, relayed by the project lead: antenna
+      violations up to ten times the limit are acceptable. This item is 9.6 times
+      (35,973 against 3,748): just inside.**
 - [x] **The memory blocks' own antenna violations: a known risk, not ours to
       repair (8 Dec, review round 4, antenna-1).** The pre-built DFFRAM blocks
       carry violations inside them: at met1 84 items over 400 (worst 819), met2 9
@@ -168,22 +195,36 @@ new output directory; each line says what build 6 showed.
       400 A, 10 of them over the PDK's own 2,600 + 400 A), met4 5 (worst 3,120).
       Nothing but the whole-chip check looks inside the blocks; a cure means other
       memory blocks, not proposed for this tape-out. `antenna_chip_judge.py` lists
-      them counted per block, so that a new one fails. For the shuttle: question in
-      the email.
-- [ ] **Scan** (`signoff/run_scan_check.sh`), **the reset structure**
+      them counted per block, so that a new one fails. **Answered 9 Dec (the shuttle
+      operator, relayed by the project lead): up to ten times the limit is
+      acceptable, and these blocks are used on the operator's own chips. Build 7's
+      worst is 4.5 times (met3, 1,802 against 400).**
+- [x] **Scan** (`signoff/run_scan_check.sh`), **the reset structure**
       (`signoff/reset_struct_check.py`) and **the ADC through scan**
-      (`signoff/run_adc_scan_test.sh`). (Build 6: PASS, PASS, PASS.)
-- [ ] **Equivalence** (`signoff/run_lec.sh <dir> both`): the unmapped points are
-      listed by class, and a gate-level one left not mapped fails. (Build 6: PASS.)
-- [ ] **Timing** in every view (`signoff/run_sta.sh`), the slow-cold corner's
+      (`signoff/run_adc_scan_test.sh`). (Build 7: PASS, PASS, PASS; chains of 107,
+      1,544, 1,668 and 1,668 flops.)
+- [x] **Equivalence** (`signoff/run_lec.sh <dir> both`): the unmapped points are
+      listed by class, and a gate-level one left not mapped fails. (Build 7: PASS, both compares.)
+- [x] **Timing** in every view (`signoff/run_sta.sh`), the slow-cold corner's
       set-up at the board's 100 ns, the comparators' clock gates by name, scan
-      capture at five corners. (Build 6: every view PASS; slow-cold +21.4 ns at
-      100 ns; gates +0.53 ns or more.)
-- [ ] **ATPG** (`signoff/run_atpg.sh`). (Build 6: full part 98.65 %, ADC part
-      99.92 % with the force-point fix of 136ac8a, the one aborted fault tested in
-      the second pass; every pattern simulated at two corners, 0 miscompares.)
-- [ ] **Gate level** with the macros' model, with SDF: the boot, the ADC trigger
-      and calibration tests, the board run. (Build 6: verif's batch.)
+      capture at five corners. (Build 7: no failing endpoint in any view;
+      slow-cold +21.5 ns at 100 ns; capture hold +0.29 ns or more; the gates within
+      their floors.)
+- [x] **ATPG** (`signoff/run_atpg.sh`). (Build 7: whole chip 518 tests, 98.82 %
+      (floor 95 %); ADC part 74 tests, 99.98 % (floor 99 %); every test simulated
+      with parallel scan load at both delay corners and the first three serially,
+      0 miscompares.)
+- [x] **Gate level** with the macros' model, with SDF: the boot, the ADC trigger
+      and calibration tests, the board run. (Build 7: the essential set, 18 of 18,
+      the negative controls caught.)
+- [x] **The boot ROM read back from the netlist** (`signoff/run_romcheck.sh` in the chain). (Build 7: 512
+      words, 0 mismatches.)
+- [x] **The staged GDS is the verified GDS.** The GDS-shaping scripts after the chain are not build inputs and
+      are not stamped (round 4, merge-5(b)); for build 7 a geometric XOR of the staged GDS against the
+      chain-verified one found no differences (9 Dec). The process gap: "Sign-off and flow", below.
+- [x] **Static IR drop on the core supply** (9 Dec, build 7's database, typical view): worst drop on `vccd1`
+      4.49 mV and rise on `vssd1` 4.28 mV against 90 mV, 0 violations; the largest wire current 5.6 % of the
+      LEF's DC limit.
 - [x] **`sensing_cal_test` failed 2 of its 4 checks with four converters**
       (found by the RTL package, 8 Dec): `adc_inst_en` resets with all four
       converters on, and the test expected one lane. Fixed in the test (8 Dec):
@@ -192,11 +233,231 @@ new output directory; each line says what build 6 showed.
       sample is 0 in every lane and that nothing is set above the converters'
       lanes. It passes with four converters (chip RTL, `run_gl_sim.sh RTL=1
       SMALL_SW=1`) and with one (the project's Xcelium entry point).
-- [x] **Board and firmware conditions** (8 Dec): in `BOARD.md`, each with where it
+- [x] **Board and firmware conditions** (8 Dec; more on 9 Dec): in `BOARD.md`, each with where it
       was measured (the reference from a stiff 1.8 V source with 10 uF and 100 nF at
       the pin; half an ADC clock period at least 400 ns, `adc_clkdiv` at least 4 at
-      10 MHz; inputs' common mode at least 0.70 V; ...). Kept in the firmware by
+      10 MHz; the inputs' common mode above the floor of A5; ...). Kept in the firmware by
       its own rules.
+
+## Found by the audits of 9 Dec: open, accepted or decided with no record until now
+
+Each box: its origin (the round and the finding's handle: "R1" the red team of 28 Nov, "round 2" the red team of
+5 Dec, "round 3" the review of 7 Dec, "round 4" the review of 8 Dec, "hardening" the reviews of 8 and 9 Dec),
+whether it bears on build 7 (the layout submitted) and on this tree, and what would settle it.
+
+### Analog inputs, ESD and the converters
+
+- [x] **No second ESD stage behind the pad's 150 ohm on any analog pad; no closed guard ring round the
+      pad-connected diffusion** (round 3 pads-3; round 4 pads-4; latch-up and ESD review, 9 Dec, finding 1).
+      Bears on build 7 and on this tree: yes. **Decided by the project lead, 9 Dec:** none on build 7's four
+      converters, and none on the first peripheral's four on the next trial build; an improved combined macro, in
+      work, adds clamp diodes at the second peripheral's two converters' inputs; the board rule stands for every
+      analog pin of every build: `BOARD.md` "Handling the analog pins" and A9, A3's diode on each reference pin;
+      README "Known gaps".
+- [ ] **The 5 V NMOS of the thick-oxide switch are drawn without `hvntm`** (round 3 adc-phys-3 = hvmacro-3; round
+      4 macro-2, ledger-7). Bears on build 7: yes, converters 1 and 3; on this tree also the second peripheral's
+      `sar_macro_zg` (more 5 V NMOS drawn the same way, review of `sar_macro_g`). Settles it: the shuttle operator's
+      returned files (README, "Open questions to the shuttle operator"), not an e-mail (the project lead, 9 Dec).
+- [x] **The kick at the start of every sampling** (hardening: the macro-timing study of 9 Dec; reviews of
+      `sar_macro_zb` C2 and `sar_macro_zg` F1). Bears on build 7: yes, both kinds. No flow fix (decided 9 Dec by
+      the round's coordinator: the timing at the pins is not the cause); written 9 Dec in the macros' README and
+      `BOARD.md` ("nothing is required", as a judgement with the figures). What stays open is the next item.
+- [ ] **The kick's cure is in the array: MSB bit drivers scaled to their load** (same origin). Not build 7. For
+      the array's owner, in a later macro; and what the substrate does with the injected charge is not modelled.
+- [ ] **LU.2 by the letter: 504 decoupling fingers per macro on `vssa` stand 15.85 um from a substrate tap
+      against 15 um** (latch-up and ESD review, finding 3). Our own top cell's. Bears on build 7: yes, as built
+      (judged a small practical risk). Settles it: split the rows or shorten the fingers in the next macro export.
+- [ ] **The 5 V PMOS of the bootstrapped switch sit 0.18 um inside their well against hvdifftap.17's 0.33 um**;
+      `sar_macro`'s boosted wells lack `hvi` (hvnwell.11 by the letter) (latch-up and ESD review, finding 5).
+      Teammates' cell, in every thick-oxide kind. Bears on build 7 and this tree: yes, as built. Settles it: a
+      question to the switch's owner.
+- [ ] **No deck that ran on build 7 checks latch-up or ESD; round 4's "Magic LU.2/LU.3: 0" was not evidence**
+      (its invocation reports 0 on a control with a 20 um violation) (latch-up and ESD review, finding 4). Not
+      build 7's silicon. Settles it: a latch-up check that fails its control (Magic without `flatglob`, or the
+      review's KLayout script) as a chain step on later builds.
+- [ ] **Tap ties on the left and right sides of build 7's macro kinds: none within 13 um** (latch-up and ESD
+      review, finding 6). Closed in the guard-strip kinds (`zs`, `zbs`, `zg2`); build 7 as built, and this tree's
+      `sar_macro_zg` as delivered; in `sar_macro_z`/`_zg` the zero switches also stand about 30 um nearer the
+      logic. Settles it: the guard strips in a later macro.
+- [x] **The offset moves with the input common mode** (round 3 adc-comp-9; accepted in the round-4 ledger
+      only). Written 9 Dec: `BOARD.md` U6.
+- [ ] **The stale-sample guard needs each converter's `valid` at its first synchroniser flop within half a
+      clock** (round 2 rv2-adc-digital-L2: measured 1.6 ns on 5 Dec and 0.5 ns on the 7 Dec layout; never on the
+      four-converter builds). Bears on build 7: yes. Settles it: one Innovus timing query on build 7's database
+      (the arrival of each `valid` at its first flop against half a clock period).
+- [ ] **GPIO 7 carries the host link's clock during conversions** (R1-4.4; accepted as the sign of life, its
+      effect on the converters never judged). Bears on build 7: yes. Settles it: a coupling estimate (pad 7 is
+      on the right edge with pair 1, five pads away), a mixed-signal run with an aggressor, or the bench check
+      in `BOARD.md` section 5 item 9.
+- [ ] **No gate-level test of the trim registers 0x130-0x140, and no gate-level run at ss -40 C** (round 4
+      evidence-3, ledger-4). Bears on build 7: yes, low (equivalence carries the RTL benches to the netlist).
+      Settles it: `of_adc_dither` at gate level on build 7's netlist (a run was started on 9 Dec: write its
+      result here).
+- [ ] **`rtc_prescale` 0 or 1: does a read of the FIRST peripheral's RTC time complete?** (hardening, review of
+      the second peripheral, C1: the second's read is bounded on this tree, 673aa7f; the first's was never tried).
+      Bears on build 7 and this tree: possibly (firmware only; `BOARD.md` T5's floor of 16 meanwhile). Settles it:
+      the RTL run on build 7 started on 9 Dec; its result goes into both trees' `BOARD.md` T5 and here.
+- [ ] **The ADC scan test cannot tell the lanes apart** (round 4 evidence-1, its scan half: `tb_adc_scan.v`
+      loads the same code into every lane, so a swap of a pair's converters passes). Not build 7's silicon; a
+      test gap. Settles it: a code per lane in the bench, with a swapped control that fails.
+- [ ] **The firmware test suite in the mixed-signal flow ran at the typical corner only** (round 4 ams-2; the
+      calibration was run at ss 100 C and ff -40 C, the suite was not). Settles it: the suite at those corners.
+- [ ] **The analog team's review of b8aa07a** (the SAR logic leaves its three states with no exit), committed
+      "for the logic's author to review": no record of that review (round 4, FIXLIST A5). Bears on build 7: yes
+      (process; the change is proven by reachability, equivalence and the regression). Settles it: the
+      logic's author's review, recorded here.
+- [ ] **The notes to the cells' owners from round 4** (FIXLIST C: the 1.8 V switch's oxide stress, `adc_cal` a
+      level, two conversions per trigger, the stuck states; the trim's schematic value): no record that the
+      owners were told, except the XI9 note in #163. Settles it: tell them, and write here when.
+
+### Board and firmware (written into `BOARD.md` on 9 Dec)
+
+- [x] **The board's current-measurement link for `vccd1` left open with power on** (round 2 rv2-pads-L5): `BOARD.md` S7.
+- [x] **The mode strap low on revision 5B: two drivers on GPIO 5** (round 2 rv2-pads-L2 = rv2-board-M3), and
+      **the strap is used raw: change it only under reset** (round 2 rv2-cdc-reset-L3): `BOARD.md` S8, checked
+      against the wrapper's pad table. Moot on a chip with the second peripheral (the strap is tied high inside).
+- [x] **Build 7's boot ROM gives up on a busy flash after about 41 ms** (round 2 rv2-bootrom-L2): fixed in this
+      tree's ROM (9172885: it waits up to about 1 s for a flash that answers busy, with `OF_XIP`); the firmware
+      rule for build 7 and for block or chip erases: `BOARD.md` F6.
+- [x] **A late interrupt with an empty FIFO reads 0x00; a trigger during a conversion is dropped without a flag**
+      (round 3 periph-7, periph-6): `BOARD.md` F7.
+- [x] **`adc_samplediv` 2 allowed by T3 against the header's "0 or >= 4"** (round 4 rtl-5): the header is right
+      (`sar_adc.v`: one divider, `adc_samplediv` while any converter samples); `BOARD.md` T3 corrected.
+- [x] **`adc_inst_en` / `adc_inst_rst` "may change at any time" against T4** (round 3 periph-5): `BOARD.md` T4
+      and README corrected. The wrapper header's text is a build input of build 7: next item.
+- [ ] **The wrapper header's text on `adc_inst_en` / `adc_inst_rst`** (`adc_apb_wrapper_rev1.v`, and the
+      generated `adc_apb_wrapper_2nd.v`: "may change at any time"; "reads 0 in that sample", false when the last
+      active converter leaves: a time-out). A build input in both trees. Settles it: correct the comment with a
+      build after the rehearsal's (the generator's source first).
+- [x] **A scan session sends random SPI traffic to the flash; protection bits may lock** (hardening, review of
+      the flip-flop scan option, M4): `BOARD.md` S9 (a CS# link on a board of one's own).
+- [x] **The reference never above `vccd1` at the chip** (hardening, review of `sar_macro_zb`, C1 and finding 5):
+      `BOARD.md` A3 (8 Dec), and in build 7's tree since 9 Dec.
+- [x] **The plan to compare the two switch kinds on silicon** (round 4 pair-7; the project lead's reason for
+      having both kinds): `BOARD.md` section 4.
+- [ ] **The boot ROM drives pads 36 and 37 high while it reads the flash, and `sw/bootrom/of_boot.c` still says
+      the flash's IO2/IO3 are on them** (round 2 rv2-bootrom-L1): on the board they are header pins J10.5 and
+      J10.4 only. Bears on build 7 and this tree: yes (documents). The `BOARD.md` section 2 row is written (9 Dec);
+      open: the comment in `of_boot.c` (a build input; with a build after the rehearsal's).
+- [x] **A duty-cycled sensor** (round 3 sensors-7: the RTC's polling cannot power a sensor first) and **a sensor
+      powered from a GPIO** (sensors-8: its high is 3.3 V, not ratiometric and above A1's 1.8 V): two lines in
+      `BOARD.md` section 3 (9 Dec).
+
+### Sign-off and flow
+
+- [ ] **Scan enable is never timed; `chain_TOP_1`'s scan-in and scan-out are constrained to `scan_clk` though
+      its flops are clocked by SWDCK** (round 2 rv-scan-use-L4, rv-timing-L4; round 3 evidence-7;
+      `Cadence/inputs/constraints_scan.sdc`, the `gpio_in[25]` / `gpio_out[7]` lines). Bears on build 7: tester
+      timing only (harmless at 10 MHz by round 2's judgement). Settles it: the right clock and a timed SE in a
+      later build, before a tester uses the patterns.
+- [ ] **Post-CTS optimisation runs on lumped wire models after `reorder_scan`** (round 2 rv-timing-L7: 8,949
+      IMPESI-3014 in build 7's clock-tree log). Optimisation quality only (sign-off timing is extracted).
+      Settles it: re-extract after the scan reorder in a later build, or a decision to keep it.
+- [x] **The per-check sections of the sign-off timing reports were empty** (round 2 rv-timing-L5; build 7's DRC
+      log has 12 TCLCMD-393/1045). Fixed in this tree (7c20dcc, `timing_margins.tcl`); to be seen on its first
+      build's reports.
+- [ ] **`max_fanout` is not judged** (round 4 evidence-6; build 7's `sta.out` reports it unjudged). Optional.
+- [ ] **The DRC step ends non-zero on every build** (round 4 physev-6: after fill `x.prBndry` grows from 34 to
+      304 results, judged by reading classes). Settles it: classify by layer and cell so that the step passes on
+      the known classes and fails on a new one.
+- [ ] **No baseline of the flow logs' accepted warnings** (R1-F2): a new warning would pass unseen. The DRC and
+      antenna known lists are counted (since 8 Dec). Settles it: a counted list per log, or a decision to drop it.
+- [ ] **The GDS-shaping scripts after the chain (`stream_out.tcl`, `cf_relabel_gds.py`, `make_cf_project.sh`)
+      are not build inputs and not stamped** (round 4 merge-5(b)). Settled for build 7 by the XOR (above);
+      for later builds: stamp their hashes with the stream-out, or XOR every staged GDS.
+- [x] **The hold what-if expected one macro's 27 control pins** (build 7's chain: the step ended non-zero on
+      that expectation; it found 108). Fixed in this tree: the step takes the macros from the configuration;
+      run alone on build 7's database, 108 of 108 pins timed (README, "The newest signed-off build").
+- [ ] **The regression's step `adc_model` still tests the earlier macro's model and counts in "25 of 27"**
+      (round 4 merge-6; still so in this tree's `agriculture_soc_main/verif/signoff.py`). Settles it: test the
+      current models, or drop the step from the count.
+- [ ] **The Modus launcher shim that `run_atpg.sh` needs is not in the repository** (round 4 dft-3; the
+      header explains it). Settles it: commit it, or a recipe.
+- [ ] **No tester-ready (serial / STIL) pattern file; the full set never simulated as shifted** (round 4 dft-7;
+      allowed after tape-out). Settles it: `write_vectors -scanformat serial`, the first tests simulated with SDF.
+- [ ] **Modus's [Severe] contention warnings on the ADC pads** (round 4 dft-6): written as a waiver sentence in
+      README "Known gaps" (9 Dec); open: give Modus the macros' port lists so that they disappear (this tree has
+      four more analog input pads, each on one macro: not run).
+- [ ] **The CVC power file `cf/cvc.power.openframe_project_wrapper` says "vdda power 3.3"**, misleading for this
+      chip (round 2 rv-precheck-LOW). A precheck input, not changed here. Settles it: correct it with the next
+      build's submission files.
+- [ ] **`.gitignore` for generated files** (`nanosoc/autoconfig`, the Genus `.dofile` / `.testproc` /
+      `antenna.lef` outputs) (round 2 rv-landing-3). Settles it: the entries.
+- [ ] **Stale comments in build inputs**: `rtc_control_2.v` (round 2 rv-rtl-fw-L4), the list of round 2
+      rv2-docs-1 (not re-audited since), round 3 periph-9, `of_boot.c` (above), the wrapper header (above), the
+      flow comments of round 4 clocks-4. Not build 7 (build inputs). Settles it: one comment commit with the
+      next build, after a line-by-line pass.
+- [ ] **`sw/mkflashimg.py` edges** (round 2 rv2-bootrom-L4: an image over 4,096 bytes reads as no image; the
+      high-address allocation): not re-checked. Settles it: a test of both edges.
+- [ ] **The top-level `README.md` still tells a user to run `subtree_pull.sh`**, which must not be run before
+      tape-out (R1-4.9; the upstream items of that finding have no record either). Not build 7's silicon.
+      Settles it: one line in the top-level README (for the project lead: that file has another item of his).
+
+### Submission, the shuttle operator and the repository
+
+- [x] **The questions to the shuttle operator** (rounds 1 to 4; their only carrier was an e-mail draft outside
+      the repository). **The project lead's decision of 9 Dec:** only fill and antenna were asked; antenna is
+      answered (above); density after their fill, fill in the macros' blocks, `hvntm`, their LVS's black boxes
+      and the pad's series resistor are to be checked against the files the operator returns after the
+      submission: README, "Open questions to the shuttle operator", lists what to look for. The next box tracks it.
+- [ ] **Check the shuttle operator's returned files** for the five questions above, and write each answer into
+      README with its date. Bears on build 7: yes.
+- [ ] **When #160 is squash-merged, write the message by hand**: no co-author trailer, name, e-mail address or
+      machine path from the branch's commits (round 4 merge-4). For the project lead.
+- [ ] **Teammates' first names in public files under `analog/cadence/pv/`** (round 2 rv-landing-2; round 4
+      ledger-8). For the project lead.
+- [x] **The licence of the first team's RTC source** (round 2, open-variant c1; it is the second peripheral's
+      RTC in this tree, `RTC/rtc_control_2nd.v`, not on build 7). **Closed by the project lead, 9 Dec:** it is
+      the project's own work, under the repository's terms.
+- [x] **The open variant** (round 4: the decision of 8 Dec to rebuild and sign it off too was never carried out
+      or withdrawn). **Parked by the project lead, 9 Dec:** not pursued for now; the work stays on the Arm chip.
+      Nothing about it is owed until he says so.
+- [ ] **What terms a contribution to SoC Labs' upstream carries** (R1-X1: ask before the first merge request
+      upstream). No silicon cost.
+
+## Later builds: the reviews' conditions not yet met (this tree)
+
+The conditions the reviews of the hardening round (8 and 9 Dec) set on later builds, not met in this tree's tip
+(audit of 9 Dec, item 13, and the review of the two-reference-pad integration). With "The hardening round" above.
+
+- [ ] **No flip-flop-memory build is to be called signed off before a chip-level gate-level run with SDF passes
+      and its control fails** (review of the flip-flop memories, 1). The runner exists (`sim/`); this tree keeps
+      `OF_HARDEN_DMEM_FF` 1024 (an all-flip-flop data memory); build 10 has unit-delay synthesis runs only.
+- [ ] **Nothing after mapping proven for the flip-flop memory on a chain** (same review, 2): builds 10 and 11t
+      passed their flow (11t: DRC 0, antenna 0, set-up +0.021, hold +0.092 ns; its digital IR drop passed); no
+      sign-off chain on any such build.
+- [ ] **The macro keep-out re-checked after clock-tree synthesis and after routing** (review of the keep-out
+      zone, C3): today the check runs from `postplace.tcl` only. Also its exemption, which covers any converter's
+      logic beside any macro (M2), and README's description of the clocked-logic keep-out and its limits (M3;
+      README describes only the memory region). The fallback `OF_ADC_KEEPOUT_CLOCKED` 0 is valid only while
+      `OF_HARDEN_EXPRAM_FF` is 0 (M4): write it where the switch is.
+- [ ] **The second sensing peripheral at gate level with SDF** (review of the second peripheral, C4): only
+      unit-delay runs on build 10's synthesis netlist so far.
+- [ ] **The sampling-edge check on this tree's build** (review of the second peripheral, C3; `sar_macro_zg`'s
+      review, C3: both enables after `sample`, within 5 ns): passed on trial 11t (a7a3ddf); this tree has moved
+      since.
+- [ ] **The rehearsal's checks** (review of the two-reference-pad integration, condition 2, its list E): the
+      macros' supply check judging each `sar_macro_zg`'s `vref` on `analog_io[14]`, the rail analysis within 10
+      ohm on both references, the sampling edges, the reset-structure check with `gpio_in[35]` as the one strap,
+      the pad reader on the final netlist, antenna and filled DRC over the lift window, and the supply-missing
+      run's split at gate level.
+- [ ] **The timing constraints name pad 14 as the strap; on this tree the strap is pad 35** (the same review,
+      condition 1 and M1: `constraints.sdc` false-paths `gpio_in[14]`, `constraints_scan.sdc` holds it at 0).
+      Settles it: the constraints follow the build, or the rehearsal's reports show the timed `gpio_in[35]` paths
+      clean and a written waiver.
+- [ ] **The flow's pad-14 guard can be fooled by a comment** (the same review, L1: the word it looks for anywhere
+      in the wrapper). Settles it: drop the word escape; optionally assert from the netlist that `gpio_in[14]`
+      has no load whenever pad 14 is the reference.
+- [ ] **The scan bench pulses both strap pads** (the same review, L3), so it passes whichever is the strap.
+- [ ] **`sw/flashprog.py` drives 3.3 V on whatever J12.2 is wired to, with no notion of which chip it talks to**
+      (the same review, M3, its tool part; the documents now warn: `BOARD.md` section 2, `sw/README.md`). A tool
+      change, for the coordinator.
+- [ ] **With `OF_HARDEN_FF_SCAN` on**: nothing beyond the clock tree has run (review of the flip-flop scan option,
+      M1), it costs the clock tree's skew (M2), and its "dump" claim is overstated (M3). Off in this tree.
+- [ ] **Smaller items of the hardening reviews not checked since**: the released block's models' supply pins
+      (review of the memories, 6); `run_sram_harden.sh`'s waiver after idle (5, likely met); the model applying
+      a lift change mid-conversion where silicon waits for the next sampling (review of `sar_macro_g`, F8); the
+      second peripheral's RTC's fifth register difference (review of the second peripheral, F8).
 
 ## Owed for the layout with scan chains
 
@@ -206,7 +467,7 @@ directory (a check run into an old one can report the old result).
 - [x] **The build itself:** the build of 5e1174e passed its sign-off stage on
       5 Dec: no failing endpoint in the three set-up and six hold views, Innovus
       DRC and process antennas at 0 (README, "Scan chains").
-- [ ] **Five max-transition violations at sign-off** in that build (worst
+- [x] **Five max-transition violations at sign-off** in that build (worst
       0.187 ns over; the 28 Nov build had none, and the route stage ended with
       none): find the nets and the view (`report_constraint -drv_violation_type
       max_transition -all_violators` on the database), repair if they are on a
@@ -216,12 +477,14 @@ directory (a check run into an old one can report the old result).
       itself over 1.4 to 1.5 mm of wire with no buffer, typical view only, up
       to 1.69 ns against 1.5 ns. Set-up slack through them is +27.9 ns at the
       slow corner, so nothing functional hangs on it. Not repaired; the pass
-      rule is not yet extended.
-- [ ] **Outputs of the same build:** check that the scan DEF, the scan-chain
+      rule is not yet extended. **Superseded (9 Dec):** `route_drc.tcl` now fails
+      on a pin over its max_transition (round 2 rv-timing-M2), and build 7 has none.
+- [x] **Outputs of the same build:** check that the scan DEF, the scan-chain
       report and `lec.dofile` in `Cadence/outputs` and `Cadence/scripts` are
       from the build checked:
       `run_flow.sh` neither removes nor stamps them, and the scan check and
-      the equivalence check read them.
+      the equivalence check read them. **Done (205de4d):** `run_flow.sh` retires
+      synthesis's DFT outputs with its netlists.
 - [x] **Equivalence** (`signoff/run_lec.sh <dir> both`): lec1 and lec2 pass with
       no non-equivalent point. Read the not-compared and unmapped counts too:
       the pass rule ignores them. The teammate's own lec1, on the tree before
@@ -230,7 +493,7 @@ directory (a check run into an old one can report the old result).
       28 Nov round removed the second driver. This check is what lets the RTL
       simulations (44 scenarios, `sim/run_por_mode.sh`) stand for this netlist.
       **5 Dec:** both compares pass with no non-equivalent point (README, "Scan chains").
-- [ ] **Timing** (`signoff/run_sta.sh`): no failing endpoint in any view. Then
+- [x] **Timing** (`signoff/run_sta.sh`): no failing endpoint in any view. Then
       the links between scan flops again at cold, slow and slow-cold
       (`scan_shift_hold` is the fast corner at 100 C only): a read-only Innovus
       re-time of the database with `scan_shift_mode` on those corners, as
@@ -240,7 +503,9 @@ directory (a check run into an old one can report the old result).
       **5 Dec:** no failing endpoint in any view. The chain links re-timed: one link fails
       hold by 0.015 ns at cold and 0.078 ns at slow and cold (README, "Scan
       chains"); to repair it the flow needs scan-shift hold views at those
-      corners, which means a new place and route.
+      corners, which means a new place and route. **Superseded:** the flow and the
+      sign-off STA have scan-shift hold views at cold, typical, slow and slow-cold
+      since 8 Dec; on build 7 every view passes.
 - [x] **Physical sign-off and ChipFoundry's checks:** stream-out with
       ChipFoundry's PDK copy, Pegasus DRC and LVS, `signoff/check_macro_supplies.py`,
       `signoff/lvs_port_ties.py`, the native decks from a cf-precheck 1.4.0
@@ -285,16 +550,18 @@ directory (a check run into an old one can report the old result).
       chains") and passes. **8 Dec:** it is in the repository
       (`signoff/reset_struct_check.py`) and a step of `signoff/run_chain.sh`
       (PASS on build 6); not run by `run_flow.sh` after synthesis.
-- [ ] **IR drop on the ADC's supplies** (`signoff/run_ir_drop_analog.sh`) with
+- [x] **IR drop on the ADC's supplies** (`signoff/run_ir_drop_analog.sh`) with
       the ADC's currents given (`IVDDA_MA`, `IVREF_MA`); read the result as
       resistance from pad to macro, not as a pass. First fix the script's
       sources on `vssd2` (only that pad's own pins, not the `vccd2` pad's clamp
       ground) and make it fail on `VOLTUS-1055`/`PRL-387` (README, "Sign-off").
 
+      **5 Dec:** the script's sources are fixed (only the pad's own pins) and a
+      tool failure is no longer printed as a pass. **8 Dec:** measured currents,
+      3.5 mV per net, 7 mV with the pad (29ec48f, ad324b3); build 7: 2.17 mV.
+
 ## After the review and the rebuild (28 Nov)
 
-      **5 Dec:** the script's sources are fixed (only the pad's own pins) and a
-      tool failure is no longer printed as a pass; result above.
 - [x] **Rebuild with everything on main and run the whole sign-off again.**
       Done on 28 Nov with the peripheral's RTL fixes (#145, #146), a power plan
       for the ADC's supplies that builds, the macro without `vdd`, and the fixes
@@ -342,15 +609,18 @@ directory (a check run into an old one can report the old result).
       and met3 30.3 % against 33 %). **Taken: the second way.** The macros of
       994ffbc draw grounded met1 under their unit capacitors; on build 6 every
       windowed rule passes after the Cadence fill, and no fill landed in the
-      macros' blocked boxes. Still open: density after ChipFoundry's own fill
-      (judged by the open PDK's window limits our filled layout fails met1 almost
-      everywhere; a question to them).
+      macros' blocked boxes (build 7: the same). Still open: density after
+      ChipFoundry's own fill (judged by the open PDK's window limits our filled
+      layout fails met1 almost everywhere). **9 Dec, the project lead's decision:**
+      not asked by e-mail; to be checked against the filled chip and its checks
+      that the operator returns after the submission (README, "Open questions to
+      the shuttle operator", says what to look for).
       Their knowledge base says
       their fill honours the fill-block layers the macro carries (65/98 to
       72/98), density is checked on the filled chip, the blocked area counts,
       and there are no density waivers (README, "Known gaps"). But the PDK their
       OpenFrame template pins reads only the older fill-block layers, and which
-      PDK their fill uses is not published: ask them, or add the older layers
+      PDK their fill uses is not published: (9 Dec) read it from their returned files, or add the older layers
       over the same three boxes as well (no li1 block is possible in that
       version). A 700 um window holding the macro needs the rest of the
       window at 53.7 % on met5 (rule 45 %) and 39.3 % on diffusion (rule 33 %).
@@ -397,7 +667,9 @@ directory (a check run into an old one can report the old result).
       right by its owners.
 - [ ] **One switch transistor (`MM4` in `bootstrap_sw`) can see about 3.5 V**
       across its oxide while sampling, even for a legal input. For the analog
-      team to judge.
+      team to judge. (Accepted for users: `BOARD.md` U1 puts sensors on the
+      thick-oxide converters 1 and 3 and says the lifetime is not known; no answer
+      from the switch's owner is recorded. Bears on build 7: converters 0 and 2.)
 - [x] The switch on the `bootstrap-sw` branch after its commit of 24 Nov
       (086c4aa): the same geometry as the team's switch of 15 Nov (flat XOR
       0 um2 on every layer), which the macro has with the via-stack change
@@ -428,7 +700,8 @@ These change the layout, so they come before the final sign-off run.
 - [x] **RTC power-on reset.** `PORESETn` reaches the sensing subsystem; the RTC,
       its tick divider and `rtc_prescale` are reset by it alone, so the time is
       kept through a system reset. `rtc_warm_reset_test`.
-- [ ] **A 32.768 kHz input for the RTC tick** (optional; GPIO 22 is spare: 12
+- [ ] **A 32.768 kHz input for the RTC tick** (optional; GPIO 22 was spare on build 7, but on a chip with the
+      second peripheral it is that peripheral's converter 0 input: no pad is free there; 12
       and 13 are the second ADC pair since 7 Dec). Only worth it if the system clock will change at run time. It can
       be sampled by the system clock and used as the prescaler's count enable,
       which avoids a second clock domain.
@@ -443,8 +716,10 @@ These change the layout, so they come before the final sign-off run.
       has no violation on the chip.
 - [x] The solid met2 plate in `sar_afe__carray_8b`: gone with the new array,
       whose shield is not one plane. The largest solid met2 square is 4.8 um.
-- [ ] **The switch's layout on #155 (`bootstrap-sw`) lacks the via-stack
-      change.** The macro's switch is the resized one with the 2 x 2 stack
+- [x] **The switch's layout on #155 (`bootstrap-sw`) lacks the via-stack
+      change.** (Superseded for build 7: its macros are built on #163's core, and
+      the shuttle's FEOL deck passes on build 7. The text is kept for anyone who
+      regenerates a macro from #155.) The macro's switch is the resized one with the 2 x 2 stack
       (`sar_adc/bootstrap_sw` in this tree). Neither copy of the switch on #155
       is that layout: the one in `sar_adc/bootstrap_sw` is the resized layout
       without the stack (flat XOR, item of 24 Nov below), and the one in
@@ -459,20 +734,27 @@ These change the layout, so they come before the final sign-off run.
       they fix, and whether the all-low-Vt 1.8 V switch in the macro has that
       problem (hold droop at the fast corner and 100 C, input at the rails). No
       change can make this tape-out; if the answer is yes, record it as a known
-      limitation.
+      limitation. (9 Dec: no record that the owner was asked. The thick-oxide
+      kind is now converters 1 and 3, `sar_macro_hv`.)
 - [x] **#135's own top level, `sar`:** the chip's macro is now the same in its
       supplies (comparator on `vdda`, its own `vssa`), since 28 Nov.
-- [ ] The switch's extracted views in `sar_adc` (`av_extracted`,
-      `bsw_extracted`) predate the resize.
+- [x] The switch's extracted views in `sar_adc` (`av_extracted`,
+      `bsw_extracted`) predate the resize. (No longer bears on the chip: build
+      7's macros are extracted from their own layouts; the library's views are
+      the owners' to refresh.)
 - [ ] **The comparator trim's capacitor is 1.00 fF, not 1.25 fF.** The unit
       `sarcta__C0` is plain metal fingers; every netlist so far, the extracted
       one included, had it as an ideal 1.25 fF. Extracted from the layout it is
       1.00 fF (ratios 8.02 : 3.99 : 2.00 : 1 : 1), so a trim step is 2.8 mV and
       the range 36 mV where the schematic says 4.0 mV and 49 mV. Decide whether
       the schematic value or the layout changes (README, "The comparator
-      trim's capacitor").
+      trim's capacitor"). (9 Dec: measured on the old macro. Build 7 is
+      characterised as built, `BOARD.md` C3 and U5: about +/-34 mV, 2.1 mV a unit,
+      extracted; the model's default follows it, c1d2fd5. The schematic's value
+      is still the array owner's to decide; no decision recorded.)
 - [ ] Trim bits 0 and 1 are one unit each, so the 32 trim codes give 17 levels.
-      Intended?
+      Intended? (A question to the array's owner; bears on build 7 as built:
+      `BOARD.md` C3 and U5 use the levels as they are.)
 - [x] The reference reaches the macro through an `analog_io` pad, which has a
       150 ohm series resistor; `analog_noesd_io` is the direct path. Decide
       which the reference should use.
@@ -481,7 +763,8 @@ These change the layout, so they come before the final sign-off run.
       resistor sets the error: 0.015 LSB at 150 ohm, about 0.1 LSB at 300 ohm with
       a 400 ns half period (its real value and tolerance are asked of the shuttle).
       The board's part is in `BOARD.md`.
-- [ ] **+1.4 % gain in the extracted macro** (+1.5 % before the supply change,
+- [x] **+1.4 % gain in the extracted macro** (accepted and written: `BOARD.md`
+      U2, +1.46 % on build 7's two kinds, with the conversion formula) (+1.5 % before the supply change,
       +2.2 % before the new array), at the reset setting. The extraction has 0.14 pF between each capacitor
       array's top plate and `vss` and `vref` (0.20 pF before), which accounts
       for it. (The "+3 % on back-to-back conversions" open since October was
@@ -498,8 +781,12 @@ These change the layout, so they come before the final sign-off run.
 - [ ] **Mixed-signal flow, the rest:** the team's test suite on the extracted
       macro; a source with real impedance; mismatch and noise. Corners were
       run on the schematic macro on 28 Nov for the input common mode (next
-      item).
-- [ ] **The input common mode must be 0.7 V or above** (slow, cold silicon;
+      item). (9 Dec: the source impedance and the comparator's mismatch are done
+      in Spectre, `BOARD.md` A2 and C3; transient noise has never been simulated;
+      the firmware suite's corners: "Found by the audits of 9 Dec".)
+- [x] **The input common mode must be 0.7 V or above** (settled: `BOARD.md` A5
+      gives the floor per `adc_clkdiv` on the extracted core, about 0.65 V at 4 and
+      0.60 V from 16; the text below is of 28 Nov) (slow, cold silicon;
       typical works from 0.55 V). A single-ended sensor goes on VINP with VINN
       held at about 1.2 V; with VINN at ground the codes are wrong. This is a
       property of the comparator, to be stated wherever the chip's use is
@@ -507,17 +794,21 @@ These change the layout, so they come before the final sign-off run.
       7 of the 8 bits: full scale is plus or minus the reference across the
       inputs, so with a 1.8 V reference VINP from 0 to 1.8 V gives codes 42
       to 170.
-- [ ] **The harness for the mixed-signal runs is not all in the repository:**
+- [x] **The harness for the mixed-signal runs is not all in the repository:**
+      (superseded: the suite sets the chip's ADC timing itself, 96c1a7e and b6e241c)
       the switch that gives the bench the board's 100 ns clock
       (`TB_CLK_HALF_NS` in the testbench's clock generator) and the test
       `ams_clk_test` are local files. Without the switch the bench clocks the
       chip at 10 ns and the results mean nothing.
-- [x] **IR drop.** Static, Innovus early rail analysis: 4.4 mV on vccd1 and
+- [x] **IR drop.** (Build 7, 9 Dec: 4.49 mV on vccd1 and 4.28 mV on vssd1 at
+      36.9 mW, typical view; above.) Static, Innovus early rail analysis: 4.4 mV on vccd1 and
       4.2 mV on vssd1 at 41.5 mW, twice that with every current doubled, against
       a 90 mV limit; largest wire current 6 % of the technology's DC limit
       (`signoff/run_ir_drop.sh`). Not covered: inside the macros, dynamic drop,
       RMS and peak current limits.
-- [ ] **IR drop on the ADC's supplies:** `vssd2` reaches the macro over about
+- [x] **IR drop on the ADC's supplies:** (settled: the rail check with the
+      measured currents on build 7, above; round 4 modelled the ground bounce at a
+      decision with the macros' decoupling: about 0.02 mV) `vssd2` reaches the macro over about
       5 mm of strap (about 10 ohm by hand), `vccd2` over 3 mm (about 4 ohm).
       A static runner exists since 5 Dec (`signoff/run_ir_drop_analog.sh`,
       README "Sign-off"); it gives the resistance from pad to macro, and needs
@@ -568,6 +859,8 @@ These change the layout, so they come before the final sign-off run.
       1 kbyte, the stack at the top of the data memory).
 - [ ] **The application's size** against 4 kbyte. The eleven test programs are
       1.3 to 2.8 kbyte built small, with under 160 bytes of data.
+      `sensing_regmap_test` is 884 bytes over and cannot run on the chip (round 4
+      firmware-3): take it off the chip's list or make it smaller.
 - [x] **A program that runs with no host connected must print on UART2**, not
       on the stream port (the SoC Labs `UartPutc` waits there for ever):
       `sw/board_uart.h`, and `sim/run_board_sim.sh` runs a program the way the
@@ -590,7 +883,9 @@ These change the layout, so they come before the final sign-off run.
       whether the flash's IO2 and IO3 have pull-ups or the part ignores them
       (the chip drives both high while it reads the flash, and not otherwise;
       a Caravel chip's pass-through does not drive them either).
-- [ ] **Writing the flash from the USB port:** ChipFoundry's own flashing tool
+- [x] **Writing the flash from the USB port:** (the script exists: `sw/flashprog.py`,
+      188ac06, tried against models of the USB chip and the flash only; on hardware:
+      "On hardware", above, and `BOARD.md` section 5 item 2) ChipFoundry's own flashing tool
       cannot (it speaks to the Caravel housekeeping SPI). A generic FTDI SPI
       tool has to drive the FTDI's ACBUS0 high first (the board's UART buffer
       sits on the data line), run at 1 to 5 MHz, and handle the image's size.
@@ -607,14 +902,18 @@ These change the layout, so they come before the final sign-off run.
       build, where an upload over a running image could wedge the debug link).
       A debug probe on GPIO 20 and 21 needs neither the skip word nor the wait;
       it must bring its own pull-up for SWDIO.
-- [ ] **TEST (GPIO 18) low at every release of reset or FLASH_PROG** on the
+- [x] **TEST (GPIO 18) low at every release of reset or FLASH_PROG** (the rule is
+      `BOARD.md` S4; GPIO 18 and 19 reach J10.23 and J10.22 on revision 5B, `BOARD.md`
+      section 2) on the
       board: the pad's pull-down does it if nothing drives the pin; held high
       through a release, the chip starts in scan mode, boots and prints, and
       reads the ADC and the RTC wrongly (README, "Scan chains"). Whether GPIO 18
       and 19 reach header pins on board revision 5B is to be checked against
       its schematic.
-- [ ] **After any scan session on the board, reprogram the flash:** during a
-      shift the port pads follow shift data, the flash's pins included.
+- [x] **After any scan session on the board, reprogram the flash:** during a
+      shift the port pads follow shift data, the flash's pins included. (9 Dec:
+      stronger, `BOARD.md` S9: the status register's protection may lock; a CS#
+      link on a board of one's own.)
 
 ## The pad-ring flow (#137)
 
@@ -629,14 +928,19 @@ These change the layout, so they come before the final sign-off run.
 ## Submission
 
 - [ ] Confirm that the processor IP's licence terms cover sending the layout and
-      the gate netlist to the foundry.
+      the gate netlist to the foundry. (9 Dec: the project lead decided to submit
+      build 7 through SoC Labs, who hold the processor's licence; the confirmation
+      itself is not recorded here. For the project lead.)
 - [ ] The foundry's export-compliance classification, which is the customer's
-      responsibility.
-- [ ] ChipFoundry account, `cf init`, and a slot on a shuttle. The submission
+      responsibility. (No record that anyone has it. For the project lead.)
+- [x] ChipFoundry account, `cf init`, and a slot on a shuttle. (Settled: the
+      account and project were set up on 8 Dec, and on 9 Dec the project lead
+      decided to submit through SoC Labs, who push with `cf`.) The submission
       repository has to be private: the GDS and the gate netlist contain the
       synthesised processor. ChipFoundry has not published the hour or time zone
       of the 7 Dec cut-off: ask them.
-- [ ] **`cf` 2.8.0 for the push** (2.7.2 is installed). In 2.7.2, `cf push`
+- [x] **`cf` 2.8.0 for the push** (build 7's precheck record names cf 2.8.0; the
+      rules below stand for whoever pushes). In 2.7.2, `cf push`
       with `--project-root` names the uploaded folder after the local directory
       while `cf confirm` uses the name in `project.json`, and ChipFoundry's
       importer then fails ("Wrapper file not found"; fixed in 2.7.3). Name the
@@ -665,4 +969,7 @@ These change the layout, so they come before the final sign-off run.
 - [ ] **The precheck that counts:** ChipFoundry runs the official precheck again
       on every submission, and `cf push` sends only `gds/` and the project file.
       Run the container precheck in the registered project directory on exactly
-      the GDS to be pushed, and push without touching `gds/` in between.
+      the GDS to be pushed, and push without touching `gds/` in between. (Build 7:
+      the record and the GDS were staged together, sha1 0ec267c8, and the staged
+      GDS matches the chain-verified one by XOR; SoC Labs push. Tick when the
+      operator's own precheck of the pushed GDS is back.)
