@@ -21,7 +21,10 @@
 #      part of the box that is blocked on met4 and not on met5 with the met5 fill over it
 #      (sar_macro_z's three sampling switches: its builder decided that met5 fill may lie
 #      over them). A macro whose blocks leave gates uncovered (sar_macro_g's lift row) shows
-#      here as diffusion and poly fill beside them; 2. is what must hold there.
+#      here as diffusion and poly fill beside them; 2. is what must hold there. A place a
+#      macro's builder has named (PLACES, below: sar_macro_g's lift row, the window of its
+#      thin-oxide gates under no fill block) gets a line of its own: where it is on the
+#      chip, the drawn gates in it, the fill in it by layer and the new devices in it.
 #   4. the count: the placements per macro kind are those the configuration names
 #      (adc_macros.py, as adc_macro_gds_check.py; -rd expect=none states no expectation):
 #      a macro the check did not find was not checked.
@@ -41,6 +44,9 @@ import adc_macros  # noqa: E402  (config.tcl's ADC macros, one place)
 ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 LAYERS = [(65, "diff"), (66, "poly"), (67, "li1"), (68, "met1"), (69, "met2"), (70, "met3"), (71, "met4"), (72, "met5")]
 BLOCK, FILL, DRAWN = 98, 99, 20
+# places named by a macro's builder, in um from the macro cell's own origin: (what, x1, y1, x2, y2)
+PLACES = {"sar_macro_g": ("the lift row: thin-oxide gates under no fill block", 213.9, 143.6, 279.0, 425.7),
+          "sar_macro_g_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7)}
 GDS_IN = globals().get("gds")
 OUT = globals().get("out")
 TOPNAME = globals().get("top")
@@ -96,7 +102,8 @@ def main():
         c = ly.cell(it.inst_cell().cell_index())
         # (the fill deck mirrors the chip's hierarchy in cells named <cell>_FILL: those are fill, not macros)
         if ADC.match(c.name) and "__" not in c.name and not c.name.endswith("_FILL"):
-            boxes.append((c.name, c.bbox().transformed(it.trans() * it.inst_trans())))
+            tr = it.trans() * it.inst_trans()
+            boxes.append((c.name, c.bbox().transformed(tr), tr))
         it.next()
     boxes.sort(key=lambda b: (b[1].left, b[1].bottom))
     if not boxes:
@@ -104,7 +111,7 @@ def main():
         return 1
     fails = 0
     tot_under = tot_gate = 0
-    for k, (name, box) in enumerate(boxes):
+    for k, (name, box, tr) in enumerate(boxes):
         say("macro %d: %s, the box of its diffusion, poly and fill blocks (%.3f, %.3f)-(%.3f, %.3f) um" % (k, name, box.left * dbu, box.bottom * dbu, box.right * dbu, box.top * dbu))
         blk, fil = {}, {}
         for gl, what in LAYERS:
@@ -151,9 +158,16 @@ def main():
         open_gates = gates - (blk["diff"] & blk["poly"])
         say("  drawn gates under no diffusion-and-poly block: %d of %d (diffusion and poly fill may lie beside those: the two counts of new devices are what must be 0 there)" % (
             open_gates.count(), gates.count()))
+        if name in PLACES:
+            what, x1, y1, x2, y2 = PLACES[name]
+            wb = pya.Box(int(round(x1 / dbu)), int(round(y1 / dbu)), int(round(x2 / dbu)), int(round(y2 / dbu))).transformed(tr)
+            wr = pya.Region(wb)
+            say("  named place, %s (x %.1f to %.1f, y %.1f to %.1f um from the macro's origin = chip (%.1f, %.1f)-(%.1f, %.1f) um): %d drawn gate(s) in it; fill in it, pieces: %s; new devices in it: %d" % (
+                what, x1, x2, y1, y2, wb.left * dbu, wb.bottom * dbu, wb.right * dbu, wb.top * dbu, (gates & wr).count(),
+                ", ".join("%s %d" % (w, (fil[w] & wr).count()) for _, w in LAYERS), ((g1 + g2) & wr).count()))
     # 4. the count per kind against the configuration
     found = {}
-    for n, _ in boxes:
+    for n, _, _ in boxes:
         found[n] = found.get(n, 0) + 1
     ftxt = ", ".join("%s x%d" % kv for kv in sorted(found.items())) or "none"
     if EXPECT == "none":
