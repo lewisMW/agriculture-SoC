@@ -52,7 +52,7 @@ rtc_npor_rearm  a_npor_rearm                 rtc     PROVEN       fired: a_npor_
 rtc_npor_enable a_npor_enable                rtc     PROVEN       fired: a_npor_enable
 rtc_offset_armed a_offset_armed               rtc     PROVEN       fired: a_offset_armed
 rtc_setup_psel  a_setup_done_needs_psel      rtc     PROVEN       fired: a_setup_done_needs_psel
-sar_legal       a_legal_state                adccal  PROVEN       fired: a_legal_state
+sar_legal       a_legal_state                adccal  PROVEN       fired: a_legal_state, a_result_only_in_done
 sar_result      a_result_only_in_done        adccal  PROVEN       fired: a_result_only_in_done
 sar_valid       a_valid_falls                adccal  PROVEN       fired: a_valid_falls
 sar_clkc        a_clkc_gated                 adccal  PROVEN       fired: a_clkc_gated

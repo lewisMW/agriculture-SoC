@@ -1,0 +1,259 @@
+`timescale 1ns/1ps
+// adc_glitch_mon.sv -- a monitor bound into every ADC macro model in the gate-level
+// runs (run_gl_sim.sh adds it as a second top, adc_glitch_bind): module sar_macro,
+// and so the u_core of every sar_macro_hv and of the mirrored cells. After the
+// monitor of review round 4 (glitch-4): nothing in sign-off checks the macro's
+// inputs against its comparator clock (the library has no timing arc on them, no
+// minimum pulse width), so the gate-level runs check them at the pins.
+//
+// Per macro:
+//   - every high and low pulse on clk (the comparator clock): a pulse under
+//     RUNT_NS (+glitch_runt_ns=, default 5) is a RUNT; a clk edge to or from X/Z;
+//   - every change of sample, ctlp, ctln, trima, trimb, with the clk level then
+//     and its distance to the clk edges around it; a change while clk is HIGH (the
+//     core deciding, or holding its decision) is counted;
+//   - X or Z on any input (supplies included) after all were first known;
+//   - a data input bit that changes back within RUNT_NS (a data glitch).
+// At the end one summary block per macro, lines starting "GLITCH_MON:";
+// run_gl_sim.sh adds the counts up and fails the run on any runt, X/Z, change
+// while clk is high or data glitch.
+module adc_glitch_mon (
+  input wire       clk,
+  input wire       sample,
+  input wire [7:0] ctlp,
+  input wire [7:0] ctln,
+  input wire [4:0] trima,
+  input wire [4:0] trimb,
+  input wire       latch_out,
+  input wire       vdda,
+  input wire       vref,
+  input wire       vssa
+);
+  string  me;
+  integer inst;
+  real    runt_ns;
+  integer maxprint;
+  initial begin
+    string s;
+    s = $sformatf("%m");
+    inst = 0;
+    for (int k = 0; k + 8 < s.len(); k++)
+      if (s.substr(k, k + 6) == "g_adc[1") inst = 1;
+      else if (s.substr(k, k + 6) == "g_adc[2") inst = 2;
+      else if (s.substr(k, k + 6) == "g_adc[3") inst = 3;
+    me = $sformatf("adc%0d", inst);
+    runt_ns = 5.0;
+    maxprint = 12;
+    if ($value$plusargs("glitch_runt_ns=%f", runt_ns)) ;
+    if ($value$plusargs("glitch_maxprint=%d", maxprint)) ;
+    $display("GLITCH_MON: %s monitoring %s (runt limit %.2f ns)", me, s, runt_ns);
+  end
+
+  // ---------------- clk pulses ----------------
+  realtime t_rise = -1.0, t_fall = -1.0;
+  reg      clk_prev = 1'bx;
+  realtime min_hi = 1.0e18, min_hi_at = 0, max_hi = 0;
+  realtime min_lo = 1.0e18, min_lo_at = 0;
+  integer  n_hi = 0, n_lo = 0, n_runt = 0, n_clkx = 0, n_rise = 0;
+  integer  hi_bins [int];        // width in ns (rounded) -> count
+  integer  lo_bins [int];        // low widths under 20 us only
+  realtime first_rise = -1.0;
+  realtime first_hi_w = -1.0;
+
+  // ---------------- X/Z ----------------
+  reg      armed = 1'b0;
+  realtime t_known = -1.0;
+  integer  n_xz = 0;
+  realtime last_xz = -1.0;
+  wire     anyx = $isunknown({clk, sample, ctlp, ctln, trima, trimb, vdda, vref, vssa});
+
+  // ---------------- input changes ----------------
+  // groups: 0 sample, 1 ctlp, 2 ctln, 3 trima, 4 trimb
+  localparam int NG = 5;
+  string   gname [NG] = '{"sample", "ctlp", "ctln", "trima", "trimb"};
+  integer  n_chg [NG], n_hi_chg [NG], n_pr [NG];
+  realtime lo_after_fall_min [NG];    // change in the low phase: time since clk fell (min)
+  realtime lo_before_rise_min [NG];   // ... and to the next rise (min), from the last such change
+  realtime hi_after_rise_min [NG];    // change in the high phase: time since clk rose (min)
+  realtime hi_after_rise_max [NG];
+  realtime hi_before_fall_min [NG];   // ... and to the fall (min over the phases, from the last change)
+  realtime hi_before_fall_max [NG];   // ... from the first change in the phase (how long it was visible)
+  realtime last_lo [NG], first_hi [NG], last_hi [NG];
+  realtime idle_change_cnt [NG];
+  initial for (int g = 0; g < NG; g++) begin
+    n_chg[g] = 0; n_hi_chg[g] = 0; n_pr[g] = 0; idle_change_cnt[g] = 0;
+    lo_after_fall_min[g] = 1.0e18; lo_before_rise_min[g] = 1.0e18;
+    hi_after_rise_min[g] = 1.0e18; hi_after_rise_max[g] = -1.0;
+    hi_before_fall_min[g] = 1.0e18; hi_before_fall_max[g] = -1.0;
+    last_lo[g] = -1.0; first_hi[g] = -1.0; last_hi[g] = -1.0;
+  end
+
+  task automatic try_arm;
+    if (!armed && !anyx && $realtime > 0) begin
+      armed = 1'b1; t_known = $realtime;
+      $display("GLITCH_MON: %s all inputs known from %0.3f ns", me, t_known);
+    end
+  endtask
+  always @(anyx) begin
+    if (!armed) try_arm;
+    else if (anyx) begin
+      n_xz++; last_xz = $realtime;
+      if (n_xz <= maxprint)
+        $display("GLITCH_MON: %s X/Z ON AN INPUT at %0.3f ns: clk=%b sample=%b ctlp=%b ctln=%b trima=%b trimb=%b vdda=%b vref=%b vssa=%b",
+                 me, $realtime, clk, sample, ctlp, ctln, trima, trimb, vdda, vref, vssa);
+    end
+  end
+
+  always @(clk) begin : clkproc
+    realtime now, w;
+    now = $realtime;
+    try_arm;
+    if (clk === 1'b1) begin
+      if (clk_prev === 1'b0 && t_fall >= 0) begin
+        w = now - t_fall; n_lo++;
+        if (w < min_lo) begin min_lo = w; min_lo_at = now; end
+        if (w < 20000.0) begin
+          if (lo_bins.exists(int'(w))) lo_bins[int'(w)]++; else lo_bins[int'(w)] = 1;
+        end
+        if (w < runt_ns) begin
+          n_runt++;
+          if (n_runt <= maxprint) $display("GLITCH_MON: %s RUNT LOW pulse %.3f ns on clk ending at %0.3f ns", me, w, now);
+        end
+      end
+      n_rise++;
+      if (first_rise < 0 && armed) first_rise = now;
+      // inputs that changed in the low phase: their distance to this rise
+      for (int g = 0; g < NG; g++) if (last_lo[g] >= 0) begin
+        if (now - last_lo[g] < lo_before_rise_min[g]) lo_before_rise_min[g] = now - last_lo[g];
+        last_lo[g] = -1.0;
+      end
+      t_rise = now;
+    end else if (clk === 1'b0) begin
+      if (clk_prev === 1'b1 && t_rise >= 0) begin
+        w = now - t_rise; n_hi++;
+        if (first_hi_w < 0 && armed) first_hi_w = w;
+        if (w < min_hi) begin min_hi = w; min_hi_at = now; end
+        if (w > max_hi) max_hi = w;
+        if (hi_bins.exists(int'(w))) hi_bins[int'(w)]++; else hi_bins[int'(w)] = 1;
+        if (w < runt_ns) begin
+          n_runt++;
+          if (n_runt <= maxprint) $display("GLITCH_MON: %s RUNT HIGH pulse %.3f ns on clk ending at %0.3f ns", me, w, now);
+        end
+      end
+      // inputs that changed in the high phase: their distance to this fall
+      for (int g = 0; g < NG; g++) if (last_hi[g] >= 0) begin
+        if (now - last_hi[g] < hi_before_fall_min[g]) hi_before_fall_min[g] = now - last_hi[g];
+        if (now - first_hi[g] > hi_before_fall_max[g]) hi_before_fall_max[g] = now - first_hi[g];
+        if (n_pr[g] <= maxprint)
+          $display("GLITCH_MON: %s   (%s: the last change in that high phase was %.3f ns before clk fell at %0.3f ns)",
+                   me, gname[g], now - last_hi[g], now);
+        last_hi[g] = -1.0; first_hi[g] = -1.0;
+      end
+      t_fall = now;
+    end else begin
+      n_clkx++;
+      if (armed && n_clkx <= maxprint) $display("GLITCH_MON: %s clk went to %b at %0.3f ns", me, clk, now);
+    end
+    clk_prev = clk;
+  end
+
+  task automatic chg(input int g);
+    realtime now;
+    now = $realtime;
+    try_arm;
+    if (!armed) return;
+    n_chg[g]++;
+    if (clk === 1'b1) begin
+      n_hi_chg[g]++;
+      if (now - t_rise < hi_after_rise_min[g]) hi_after_rise_min[g] = now - t_rise;
+      if (now - t_rise > hi_after_rise_max[g]) hi_after_rise_max[g] = now - t_rise;
+      if (first_hi[g] < 0) first_hi[g] = now;
+      last_hi[g] = now;
+      n_pr[g]++;
+      if (n_pr[g] <= maxprint)
+        $display("GLITCH_MON: %s %s CHANGED WHILE clk HIGH at %0.3f ns, %.3f ns after clk rose",
+                 me, gname[g], now, now - t_rise);
+    end else if (clk === 1'b0) begin
+      if (t_fall >= 0 && now - t_fall < lo_after_fall_min[g]) lo_after_fall_min[g] = now - t_fall;
+      last_lo[g] = now;
+    end
+  endtask
+  always @(sample) chg(0);
+  always @(ctlp)   chg(1);
+  always @(ctln)   chg(2);
+  always @(trima)  chg(3);
+  always @(trimb)  chg(4);
+
+
+  // ---------------- glitches on the data inputs: a bit that changes back within runt_ns ----------------
+  wire [26:0] dvec = {trimb, trima, ctln, ctlp, sample};
+  reg  [26:0] dprev = 27'bx;
+  realtime    dlast [27];
+  integer     n_dg [NG];
+  realtime    dg_min [NG], dg_min_at [NG];
+  initial for (int b = 0; b < 27; b++) dlast[b] = -1.0;
+  initial for (int g = 0; g < NG; g++) begin n_dg[g] = 0; dg_min[g] = 1.0e18; dg_min_at[g] = 0; end
+  function automatic int grp_of(input int b);
+    return (b == 0) ? 0 : (b <= 8) ? 1 : (b <= 16) ? 2 : (b <= 21) ? 3 : 4;
+  endfunction
+  always @(dvec) begin : dglitch
+    realtime now; int g;
+    now = $realtime;
+    for (int b = 0; b < 27; b++) if (dvec[b] !== dprev[b]) begin
+      if (armed && dlast[b] >= 0 && now - dlast[b] < runt_ns) begin
+        g = grp_of(b);
+        n_dg[g]++;
+        if (now - dlast[b] < dg_min[g]) begin dg_min[g] = now - dlast[b]; dg_min_at[g] = now; end
+        if (n_dg[g] <= maxprint)
+          $display("GLITCH_MON: %s DATA GLITCH on %s bit %0d: %.3f ns pulse ending at %0.3f ns (clk=%b)",
+                   me, gname[g], b, now - dlast[b], now, clk);
+      end
+      dlast[b] = now;
+    end
+    dprev = dvec;
+  end
+
+  function automatic string ns(input realtime t);
+    return (t > 1.0e17 || t < 0) ? "-" : $sformatf("%.3f", t);
+  endfunction
+
+  function automatic void report(input int ph);
+    string s;
+    $display("GLITCH_MON: ===== %s summary of phase %0d, ending at %0.3f ns =====", me, ph, $realtime);
+    $display("GLITCH_MON: %s clk: %0d rising edges, %0d high pulses, %0d low pulses, RUNTS(<%.1f ns) %0d, clk X/Z edges %0d",
+             me, n_rise, n_hi, n_lo, runt_ns, n_runt, n_clkx);
+    $display("GLITCH_MON: %s clk narrowest HIGH %s ns (ending %s ns), widest HIGH %s ns; narrowest LOW %s ns (ending %s ns)",
+             me, ns(min_hi), ns(min_hi_at), ns(max_hi), ns(min_lo), ns(min_lo_at));
+    $display("GLITCH_MON: %s first clk rise after the inputs were known at %s ns, its high pulse %s ns",
+             me, ns(first_rise), ns(first_hi_w));
+    s = "";
+    foreach (hi_bins[k]) s = {s, $sformatf(" %0d:%0d", k, hi_bins[k])};
+    $display("GLITCH_MON: %s HIGH widths ns:count%s", me, s);
+    s = "";
+    foreach (lo_bins[k]) s = {s, $sformatf(" %0d:%0d", k, lo_bins[k])};
+    $display("GLITCH_MON: %s LOW widths under 20 us, ns:count%s", me, s);
+    $display("GLITCH_MON: %s inputs known from %s ns; X/Z after that: %0d", me, ns(t_known), n_xz);
+    $display("GLITCH_MON: %s at %0.3f ns: clk=%b sample=%b ctlp=%b ctln=%b trima=%b trimb=%b; last X/Z seen at %s ns; last clk edges rise %s fall %s ns",
+             me, $realtime, clk, sample, ctlp, ctln, trima, trimb, ns(last_xz), ns(t_rise), ns(t_fall));
+    for (int g = 0; g < NG; g++)
+      $display("GLITCH_MON: %s %-6s changes %0d; while clk HIGH %0d (after rise %s..%s ns, before fall %s..%s ns); while low: after fall >= %s ns, before rise >= %s ns",
+               me, gname[g], n_chg[g], n_hi_chg[g], ns(hi_after_rise_min[g]), ns(hi_after_rise_max[g]),
+               ns(hi_before_fall_min[g]), ns(hi_before_fall_max[g]), ns(lo_after_fall_min[g]), ns(lo_before_rise_min[g]));
+    for (int g = 0; g < NG; g++)
+      $display("GLITCH_MON: %s %-6s data glitches (a bit back within %.1f ns): %0d, narrowest %s ns (at %s ns)",
+               me, gname[g], runt_ns, n_dg[g], ns(dg_min[g]), ns(dg_min_at[g]));
+  endfunction
+
+  final report(0);
+endmodule
+
+// The bind: every sar_macro (and so the u_core of every sar_macro_hv).
+module adc_glitch_bind;
+`ifdef USE_POWER_PINS
+  bind sar_macro adc_glitch_mon u_glitch_mon (.clk(clk), .sample(sample), .ctlp(ctlp), .ctln(ctln),
+      .trima(trima), .trimb(trimb), .latch_out(latch_out), .vdda(vdda), .vref(vref), .vssa(vssa));
+`else
+  bind sar_macro adc_glitch_mon u_glitch_mon (.clk(clk), .sample(sample), .ctlp(ctlp), .ctln(ctln),
+      .trima(trima), .trimb(trimb), .latch_out(latch_out), .vdda(1'b1), .vref(1'b1), .vssa(1'b0));
+`endif
+endmodule

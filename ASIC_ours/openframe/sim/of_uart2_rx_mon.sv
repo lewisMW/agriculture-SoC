@@ -16,11 +16,18 @@
 //     8 data bits, no parity, one stop bit) on UART2's receive pad, P1[4]
 //     (GPIO 5). Until then the pad idles high.
 //   - The character 0x04 ends the simulation.
+// OF_UART2_RX_SCALE=<r> makes the sender's bit time r times the chip's (default
+// 1.0; 0.97 and 1.03 are a sender 3 % fast and 3 % slow: the receiver's
+// tolerance). The decoder of what the chip sends keeps the chip's bit time.
 // =====================================================================
 `timescale 1ns/1ps
 
 module of_uart2_rx_mon;
   localparam integer CLKS_PER_BIT = 260;   // sw/bootrom/of_boot.c: OF_CLK_HZ / 38400
+`ifndef OF_UART2_RX_SCALE
+`define OF_UART2_RX_SCALE 1.0
+`endif
+  localparam real TX_SCALE = `OF_UART2_RX_SCALE;   // the sender's bit time / the chip's
 
   // the board: strap high, no host
   initial begin
@@ -47,9 +54,9 @@ module of_uart2_rx_mon;
   task send (input [7:0] c);
     integer b;
     begin
-      u2_rxd = 1'b0; #(bit_ns);
-      for (b = 0; b < 8; b = b + 1) begin u2_rxd = c[b]; #(bit_ns); end
-      u2_rxd = 1'b1; #(2 * bit_ns);
+      u2_rxd = 1'b0; #(bit_ns * TX_SCALE);
+      for (b = 0; b < 8; b = b + 1) begin u2_rxd = c[b]; #(bit_ns * TX_SCALE); end
+      u2_rxd = 1'b1; #(2 * bit_ns * TX_SCALE);
     end
   endtask
 
@@ -86,7 +93,7 @@ module of_uart2_rx_mon;
   initial begin
     @(send_now);
     #(3 * bit_ns);
-    $display("[BOARD] sending 55 AA 31 C3 on UART2 RXD (GPIO 5) at %0t", $time);
+    $display("[BOARD] sending 55 AA 31 C3 on UART2 RXD (GPIO 5) at %0t, a bit %.1f ns (%.3f of the chip's)", $time, bit_ns * TX_SCALE, TX_SCALE);
     send(8'h55); send(8'hAA); send(8'h31); send(8'hC3);
   end
 endmodule

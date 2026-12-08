@@ -19,6 +19,8 @@
 //   A2  the two converters of a pair (sar_macro and sar_macro_hv, on one
 //       signal) within TOL_PAIR LSB of each other
 //   A3  pair 1's converters follow pair 1's input, not pair 0's
+//   A4  the shim's per-conversion check (AMSMON): every conversion within
+//       its AMS_TOL_LSB (1 LSB) of the real-valued ideal code, code + 0.5 - ideal
 // Ends with "=== MACRO_PAIR_AMS: <p> PASSED, <f> FAILED ===".
 //
 // SHIM_SAMPLE: the instances' sample signals inside sar_adc.
@@ -145,6 +147,10 @@ module tb_macro_pair_ams;
                     $display("FAIL [%0t] A3 conversion %0d: instance 2 reads pair 0's input (%0d), not pair 1's (%0d)", $time, c, ex, e[2]); end
             end
         end
+        if (u_shim.amsmon_n > 0 && u_shim.amsmon_fail == 0) np = np + 1;
+        else begin nf = nf + 1;
+            $display("FAIL [%0t] A4 the shim's per-conversion check: %0d of %0d conversions outside AMS_TOL_LSB",
+                     $time, u_shim.amsmon_fail, u_shim.amsmon_n); end
         $display("=== MACRO_PAIR_AMS: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end

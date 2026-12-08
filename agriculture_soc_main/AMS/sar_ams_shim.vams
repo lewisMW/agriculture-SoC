@@ -68,7 +68,14 @@ module sar_ams_shim #(
     // can be 0, which bypasses the series branch entirely and restores ideal
     // sources. Set it back to ~100 ohm if you bind the behavioural switch_adc
     // together with device-level CDAC caps.
-    parameter real RSRC    = 0.0       // sensor source impedance (ohm; 0 = ideal)
+    parameter real RSRC    = 0.0,      // sensor source impedance (ohm; 0 = ideal)
+    // The per-conversion check (AMSMON): each conversion's code against the
+    // ideal code of its pair's input at the instant the sampling switch
+    // opened, |code + 0.5 - ideal| <= AMS_TOL_LSB, or an "AMSMON FAIL" line
+    // (and amsmon_fail counts it). 1.0 LSB at tt on the schematic macros (the
+    // review measured -0.56..+0.41 without offsets); about 2.5 for the
+    // extraction (its +1.5 % gain). 0 switches the check off (lines still printed).
+    parameter real AMS_TOL_LSB = 1.0
 )(
     input  wire                    clk,
     input  wire                    rstn,      // active-low
@@ -100,10 +107,17 @@ module sar_ams_shim #(
     // switch that shorts the inputs, the calibration needs them equal.
     reg  in_zero = 1'b0;
     real amp0, amp1;
+    // ... and a DC differential input on pair k (in_dc = 1: vp - vn gets vdc_k
+    // on top of the sine), for offset and code checks
+    reg  in_dc = 1'b0;
+    real vdc_0 = 0.0, vdc_1 = 0.0;
+    real dc0, dc1;
 
     analog begin
         amp0 = in_zero ? 0.0 : VAMP_V;
         amp1 = in_zero ? 0.0 : VAMP1_V;
+        dc0  = in_dc ? vdc_0 : 0.0;
+        dc1  = in_dc ? vdc_1 : 0.0;
         // Supplies: ideal source -> series resistance -> decoupled rail.
         V(vdda_src)       <+ VDDA_V;
         I(vdda_src, vdda) <+ V(vdda_src, vdda)/RSUP;
@@ -117,10 +131,10 @@ module sar_ams_shim #(
         if (RSRC > 0.0) begin
             // Driven through a finite source impedance (needed only with the
             // behavioural 10 mohm switch_adc - see the RSRC comment above).
-            V(vp_src[0])        <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn_src[0])        <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vp_src[1])        <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
-            V(vn_src[1])        <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
+            V(vp_src[0])        <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) + 0.5*dc0;
+            V(vn_src[0])        <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) - 0.5*dc0;
+            V(vp_src[1])        <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) + 0.5*dc1;
+            V(vn_src[1])        <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) - 0.5*dc1;
             I(vp_src[0], vp[0]) <+ V(vp_src[0], vp[0])/RSRC;
             I(vn_src[0], vn[0]) <+ V(vn_src[0], vn[0])/RSRC;
             I(vp_src[1], vp[1]) <+ V(vp_src[1], vp[1])/RSRC;
@@ -130,10 +144,10 @@ module sar_ams_shim #(
             // provides the impedance.
             V(vp_src[0]) <+ 0.0; V(vn_src[0]) <+ 0.0;
             V(vp_src[1]) <+ 0.0; V(vn_src[1]) <+ 0.0;
-            V(vp[0]) <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn[0]) <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vp[1]) <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
-            V(vn[1]) <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime);
+            V(vp[0]) <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) + 0.5*dc0;
+            V(vn[0]) <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) - 0.5*dc0;
+            V(vp[1]) <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) + 0.5*dc1;
+            V(vn[1]) <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) - 0.5*dc1;
         end
     end
 
@@ -163,5 +177,42 @@ module sar_ams_shim #(
         .vinp   (vp),
         .vinn   (vn)
     );
+
+
+    // ── AMSMON: every conversion against the ideal code (after the ams review's monitor)
+    // For each converter: the instant its sampling switch opened (sample falls),
+    // the ideal code of its pair's input then, 128 + 128 (vp - vn) / VREF_V (real),
+    // and at every rising edge of valid its code, the error code + 0.5 - ideal
+    // (LSB) and its trims. A calibration is reported (CAL) but not checked.
+    integer amsmon_n = 0, amsmon_fail = 0;
+    genvar mi;
+    generate for (mi = 0; mi < NUM_ADC_INSTANCES; mi = mi + 1) begin : g_mon
+        real ts, xi, vd, er;
+        reg  wascal;
+        initial begin ts = 0.0; xi = 128.0; wascal = 1'b0; end
+        always @(posedge u_sar_adc.inst_sample[mi]) wascal = cal[mi];
+        always @(negedge u_sar_adc.inst_sample[mi]) begin
+            ts = $realtime;
+            if (mi / 2 == 0)
+                vd = 2.0 * (in_zero ? 0.0 : VAMP_V) * $sin(2.0 * 3.141592653589793 * FIN_HZ * ts * 1.0e-9) + (in_dc ? vdc_0 : 0.0);
+            else
+                vd = 2.0 * (in_zero ? 0.0 : VAMP1_V) * $sin(2.0 * 3.141592653589793 * FIN1_HZ * ts * 1.0e-9) + (in_dc ? vdc_1 : 0.0);
+            xi = 128.0 + 128.0 * vd / VREF_V;
+        end
+        always @(posedge valid) if (inst_en[mi] && !inst_rst[mi]) begin
+            er = result[8*mi +: 8] + 0.5 - xi;
+            $display("AMSMON t=%0.1f lane %0d %s code %0d ideal %0.3f err %0.3f trima %0d trimb %0d ovr %0b tsample %0.1f",
+                     $realtime, mi, wascal ? "CAL " : "CONV", result[8*mi +: 8], xi, er,
+                     mac_trima[5*mi +: 5], mac_trimb[5*mi +: 5], trim_ovr_en[mi], ts);
+            if (!wascal && AMS_TOL_LSB > 0.0 && xi > 0.5 && xi < 255.5) begin
+                amsmon_n = amsmon_n + 1;
+                if (er > AMS_TOL_LSB || er < -AMS_TOL_LSB) begin
+                    amsmon_fail = amsmon_fail + 1;
+                    $display("AMSMON FAIL t=%0.1f lane %0d code %0d ideal %0.3f err %0.3f LSB (limit %0.2f)",
+                             $realtime, mi, result[8*mi +: 8], xi, er, AMS_TOL_LSB);
+                end
+            end
+        end
+    end endgenerate
 
 endmodule

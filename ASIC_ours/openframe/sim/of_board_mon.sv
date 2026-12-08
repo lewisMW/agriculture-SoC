@@ -11,9 +11,11 @@
 //
 // This module puts the testbench's pads in the board's situation and listens
 // where the board listens. The testbench and the frame model are not changed:
-//   - each pad of P1[7:0] (the strap, the host link, UART2) is forced to what
-//     it would be on the board: the chip's output while the chip drives it,
-//     else what the board puts there, else the pad's own pull, else FLOAT;
+//   - each port pad (P0[15:0], P1[15:0] but the flash's data and clock pins)
+//     is forced to what it would be on the board: the chip's output while the
+//     chip drives it, else what the board puts there, else the pad's own pull,
+//     else FLOAT, what a pin with nothing on it reads (0 or 1: a program has
+//     to work with either);
 //   - a 38,400 baud receiver on UART2's transmit pad (GPIO 6) writes what it
 //     gets to logs/board_uart2.log and, a line at a time, to the run log;
 //   - the host link's pads are watched: transfers begun and transfers finished;
@@ -25,11 +27,13 @@
 //          OF_BOARD_SILENT_MS=<n>  silence that ends it, in ms of the board's
 //                                  time, counted once the program has started
 //                                  (default 30);
-//          OF_BOARD_FLOAT=<0|1>    what a floating pin reads (default 1). 0 is
-//                                  also what a pull-down on GPIO 8 would give;
+//          OF_BOARD_FLOAT=<0|1>    what a floating pin reads (default 1), on
+//                                  every header pin. 0 is also what a pull-down
+//                                  on GPIO 8 would give;
 //          OF_BOARD_ROMLESS        the program was started without the boot ROM
 //                                  (of_dead_mem.sv +OF_ROMLESS): every line on
 //                                  UART2 is the program's.
+// Not with OF_FLASH_PROG (the frame model's own USB chip then drives GPIO 1-4).
 // With OF_RTL_SIM it also counts the program's writes to UART2 and to the
 // stream port (wires at the top of the SoC Labs system level), to say why a
 // program is silent.
@@ -58,26 +62,39 @@ module of_board_mon;
   //   GPIO 5        from the USB chip's serial output, through a buffer: high
   //                 while nothing is typed (UART2's RXD)
   //   GPIO 1-4      the USB chip's own lines: the chip must leave them inputs
-  //                 unless FLASH_PROG (GPIO 14) is high
-  //   GPIO 39       the flash's select: a pull-up on the board
+  //                 unless FLASH_PROG (GPIO 14) is high. In UART mode the USB
+  //                 chip drives GPIO 4 (its TXD, idle high) and GPIO 1 (its
+  //                 RTS#, deasserted: high); GPIO 2 carries U2's copy of UART2's
+  //                 TXD (GPIO 6) to the USB chip; GPIO 3 is the USB chip's CTS#
+  //                 input: nothing drives it
+  //   GPIO 39       the flash's select: R7, 10 kohm to 3.3 V
+  //   GPIO 36, 37, 40-42  the flash's other pins (the flash model)
+  //   GPIO 43       the LED, through its resistor to ground: nothing holds it
   //   GPIO 0, 7-35  header pins and nothing else: NO pull-up and no pull-down
   //                 on the board. A pin the chip does not drive is at the level
   //                 of the pad's own pull where the pad map gives it one (up:
-  //                 0 and 11; down: 14, 18, 19, 20) and floats where it has
+  //                 0, 3, 11, 39; down: 14, 18, 19, 20) and floats where it has
   //                 none. That includes GPIO 8, the host link's data line
-  // Modelled here: P1[7:0], which is the strap, the host link and UART2. The
-  // other port pins stay as the testbench has them, pulled up, though the
-  // header pins among them float on the board too: a program must not rely on
-  // the level of a pin that nothing drives.
+  // Modelled here: every port pin but the flash's data and clock, P0[15:0] and
+  // P1[15:0]. (SWDIO, SWDCK, TEST and SE stay as the testbench has them.)
   localparam real  BOARD_CLK_NS = 100.0;
   localparam real  BOARD_BAUD   = 38400.0;
   localparam [0:0] FLOAT        = `OF_BOARD_FLOAT;      // what a floating pin reads
 
   // P1[7:0] and what the board has on each: NONE, or HIGH (driven high)
-  localparam integer NONE = 0, HIGH = 1;
+  localparam integer NONE = 0, HIGH = 1, COPY6 = 2, PULLUP = 3, FLASH = 4;
   //                                    P1[0] P1[1] P1[2] P1[3] P1[4] P1[5] P1[6] P1[7]
   localparam integer P1_GPIO  [0:7] = '{0,    7,    8,    9,    5,    6,    10,   11  };
   localparam integer P1_BOARD [0:7] = '{NONE, NONE, NONE, NONE, HIGH, NONE, NONE, NONE};
+  // the other port pins: P0[15:0] then P1[15:8]. HIGH: driven high by the
+  // board; COPY6: U2's copy of GPIO 6; PULLUP: R7; FLASH: the flash model's
+  //                                     P0[0] .. P0[11]                                   P0[12] P0[13] P0[14] P0[15]
+  localparam integer PX_GPIO  [0:23] = '{24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 1,     2,     3,     4,
+  //                                     P1[8]   P1[9]  P1[10] P1[11] P1[12] P1[13] P1[14] P1[15]
+                                         39,     40,    41,    42,    23,    36,    37,    43};
+  localparam integer PX_BOARD [0:23] = '{NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
+                                         HIGH,   COPY6,  NONE,  HIGH,
+                                         PULLUP, FLASH,  FLASH, FLASH,  NONE,  FLASH,  FLASH,  NONE};
 
   // ------------------------------------------- the pads in that situation
   // what each frame pad does, as openframe_gpio_pad_model has it
@@ -113,6 +130,22 @@ module of_board_mon;
         end
       end
     end
+    for (g = 0; g < 24; g = g + 1) begin : g_px
+      localparam integer N = PX_GPIO[g];
+      if (PX_BOARD[g] != FLASH) begin : g_f
+        wire level = pad_drv[N]               ? out[N]                // the chip drives the pin
+                   : (PX_BOARD[g] == HIGH)    ? 1'b1                  // the board does
+                   : (PX_BOARD[g] == COPY6)   ? `BRD_TB.P1[5]         // U2: GPIO 6 as the board has it
+                   : (PX_BOARD[g] == PULLUP)  ? 1'b1                  // R7
+                   : pad_pull[N]              ? out[N]                // the pad's own pull
+                   :                            FLOAT;                // nothing does
+        if (g < 16) begin : g_p0
+          initial force `BRD_TB.P0[g] = level;
+        end else begin : g_p1h
+          initial force `BRD_TB.P1[g - 8] = level;
+        end
+      end
+    end
   endgenerate
   always @(pad_drv[4:1])
     if (`BRD_TB.NRST === 1'b1 && `BRD_PADS.gpio_in[14] !== 1'b1 && pad_drv[4:1] !== 4'b0)
@@ -129,6 +162,7 @@ module of_board_mon;
     scale  = clk_ns / BOARD_CLK_NS;
     bit_ns = (1.0e9 / BOARD_BAUD) * scale;
     $display("[BOARD] board mode: strap (GPIO 11) by the pad's own pull-up, no host, floating pins read %b; UART2 receiver %0.0f baud", FLOAT, BOARD_BAUD);
+    $display("[BOARD] the USB chip in UART mode: GPIO 4 (TXD) and GPIO 1 (RTS#) high, GPIO 5 its TXD through U3, GPIO 2 U2's copy of GPIO 6; R7 on GPIO 39");
     if (scale == 1.0) $display("[BOARD] clock %0.0f ns, the board's 10 MHz", clk_ns);
     else              $display("[BOARD] clock %0.0f ns: the board's is %0.0f ns, so time is scaled, the receiver's bit time with it", clk_ns, BOARD_CLK_NS);
     @(posedge `BRD_TB.NRST);
