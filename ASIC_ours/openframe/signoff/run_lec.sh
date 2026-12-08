@@ -14,6 +14,10 @@
 # only, so the scan chains (and their reordering in P&R) are out of the comparison
 # while every output, the four scan-out pads' functional values included, is compared.
 # (Genus' dofile instead ignores those four outputs, gpio_out[0,7,8,9], altogether.)
+# TOOL_LOCK_CONFORMAL, TOOL_LOCK_INNOVUS (environment; run_chain.sh sets them): a command
+# prefix, "flock <lock file>", under which each Conformal run and the Innovus run that
+# writes the routed netlist are started, each for its own run only: no slot is held while
+# another is waited for. Without them nothing is locked here.
 # Output: <out_dir>/lec1, lec2 (dofile, log, reports); lec_summary.txt.
 # Exit 0 only if every compare run passes.
 # =====================================================================
@@ -104,7 +108,7 @@ if n == 0:
 open(dst, "w").write(t)
 print("lec1 dofile: %d constraint insertions" % n)
 EOF
-    ( cd "$D" && lec -XL -nogui -dofile "$D/rtl2gate.do" > "$D/lec.out" 2>&1 )
+    ( cd "$D" && ${TOOL_LOCK_CONFORMAL:-} lec -XL -nogui -dofile "$D/rtl2gate.do" > "$D/lec.out" 2>&1 )
     result lec1 "$D/lec.out" || rc=1
 fi
 
@@ -113,7 +117,7 @@ if [ "$WHAT" = lec2 ] || [ "$WHAT" = both ]; then
     D="$OUT/lec2"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D/work"   # an earlier run moved aside, not removed
     [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
     # the routed netlist, logic only (no supply pins, no physical-only cells)
-    ( cd "$D/work" && innovus -stylus -no_gui -batch -execute \
+    ( cd "$D/work" && ${TOOL_LOCK_INNOVUS:-} innovus -stylus -no_gui -batch -execute \
         "read_db {$DB}; write_netlist {$D/signoff.v}; exit" -log "$D/netlist" < /dev/null > /dev/null 2>&1 )
     [ -s "$D/signoff.v" ] || { echo "lec2: no netlist from $DB (see $D/netlist.log)"; exit 2; }
     # Innovus keeps the supply connections the powered synthesis netlist gave its cells;
@@ -179,7 +183,7 @@ exit
 """ % dict(d=d, lib=lib, golden=golden, revised=revised, top=top, flat=flat, cfg=cfg, pins=pins))
 print("lec2 dofile written")
 EOF
-    ( cd "$D" && lec -XL -nogui -dofile "$D/gate2signoff.do" > "$D/lec.out" 2>&1 )
+    ( cd "$D" && ${TOOL_LOCK_CONFORMAL:-} lec -XL -nogui -dofile "$D/gate2signoff.do" > "$D/lec.out" 2>&1 )
     result lec2 "$D/lec.out" || rc=1
 fi
 exit $rc
