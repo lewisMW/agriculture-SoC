@@ -35,6 +35,11 @@ module accelerator_subsystem #(
   output wire                      HRESP,
   output wire   [SYS_DATA_W-1:0]   HRDATA,
 
+  // The board's SPI flash, to the wrapper's pad multiplexer (all 0 without OF_HARDEN_XIP):
+  // XIP_DO = {hand-over (the pads are the flash block's), IO0 to the flash, clock, select}; XIP_DI = the flash's IO1
+  output wire   [3:0]              XIP_DO,
+  input  wire                      XIP_DI,
+
   // Data Request Signal to DMAC
   output wire   [1:0]              EXP_DRQ,
   input  wire   [1:0]              EXP_DLAST,
@@ -229,6 +234,8 @@ adc_apb_wrapper_rev2 #(
 assign EXP_IRQ = {{(IRQ_NUM-1){1'b0}}, sensing_irq};
 // Default DMA REQ
 assign EXP_DRQ = 2'b00;
+// No flash read block here yet: its outputs are 0 (the pads stay port pins) and its input is not used
+assign XIP_DO = 4'b0000;
 
 // Default DMA350 stream loopback
 `ifdef DMAC_DMA350
