@@ -31,6 +31,8 @@
 #      line of the memories is then in the simulation with its delays. Needs the
 #      netlists and SDF files (../fetch_dffram.sh --sim). The program is put into
 #      the instruction memory's latches by deposit (dffram_gl_preload.py);
+#      SW_DEFS="<NAME> ..." (with SMALL_SW=1) builds the test program with -D<NAME>:
+#      SW_DEFS=OF_ADC2ND_QUICK is the short of_adc2nd_test for runs with delays;
 #      SMALL_SW=1 builds the test program with gcc for size (newlib-nano, unused
 #      sections dropped, ../sw/small_puts.c) and for the real memory sizes
 #      (../sw/openframe.ld: 4 kbyte and 1 kbyte, the stack at the top of the data
@@ -526,7 +528,11 @@ esac
 [ -n "${PADLOG:-}" ] && DEFS="$DEFS +define+OF_PADLOG"
 # SMALL_SW=1: the software build's compiler flags, replaced as one make variable
 SWARGS=()
-[ -n "${SMALL_SW:-}" ] && SWARGS=(TOOL_CHAIN=gcc "GNU_CC_FLAGS=-g -mthumb -mcpu=cortex-m0 -Os --specs=nano.specs -ffunction-sections -fdata-sections -Wl,--gc-sections $SD/../sw/small_puts.c" "LINKER_SCRIPT=${OF_LD:-$SD/../sw/openframe.ld}")
+# SW_DEFS="<NAME> ...": preprocessor names for the test program (-D<NAME>), e.g. the short variant of
+# of_adc2nd_test for runs with delays (SW_DEFS=OF_ADC2ND_QUICK); they go in with SMALL_SW's flags
+SWD=""; for d in ${SW_DEFS:-}; do SWD="$SWD -D$d"; done
+[ -z "$SWD" ] || [ -n "${SMALL_SW:-}" ] || { echo "SW_DEFS needs SMALL_SW=1"; exit 2; }
+[ -n "${SMALL_SW:-}" ] && SWARGS=(TOOL_CHAIN=gcc "GNU_CC_FLAGS=-g -mthumb -mcpu=cortex-m0 -Os --specs=nano.specs -ffunction-sections -fdata-sections -Wl,--gc-sections$SWD $SD/../sw/small_puts.c" "LINKER_SCRIPT=${OF_LD:-$SD/../sw/openframe.ld}")
 if [ "$MODE" = sdf ]; then
     [ -f "$NET/$TOP.sim.sdf" ] || { echo "no $TOP.sim.sdf in $NET"; exit 2; }
     DEFS="$DEFS +define+OF_SDF"
