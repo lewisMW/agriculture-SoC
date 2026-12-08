@@ -106,6 +106,10 @@
 #                 REMAP until it reads 0), loads the program over the host link,
 #                 writes the skip word to 0x30000000 and resets with ADP's reset
 #                 bit: the ROM must start it          "flash: skipped, host";
+#      FLASH_TINY=1 (with FLASH set) puts a 12-byte program in the flash in place
+#      of the test's: for scenarios in which the ROM must not start anything, or
+#      in which only the ROM's own lines matter (the program is a branch to
+#      itself and prints nothing), so that the three reads take 36 bytes' time;
 #      BOARD=1 holds the mode strap high with the host still connected: FT1248
 #      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
 #      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
@@ -454,7 +458,14 @@ if [ -n "${FLASH:-}" ]; then
     # the program first (image.hex in the simulation directory), then the flash's contents from it
     make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
-    python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
+    FIMG="$OPENFRAME_GL_RUN/image.hex"
+    if [ -n "${FLASH_TINY:-}" ]; then
+        # 12 bytes in place of the test program: a stack pointer at the top of the data
+        # memory, the entry at 8 (Thumb) and a branch to itself
+        printf '%s\n' 00 04 00 30 09 00 00 00 fe e7 fe e7 > "$OPENFRAME_GL_RUN/image_tiny.hex"
+        FIMG="$OPENFRAME_GL_RUN/image_tiny.hex"
+    fi
+    python3 "$SD/../sw/mkflashimg.py" "$FIMG" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
     if [ "$FLASH" = prog ] && [ -n "${FLASH_TOOL:-}" ]; then
         # the programming tool's own transfers (against its flash model), replayed through the chip

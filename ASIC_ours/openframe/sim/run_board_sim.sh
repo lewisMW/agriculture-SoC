@@ -71,7 +71,9 @@
 #                           run ends on TIMEOUT_NS, default here 30 ms of the
 #                           board's time). imem: the banner, "memory: BAD SUM"
 #                           three times, "memory: BAD SUM, stopped", no program
-#                           (the run ends at the stop line). DEADMEM defaults
+#                           (the run ends at the stop line; the flash holds a
+#                           12-byte program, FLASH_TINY, so that the three
+#                           reads are short). DEADMEM defaults
 #                           to dmem or imem_lo. Any other outcome, a boot that
 #                           works included, is exit 1;
 #      ROM_LINES="a|b|c"    the lines the boot ROM must put on UART2 before the
@@ -102,7 +104,9 @@ case "${EXPECT_DEAD:-}" in
     dmem) DEADMEM="${DEADMEM-dmem}"
           # (in the bench's time: the timeout scales with the clock as the board's time does)
           export TIMEOUT_NS="${EXPECT_DEAD_NS:-$(( 30000000 * CLK_HALF_NS / 50 ))}";;
-    imem) DEADMEM="${DEADMEM-imem_lo}";;
+    imem) DEADMEM="${DEADMEM-imem_lo}"
+          # only the ROM's lines matter: a 12-byte program, so that its three reads are short
+          export FLASH_TINY="${FLASH_TINY-1}";;
     *) echo "EXPECT_DEAD: dmem or imem"; exit 2;;
 esac
 [ -n "${EXPECT_DEAD:-}" ] && [ -n "${ROMLESS:-}" ] && { echo "EXPECT_DEAD is for a boot from the flash (no ROMLESS)"; exit 2; }
