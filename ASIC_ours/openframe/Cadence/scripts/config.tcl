@@ -340,8 +340,10 @@ switch -- $adc_vref_pin {
 # adc_vref2 is THE SWITCH of it: 1 = so; 0 = all six on pad 15's net, as built until
 # then (with 0 the flow does what it did, line for line). OF_ADC_VREF2 (environment,
 # 0 or 1) sets it for a build. It acts only with the second peripheral (adc_2nd), and
-# only on a tree whose wrapper makes pad 14 an analog pad with it: the word
-# OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v says so. Without that the
+# only on a tree whose wrapper makes pad 14 an analog pad with it: in
+# ../../rtl/openframe_project_wrapper.v the branch `ifdef OF_HARDEN_ADC2ND (up to its
+# `else or `endif) has the line `OF_GPIO(14, 3'd0, ...) (pad 14 in mode 0: input buffer
+# off, as pads 15-17), or the file has the word OF_ADC_VREF2_PAD14. Without that the
 # pad is the FLASH_PROG strap (an input with a pull-down: a reference on it would read
 # high and hold the chip in reset), and the tree is built with all six on pad 15, with a
 # line in the log.
@@ -351,8 +353,16 @@ if {$adc_vref2 ne "0" && $adc_vref2 ne "1"} { error "config.tcl: adc_vref2 is '$
 if {!$adc_2nd} { set adc_vref2 0 }
 if {$adc_vref2} {
     set _f [open ../../rtl/openframe_project_wrapper.v r]; set _w [read $_f]; close $_f
-    if {[string first OF_ADC_VREF2_PAD14 $_w] < 0} {
-        puts "config.tcl: adc_vref2 is 1, but this tree's wrapper does not make pad 14 the second reference's analog pad (no OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v): all [llength $adc_macros] ADC macros on $vref_net"
+    set _p14 [expr {[string first OF_ADC_VREF2_PAD14 $_w] >= 0}]
+    # (line by line: inside an `ifdef OF_HARDEN_ADC2ND branch until the next directive)
+    set _in 0
+    foreach _l [split $_w \n] {
+        if {[regexp {^\s*`ifdef\s+OF_HARDEN_ADC2ND\s*($|//)} $_l]} { set _in 1; continue }
+        if {[regexp {^\s*`(else|endif|ifdef|ifndef|elsif)} $_l]} { set _in 0; continue }
+        if {$_in && [regexp {^\s*`OF_GPIO\(\s*14\s*,\s*3'd0\s*,} $_l]} { set _p14 1 }
+    }
+    if {!$_p14} {
+        puts "config.tcl: adc_vref2 is 1, but this tree's wrapper does not make pad 14 an analog pad with the second peripheral (no `OF_GPIO(14, 3'd0, ...) in its `ifdef OF_HARDEN_ADC2ND branch, no OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v): all [llength $adc_macros] ADC macros on $vref_net"
         set adc_vref2 0
     }
 }

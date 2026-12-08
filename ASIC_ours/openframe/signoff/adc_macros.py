@@ -305,8 +305,31 @@ def vref_net():
 
 # The reference's pads (9 Dec): pad 15 for the first sensing peripheral's converters; with
 # config.tcl's adc_vref2 (env OF_ADC_VREF2) pad 14 for the second peripheral's, on a tree whose
-# wrapper makes pad 14 the second reference's analog pad (the word OF_ADC_VREF2_PAD14 in it).
+# wrapper makes pad 14 an analog pad with the second peripheral (as config.tcl decides it: the
+# line `OF_GPIO(14, 3'd0, ...) in an `ifdef OF_HARDEN_ADC2ND branch, or the word
+# OF_ADC_VREF2_PAD14 in the file).
 VREF2_MARK = "OF_ADC_VREF2_PAD14"
+
+
+def wrapper_pad14_analog(path=None):
+    """does the wrapper make pad 14 an analog pad with the second peripheral?"""
+    path = path or WRAPPER_RTL
+    if not os.path.exists(path):
+        return False
+    text = open(path, errors="replace").read()
+    if VREF2_MARK in text:
+        return True
+    inside = False
+    for line in text.splitlines():
+        if re.match(r"^\s*`ifdef\s+OF_HARDEN_ADC2ND\s*($|//)", line):
+            inside = True
+            continue
+        if re.match(r"^\s*`(else|endif|ifdef|ifndef|elsif)", line):
+            inside = False
+            continue
+        if inside and re.match(r"^\s*`OF_GPIO\(\s*14\s*,\s*3'd0\s*,", line):
+            return True
+    return False
 
 
 def vref_record():
@@ -331,7 +354,7 @@ def vref_nets():
         two = (os.environ.get("OF_ADC_VREF2") or (m.group(1) if m else "0")) == "1"
         g = groups()
         if two and len(g) > 1:
-            two = os.path.exists(WRAPPER_RTL) and VREF2_MARK in open(WRAPPER_RTL, errors="replace").read()
+            two = wrapper_pad14_analog()
         else:
             two = False
         nets = [vref_net()] * g[0] + [(_vref_port(14) if two else vref_net())] * (n - g[0])
