@@ -145,11 +145,19 @@ for {set adc_i 0} {$adc_i < $sar_adc_n_inst} {incr adc_i} {
     set adc_pp [sar_adc_pat $sar_adc_ip($adc_i)]
     # (one pattern per get_pins: see sar_adc_pat in sar_adc.sdc)
     set adc_ctl_pins [get_pins ${adc_pp}u_afe/sample]
+    set adc_ctl_n 27
     foreach adc_bus {ctlp ctln trima trimb} {
         set adc_ctl_pins [add_to_collection $adc_ctl_pins [get_pins ${adc_pp}u_afe/${adc_bus}\[*\]]]
     }
-    if {[sizeof_collection $adc_ctl_pins] != 27} {
-        error "constraints.sdc: expected 27 control pins on $sar_adc_ip($adc_i)u_afe, found [sizeof_collection $adc_ctl_pins]"
+    # (the improved variants have more control pins, bounded with the others where a
+    # macro has them: sar_macro_z's samplez, steered from sample, for its on-chip
+    # zero; sar_macro_g's lift[1:0], static while a conversion runs)
+    foreach adc_ctl_x {samplez lift\[*\]} {
+        set adc_ctl_z [get_pins -quiet ${adc_pp}u_afe/$adc_ctl_x]
+        if {[sizeof_collection $adc_ctl_z] > 0} { set adc_ctl_pins [add_to_collection $adc_ctl_pins $adc_ctl_z]; incr adc_ctl_n [sizeof_collection $adc_ctl_z] }
+    }
+    if {[sizeof_collection $adc_ctl_pins] != $adc_ctl_n} {
+        error "constraints.sdc: expected $adc_ctl_n control pins on $sar_adc_ip($adc_i)u_afe, found [sizeof_collection $adc_ctl_pins]"
     }
     set_max_delay $ADC_DAC_MAX_DELAY -to $adc_ctl_pins
 }
