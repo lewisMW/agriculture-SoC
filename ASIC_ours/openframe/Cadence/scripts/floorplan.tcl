@@ -123,6 +123,17 @@ if {$of_mem eq "prebuilt"} {
         if {[llength $_m] > 1} { error "floorplan.tcl: [llength $_m] blocks $cell match $pat; one place is planned" }
         if {[llength $_m] == 1} { lappend of_mem_place $cell $pat $x $y; lappend _have "$cell $pat" } else { lappend _absent "$cell $pat" }
     }
+    # a block of the netlist that none of the places is for (said by name; the count
+    # check below would only give numbers)
+    set _lost {}
+    foreach _i [of_mem_insts] {
+        set _hit 0
+        foreach {cell pat x y} $of_mem_place {
+            if {[get_db $_i .base_cell.name] eq $cell && [string match $pat [get_db $_i .name]]} { set _hit 1 }
+        }
+        if {!$_hit} { lappend _lost "[get_db $_i .base_cell.name] [get_db $_i .name]" }
+    }
+    if {[llength $_lost]} { error "floorplan.tcl: [llength $_lost] memory block(s) of the netlist have no place in the table: [join $_lost {; }]" }
     puts "floorplan.tcl: memory blocks in the netlist, [llength $_have] of the [expr {[llength $_mem_table] / 4}] places (DFFRAM512x32: the $of_dffram512 block): [join $_have {, }]"
     puts "floorplan.tcl: places without a block (that memory is flip-flops, or in its other arrangement): [join $_absent {, }]"
 } else {
