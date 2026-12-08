@@ -56,8 +56,9 @@
 #                   on the second peripheral's modules: its wrapper under the
 #                   first's module name, its ADC logic and its RTC control, as
 #                   mk_2nd.py writes them with the tree's RTC choice and the first
-#                   peripheral's macro (the regression sets the macro model's
-#                   inputs by name; the macro is not what it tests). With the
+#                   peripheral's macros (sar_macro, sar_macro_hv: the regression
+#                   sets the macro models' inputs by name; the macros are not what
+#                   it tests). With the
 #                   first team's RTC the reference is the regression's "open"
 #                   configuration, which has that RTC: the same verdicts, known
 #                   differences included
@@ -248,7 +249,7 @@ aux2nd-model: aux2nd-src
 ACC_JOBS ?= 2
 acc2nd:
 	@mkdir -p $(SEC_DIR)/acc_src
-	@python3 ./mk_2nd.py --trial sar_macro,sar_macro,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(SEC_DIR)/acc_src > /dev/null
+	@python3 ./mk_2nd.py --trial sar_macro,sar_macro_hv,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(SEC_DIR)/acc_src > /dev/null
 	@python3 ./mk_2nd.py --as-first $(SEC_DIR)/acc_src/adc_apb_wrapper_2nd.v $(SEC_DIR)/acc_wrap.v
 	bash $(VERIF)acceptance/acceptance.sh $(abspath $(AGRI)/..) --config $(if $(filter 1,$(SEC_RTC_FT)),open,present) \
 	    --wrap $(abspath $(SEC_DIR))/acc_wrap.v --add $(abspath $(SEC_DIR))/acc_src/sar_adc_2nd.v \
