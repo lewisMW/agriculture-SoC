@@ -17,7 +17,7 @@ OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"; mkdir -p "$OUT/work"; OUT="$(cd "$OUT" && pwd)"
 if ! command -v innovus > /dev/null 2>&1; then
-    source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+    source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 fi
 cd "$OUT/work" || exit 2
 innovus -stylus -no_gui -batch -execute "set DB {$DB}; set OUT {$OUT}" -files "$SD/io_timing.tcl" < /dev/null > "$OUT/io_timing.log" 2>&1

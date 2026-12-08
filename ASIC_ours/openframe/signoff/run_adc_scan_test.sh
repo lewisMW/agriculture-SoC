@@ -33,7 +33,7 @@ OUT="$1"; DB="${2:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
 REP="${SCAN_REPORT:-$SD/../Cadence/outputs/openframe_project_wrapper_scan_chains_44pin.rep}"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 [ -f "$REP" ] || { echo "no scan-chain report $REP"; exit 2; }
-source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 
 if [ -z "${NET_DIR:-}" ]; then
