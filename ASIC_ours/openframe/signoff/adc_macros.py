@@ -15,11 +15,11 @@ Which converters a build has (instances(), resolved as config.tcl resolves it):
      0 first). So a build made with OF_ADC_INSTANCES in the environment is checked
      against what it was built as, not against the file's default;
   3. else config.tcl alone, as config.tcl resolves it: the first sensing peripheral's
-     converters are the first `set adc_instances` names of adc_macros (1 to 4;
-     OF_ADC_INSTANCES in the environment overrides); with `set adc_2nd 1` (OF_ADC2ND in
-     the environment) the second peripheral's two follow, their macro cells read from
-     its source, agriculture_soc_main/ADC/sar_adc_2nd.v (the `<cell> u_afe (` lines, the
-     mirrored _r alternatives left out; else adc_macros' fifth and sixth names). A tree
+     converters are the first `set adc_instances` names of adc_macros (1 to 4); with
+     `set adc_2nd 1` (OF_ADC2ND in the environment) the second peripheral's two follow,
+     their macro cells read from its source, agriculture_soc_main/ADC/sar_adc_2nd.v (the
+     `<cell> u_afe (` lines, the mirrored _r alternatives left out; else adc_macros' fifth
+     and sixth names; OF_ADC_MACRO_4 / OF_ADC_MACRO_5 in the environment override). A tree
      whose RTL has no second peripheral (no sar_adc_2nd.v, or a wrapper that does not
      know OF_HARDEN_ADC2ND) is built without it whatever the switch says.
 
@@ -85,7 +85,7 @@ _resolved = None
 def _first_count(cfg):
     """the first peripheral's converters: config.tcl's adc_instances (1 to 4)"""
     mn = re.search(r"^set adc_instances\s+(\d+)", cfg, re.M)
-    return int(os.environ.get("OF_ADC_INSTANCES") or (mn.group(1) if mn else PERIPHERAL_MAX))
+    return int(mn.group(1)) if mn else PERIPHERAL_MAX
 
 
 def _resolve():
@@ -114,7 +114,7 @@ def _resolve():
     names = m.group(1).split()
     if n1 > len(names):
         sys.exit("adc_macros.py: adc_instances is %d, config.tcl's adc_macros names %d" % (n1, len(names)))
-    src = "config.tcl's adc_macros" + (", OF_ADC_INSTANCES (environment)" if os.environ.get("OF_ADC_INSTANCES") else "")
+    src = "config.tcl's adc_macros"
     # the second sensing peripheral: config.tcl's adc_2nd (OF_ADC2ND in the environment), and
     # only if this tree's RTL has it (its ADC source, and a wrapper that knows the define)
     m2 = re.search(r"^set adc_2nd\s+(\d+)", cfg, re.M)
@@ -129,6 +129,8 @@ def _resolve():
             two = kinds[:SECOND] if len(kinds) >= SECOND else names[PERIPHERAL_MAX:PERIPHERAL_MAX + SECOND]
             if len(two) != SECOND:
                 sys.exit("adc_macros.py: the second peripheral's %d macros are named neither in sar_adc_2nd.v nor in config.tcl's adc_macros" % SECOND)
+            # (config.tcl lets OF_ADC_MACRO_4 / OF_ADC_MACRO_5 in the environment name them outright)
+            two = [os.environ.get("OF_ADC_MACRO_%d" % (PERIPHERAL_MAX + k)) or c for k, c in enumerate(two)]
             out = out + two
             src += " and the second peripheral's macro cells (adc_2nd; sar_adc_2nd.v)"
     _resolved = (out, src, grp(len(out)))

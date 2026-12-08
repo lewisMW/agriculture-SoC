@@ -58,6 +58,17 @@ define_test_signal -name SE  -active high -shared_input -hookup_pin u_nanosoc_ch
 # fix_pad_cfg omitted: gpio_in/gpio_out are primary ports of the openframe wrapper;
 # the actual pad cells live in the hardened frame outside this synthesis scope.
 
+# A memory built from flip-flops (8 Dec: sl_sram_ff, in place of a DFFRAM block where the
+# RTL's OF_HARDEN_*_FF switches ask for it) stays out of scan: 2,000 to 20,000 storage
+# flops with write enables, which to the test are what the block they replace is, a
+# memory behind the same wrapper. In the chains they would make them several times
+# longer for no logic gained. Nothing happens here when the netlist has no such array.
+set _ff_mem [get_db hinsts -if {.module.name == sl_sram_ff*}]
+if {[llength $_ff_mem]} {
+    set_db $_ff_mem .dft_dont_scan true
+    puts "dft_setup.tcl: [llength $_ff_mem] flip-flop memory arrays kept out of scan: [get_db $_ff_mem .name]"
+}
+
 check_dft_rules
 fix_dft_violations -test_control TEST -clock -async_reset -add_observe_scan -scan_clock_pin $CLK
 fix_dft_violations -test_control TEST -async_set
