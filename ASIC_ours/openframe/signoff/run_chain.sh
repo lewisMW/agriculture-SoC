@@ -23,6 +23,7 @@
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS (one run of the bench per sensing peripheral)
 #   lec      run_lec.sh both                                       10 min / 6 GB   lec1 and lec2 PASS (read the unmapped counts)
 #   sta      run_sta.sh                                            8 min / 5 GB    every view, the comparator gates (one per converter), the ADC clock dividers (one per sensing peripheral), slow-cold set-up at the board's 100 ns
+#   sampleedges  run_adc_sample_edges.sh: at each ADC macro with the zero on the input side (a sar_macro_z kind) the three falling edges that end the sampling, within 5 ns in every view   5 min / 5 GB   ADC_EDGES: PASS (or NONE on a build without such a macro: then no Innovus run is made)
 #   reff     run_signal_reff.sh, run_ir_drop_analog.sh (1 CPU)     17 min / 5 GB   SIGNAL_REFF: PASS (every converter on its pads); IR_ANALOG: PASS (rails within 3.5 mV, 7 with the pad; every supply within 10 ohm of each macro)
 #   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
@@ -57,7 +58,13 @@
 # needs drc; reset, adcscan and atpg need scan's netlist (wait:scan in another lane);
 # scan, rom, lec, sta and reff need only the database and the tree. Three lanes that fit
 # 32 GB beside the container precheck are in ../README.md ("The chain in lanes").
-# The lec step writes a netlist with Innovus first: it takes the Innovus lock as well.
+# LOCKS: no step holds one tool's lock while it waits for another's. A step with one tool
+# runs under that tool's lock. The two steps with two tools (scan: Innovus for the netlist,
+# then the simulator; lec: Conformal, Innovus for the routed netlist, Conformal again) get
+# each lock as a command prefix (TOOL_LOCK_INNOVUS, TOOL_LOCK_XCELIUM, TOOL_LOCK_CONFORMAL)
+# and start each tool run under its own, for that run only: the Innovus slot is free again
+# before the simulator's or Conformal's is waited for. run_atpg.sh takes its locks the same
+# way, itself (CHAIN_LOCKS). A step's time limit (CHAIN_GUARD) counts its waits as well.
 #
 # Environment (nothing machine-specific is written here):
 #   DFFRAM_ROOT   the memory blocks' views (required by stream, lvs, lec)
@@ -106,9 +113,9 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,106p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,107p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
-STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
+STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta sampleedges reff io drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=${CHAIN_DB:-$OF/Cadence/scripts/openframe_project_wrapper_signoff}
 [ -d "$DB" ] || { echo "no sign-off database $DB"; exit 2; }
 DB="$(cd "$DB" && pwd)"
@@ -166,12 +173,17 @@ for s in $STEPS; do case $s in
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
            ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
-  scan)    run scan $(lk innovus) $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
+  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
-  lec)     run lec $(lk innovus) $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
+  lec)     TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_CONFORMAL="$(lk conformal)" run lec signoff/run_lec.sh $O/lec both $DB ;;
   sta)     run sta $(lk innovus) signoff/run_sta.sh $O/sta $DB ;;
+  sampleedges) if python3 signoff/adc_macros.py kinds | grep -q "^sar_macro_z"; then
+               run sampleedges $(lk innovus) signoff/run_adc_sample_edges.sh $O/sample_edges $DB
+           else
+               judge sampleedges echo "ADC_EDGES: NONE: no converter of this build is of a sar_macro_z kind ($(python3 signoff/adc_macros.py expect)): nothing to measure, no run made"
+           fi ;;
   reff)    run sigreff $(lk innovus) signoff/run_signal_reff.sh $O/signal_reff $DB
            run iranalog $(lk innovus) signoff/run_ir_drop_analog.sh $O/ir_analog $DB ;;
   io)      run io $(lk innovus) signoff/run_io_timing.sh $O/io_timing $DB ;;

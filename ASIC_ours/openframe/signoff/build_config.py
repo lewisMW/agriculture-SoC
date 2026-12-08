@@ -14,8 +14,10 @@ The records (each written by the build, none by the sign-off):
   <outputs>/of_mem_config.vh            the address width of each memory region; an
                                         OF_HARDEN_* line there would override the RTL's
   <outputs>/../../rtl/sl_sram_dffram.v  the build tree's memory wrapper: the defaults of its
-                                        switches OF_HARDEN_DMEM_128, _DMEM_FF, _IMEM_FF and
-                                        _EXPRAM_FF (a tree from before a switch has none: 0)
+                                        switches OF_HARDEN_DMEM_128, _DMEM_FF, _IMEM_FF,
+                                        _EXPRAM_FF and _FF_SCAN (are the flip-flop memories
+                                        on the scan chains; a tree from before a switch
+                                        has none: 0)
   <outputs>/of_adc_macros.txt           the macro of each converter, as config.tcl resolved
                                         it (adc_macros.py reads it: OF_BUILD_OUTPUTS)
   <outputs>/../../rtl/openframe_project_wrapper.v   the build tree's wrapper: the flash read
@@ -33,6 +35,18 @@ The records (each written by the build, none by the sign-off):
       the memory arrangement the build's records give: per region its blocks and its
       flip-flop words, then the totals as "<cell>=<n> ..." (block_census.py judges the
       layout's netlist against it, region by region)
+  build_config.py offchain [--outputs <dir>]
+      the scan cells that may be on NO scan chain, as scan_membership.py --off-chain takes
+      them: the configuration block's 16 self-looped cells and, for each memory the records
+      give as flip-flops (kept off the chains: OF_HARDEN_FF_SCAN 0), that array's ADDRESS
+      REGISTER by its name and its width, log2 of the array's words: 6 for 64 words, 7 for
+      128, 8 for 256, 9 for 512 (a 1 kword instruction memory is two 512-word arrays: 9
+      and 9; the wrapper builds no larger array). They are scan-type cells because
+      synthesis used the scan multiplexer as the register's enable; they are on no chain
+      because the array's level is kept out of scan. No scan test can load or observe
+      them. (The one enable flop of an expansion RAM's array has no enable of its own to
+      fold into a scan multiplexer: synthesis makes it a PLAIN flop, which the census
+      counts; it is not in this list.)
   build_config.py chain --db <db> --outputs <dir> [--other-build] [--env <file>]
       both of the above and the macro list, as run_chain.sh states them at the head of a
       chain; with --env the variables the steps need are written to <file> (sh syntax):
@@ -57,7 +71,7 @@ REGIONS = [("instruction memory", "OF_IMEM_AW", "u_region_imem"),
            ("data memory", "OF_DMEM_AW", "u_region_dmem"),
            ("expansion RAM L", "OF_EXPRAM_L_AW", "u_region_expram_l"),
            ("expansion RAM H", "OF_EXPRAM_H_AW", "u_region_expram_h")]
-SWITCHES = ("OF_HARDEN_DMEM_128", "OF_HARDEN_DMEM_FF", "OF_HARDEN_IMEM_FF", "OF_HARDEN_EXPRAM_FF")
+SWITCHES = ("OF_HARDEN_DMEM_128", "OF_HARDEN_DMEM_FF", "OF_HARDEN_IMEM_FF", "OF_HARDEN_EXPRAM_FF", "OF_HARDEN_FF_SCAN")
 MEM_CELLS = ("DFFRAM512x32", "DFFRAM256x32", "DFFRAM128x32")
 FF_SLACK = 64       # flops a flip-flop memory may hold beyond its 32 per word (its address register)
 
@@ -225,6 +239,37 @@ def memory_plan(aw, sw):
     return plan
 
 
+CFG_OFFCHAIN = ("u_nanosoc_chip_cfg/", 16)      # the mode-capture block's self-looped scan cells
+
+
+def ff_arrays(aw, sw):
+    """[(region, tag, array instance, words, has an enable flop)]: the flip-flop arrays of sl_sram_dffram.v"""
+    out = []
+    for region, key, tag in REGIONS:
+        a = aw[key]
+        if a == 12 and sw["OF_HARDEN_IMEM_FF"] in (2048, 4096):
+            out.append((region, tag, "u_ff_lo", 512, False))
+            if sw["OF_HARDEN_IMEM_FF"] == 4096:
+                out.append((region, tag, "u_ff_hi", 512, False))
+        elif a == 10 and sw["OF_HARDEN_DMEM_FF"] in (256, 512, 1024):
+            out.append((region, tag, "u_ff", sw["OF_HARDEN_DMEM_FF"] // 4, False))
+        elif a == 9 and sw["OF_HARDEN_EXPRAM_FF"] == 512:
+            out.append((region, tag, "u_ff", 128, True))
+    return out
+
+
+def offchain_spec(outputs):
+    """the --off-chain items of scan_membership.py for this build: [(item text, what it is)]"""
+    aw, sw, _ = memory_records(outputs)
+    items = [("%s=%d" % CFG_OFFCHAIN, "the configuration block's mode-capture cells")]
+    if not sw.get("OF_HARDEN_FF_SCAN", 0):
+        for region, tag, arr, words, en in ff_arrays(aw, sw):
+            bits = words.bit_length() - 1
+            items.append((r"re:%s\w*u_sram[_/]g_\w+\.%s[_/]m[_/]a_q_reg\[=%d" % (tag, arr, bits),
+                          "the address register of the %s's %d-word flip-flop array %s" % (region, words, arr)))
+    return items
+
+
 def totals(plan):
     t = dict.fromkeys(MEM_CELLS, 0)
     for _, _, blocks, _ in plan:
@@ -318,6 +363,10 @@ def main(argv):
             print(k or "none")
         elif cmd == "memories":
             memories(outs)
+        elif cmd == "offchain":
+            print(",".join(i for i, _ in offchain_spec(outs)))
+            for i, w in offchain_spec(outs):
+                print("  %s: %s" % (i, w), file=sys.stderr)
         elif cmd == "chain" and "db" in a:
             print("build_config.py: database %s" % a["db"])
             print("                 outputs  %s%s" % (outs, " (another build's than this tree's: CHAIN_DB)" if a["other"] else ""))
