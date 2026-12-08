@@ -32,7 +32,7 @@ module tb_xip_flash;
   wire pad_csb = xip_en ? csb : 1'b1;
   wire pad_sck = xip_en ? sck : 1'b0;
   wire pad_io0 = xip_en ? mosi : 1'b0;
-  spiflash_model #(.FILE("flash.hex")) u_flash (.csb(pad_csb), .clk(pad_sck), .io0(pad_io0), .io1(miso), .io2(1'b1), .io3(1'b1));
+  spiflash_model #(.FILE("flash.hex"), .TIMING_CHECKS(1)) u_flash (.csb(pad_csb), .clk(pad_sck), .io0(pad_io0), .io1(miso), .io2(1'b1), .io3(1'b1));
   pulldown (miso);                              // a released data line reads 0 here
 
   integer errors = 0, checks = 0, brk = 0, waits, max_seq = 0, max_jump = 0, n_csb_falls = 0;
@@ -79,7 +79,31 @@ module tb_xip_flash;
     end
   endtask
 
-  integer i, n0;
+  // Transfers with no idle cycle between them, as the processor makes them: the address phase of each is in the
+  // last cycle of the data phase before it. kind: 0 the next word, 1 the same word, 2 anywhere, 3 the word before.
+  reg [23:0] b_addr [0:63];
+  integer    b_n;
+  task burst;
+    integer k;
+    reg [31:0] want;
+    begin
+      hsel <= 1'b1; htrans1 <= 1'b1; hwrite <= 1'b0; haddr <= {4'h0, b_addr[0]};
+      @(posedge clk); while (!hreadyout) @(posedge clk);
+      for (k = 0; k < b_n; k = k + 1) begin
+        if (k + 1 < b_n) haddr <= {4'h0, b_addr[k + 1]};
+        else begin hsel <= 1'b0; htrans1 <= 1'b0; end
+        @(posedge clk); while (!hreadyout) @(posedge clk);
+        want = expect_word(b_addr[k]);
+        checks = checks + 1;
+        if (hrdata !== want) begin
+          errors = errors + 1;
+          if (errors <= 10) $display("FAIL burst: transfer %0d of %0d, flash 0x%06h reads %08h, expected %08h", k, b_n, b_addr[k], hrdata, want);
+        end
+      end
+    end
+  endtask
+
+  integer i, j, n0;
   reg [23:0] a;
   initial begin
     if ($value$plusargs("BREAK=%d", brk)) ;
@@ -130,6 +154,24 @@ module tb_xip_flash;
       rd_chk(a, "random", 1);
       if ($random & 1) rd_chk(a + 4, "random + 4", 0);
       if (($random & 7) == 0) repeat ($random & 31) @(posedge clk);     // idle cycles: the controller reads ahead
+    end
+    // bursts without idle cycles: straight runs, and mixes of next / same / anywhere / the word before
+    for (i = 0; i < 16; i = i + 1) b_addr[i] = 24'h004000 + 4 * i;
+    b_n = 16; burst;
+    for (j = 0; j < 150; j = j + 1) begin
+      b_n = 2 + ($random & 15);
+      a = $random & 24'h00FFFC;
+      for (i = 0; i < b_n; i = i + 1) begin
+        case ($random & 7)
+          0, 1, 2, 3: a = a + 4;
+          4:          a = a;
+          5, 6:       a = $random & 24'h00FFFC;
+          7:          a = a - 4;
+        endcase
+        b_addr[i] = a & 24'h00FFFC;
+      end
+      burst;
+      if (($random & 3) == 0) repeat ($random & 127) @(posedge clk);
     end
     // a write to the window changes nothing and does not wait
     ahb(1'b1, 28'h0002040, 32'hDEADBEEF, got, waits);

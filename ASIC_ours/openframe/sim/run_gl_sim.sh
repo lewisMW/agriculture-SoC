@@ -340,6 +340,7 @@ case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 a
 if [ "${FLASH:-}" = xip ] || [ -n "${XIP_TEST:-}" ]; then
     [ -n "${SMALL_SW:-}" ] || { echo "FLASH=xip and XIP_TEST need SMALL_SW=1"; exit 2; }
     [ -n "${FLASH:-}" ] || { echo "XIP_TEST needs FLASH (boot, memfault, ...)"; exit 2; }
+    DEFS="$DEFS +define+OF_FLASH_TIMING"        # the flash model's timing checks (spiflash_model.v)
 fi
 case "${FLASH:-}" in none|upload|rescue|busy|staleskip)
     # The first two words of the instruction memory, which the ROM reads before it

@@ -4,9 +4,10 @@
 # (tb_xip_flash.v). Icarus Verilog (iverilog and vvp on PATH); no licence, a few seconds.
 #
 # Usage: ./run_xip_unit.sh <run_dir>
-# Runs the bench at the board's 10 MHz and at the 30 ns clock the chip is timed for, then the two negative
-# controls (a flash that returns one wrong bit; a wrong expectation), which must FAIL. Exits 0 when all four did
-# what they must.
+# Runs the bench at the board's 10 MHz and at the 30 ns clock the chip is timed for, then the three negative
+# controls (a flash that returns one wrong bit; a wrong expectation; an 8 ns clock, at which the flash's clock is
+# high for less than the model's 9 ns limit: its timing checks must speak), which must FAIL. Exits 0 when all five did what
+# they must.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
@@ -40,5 +41,7 @@ one board_10MHz   PASS vvp -n xip_unit.vvp
 one timed_30ns    PASS vvp -n xip_unit.vvp +HALF=15
 one neg_flash_bit FAIL vvp -n xip_unit_bad.vvp
 one neg_expect    FAIL vvp -n xip_unit.vvp +BREAK=2
+one neg_timing    FAIL vvp -n xip_unit.vvp +HALF=4
+grep -a -m2 "flash timing" neg_timing.log | sed 's/^/    /' 
 [ $rc = 0 ] && echo "run_xip_unit: PASS" || echo "run_xip_unit: FAIL"
 exit $rc

@@ -19,11 +19,16 @@
 // take effect when CSB rises, at once.
 // Timing: the output changes TV ns after the falling edge and is released TDIS
 // ns after CSB rises.
-// Timing checks on what the part is given (TIMING_CHECKS = 1, the default), each
-// failure one line "[OPENFRAME] ERROR: flash timing: ..." (the first 8) and one
-// more in timing_errors. The limits are parameters, in ns, set to the W25Q32JV's
-// figures or stricter (as the boot ROM's review of 5 Dec has them; check them
-// against the datasheet of the part fitted):
+// Timing checks on what the part is given, with TIMING_CHECKS = 1: each failure
+// one line "[OPENFRAME] ERROR: flash timing: ..." (the first 8) and one more in
+// timing_errors. They are OFF unless OF_FLASH_TIMING is defined (run_gl_sim.sh
+// defines it for the runs of a program from the flash, FLASH=xip and XIP_TEST;
+// the flash read block's unit bench sets the parameter): a reset pin pulsed in
+// the middle of a transfer takes the select and the clock away together, which
+// the part does not mind in a read and which these checks would report. The
+// limits are parameters, in ns, set to the W25Q32JV's figures or stricter (as
+// the boot ROM's review of 5 Dec has them; check them against the datasheet of
+// the part fitted):
 //   TSHSL   CSB high between two commands (10; TSHSL_W, 50, after a program,
 //           erase or write-enable command)
 //   TSLCH   CSB low before the first rising clock edge (5)
@@ -60,7 +65,11 @@ module spiflash_model #(
   parameter FILE = "",
   parameter real TV = 7.0,
   parameter real TDIS = 9.0,
+`ifdef OF_FLASH_TIMING
   parameter integer TIMING_CHECKS = 1,
+`else
+  parameter integer TIMING_CHECKS = 0,
+`endif
   parameter real TSHSL = 10.0, parameter real TSHSL_W = 50.0,
   parameter real TSLCH = 5.0,  parameter real TCHSH = 5.0,
   parameter real TCLH = 9.0,   parameter real TCLL = 9.0,
