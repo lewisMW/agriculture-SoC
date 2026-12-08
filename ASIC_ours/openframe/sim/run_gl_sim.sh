@@ -140,7 +140,9 @@
 #      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
 #      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
 #      ROM's lines arrive whole there: "nanosoc OpenFrame boot", the FLASH line,
-#      and "REMAP->IMEM0" where a program is started;
+#      and "REMAP->IMEM0" where a program is started from the instruction memory
+#      (a program run in place from the flash has "flash: in place" as the ROM's
+#      last line, and a remap line then fails the run);
 #      PINRESET=<ns> pulses the reset pin at that time, PINRESET=remap0 when REMAP
 #      falls for the first time (the ROM starts a program, or stops). With
 #      FLASH=skip the ROM must then load from the flash: the skip word counts once;
@@ -761,9 +763,20 @@ if [ -n "${PINRESET:-}" ]; then
         grep -a -q "^flash: loaded" "$RL" || { echo "    ERROR: the skip word still counted after the pin reset"; exit 1; }
     fi
 fi
+# A program run IN PLACE from the flash (FLASH=xip, or XIP_TEST with XIP_EXPECT): the ROM says
+# "flash: in place" and starts it where it is; it never remaps to the instruction memory
+# (sw/bootrom/of_boot.c: xip_run starts the program itself; "REMAP->IMEM0" is printed only on
+# the way to a program in the instruction memory). So that line must NOT come, in any mode.
+INPLACE=; [ "$EXPECT" = "flash: in place" ] && INPLACE=1
+if [ -n "$INPLACE" ]; then
+    grep -a -q -e '^REMAP->IMEM0' -e '^\[UART2\] "REMAP->IMEM0' "$RL" \
+        && { echo "    ERROR: the ROM said REMAP->IMEM0 although the program was to run in place from the flash"; exit 1; }
+fi
 if [ -n "${BOARD:-}" ]; then
-    # the ROM's lines on UART2, whole
-    LAST="REMAP->IMEM0\""; [ -n "$STOPS" ] && LAST="$EXPECT"
+    # the ROM's lines on UART2, whole: its banner, the line of what it found, and its LAST line:
+    # "REMAP->IMEM0" where it starts a program in the instruction memory; "flash: in place"
+    # where it runs one from the flash (no remap line is owed then); its stop line where it stops
+    LAST="REMAP->IMEM0\""; [ -n "$STOPS" ] && LAST="$EXPECT"; [ -n "$INPLACE" ] && LAST="$EXPECT"
     for L in "nanosoc OpenFrame boot\"" "$EXPECT" "$LAST"; do
         grep -a -q "^\[UART2\] \"$L" "$RL" || { echo "    ERROR: UART2 did not carry \"${L%\"}\""; exit 1; }
     done
