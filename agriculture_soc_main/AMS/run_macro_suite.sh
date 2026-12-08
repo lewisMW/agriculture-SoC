@@ -13,7 +13,9 @@
 # There is no behavioural (Verilog-AMS) view of the macros, and no extracted
 # netlist in AMS/spice yet: "sch" is the one configuration. A test is clean iff
 # spectre completes with 0 errors, the firmware passes, and the log has no
-# "SENSING_CHECK FAIL" line. Logs: macro_<cfg>_<test>.log in the repo root
+# "SENSING_CHECK FAIL" line nor "AMSMON FAIL" line (the shim checks every
+# conversion against the ideal code of its input, sar_ams_shim.vams AMSMON).
+# Logs: macro_<cfg>_<test>.log in the repo root
 # (or in MACRO_SUITE_OUT, with the negative control's netlists);
 # per-test sim logs under nanosoc/simulate/sim/<test>/logs.
 # The nanosoc simulation builds one converter (accelerator_subsystem leaves
@@ -95,6 +97,7 @@ fin_of() {
   esac
 }
 DEFS="+define+SENSING_CHECK"
+NBAD=0
 [ "${MACRO_SUITE_DEBUG:-0}" = 1 ] && DEFS="$DEFS +define+SENSING_DEBUG"
 
 run_one() {  # $1 test, $2 amsd file, $3 log tag
@@ -111,10 +114,23 @@ run_one() {  # $1 test, $2 amsd file, $3 log tag
   printf "  inventory    : %s\n" "$(grep -m1 -A3 'Circuit inventory' $L | grep -oE '(bsim4|capacitor|resistor) +[0-9]+' | tr -s ' ' | paste -sd, -)"
   printf "  xrun errors  : %s\n" "$(grep -cE '\*E,' $L)"
   printf "  CHECK fails  : %s\n" "$(grep -c 'SENSING_CHECK FAIL' $L)"
+  printf "  AMSMON       : %s conversions, %s outside the ideal code +- the shim's AMS_TOL_LSB\n" "$(grep -c '^AMSMON t=.* CONV ' $L)" "$(grep -c '^AMSMON FAIL' $L)"
+  grep '^AMSMON FAIL' $L | head -2 | sed 's/^/    /'
   grep 'SENSING_CHECK FAIL' $L | head -2 | sed 's/^/    /'
   printf "  samples seen : %s\n" "$(grep 'SENSING_CHECK:' $L | tail -1)"
   printf "  firmware     : %s\n" "$(grep -v SENSING_CHECK $L | grep -oE 'Test Passed!|PSLVERR_TEST: PASS \(no hang\)|[Tt]est [Ff]ail[^\"]*|FAIL[^\"]*|did not acquire' | head -1)"
   printf "  time         : %s\n" "$(grep -oE 'Time used: CPU = [0-9.]+ s, elapsed = [0-9.]+ s' $L | head -1)"
+  # the verdict: spectre without errors, no xrun error, the firmware's pass line,
+  # no SENSING_CHECK FAIL, no AMSMON FAIL, and at least one conversion checked
+  # when the test converts at all
+  local ok=1
+  grep -qE 'spectre completes with 0 errors' $L || ok=0
+  [ "$(grep -cE '\*E,' $L)" = 0 ] || ok=0
+  grep -v SENSING_CHECK $L | grep -qE 'Test Passed!|PSLVERR_TEST: PASS' || ok=0
+  [ "$(grep -c 'SENSING_CHECK FAIL' $L)" = 0 ] || ok=0
+  [ "$(grep -c '^AMSMON FAIL' $L)" = 0 ] || ok=0
+  if [ $ok = 1 ]; then echo "  verdict      : clean"; else echo "  verdict      : NOT CLEAN"; fi
+  RUN_OK=$ok
 }
 
 if [ "${NEG:-0}" = 1 ]; then
@@ -135,10 +151,13 @@ if [ "${NEG:-0}" = 1 ]; then
       -e "s#\$ACCELERATOR_DIR/AMS/spice/sar_macro_hv.$CFG.scs#$OUT/neg_sar_macro_hv.$CFG.scs#" "$XSRC" > "$OUT/neg_amsd.scs"
   echo "##################### NEGATIVE CONTROL ($CFG, latch_out inverted; expect FAILs) #####################"
   run_one adc_trigger_test "$OUT/neg_amsd.scs" "neg_$CFG"
+  if [ "$RUN_OK" = 1 ]; then echo "  NEGATIVE CONTROL NOT CAUGHT"; NBAD=$((NBAD + 1)); else echo "  negative control caught"; fi
 fi
 
 for T in $TESTS; do
   echo "##################### $CFG: $T #####################"
   run_one "$T" "$XSRC" "$CFG"
+  [ "$RUN_OK" = 1 ] || NBAD=$((NBAD + 1))
 done
-echo "SUITE_DONE"
+echo "SUITE_DONE: $NBAD not clean"
+[ "$NBAD" = 0 ]

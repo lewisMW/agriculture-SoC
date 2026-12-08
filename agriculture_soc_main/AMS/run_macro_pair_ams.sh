@@ -6,6 +6,8 @@
 #
 # Usage:  BUILD=<dir> ./run_macro_pair_ams.sh [extra xrun args, e.g. +cal]
 #   SAR_ADC_V  the converter file (default ADC/sar_adc.v)
+#   AMSD       the binding of the macros (default amsd_sky130_macro_sch.scs), e.g. a
+#              netlist with a comparator offset for a negative control
 # Requires Xcelium AMS + Spectre and the sky130 models (SKY130), as
 # run_wrapper_ams.sh. Pass: "=== MACRO_PAIR_AMS: N PASSED, 0 FAILED ===".
 # -----------------------------------------------------------------------------
@@ -29,6 +31,6 @@ xrun -64bit -ams -clean -timescale 1ns/1ps \
   "$REPO/analog/cadence/sar_adc/sarlogic/functional/verilog.v" \
   "$SD/sar_ams_shim.vams" \
   "$SD/tb_macro_pair_ams.v" \
-  "$SD/amsd_sky130_macro_sch.scs" \
+  "${AMSD:-$SD/amsd_sky130_macro_sch.scs}" \
   -top tb_macro_pair_ams \
   -access +r "$@"
