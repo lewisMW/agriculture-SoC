@@ -139,6 +139,7 @@ for b in ${DEADMEM:-}; do
         *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram"; exit 2;;
     esac
 done
+export -n DEADMEM 2> /dev/null      # (run_gl_sim.sh has the option too: the bench is named once, here)
 if [ "$MODE" = sdf ]; then export XRUN_OPTS="${XRUN_OPTS--nonotifier} $MON"
 else                       export XRUN_OPTS="${XRUN_OPTS:-} $MON"; fi
 

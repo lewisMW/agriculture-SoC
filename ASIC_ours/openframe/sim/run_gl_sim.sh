@@ -117,11 +117,19 @@
 #      XIP_TEST=<program> (with FLASH=boot and the like, and SMALL_SW=1) a second
 #      program, linked with ../sw/openframe_xip.ld, is put into the flash beside
 #      the first (mkflashimg.py --xip): the one the boot ROM runs straight from
-#      the flash where it cannot start the first; XIP_LD=<script> links it with
+#      the flash where it cannot start the first (with FLASH=prog FLASH_TOOL=1
+#      the programming tool writes both, flashprog.py --xip);
+#      XIP_EXPECT=1 says that the ROM must do so in this run: the line the run
+#      needs is then "flash: in place" (and the flash program's own pass line);
+#      XIP_LD=<script> links it with
 #      another script of ../sw (openframe_xip_ff.ld: its data and stack in the
 #      data memory's flip-flop part); XIP_BAD=1 (with XIP_TEST, or with
 #      FLASH=xip) then makes one bit of that program wrong in the flash: the
 #      ROM must not start it;
+#      DEADMEM="<blocks>" holds the read data of memory blocks at 0 from time 0
+#      (of_dead_mem.sv; any of dmem imem_lo imem_hi expram, separated by spaces
+#      or commas; the blocks as models, not MEM_GATES): a chip whose blocks do
+#      not work. run_board_sim.sh has the same option and passes it its own way;
 #      BOARD=1 holds the mode strap high with the host still connected: FT1248
 #      and UART2, the board's setting. UART2's pad is decoded (of_boot_mon in
 #      spiflash_model.v, 260 clock cycles a bit), and the run also fails unless the
@@ -379,6 +387,19 @@ esac
 # BOARD, PINRESET, DBGRESET: of_boot_mon as a second top-level module, told what to do by plusargs
 [ -n "${BOARD:-}" ] && MON="$MON +OF_STRAP_HI"
 case "${PINRESET:-}" in "") ;; remap0) MON="$MON +OF_NRST_ON_REMAP0";; *) MON="$MON +OF_NRST_AT_NS=$PINRESET";; esac
+# DEADMEM: of_dead_mem as one more top-level module, with the blocks to kill
+XDEAD=
+if [ -n "${DEADMEM:-}" ]; then
+    [ -n "${MEM_GATES:-}" ] && { echo "DEADMEM needs the memory blocks as models (no MEM_GATES)"; exit 2; }
+    XDEAD="$SD/of_dead_mem.sv -top of_dead_mem"
+    for b in ${DEADMEM//,/ }; do
+        case "$b" in
+            dmem|imem_lo|imem_hi|expram) XDEAD="$XDEAD +OF_KILL_$(echo "$b" | tr a-z A-Z)";;
+            *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram"; exit 2;;
+        esac
+    done
+fi
+[ -n "${XIP_EXPECT:-}" ] && { [ -n "${XIP_TEST:-}" ] || { echo "XIP_EXPECT needs XIP_TEST"; exit 2; }; EXPECT="flash: in place"; }
 case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
 case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 and DBGRESET need RTL=1"; exit 2; };; esac
 [ "${FLASH:-}" = xip ] || XIN=
@@ -476,7 +497,7 @@ PYEOF
     fi
     if [ "$FLASH" = prog ] && [ -n "${FLASH_TOOL:-}" ]; then
         # the programming tool's own transfers (against its flash model), replayed through the chip
-        python3 "$SD/../sw/flashprog.py" "$OPENFRAME_GL_RUN/image.hex" --trace "$OPENFRAME_GL_RUN/flash_trace.txt" \
+        python3 "$SD/../sw/flashprog.py" "$OPENFRAME_GL_RUN/image.hex" ${XIP_TEST:+--xip "$RUN/$XIP_TEST/image.hex"} --trace "$OPENFRAME_GL_RUN/flash_trace.txt" \
             || { echo "sw/flashprog.py --trace failed"; exit 2; }
         DEFS="$DEFS +define+OF_FLASH_PROG_TRACE"
     fi
@@ -552,7 +573,7 @@ GMON=""; [ -z "${NO_GLITCH_MON:-}" ] && GMON="$SD/adc_glitch_mon.sv -top adc_gli
 echo "=== $KIND $TEST ${MODE:+($MODE, ${SDF_CORNER:-slow} corner) }${MEM_GATES:+memories as gate netlists }${FLASH:+flash: $FLASH }-> $OPENFRAME_GL_RUN  ($(date '+%F %T'))"
 make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" run_xr TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
      TBENCH_VC="$FLIST" DESIGN_VC="$FLIST" TB_TOP=nanosoc_tb ${MKARGS[@]+"${MKARGS[@]}"} \
-     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XOPTS:-${XRUN_OPTS:-}} +sar_macro_report ${GMON:-}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
+     EXTRA_DEFINES="$DEFS" XRUN_EXTRA_SRC="-exit $XIN ${XUP:-} ${MON:+-top of_boot_mon $MON} ${XDEAD:-} ${XOPTS:-${XRUN_OPTS:-}} +sar_macro_report ${GMON:-}" ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$LOG" 2>&1
 echo "    make exit $? (log: $LOG)"
 # A program that does not fit the chip's memories fails to link, and the software
 # build then copies the test directory's previous image into the run and still
