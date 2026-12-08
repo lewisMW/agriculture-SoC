@@ -64,9 +64,9 @@ stack is `_dither_mean`'s, 112 bytes plus `_convert`'s 8 (gcc's stack-usage repo
 **Tested:** `../sim/run_adc_dither.sh <run_dir>` runs `testcodes/of_adc_dither` on the four-converter chip's RTL,
 with the macros' behavioural model in its external-input mode (`../sim/of_adc_input_mon.sv` drives the inputs by
 channel) and set as the extracted macros measured: **the core's trim law, 2.1 mV a unit, set explicitly by plusargs**
-(`+sar_macro_trim_law=1 +sar_macro_vtrim_unit=2.1e-3`: the model's default in this tree is still the linear
-5 mV-a-code law, which this test must not use), the +1.46 % gain, and a +45 mV comparator offset on converter 3,
-beyond the trim. 19 checks, on 8 Dec all passed: one conversion reads the same code (128) at 0.30 and 0.55 LSB, while
+(`+sar_macro_trim_law=1 +sar_macro_vtrim_unit=2.1e-3`; the model's default became this law on 8 Dec, before it
+was the linear 5 mV-a-code law, which this test must not use: the plusargs keep it independent of the default),
+the +1.46 % gain, and a +45 mV comparator offset on converter 3, beyond the trim. 19 checks, on 8 Dec all passed: one conversion reads the same code (128) at 0.30 and 0.55 LSB, while
 the 17-point dithered mean moves +0.23 code on every lane (7 points: +0.14); the override registers and the trims are
 restored; converter 3's calibration ends at its end stop and its offset is measured digitally as 45.3 mV; +1.000 V
 then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
@@ -176,3 +176,36 @@ block with a fault (a dead data memory, one stuck bit in one word of expansion R
 instruction memory's upper block, all five dead); the converter procedures write the register sequence above to a
 stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself, a
 probe, and SWD on this layout (not simulated; the host link was, see `../BOARD.md`).
+
+### A program for a chip whose data memory does not work: `openframe_expram.ld`
+
+The boot ROM keeps its stack in the data memory, so a chip whose data memory does not work never starts a program by
+itself; a debug probe can (`of_start_romless`). The program must then keep out of the data memory: link it with
+`openframe_expram.ld` (`LINKER_SCRIPT=` in the test's make variables; `OF_LD=` for `../sim/run_gl_sim.sh` and
+`../sim/run_board_sim.sh`). Its data and bss go to expansion RAM L (0x80000000, 512 bytes), its stack to expansion
+RAM H (0x90000000, all 512 bytes), and its code, constants and initialised data must fit the instruction memory's
+lower 2 kbyte, so it also runs with the upper block dead.
+
+`testcodes/of_logger_expram` is the logger so built (`testcodes/of_logger_expram_sim` with the simulation's RTC
+prescaler). It refers to a symbol only this linker script defines, so a link with another script fails; and it
+replaces the C library's `exit()` (the logger never returns), which drops `exit` and the library's 96-byte
+reentrancy block.
+
+| Build | Instruction memory | Data memory | Expansion RAM L / H |
+|---|---|---|---|
+| `of_logger`, `openframe.ld` | 2,036 bytes (code 1,928, initialised data 108) of 4,096 | 148 bytes of data and bss, the stack above (384 kept free) | - |
+| `of_logger_expram`, `openframe_expram.ld` | 1,896 bytes (code 1,884, initialised data 12) of the lower 2,048 | none | 52 bytes / the stack, 512 |
+| the same without the `exit()` replacement | 2,036 bytes (the simulation build: 2,048, exactly the lower 2 kbyte) | none | 148 bytes / 512 |
+
+So the variant costs no code: 140 bytes less, with 152 bytes left under the 2 kbyte (140 in the simulation build,
+1,908 bytes). What it costs is RAM: 512 bytes
+of stack in place of up to 876, and no data memory at all.
+
+**Tested (RTL, the board's conditions, 8 Dec, on the tree merged with the tape-out branch):**
+`ROMLESS=1 DEADMEM="dmem imem_hi" RTL=1 ../sim/run_board_sim.sh - <dir> of_logger_expram_sim`: the data memory and
+the instruction memory's upper block read 0 from time 0 (`../sim/of_dead_mem.sv` forces their read data), REMAP is
+held at 0 so that the processor takes the image's own vectors from the instruction memory and the boot ROM never
+runs (the bench's stand-in for the probe's start: the SWD path itself is not simulated). PASS: the logger's six
+lines on UART2 in the strict format (its mode line, the converters, t=10 to t=40), no framing error, no line from
+the ROM. Control: the ordinary logger (`openframe.ld`) started the same way with nothing dead: PASS. Negative
+control: the ordinary logger with the data memory dead: not one line, FAIL as it must.

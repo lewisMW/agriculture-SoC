@@ -44,7 +44,21 @@
 #      EXPECT_FAIL=1        a negative test: exits 0 only if the result is FAIL
 #                           because the program, loaded and started, printed
 #                           not one line on UART2;
-#      TIMEOUT_NS           as run_gl_sim.sh (default here 400000000).
+#      TIMEOUT_NS           as run_gl_sim.sh (default here 400000000);
+#      ROMLESS=1            (RTL only) a start without the boot ROM, as a debug
+#                           probe does it on a chip whose data memory does not
+#                           work (../BOARD.md, "A chip whose memories do not
+#                           work"): of_dead_mem.sv holds REMAP at 0 from time 0,
+#                           so the processor takes the image's own vectors from
+#                           the instruction memory (preloaded; the flash is not
+#                           read) and the ROM never runs. The SWD path itself is
+#                           not simulated. PASS as above, except that not one
+#                           line may come from the ROM;
+#      DEADMEM="<blocks>"   with ROMLESS: the blocks whose read data is held at
+#                           0 from time 0, any of dmem imem_lo imem_hi expram
+#                           (default dmem); "" for none;
+#      OF_LD=<script>       the program's linker script (run_gl_sim.sh); with
+#                           ROMLESS the default is ../sw/openframe_expram.ld.
 # Exits 0 on PASS (with EXPECT_FAIL=1: on the expected FAIL), 1 otherwise, 2
 # when nothing was simulated.
 # =====================================================================
@@ -58,12 +72,26 @@ if [ -d "$SD/../sw/testcodes/$TEST" ]; then
     export MAKE_ARGS="PROJ_SW_DIR=$(cd "$SD/../sw/testcodes" && pwd) ${MAKE_ARGS:-}"
     export SMALL_SW="${SMALL_SW-1}"
 fi
-export FLASH=boot
 export CLK_HALF_NS="${CLK_HALF_NS:-50}"
 export TIMEOUT_NS="${TIMEOUT_NS:-400000000}"
 unset NOHOST            # run_gl_sim.sh's own no-host run stops when the program starts
 MON="$SD/of_board_mon.sv -top of_board_mon +define+OF_BOARD_LINES=$NEED"
 MON="$MON +define+OF_BOARD_SILENT_MS=${BOARD_SILENT_MS:-30} +define+OF_BOARD_FLOAT=${BOARD_FLOAT:-1}"
+NDEAD=0
+if [ -n "${ROMLESS:-}" ]; then
+    [ -n "${RTL:-}" ] || { echo "ROMLESS=1 needs RTL=1"; exit 2; }
+    export FLASH=skip                   # the image preloaded into the instruction memory
+    export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}"
+    MON="$MON +define+OF_BOARD_ROMLESS $SD/of_dead_mem.sv -top of_dead_mem +OF_ROMLESS"
+    for b in ${DEADMEM-dmem}; do
+        case "$b" in
+            dmem|imem_lo|imem_hi|expram) MON="$MON +OF_KILL_$(echo "$b" | tr a-z A-Z)"; NDEAD=$((NDEAD + 1));;
+            *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram"; exit 2;;
+        esac
+    done
+else
+    export FLASH=boot
+fi
 if [ "$MODE" = sdf ]; then export XRUN_OPTS="${XRUN_OPTS--nonotifier} $MON"
 else                       export XRUN_OPTS="${XRUN_OPTS:-} $MON"; fi
 
@@ -81,7 +109,7 @@ fi
 
 KIND="gate level${MODE:+, $MODE}"; [ -n "${RTL:-}" ] && KIND=RTL
 echo "=== board mode: $TEST ($KIND), $(sed -n 's/^mkflashimg: //p' "$OUT")"
-grep -a -E "^\[BOARD\]|^\[OPENFRAME\] (ERROR|pad configuration)" "$RL"
+grep -a -E "^\[BOARD\]|^\[DEADMEM\]|^\[OPENFRAME\] (ERROR|pad configuration)" "$RL"
 
 why=""
 fail () { why="${why:+$why; }$1"; }
@@ -91,16 +119,25 @@ NPL="$(prog | wc -l)"
 NOK="$(prog | grep -a -c -E -e "${EXPECT_RE:-^}")"
 # the program was loaded and started, and not one line came out of UART2
 SILENT=; rom "flash: loaded" && [ "$NPL" = 0 ] && SILENT=1
-if [ -n "$SILENT" ]; then
+[ -n "${ROMLESS:-}" ] && [ "$NPL" = 0 ] && SILENT=1
+if [ -n "$SILENT" ] && [ -n "${ROMLESS:-}" ]; then
+    fail "the program printed nothing on UART2: started without the boot ROM, with DEADMEM=\"${DEADMEM-dmem}\" (a program that needs a dead block stops before its first line)"
+elif [ -n "$SILENT" ]; then
     fail "the program printed nothing on UART2. A program that prints through UartStdOutInit() and UartPutc(), as the test programs do, is a host-link program: with no host no character ever leaves the stream port and the program waits there for ever. On the board, print through sw/board_uart.h"
 elif [ "$NPL" -lt "$NEED" ]; then
     fail "the program printed $NPL lines, $NEED wanted"
 elif [ "$NOK" -lt "$NPL" ]; then
     fail "$((NPL - NOK)) of the program's $NPL lines do not match \"$EXPECT_RE\""
 fi
-for l in "nanosoc OpenFrame boot" "flash: loaded" "REMAP->IMEM0"; do
-    rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
-done
+if [ -n "${ROMLESS:-}" ]; then
+    grep -a -q "^\[BOARD\] UART2 rom :" "$RL" && fail "a line came from the boot ROM: the start without it did not take"
+    grep -a -q "^\[DEADMEM\] start without the boot ROM" "$RL" || fail "of_dead_mem did not hold REMAP"
+    [ "$(grep -a -c "^\[DEADMEM\] .* read" "$RL")" = "$NDEAD" ] || fail "of_dead_mem did not kill the $NDEAD block(s) asked for"
+else
+    for l in "nanosoc OpenFrame boot" "flash: loaded" "REMAP->IMEM0"; do
+        rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
+    done
+fi
 grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration check did not pass"
 grep -a -q "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" && fail "errors (above)"
 

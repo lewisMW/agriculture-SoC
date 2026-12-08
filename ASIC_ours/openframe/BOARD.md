@@ -249,7 +249,10 @@ has the procedures below; `sw/README.md` has the commands.
   `of_adc_calibrate`, `of_adc_override`, `of_adc_drain`.)
 - **A program started without the ROM:** `of_start_romless image.bin`: halt, load the image at 0x20000000, write 0
   to REMAP (0x4001F000), set SP and PC from the image's first two words, resume. With a dead data memory the program
-  must keep its data and stack out of it (`sw/README.md`). A reset runs the ROM again, which stops.
+  must keep its data and stack out of it: link it with `sw/openframe_expram.ld` (data in expansion RAM L, the stack
+  in H, code within the instruction memory's lower 2 kbyte); `sw/testcodes/of_logger_expram` is the logger so built
+  (1,896 bytes). At RTL, started this way with the data memory and the upper instruction block reading 0, it logs
+  normally, where the ordinary logger prints nothing (`sw/README.md`). A reset runs the ROM again, which stops.
 
 What has been simulated and what has not: the same register sequence over the **host link** (gate level, the layout's
 netlist, the coordinator's run of 8 Dec) gave, with the data, instruction and expansion memories all reading 0, the

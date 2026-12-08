@@ -40,7 +40,9 @@
  *                           without it, the thick-oxide ones only
  *
  * Build it for the real memories, 4 kbyte and 1 kbyte (../../openframe.ld):
- * sim/run_board_sim.sh does. It is about 1.9 kbyte.
+ * sim/run_board_sim.sh does. It is about 1.9 kbyte. For a chip whose data
+ * memory does not work, ../of_logger_expram is this file linked for the
+ * expansion RAMs and started by a debug probe.
  */
 #ifdef CORTEX_M0
 #include "CMSDK_CM0.h"
