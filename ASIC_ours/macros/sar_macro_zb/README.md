@@ -3,7 +3,19 @@
 `sar_macro_z` (`../sar_macro_z/README.md`: the thick-oxide ADC macro with an
 on-chip zero) plus ONE transistor. Same outline (293.795 × 569.32 µm), the same
 36 pins in the same places, the same three supplies, the same rule for the
-logic. To the chip it is `sar_macro_z` under another name.
+logic. To the chip it is `sar_macro_z` under another name. What the transistor
+changes can be read two ways, and both are true: it takes out an error at the
+bottom of the input range (a P input near 0 V on silicon with a slow PMOS and
+a fast NMOS), so on the schematic it is up to 2.85 LSB nearer the ideal than
+`sar_macro_hv` and never more than 0.14 LSB from it; but that error has the
+opposite sign to the converter's gain error (about 1.5 %, the top plates'
+parasitic), so WITHOUT a gain calibration this macro reads up to 1.15 LSB
+further from the nominal value than `sar_macro_hv` in exactly those
+conversions, and the same as it everywhere else. With the two-point (offset
+and gain) calibration of the read library it is the one without a bend. Its
+cost: with both inputs at the supply on silicon with a fast PMOS the P top
+plate peaks at the supply + 0.85 V for 13 to 17 ns of such a conversion
+(`sar_macro_hv`: + 0.49 V for 0.8 µs).
 
 | Cell | Analog inputs | Digital pins |
 |---|---|---|
