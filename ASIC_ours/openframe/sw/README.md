@@ -320,6 +320,16 @@ flash returns 0 at once. While it is on, a read waits for the flash: about 64 cl
 last one and about 130 after a jump (plain single-bit reads, the flash's clock at half the system clock), so code
 runs some fifty times slower than from the instruction memory. The logger still prints a line in about 25 ms.
 
+**The system clock it works at: the board's 10 MHz, and not above about 20 MHz.** The flash's clock is the system
+clock divided by two (5 MHz on the board) and there is no slower setting. One path binds: the flash puts each bit
+out when its clock falls, and the block takes it one system-clock period later; inside that period go the chip's
+clock-to-pad delay, the pad, the flash's 6 to 7 ns, the board, the pad back and the path to the flop. The build
+bounds the two legs inside the chip at 30 ns each, which with the pads' worst figures (15 ns out into 90 pF, 2.1 ns
+in) guarantees 85 ns: inside the board's 100 ns. With the legs a layout usually gives (about 12 ns each) the limit
+is near 20 MHz; the build's own figures are in its pad timing report (sign-off's `FLASH_ROUND_TRIP` line). Do not run
+a program from the flash on a faster clock than that report allows. The ROM's own loader, which reads the flash
+through port pins at about 0.3 MHz, does not use this path.
+
 **What goes where in the flash.** The ordinary image (for the instruction memory) keeps flash address 0. The program
 to run from the flash stands at 0x2010, behind a 16-byte header at 0x2000 (`NXIP`, length, CRC-32, inverted length):
 `mkflashimg.py [ORDINARY] --xip PROGRAM` makes both, and `flashprog.py [ORDINARY] --xip PROGRAM` writes them (with
@@ -343,13 +353,102 @@ reaches 16 Mbyte). The tools refuse a program that was not linked for that place
 - A debug probe: `openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_start_xip; shutdown"`
   (hand-over on, header checked, MSP and PC from the program's first two words). Only on a chip with the block.
 
-**No interrupts.** While a program runs from the flash, address 0 is still the boot ROM (REMAP stays 1), so the
-processor's vectors are the ROM's, and those stop in a loop. Such a program polls: `testcodes/of_logger_xip` is the
+**No interrupts: a program run from the flash polls, and must not enable an interrupt (SysTick included).** While
+it runs, address 0 is still the boot ROM (REMAP stays 1), so the processor's vectors are the ROM's, and those stop
+in a loop. The vectors cannot be moved: this processor has no vector table offset register. Measured, not read:
+`testcodes/of_vtor_probe` writes 0x70002000 and then all ones to 0xE000ED08, where such a register would be, and
+reads 0 back both times with no bus error ("VTOR: none", chip RTL, 8 Dec). Such a program polls: `testcodes/of_logger_xip` is the
 logger built with `OF_LOGGER_POLL` (it looks at the sensing FIFO in a loop; no handler, no sleep). A fault in such a
 program ends in the ROM's loop; a watchdog or a reset starts the ROM again, which takes the same path.
 Trampolines in the ROM (its vector entries jumping through a table in the flash) were the alternative: 30 more
 vector entries and a stub in a ROM whose normal path must not change, against one `#define` in the program.
 
+**A chip on which no memory block works: `openframe_xip_ff.ld`. Use this script for the program you leave in the
+field.** Where the data memory is flip-flops (the memory wrapper's `OF_HARDEN_DMEM_FF`, 256 bytes at its top or
+more; the chip of 8 Dec has all of it in flip-flops), link the flash program with `openframe_xip_ff.ld`: its data, bss and stack are then in the data memory's top 256 bytes (0x30000300 to 0x300003FF, where the
+boot ROM's own stack is too), and nothing it needs is a pre-hardened block. The logger fits (52 bytes of data and
+bss, 160 kept for the stack). In the simulations: `XIP_LD=openframe_xip_ff.ld` beside `XIP_TEST=`.
+
+**Timing on the board, as simulated at 10 MHz.** Before `flash: in place` the ROM sums the program (about 15 ms for
+the logger's 1.9 kbyte). The line itself comes as its first letter, a pause of about 27 ms, then the rest: where the
+ROM would stop it prints on every channel it started with, and with no host the stream port holds each such line's
+first character until the ROM gives the port up (today's stop lines do the same). The flash program's own first
+character follows 50 to 70 ms later (`board_uart_init()` lets the ROM's characters out with a delay loop that is
+some fifty times slower from the flash). After that a line of the logger takes about 25 ms.
+
+**For a node that must start whatever has failed:** write BOTH images, `flashprog.py ORDINARY --xip PROGRAM`, the
+second linked with `openframe_xip_ff.ld`, before the node goes to the field. A healthy chip then runs the ordinary
+one from the instruction memory at full speed; a chip whose instruction memory has failed runs the second from the
+flash, and needs no memory block for it. With no second image such a chip stops at `memory: BAD SUM, stopped`.
+
+**Two surprises when the flash is written again.**
+- Writing only the ordinary image (`flashprog.py ORDINARY`, or a programmer on J7 that writes the first 8 kbyte)
+  leaves whatever program stands at 0x2000 in place, and it stays the ROM's fallback: should the ordinary image later
+  be damaged or erased, the ROM runs that older flash program (`flash: in place`) where the ROM of 8 Dec would have
+  stopped. `flashprog.py ORDINARY` says so when such a program is there. When the ordinary program changes, write
+  the flash program again with it (`flashprog.py ORDINARY --xip PROGRAM`), or remove it with
+  `flashprog.py --erase-xip` (the sector of its header erased) if the board is to have none.
+- Writing the flash with FLASH_PROG holds the chip in reset, and the instruction memory keeps what it held. If the
+  flash then holds only a flash program (no ordinary image), the ROM at the next RESET finds `flash: no image`,
+  finds the OLD program still in the instruction memory, and starts that (`REMAP->IMEM0`), not the flash program.
+  After writing a flash that has no ordinary image, power the board off and on (not only RESET): the memory then
+  holds nothing the ROM accepts, and it goes on to `flash: in place`. `flashprog.py --xip PROGRAM` alone ends by
+  saying so.
+
+**A flash left in its power-down.** A program may put the flash into deep power-down (0xB9). After a reset the boot
+ROM wakes it (0xAB, then 40 us) before it reads anything, the hand-over included, so the ROM's start is not
+affected. A debug probe that switches the hand-over on by itself meets a flash that may still be asleep: the block
+sends its own wake-up, but its first read command follows inside the part's 3 us wake-up time and is not heard.
+So a probe's start must read one word through the block and throw it away before it reads the header (a read at
+another address starts a new command, long after the wake-up time): `of_start_xip` does (`../sim/run_xip_unit.sh`
+shows the block's side of this, `tclsh openocd_xip_selftest.tcl` the procedure's).
+
 **What a program run from the flash must not do:** drive the flash's port pins (P1[8] to P1[11], P1[13], P1[14]:
 the pads are the block's, so nothing happens, and reads of those pins show the block's traffic); switch the
 hand-over off while it runs from the flash; put the flash into power-down.
+
+**What the flash sees.** While the block has the pads and is idle, the flash stays SELECTED: after a read the block
+keeps the select low and waits for the next word in sequence. So the flash draws its active current, not its
+standby current, for as long as a program runs from it. When the hand-over goes off (the ROM's "no good program"
+path) or the chip is reset in the middle of a read, the pads are let go at once: the select rises through the pad's
+pull-up and the clock and data lines are left where they were. The flash sees an unfinished read command, which it
+drops: nothing in it is written or erased, and no clock edge follows. Code that switches the hand-over off and on
+again leaves at least three clock cycles between the two writes (two writes one or two cycles apart can show the
+pads a runt of under 1 ns before the block's reset lands; nothing in the ROM or the tools does that).
+
+**Tested (8 Dec; the chip's RTL in the frame model with the flash model and its timing checks on, the block's pads
+through the real ports; runs of `../sim/run_board_sim.sh` unless said):**
+- The block alone, as the bus drives it: `../sim/run_xip_unit.sh <dir> [<gate netlist>]` (Icarus): 1,883 checks at a
+  100 ns and a 30 ns clock, at RTL and on the block's own gate netlist (flops starting unknown); a flash that returns
+  one wrong bit, a wrong expectation and an 8 ns clock (the flash's timing limits) each fail as they must.
+- The wrapper's pads: `../sim/run_wrapper_xip_eq.sh <dir>` (Icarus) against the wrapper before the feature (829b360
+  by default; a reference that already has the block is refused), with and without the second peripheral's switch,
+  200,000 random steps a run: no difference with the switch at 0; none with the switch at 1 and the hand-over 0; none
+  with FLASH_PROG high and the hand-over 0, 1 or unknown; with the hand-over on, GPIO 36, 37, 39-42 and no other. A
+  mutant wrapper (`WRAPPER=`, one pad's existing logic changed) fails.
+- A probe's start (`ROMLESS=1 XIP=1 ... of_logger_xip_sim`): the bench sets the hand-over bit, the stack pointer and
+  the entry; the logger's lines from the flash, no line from the ROM.
+- The ROM's start with only the flash program in the flash (`XIP=1 ... of_logger_xip_sim`): `flash: no image`,
+  `flash: in place`, the logger's lines.
+- A dead instruction memory (`XIP_TEST=of_logger_xip_sim DEADMEM=imem_lo ... of_logger_sim`): `memory: BAD SUM` three
+  times, `flash: in place`, the logger's lines; no `REMAP->IMEM0`.
+- Every memory block dead (`XIP_TEST=of_logger_xip_sim XIP_LD=openframe_xip_ff.ld
+  DEADMEM=dmem,imem_lo,imem_hi,expram ... of_logger_sim`, the data memory flip-flops): the same lines; the flash
+  program's data and stack in the flip-flops. Control: the data memory in blocks, dead: the ROM's banner at most.
+- A damaged flash program (`XIP_BAD=1`): `flash: BAD SUM at 0x2000`, then the ROM's stop line; nothing starts.
+- What could still stop a chip whose blocks are all dead: the flash left in deep power-down at reset (`FLASH_ASLEEP=1`,
+  every block dead): the ROM wakes it and the program runs (a part that never wakes: nothing starts, as it must);
+  the flash's hold pin (IO3) floating low whenever the chip does not drive it: the program runs (with the wrapper's
+  drive of that pin taken away the ROM cannot read the flash, as it must); a flash that answers nothing for its first
+  30 ms: the program runs.
+- Both programs in the flash on a healthy chip: the ordinary one starts as ever (`flash: loaded`, `REMAP->IMEM0`).
+- The existing boot scenarios of `../sim/run_gl_sim.sh` with the new ROM: see `../README.md`'s list; the stop path
+  (bad sums, no image, the host's rescue) ends as before when the flash holds no second program.
+- The tools: `flashprog.py --selftest` (21 cases: five for `--xip`, two for the note on a program left at 0x2000,
+  one for `--erase-xip`; each of the last three fails on a mutant of the tool); both tools on the two loggers' real
+  images;
+  `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, four cases: with the
+  dummy first read left out, the sleeping-flash case fails).
+- **Not tested until there is a board or a build:** the real flash part (the block reads it at half the system clock,
+  5 MHz on the board, plain 0x03 reads; the model's limits are the datasheet's as the ROM's review recorded them);
+  the chip's gate-level netlist with the block (three runs are named for the gate-level set); OpenOCD and a probe.

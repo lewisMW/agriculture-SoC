@@ -35,6 +35,11 @@
 #   Cadence/scripts/ir_drop_analog.tcl
 #   sim/, cf/                         simulation, the ChipFoundry project files
 #   ASIC_ours/Cadence/signoff/        the stream-out, DRC and LVS scripts
+#   sw/flashprog.py, sw/mkflashimg.py, the board's host-side tools: the flash programmer, the
+#   sw/openocd_openframe.tcl,         flash image maker and the debug probe's procedures with
+#   sw/openocd_xip_selftest.tcl       their stand-in test. They run on a host, never in the
+#                                     flow (run_flow.sh builds sw/bootrom/ only; no stage or
+#                                     flow script names them: 8 Dec, searched)
 #   sw/testcodes/                     the firmware tests: programs the simulation runners
 #                                     load (the boot ROM, sw/bootrom/, and the headers and
 #                                     linker scripts beside it ARE inputs: the ROM image is
@@ -79,6 +84,8 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)ASIC_ours/openframe/sim' ':(exclude)ASIC_ours/openframe/cf'
          ':(exclude)ASIC_ours/Cadence/signoff'
          ':(exclude)ASIC_ours/openframe/sw/testcodes'
+         ':(exclude)ASIC_ours/openframe/sw/flashprog.py' ':(exclude)ASIC_ours/openframe/sw/mkflashimg.py'
+         ':(exclude)ASIC_ours/openframe/sw/openocd_openframe.tcl' ':(exclude)ASIC_ours/openframe/sw/openocd_xip_selftest.tcl'
          ':(exclude)agriculture_soc_main/Wrapper/Makefile' ':(exclude)agriculture_soc_main/Wrapper/*.sh'
          ':(exclude)agriculture_soc_main/Wrapper/*_tb.v' ':(exclude)agriculture_soc_main/Wrapper/*_tb.sv'
          ':(exclude)agriculture_soc_main/Wrapper/equiv'

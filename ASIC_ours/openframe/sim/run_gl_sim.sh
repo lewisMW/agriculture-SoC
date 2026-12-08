@@ -102,6 +102,7 @@
 #                 bit, as a host does (the testbench's FAST_LOAD parameter set
 #                 to 0: the other runs have FAST_SIM, which skips that upload).
 #                 The ROM must then start it                "flash: no image"
+#                 (the program's hex must be one byte a line: not SMALL_SW)
 #        rescue   the flash holds the image with one byte wrong, as for badsum,
 #                 and the ROM stops. The host (an ADP command file, host.cmd in
 #                 the run directory) waits until the ROM has stopped (it polls
@@ -128,6 +129,15 @@
 #      data memory's flip-flop part); XIP_BAD=1 (with XIP_TEST, or with
 #      FLASH=xip) then makes one bit of that program wrong in the flash: the
 #      ROM must not start it;
+#      FLASH_ASLEEP=1 (with FLASH set) starts the flash in its deep power-down, as
+#      a program that put it there leaves it at a reset without a power cycle;
+#      FLASH_TRES1_NS=<n> is then the time the part takes to wake after 0xAB
+#      (default 3,000 ns: the W25Q32JV's 3 us; the ROM waits 40 us at 10 MHz);
+#      FLASH_GONE=<0|1> no flash on the board (of_xip_board.sv): its data line
+#      reads the level given, whatever the chip asks;
+#      ROM_TIMES=1 (RTL) prints, in clock cycles from the end of reset, when the
+#      ROM first selects the flash, each of its looks, and when REMAP falls: for
+#      comparing two boot ROMs to the cycle;
 #      DEADMEM="<blocks>" holds the read data of memory blocks at 0 from time 0
 #      (of_dead_mem.sv; any of dmem imem_lo imem_hi expram dlo dhi, separated by
 #      spaces or commas): a chip whose blocks do not work, under the host
@@ -502,6 +512,10 @@ if [ -n "${DEADMEM:-}" ]; then
         esac
     done
 fi
+# FLASH_GONE, ROM_TIMES: of_xip_board as one more top-level module
+if [ -n "${FLASH_GONE:-}${ROM_TIMES:-}" ]; then
+    XDEAD="$XDEAD $SD/of_xip_board.sv -top of_xip_board${FLASH_GONE:+ +OF_FLASH_GONE=$FLASH_GONE}${ROM_TIMES:+ +OF_ROM_TIMES}"
+fi
 [ -n "${XIP_EXPECT:-}" ] && { [ -n "${XIP_TEST:-}" ] || { echo "XIP_EXPECT needs XIP_TEST"; exit 2; }; EXPECT="flash: in place"; }
 case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
 case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 and DBGRESET need RTL=1"; exit 2; };; esac
@@ -574,6 +588,24 @@ if [ -n "${FLASH:-}" ]; then
     make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
     FIMG="$OPENFRAME_GL_RUN/image.hex"
+    # A test of the project's own tree whose hex is not the committed file: a SMALL_SW=1 build rewrites it in
+    # place, and a later run without SMALL_SW then takes that program (the default build copies whatever is there)
+    if [ -z "${SMALL_SW:-}" ]; then
+        GITP="$(bash "$SD/../signoff/git_state.sh" git 2> /dev/null)"
+        for h in "$SOCLABS_PROJECT_DIR/nanosoc_tech/testcodes/$TEST/$TEST.hex" "$SD/../sw/testcodes/$TEST/$TEST.hex"; do
+            [ -n "$GITP" ] && [ -f "$h" ] && "$GITP" -C "$(dirname "$h")" status --porcelain -- "$(basename "$h")" 2> /dev/null | grep -q '^ M' \
+                && echo "    note: $TEST.hex in the tree is not the committed file (a SMALL_SW=1 build rewrites it): this run uses that program; git checkout restores it"
+        done
+    fi
+    # FLASH=upload: the testbench's own uploader (FAST_LOAD=0) reads the program's hex one byte a line and takes the
+    # file's length / 3 for the program's length. A hex with address lines or several bytes a line (objcopy's verilog
+    # form, which a SMALL_SW=1 build writes) stops its reader at the first line: the host then uploads a buffer that
+    # was never filled, the instruction memory holds unknown words, and the ROM, after "flash: no image", reads them
+    # and goes silent in simulation (8 Dec: the same program passes once given one byte a line). Refused, with why.
+    if [ "$FLASH" = upload ] && grep -q -E '^@|^[[:xdigit:]]+[[:space:]]+[[:xdigit:]]' "$OPENFRAME_GL_RUN/image.hex"; then
+        echo "FLASH=upload: $TEST's hex has address lines or several bytes a line (a SMALL_SW=1 build?), which the testbench's uploader cannot read: it would upload nothing. Use a program built without SMALL_SW (git checkout its hex if such a build rewrote it)."
+        exit 2
+    fi
     if [ -n "${FLASH_TINY:-}" ]; then
         # 12 bytes in place of the test program: a stack pointer at the top of the data
         # memory, the entry at 8 (Thumb) and a branch to itself
@@ -677,7 +709,10 @@ fi
 # cycles for a byte of the flash image (read, sum, read back), waits 200,000
 # between two looks at the flash and 1.25 million between two stop messages.
 CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
-[ "${FLASH:-}" = busy ] && DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+if [ "${FLASH:-}" = busy ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+elif [ -n "${FLASH_BUSY_NS:-}" ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=$FLASH_BUSY_NS"; fi    # (any scenario, when given)
+[ -n "${FLASH_ASLEEP:-}" ] && DEFS="$DEFS +define+OF_FLASH_ASLEEP"
+[ -n "${FLASH_TRES1_NS:-}" ] && DEFS="$DEFS +define+OF_FLASH_TRES1_NS=$FLASH_TRES1_NS"
 if [ -z "${TIMEOUT_NS:-}" ]; then
     TRY=0; [ -f "$OPENFRAME_GL_RUN/flash.hex" ] && TRY=$(( 420 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") ))
     case "${FLASH:-}" in

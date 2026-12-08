@@ -252,6 +252,7 @@ and a debug master reaches them at 0x60000000 with no memory working.
 |---|---|
 | `nanosoc OpenFrame boot`, then silence (no flash access, REMAP stays 1) | the data memory (or the processor): no path through the ROM starts a program, the debug probe's start by reset request included |
 | `memory: BAD SUM` three times, then `memory: BAD SUM, stopped`, with a flash that verifies | the instruction memory's lower block |
+| `memory: BAD SUM` three times, then `flash: in place` and the flash program's lines | the instruction memory's lower block, on a chip with the flash read block and both images in the flash: it runs the second program from the flash (below) |
 | a normal boot; programs over 2 kbyte fail, shorter ones run (the logger is under 2 kbyte) | the instruction memory's upper block |
 | a normal boot; a program's buffers in 0x80000000 or 0x90000000 go wrong | an expansion RAM (the ROM never uses them) |
 | `flash: no image` with a programmed flash | not a memory: the flash's wiring, or a busy flash |
@@ -278,6 +279,14 @@ has the procedures below; `sw/README.md` has the commands.
   in H, code within the instruction memory's lower 2 kbyte); `sw/testcodes/of_logger_expram` is the logger so built
   (1,896 bytes). At RTL, started this way with the data memory and the upper instruction block reading 0, it logs
   normally, where the ordinary logger prints nothing (`sw/README.md`). A reset runs the ROM again, which stops.
+- **A program from the flash** (a chip with the flash read block, `OF_HARDEN_XIP`; `sw/README.md`, "A program run
+  from the flash"): before a board goes to the field write BOTH images, `flashprog.py ORDINARY --xip PROGRAM`, the
+  second linked with `sw/openframe_xip_ff.ld`. Where the ROM would stop it starts the second from the flash
+  (`flash: in place`), and that needs no memory block. Such a program polls (no interrupt may be enabled: the
+  vectors stay the ROM's) and runs on the board's 10 MHz (not above about 20 MHz). When the flash is written again:
+  writing only the ordinary image leaves the old flash program in place as the fallback (write both again); and
+  after writing a flash that holds no ordinary image, power the board off and on, not only RESET (through
+  FLASH_PROG the instruction memory keeps its old program, which the ROM would start instead).
 
 What has been simulated and what has not: the same register sequence over the **host link** (gate level, the layout's
 netlist, the coordinator's run of 8 Dec) gave, with the data, instruction and expansion memories all reading 0, the

@@ -11,6 +11,10 @@
 //              whatever the block's signals do.
 //   +XIP_EN=1  the hand-over random, with the switch at 1: the negative control. They must differ, and only on
 //              the flash's six pads (GPIO 36, 37, 39-42).
+//   +XIP_EN=3  FLASH_PROG (GPIO 14) held high and the hand-over 0, 1 or unknown at random, with the switch at 1: no
+//              difference allowed (the programming pass-through cannot be fought by the block, whatever its bit).
+// The earlier wrapper's stand-in never sees a hand-over: it stands for the wrapper before the flash read block,
+// which run_wrapper_xip_eq.sh makes sure of (a reference that already has the block is refused).
 // Verdict line: WRAPPER_EQ: PASS / FAIL.
 // =====================================================================
 `timescale 1ns/1ps
@@ -38,7 +42,7 @@ module nanosoc_chip_cfg #(parameter GPIO_TIO = 4) (
 endmodule
 
 // the levels the wrapper's defparams name
-module eq_accelerator #(parameter OF_HARDEN_XIP = 0) ();
+module eq_accelerator #(parameter OF_HARDEN_XIP = 0, parameter ADC2ND = 0) ();   // (ADC2ND: the defparam of OF_HARDEN_ADC2ND)
   eq_sensor sensor_wrapper ();
 endmodule
 module eq_sensor #(parameter NUM_ADC_INSTANCES = 1) (); endmodule
@@ -100,9 +104,11 @@ module tb_wrapper_xip_eq;
       rc = {$random(seed), $random(seed), $random(seed), $random(seed)};
       rf = {$random(seed), $random(seed)};
       xd = $random(seed); if (xip_en == 0) xd[3] = 1'b0;
+      if (xip_en == 3) case ($random(seed) & 3) 0: xd[3] = 1'b0; 1: xd[3] = 1'b1; default: xd[3] = 1'bx; endcase
       gpio_in = {$random(seed), $random(seed)};
       // the strap FLASH_PROG (GPIO 14) and the resets move rarely; the clock pad toggles
       if (($random(seed) & 15) != 0) gpio_in[14] = 1'b0;
+      if (xip_en == 3) gpio_in[14] = 1'b1;
       if (($random(seed) & 63) == 0) resetb_l = ~resetb_l;
       if (($random(seed) & 63) == 0) porb_l = ~porb_l;
       if (n < 4) begin resetb_l = 1'b0; porb_l = 1'b0; end else if (n == 4) begin resetb_l = 1'b1; porb_l = 1'b1; end
