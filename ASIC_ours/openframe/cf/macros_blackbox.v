@@ -9,7 +9,8 @@
 // earlier macro (ASIC_ours/macros/sar_afe, comparator outputs outp/outn), kept for
 // the layouts built on it. Each port list must be the pin list of the cell's LEF
 // (../signoff/check_macro_supplies.py compares them). Supplies: vdda (on the chip
-// vccd2), vssa (vssd2) and vref (the net of pad 15); no vdd or vss. A black box is
+// vccd2), vssa (vssd2) and vref (the net of pad 15; with config.tcl's adc_vref2 the
+// second sensing peripheral's macros' on pad 14's); no vdd or vss. A black box is
 // compared by its pins only: that each supply pin is on the right rail in the
 // LAYOUT is what check_macro_supplies.py reads from the extracted netlist, since
 // both sides of an LVS can agree on a wrong rail.
@@ -183,6 +184,44 @@ module sar_macro_g_r (clk, ctln, ctlp, latch_out, lift, sample, trima, trimb, vd
   output latch_out;
   input [1:0] lift;
   input sample;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
+
+// sar_macro_zg: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_zg (clk, ctln, ctlp, latch_out, lift, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input samplep;
+  input samplez;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
+
+// sar_macro_zg_r: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_zg_r (clk, ctln, ctlp, latch_out, lift, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input samplep;
+  input samplez;
   input [4:0] trima;
   input [4:0] trimb;
   inout vdda;
