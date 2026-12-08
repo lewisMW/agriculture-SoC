@@ -16,9 +16,11 @@ Apache-2.0; `chipfoundry/cf-precheck` for the submission checks.
 
 (Build 7, the rebuild this section speaks of, and the builds after it are in "The
 hardening round" below, which names the newest signed-off build; what follows here is
-build 6 as it was written up.)
+build 6 as it was written up. **Build 6 is superseded: on 9 Dec the project lead decided
+to submit build 7, a829971** ("The newest signed-off build", below; build 7's own tree,
+the pull request's branch, has its sign-off table and its rules).)
 
-**The layout to submit is build 6 of 8 Dec, commit bbf4ba1** (the macros of
+**The layout to submit was build 6 of 8 Dec, commit bbf4ba1** (the macros of
 994ffbc), signed off by the flow and by the chain below. A rebuild with the fixes of
 review round 4 that touch the layout (an antenna repair pass after the last hold
 repair, antenna data for the memory blocks' pins, the stale-lane fix in the ADC
@@ -113,9 +115,14 @@ What the candidate is:
   `sw/sensing_trim.h` have the bit-level text): `adc_cal` (0x10C) is a level: while
   bit i is set, every conversion instance i starts is a calibration (a trigger
   runs two), and firmware clears it afterwards. `adc_inst_en` (0x11C) and
-  `adc_inst_rst` (0x124) may change at any time: an instance enabled during a
-  capture joins the next conversion (the rebuild's stale-lane fix; on build 6,
-  change them only with polling paused and the converters idle). An instance held
+  `adc_inst_rst` (0x124): change them only with polling paused and the converters
+  idle (`BOARD.md` T4, corrected 9 Dec): an instance enabled during a capture joins
+  the next conversion (the stale-lane fix, from build 7 on), and one switched off or
+  reset during a capture reads 0 in its lane only while another instance stays
+  active; if the last active one leaves during a capture, the capture ends in the
+  time-out (status bit 6). (This text said they "may change at any time", as the
+  wrapper's header still does.) `adc_samplediv` (0x114) is 0 or at least 4 at 10 MHz
+  (`BOARD.md` T3, corrected 9 Dec). An instance held
   in reset reads trim 31/0, not a calibration end stop. 0x130/0x134 read the codes
   on each macro's trim pins (the override while it is on); 0x138/0x13C hold the
   override codes and 0x140 turns the override on per instance.
@@ -182,6 +189,8 @@ After build 7 the chip is hardened feature by feature, each behind a switch, and
 integration branch is built and signed off again and again with whatever has been
 merged. **The layout to submit is the newest build whose sign-off chain has passed**
 (`signoff/chain_verdict.sh <chain output>`: `CHAIN: PASS`, and the shuttle's precheck).
+**On 9 Dec the project lead decided to submit build 7**, which has none of this round's
+features; the builds of this tree are the next trial builds.
 This section says what that build holds; it is brought up to date build by build, and
 only from what was measured on the build: the chain's census (`<chain output>/census.out`,
 `signoff/block_census.py`) names the hard blocks and the round's features as the
@@ -224,8 +233,14 @@ block; no second peripheral, no flash read block, no flip-flop memory.
 - Judged again with this round's verdicts on the same outputs (the census, the DRC
   classes before and after the fill, each converter's pads, the macro count of the rail
   analysis, the scan flops off the chains): all pass.
-- Not done on build 7 as this is written: the shuttle's precheck (build 6's passed 14 of
-  14), ATPG, and the wire-resistance sensitivity of the re-timing (running).
+- Done on build 7 after the chain (8 Dec): the shuttle's container precheck, 14 of 14 on the GDS staged for
+  submission; ATPG on the routed netlist (whole chip 518 tests, 98.82 %; ADC block 74 tests, 99.98 %; 0
+  miscompares); the wire-resistance sensitivity of the re-timing (hold +0.067 / +0.080 ns at 0.8 / 1.2 times);
+  the essential gate-level set, 18 of 18. On 9 Dec: the static IR drop on the core supply (worst drop on `vccd1`
+  4.49 mV, rise on `vssd1` 4.28 mV, against 90 mV; the largest wire current 5.6 % of the DC limit) and a geometric
+  XOR of the staged GDS against the chain-verified one (no differences). **On 9 Dec the project lead decided to
+  submit build 7.** Its own tree (the pull request's branch) has its sign-off table, its board rules and its open
+  questions; build 7's hold, +0.073 ns in the cold view, is under the flow's 0.10 ns target, which build 6 met.
 
 ### The features and their switches
 
@@ -240,7 +255,7 @@ pads and the boot are those of build 7.
 | Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row (on this branch two `sar_macro_zg`, next row); six macros, six comparator clock gates, two ADC clock dividers. The four pads cost the host link's HOSTIO4 mode (the strap is tied high inside: FT1248 + UART2 only) and port 1 bits 6 and 12 (they read 0). On this branch the peripheral also has its own reference on pad 14, and FLASH_PROG moves to pad 35 (port 0 bit 11 then reads 0): "Pad map" |
 | A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `localparam OF_HARDEN_XIP` in `rtl/openframe_project_wrapper.v` (the boot ROM's variant follows it) | no | merged, on: the flash read block (`g_xip.*`, 160 flops on the scan chains) at 0x70000000, its hand-over register at 0x78000000, the ROM with the fallback (`sw/bootrom/of_bootrom_xip.ref`); the flash pads' round trip is bounded in the constraints (30 ns each way) and judged in the pin timing against the board's period; in build 10 (not signed off as this is written) |
 | The second peripheral's RTC from the first team's own source instead of a second copy of the licensed block | the second peripheral's source (`RTC/rtc_control_2nd.v`) | no | merged; 39 flops on the 1 Hz tick, brought onto a scan chain by the flow's scan set-up; five register differences at 0x200 and up against the first peripheral (`sw/README.md`); in build 10 (its counter's crossing: below). On this branch a read of its time is bounded: a tick faster than its rule (the first peripheral's `rtc_prescale` below 16) cannot hold the bus (`BOARD.md` T5) |
-| Improved converter macros for the two added converters: `sar_macro_zg` on both, the zero of `sar_macro_z` (an on-chip zero for the offset) and the lift of `sar_macro_g` (a sensor near ground) in one macro | the macro cells named in the second peripheral's source (`KINDS` in `agriculture_soc_main/Wrapper/mk_2nd.py`, which still writes the earlier kinds) | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_zg`, and `sar_macro_z`, `sar_macro_g`); instantiated on this branch: both converters of the second peripheral are `sar_macro_zg`, neither mirrored, with three control bits each in that peripheral's register 0x100 (bit 0 converter 0's zero, [3:2] its lift, [9:8] converter 1's lift, bit 10 its zero; reset 0). Before this branch: `sar_macro_z` and `sar_macro_g` (bits 0 and [9:8], which keep their meaning); build 10 has `sar_macro_hv` for both |
+| Improved converter macros for the two added converters: `sar_macro_zg` on both, the zero of `sar_macro_z` (an on-chip zero for the offset) and the lift of `sar_macro_g` (a sensor near ground) in one macro | the macro cells named in the second peripheral's source (`KINDS` in `agriculture_soc_main/Wrapper/mk_2nd.py`: `sar_macro_zg` twice on this branch) | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_zg`, and `sar_macro_z`, `sar_macro_g`); instantiated on this branch: both converters of the second peripheral are `sar_macro_zg`, neither mirrored, with three control bits each in that peripheral's register 0x100 (bit 0 converter 0's zero, [3:2] its lift, [9:8] converter 1's lift, bit 10 its zero; reset 0). Before this branch: `sar_macro_z` and `sar_macro_g` (bits 0 and [9:8], which keep their meaning); build 10 has `sar_macro_hv` for both |
 
 **What no constraint times: the second RTC's 32-bit count read on the system clock.**
 The counter runs on the 1 Hz tick and its 32 bits are read on the system clock; the two
@@ -257,6 +272,28 @@ timing judges the round trip again, with the flash part's numbers, in its `io` s
 three outputs 6.7, 6.5 and 9.5 ns after the clock pin, the data input 2.9 ns before it
 (each bounded at 30); the round trip 28.7 ns of the board's 100, of which 19 ns outside
 the chip is assumed.
+
+## Open questions to the shuttle operator
+
+**The project lead's decision of 9 Dec:** of the questions prepared for the shuttle operator only two were asked,
+fill and antenna. The operator's answer on antenna (relayed by the project lead, 9 Dec): **antenna violations up
+to ten times the limit are acceptable, and the memory blocks (OL-DFFRAM) are used on the operator's own chips.**
+Build 7 (the layout submitted) against that: the memory blocks' own wiring at worst 4.5 times its limit (met3,
+1,802 against 400, in the 256-word block); the ADC arrays' known item (`XI9`, 35,973 against 3,748 at met2) 9.6
+times: just inside. A chip from this tree is judged by the chain at twice the limit for the memory blocks
+(`MEMORY_LIMIT_FACTOR` 2) and carries other blocks ("The hardening round"). **The other questions are NOT to be asked by e-mail; they are to be checked against the files the operator returns after
+a submission** (the filled chip and its checks): for build 7 after its submission, and again for any later chip.
+Each, with what to look for and what it could cost:
+
+| Question | Status | What to look for in the returned files | What it could cost |
+| --- | --- | --- | --- |
+| Density after the operator's own fill (which fill, which check, which limits) | open | the operator's density report on the filled chip, per layer, whole-chip and per window; above all met1 and met3 whole-chip (32.1 % and 30.3 % against 33 % after our Cadence fill on a copy) and the windows round the four macros and the memory blocks; diffusion (FOM), which the open PDK's own check fails widely on this layout | a density rejection after their fill: the one known way this submission could bounce (both audits of 9 Dec); the operator's knowledge base says there are no density waivers |
+| Whether their fill kept out of the macros' fill-block boxes, and which block layers it honours | open | in the returned filled GDS, fill shapes inside each ADC macro's blocked boxes, layer by layer; the macros carry both block sets (65/98 to 72/98 and the older 22/24, 62/24, 105/52, 107/24, 112/4, 117/4); the older set has no li1 block, so li1 fill under the arrays is possible with a PDK that reads only it | fill near the comparator or its trim adds capacitance no extraction has seen: about 2.8 mV of offset per fF of imbalance (review round 3), inside the trim if calibrated; fill over the arrays changes their parasitics (gain, U2 in `BOARD.md`). On a chip from this tree it matters more: `sar_macro_g`/`_zg` leave their lift's gates under no fill block, and met5 fill may lie over `sar_macro_z`/`_zg`'s switches (their READMEs; `signoff/fill_in_macros.py` on our own filled layout is owed: `TODO.md`) |
+| The 5 V NMOS of the thick-oxide switch drawn without the `hvntm` layer (125/20) | open | whether the mask-level data they return (if any) carries `hvntm` over the 5 V NMOS of `sar_macro_hv`; the returned layout itself will hold only what we drew. The PDK's rule text says the layer "can be drawn" and its deck that the drawn layer is combined with a computed one (review rounds 3 and 4): likely harmless, not confirmed | converters 1 and 3, the ones `BOARD.md` U1 tells users to log on, and on a chip from this tree also the second peripheral's two (`sar_macro_zg`: more 5 V NMOS drawn the same way, review of `sar_macro_g`): if the implant is not generated, those 5 V NMOS are made without it and behave unlike every simulation (how much was not estimated) |
+| Their LVS takes the ADC macros (and the memory blocks) as black boxes | open | their LVS report: which cells were abstracted, and that each macro's pins meet the right nets (`vp`/`vn` on `analog_io[12, 13, 16, 17]`, and on a chip with the second peripheral `[10, 11, 22, 23]`; `vref` on `analog_io[15]`, and `[14]` for the second peripheral on a chip from this tree; `vdda`/`vssa` on `vccd2`/`vssd2`) | their check cannot see inside the macros or show that the analog pads reach the converters; our transistor-level LVS (`--full adc`, MATCH on build 7; owed on a build from this tree) is the only check of that |
+| The pad's series resistor on `analog_io` (its value and tolerance, contacts included) | open | the frame's analog pad cell in the returned full-chip layout: the resistor bodies and contacts between the pad and `analog_io[15]` (and `[14]`, the same cell) (150 ohm nominal; 215 to 290 ohm estimated with contacts, review round 4) | at 300 ohm the reference error at a decision with a 400 ns half period is about 0.1 LSB (`BOARD.md` T2); much above that, T2's 400 ns would have to grow; on one-pin chips with six converters T6's figures grow with it |
+| Antenna inside user macros and the memory blocks | **answered** (above) | nothing | none at the figures above |
+| The memory blocks' silicon history | **answered**: used on the operator's own chips | nothing | none known |
 
 ## What is here
 
@@ -308,11 +345,11 @@ has no pad and reads 0).
 | 11 | right | P1[7]: host-link mode strap, 0 HOSTIO4, 1 FT1248 + UART2. Input with the pad's pull-up, so 1 unless tied low; P1[7] cannot drive it. **With `OF_HARDEN_ADC2ND` GPIO 11 is an ADC input with no pull-up (row 10, 11 below) and the strap is tied high inside the chip: FT1248 + UART2 always** | header pin |
 | 39, 40, 41, 42 | bottom | P1[8], P1[9], P1[10], P1[11]. The CSB pad has its pull-up while nothing drives it | the flash's CSB, CLK, IO0 (to the flash), IO1 (from it) |
 | 36, 37 | left | P1[13], P1[14] | header pins J10.5, J10.4 (not the flash: its IO2/IO3 are pulled up on the board) |
-| 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash. **With `OF_HARDEN_ADC2ND` on this branch: ADC_VREF2 (next to last rows), and FLASH_PROG is pad 35** | header pin J10.27: tie high to program the flash |
+| 14 | right | FLASH_PROG: input with the pad's pull-down. High holds the chip in reset and passes the FTDI's SPI lines straight to the flash. **With `OF_HARDEN_ADC2ND` on this branch: ADC_VREF2 (next to last rows), and FLASH_PROG is pad 35** | header pin J10.27. **Only on a chip WITHOUT the second peripheral's own reference (build 10 and earlier): tie high to program the flash. On a chip from this tree J10.27 is the second reference: never tie or drive it high (3.3 V there breaks `BOARD.md` A1); FLASH_PROG is pad 35, J10.6 on revision B of the board (find it on a revision A board)** |
 | 1-4 | right | P0[12..15]; with FLASH_PROG high, 1 is the flash's IO1 coming back (SDO) and 2, 3, 4 (SDI, CSB, SCK) go on to the flash. GPIO 3 (the USB chip's CSB) has the pad's pull-up while the chip does not drive it, always with FLASH_PROG high, and GPIO 1 then drives the flash's IO1 back only while GPIO 3 is low | the FTDI's SPI lines: leave them inputs while the FTDI drives |
 | 23 | top | P1[12]. **With `OF_HARDEN_ADC2ND` an ADC input (row 22, 23 below) and P1[12] reads 0** | header pin |
 | 24-27 | left | P0[0..3]. In scan mode: inputs, the scan inputs of `chain_ACCEL`, `chain_TOP_1`, `chain_TOP_2` and `chain_TOP_3` | header pins |
-| 28-35 | left | P0[4..11]. **With `OF_HARDEN_ADC2ND` on this branch pad 35 is FLASH_PROG** (input with the pad's pull-down, the function above), and P0[11] has no pad: it reads 0 | header pins (35: J10.6) |
+| 28-35 | left | P0[4..11]. **With `OF_HARDEN_ADC2ND` on this branch pad 35 is FLASH_PROG** (input with the pad's pull-down, the function above), and P0[11] has no pad: it reads 0 | header pins (35: J10.6 on revision B of the board; revision A wires J10.1-J10.7 differently) |
 | 43 | bottom | P1[15] | the LED |
 | 18, 19 | top | TEST, SE: inputs with the pad's pull-down, low unless driven. **TEST must be low at every release of reset or of FLASH_PROG in normal use**: held high through a release it puts the chip in scan mode (see "Scan chains"). SE is the scan enable in scan mode and is ignored in every other mode | header pins: leave open or tie low |
 | 20, 21 | top | SWDCK (pull-down), SWDIO. SWDIO has no pull of its own and floats with no probe attached; SWDCK's pull-down means nothing is clocked in. The probe supplies the pull-up. In scan mode SWD is off and GPIO 20 is the test clock of `chain_TOP_1` (the 107 flops clocked by SWDCK) | header pins, for a debug probe |
@@ -2457,6 +2494,12 @@ From the RTL; not simulated with the board's parts.
   clock, or the oscillator has to be disabled (the board's schematic decides
   whether it can be).
 - Apart from GPIO 38 the board has nothing on the scan pads (24-27, 0, 7-9, 18-20).
+- (9 Dec) During a shift the converters are clocked hard (round 4, dft-8, measured on build 6's netlist, four
+  converters): `sample` pulses as short as 100 ns high and 100 ns low, the comparator clock and the DAC words
+  changing on most cycles. Every pin state also occurs in normal operation, and no mode touches the supplies or the
+  analog pads (they are fixed in analog mode), so no damage is expected; that a bootstrapped switch with 100 ns
+  phases only boosts less was not simulated, nor was the second peripheral's macros' behaviour in a shift. A sensor
+  on an analog input sees the sampling switches open and close at that rate. The flash: `BOARD.md` S9.
 
 ### What can be tested
 
@@ -2491,6 +2534,61 @@ check, and an ATPG tool.
 `TODO.md` beside this file is the list of open items; the ones below are the
 background for some of them.
 
+**Decided or accepted without a written record until 9 Dec** (found by the audits of the five design reviews;
+each was judged in a review or a ledger, one line each here so that the next reader sees it):
+
+- **No second ESD stage on the analog pads.** Each analog pad reaches the macros' sampling switches (one of them
+  thin-oxide, `sar_macro`) and, on pad 15, the bit drivers, behind only the frame's 150 ohm and primary diodes; no
+  diode or clamp on the chip side, no closed guard ring round the pad-connected diffusion (latch-up and ESD review,
+  9 Dec, from build 7's layout; pads 10, 11, 22, 23 have the same pad setting). The project lead's decision of
+  9 Dec: none on build 7's four converters, and none on the first peripheral's four on the next trial build (the
+  team's macros); an improved combined macro, in work, adds clamp diodes at the second peripheral's two converters'
+  inputs. The board's handling rule and current limit stand for every analog pin of every build (`BOARD.md`,
+  "Handling the analog pins", A9).
+- **The 5 V NMOS of the thick-oxide switches have no `hvntm` layer** (converters 1 and 3; on a chip from this tree
+  also the second peripheral's `sar_macro_zg`): "Open questions to the shuttle operator".
+- **The shuttle's LVS abstracts the ADC macros** (and the memory blocks): "Open questions to the shuttle operator";
+  our own transistor-level LVS is the only check of their insides.
+- **The controls to each macro are decoded from the SAR logic's state, not registered** (round 2, 5 Dec,
+  rv2-adc-digital-L5): they can glitch for 0.2 to 1 ns while the comparator's clock is low (round 4, glitch-3), and
+  nothing in the sign-off checks a macro's inputs against its clock (the macro's library has no such arc). Accepted
+  for this tape-out: the measured margins are large; a glitch monitor at every macro's inputs runs in every
+  gate-level simulation (round 4, glitch-4). (Measured on build 6's four macros; the second peripheral's were not.)
+- **The toggle of `clk1hz_reg` (the RTC's 1 Hz tick) is not hold-checked**: its loop on one flop is cut in the
+  constraints (round 2, rv2-cdc-reset-L1). A loop on a single flop is safe by cell design; a later revision may
+  retime it as `sar_adc` does its divider.
+- **The macros' LEF obstructs met5 over most of the macro** (270 x 422 um of 294 x 569 um in `sar_macro.lef`), the
+  fill-block shape counted as metal. Judged harmless in the round-4 ledger: the chip's power plan keeps met5 off
+  the macros anyway.
+- **Every digital pad is set to fast slew and full drive** (round 3, pads-6). Its consequence, ringing on 2 to 4 ns
+  edges on the board's traces, is in `BOARD.md` section 5 item 6.
+- **An asynchronous system reset during a conversion cuts the comparator's evaluate pulse short** (round 4,
+  glitch-1: 4.6 to 4.9 ns left at the fast corner, a runt by the 5 ns rule) and, landing while the ADC clock is
+  high, can leave a 0.33 ns runt on converter 1's clock pin at the slow corner (glitch-2: two branches of the reset
+  buffering). Harmless: the conversion is abandoned and the next one starts with the sampling phase.
+- **What the macros' timing model cannot see** (round 4, clocks-5): the DAC's settling within the half period, the
+  comparator's slow decision at a low common mode, and the order of `sample` and the comparator's reset are not
+  timed; they are covered by the half-period rule and the firmware rules (`BOARD.md` T2, A5, T4), not by static
+  timing.
+- **ATPG reports `[Severe]` contention warnings on the ADC pads** (round 4, dft-6: TSV-093 and TTC-078 on
+  `analog_io[12, 13, 16, 17]` on build 6; the second peripheral's pads were not run): a modelling artefact (the macros reach Modus as black boxes with no port
+  directions, so their inputs look like drivers); there is no real contention. A test house would stop on them:
+  give Modus the macros' port lists or hand this sentence over as the waiver.
+- **The ADC block's production coverage** (round 4, dft-5) counts the comparators as pseudo-inputs: a tester cannot
+  reproduce those mocks, so the analog part is tested only by converting known inputs at bring-up (`BOARD.md`
+  steps 7 and 9).
+- **The macro LEF understates the met3 partial antenna area on the control pins by about 5 %** (round 4, macro-3):
+  accepted for this tape-out (the macros are frozen); for the next export.
+- **The reference's narrowest metal is a 0.64 um met2 at pad 15** (round 4, emir-4): no fix needed; the live-fitting
+  rule (`BOARD.md` S2) covers the case where it could matter.
+- **The two whole-chip density minimums come from our fill deck's patterns** (round 4, physev-2): the optional fix
+  was not taken; the operator's own fill decides ("Open questions to the shuttle operator").
+- **Unconstrained endpoints**: "Red-team review, fixes and rebuild" gives 9,340 in each functional view and 4,378
+  scan flops for the layout of that section; build 6 has 10,550 (4,983 scan-data and 4,983 scan-enable pins plus
+  584 others; round 4, clocks-4). Not counted on any build of this tree.
+
+**Earlier gaps** (the background of older items):
+
 - **No process-antenna check existed** before the rebuild of 16 Nov (see
   "Dev-board pad map and clock registers"); the builds described under "Memories"
   each have a handful of violations.
@@ -2518,20 +2616,20 @@ background for some of them.
   and a black box in every LVS above (theirs included). No OpenRAM macro is left:
   cf-precheck 1.4.0's `openram_sram_check` fails any layout with a cell whose name
   contains `openram` or starts with `sky130_sram_`, and no cell of this chip matches.
-- At transistor level the four macros match in the chip (build 6, `run_lvs.sh
+- At transistor level the four macros match in the chip (builds 6 and 7, `run_lvs.sh
   --full adc`), on an LVS-only copy with each macro's substrate isolated (see "The
   candidate"); the shuttle's LVS takes them as abstracts.
-- ChipFoundry's container precheck (1.4.0, run locally) passes 14 of 14 on build 6,
+- ChipFoundry's container precheck (1.4.0, run locally) passes 14 of 14 on builds 6 and 7,
   the layout with scan chains and the four converters. ChipFoundry runs the
   official precheck again on every submission. With ChipFoundry's standard-cell
   version the Cadence deck adds two library-internal results (`CDR.npc.2`, one
   more `licon.8a`).
 - No metal fill in the submitted layout: ChipFoundry fills the chip when they
   integrate it. Our chain fills a copy with the Cadence fill deck only to check
-  density: on build 6 every windowed rule then passes, and the whole-chip met1
+  density: on builds 6 and 7 every windowed rule then passes, and the whole-chip met1
   (32.1 %) and met3 (30.3 %) minimums of 33 % are short. Judged by the open PDK's
   own window limits the same filled layout fails met1 almost everywhere; which
-  check and which fill ChipFoundry apply is a question to them. Their precheck
+  check and which fill ChipFoundry apply is to be read from the files they return after a submission ("Open questions to the shuttle operator"). Their precheck
   checks only the maximum density. Their knowledge-base article on fill and density
   (23 Nov 2026) says: their fill honours the fill-block layers DIFFBLOCK (65/98),
   LIBLOCK (67/98) and MET1BLOCK to MET5BLOCK (68/98 to 72/98), the layers of the
@@ -2551,7 +2649,7 @@ background for some of them.
   carry `USE POWER` on their pins.
 - The UPF's `ADC_VREF` supply net is empty in the layout (the reference is net
   `analog_io[15]`), so the UPF and the layout name the reference differently.
-- Analog routes on build 6: the reference comes in on the `analog_io` path, with
+- Analog routes on builds 6 and 7 (the same figures): the reference comes in on the `analog_io` path, with
   the pad's series ESD resistor (about 150 ohm), then 4.3 to 5.8 ohm of route to the
   four macros; inside each macro about 245 pF decouple `vdda` and 49 pF the
   reference. The inputs are two-pin nets, pad to macro, with no buffer or diode, as
