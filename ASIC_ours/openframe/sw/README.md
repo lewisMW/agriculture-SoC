@@ -33,3 +33,67 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_IP_REGS`, and the macros `SENSING_TRIM_MASK`, `SENSING_TRIM_RESET`, `SENSING_TRIM_END_LO`/`_HI`,
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
+
+## Writing the board's flash, and the debug-probe fallback
+
+The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
+the image). Three ways to get a program in; `../BOARD.md` has the pins and the rules around them.
+
+### 1. Through the chip, from the board's USB port: `flashprog.py`
+
+With FLASH_PROG (pad 14, J10.27) high the chip holds itself in reset and passes the board's FT232H's SPI lines
+straight to the flash. `flashprog.py` drives the FT232H (pyftdi) and writes the image.
+
+1. Wire J12.2 (the FT232H's ADBUS5) to J10.27 (FLASH_PROG), so that the tool drives FLASH_PROG cleanly. Never
+   J12.1: it is the serial port's DTR#, which would hold the chip in reset whenever a terminal is open. Without the
+   wire: `--prog-pin none`, and FLASH_PROG high by hand from a clean source (BOARD.md, S5).
+2. Close any terminal on the board's serial port: the FT232H has one channel, serial port or SPI.
+3. `pip install pyftdi`, then `python3 flashprog.py PROGRAM.bin` (a raw binary or a `.hex`, linked for address 0
+   with `openframe.ld`; or an image `mkflashimg.py` made). 1 MHz by default (`--freq`).
+4. The tool: ACBUS0 high (the board's UART buffers off, because one of them drives the same data line) and FLASH_PROG
+   high from the moment it opens the port; ACBUS1, the chip's reset, left an input; wake the flash; JEDEC identity
+   EF 40 16 or stop before writing anything; clear any block protection; erase the 4 kbyte sectors the image covers;
+   program 256-byte pages with the header's page last; read back and apply the boot ROM's own check; FLASH_PROG
+   low (the chip boots from the flash); ACBUS0 back to an input.
+5. Open the serial port (38,400 8N1) and press RESET: `nanosoc OpenFrame boot`, `flash: loaded`, the program.
+   `python3 flashprog.py PROGRAM.bin --verify` reads it back without writing.
+
+If the identity reads `ffffff`: FLASH_PROG is not high or the board's UART buffer is still on (fit J2 as well);
+`000000`: a short or the flash unpowered.
+
+### 2. A debug probe (SWD), no flash needed
+
+A 3.3 V probe on J10.21 (SWDCK), J10.20 (SWDIO, the probe pulls it up), ground J10.28, at 1 MHz or slower. Attach
+after the ROM has printed its `stopped` line (REMAP is then 0 and address 0 is the instruction memory; earlier, load
+at 0x20000000 instead, or write 0 to 0x4001F000 first). With OpenOCD and a CMSIS-DAP probe:
+
+    openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "adapter speed 1000" \
+      -c "swd newdap chip cpu -enable" -c "dap create chip.dap -chain-position chip.cpu" \
+      -c "target create chip.cpu cortex_m -dap chip.dap" -c "init" -c "halt" \
+      -c "load_image PROGRAM.bin 0x0 bin" -c "verify_image PROGRAM.bin 0x0 bin" \
+      -c "mww 0xE000ED0C 0x05FA0004" -c "shutdown"
+
+The last write requests a system reset: the ROM prints `flash: skipped, warm reset` and starts the program in the
+memory. The debug port is off while RESET or FLASH_PROG is held and for 72 clocks after (no connect-under-reset); if
+it does not answer after FLASH_PROG was moved, press RESET once. The program is lost at power-off.
+
+### 3. A separate SPI programmer on J7
+
+Hold the chip in reset (J10.1 to ground), FLASH_PROG low: the chip leaves the flash's pins alone. Any 3.3 V SPI
+programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with the image from
+`mkflashimg.py PROGRAM.bin --bin image.bin`, padded to the part's 4 Mbyte with 0xFF
+(`python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'wb').write(d+b'\xff'*(4194304-len(d)))" image.bin full.bin`).
+
+### What has been tested, and what has not
+
+- Tested without a board: `flashprog.py --selftest`, the tool against its flash model (13 cases: blank flash, deep
+  power-down, block protection, a locked status register, two wrong identities, a slow and a stuck erase, a session
+  stopped at 40 points never leaving a header over a partial program, an oversized program, verify only).
+- Tested without a board: the tool's own SPI transfers replayed byte for byte through the chip's FLASH_PROG
+  pass-through into the simulation's flash model, after which the chip boots from it
+  (`FLASH=prog FLASH_TOOL=1 sim/run_gl_sim.sh ...`, at RTL and on the layout's gate-level netlist).
+- Checked: the pyftdi calls (configure options, the GPIO masks on the FT232H's 16-bit port) against pyftdi 0.57's
+  own GPIO code.
+- **Not tested until there is a board:** the FT232H itself (its USB access, ACBUS0 overpowering the board's 500 ohm
+  pull-down on the buffers' enable), the pass-through at 1 MHz on the real wiring, the W25Q32JV's real timings and
+  status bits, the OpenOCD commands with a real probe, and the J7 path.
