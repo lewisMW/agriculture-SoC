@@ -26,7 +26,8 @@ originals is therefore this list and nothing else:
     - the macro of each converter: KINDS below (first peripheral: sar_macro
       for converter 0, sar_macro_hv for converter 1). <kind>_r is the mirrored
       cell, chosen by SAR_ADC_2ND_MIRROR_<i> (the first's SAR_ADC_MIRROR_<i>
-      does not act here);
+      does not act here). An improved macro's extra pins, and the register
+      bits that drive them: EXTRA below;
     - converter 1 takes input pair 1, vinp[1]/vinn[1] (first peripheral: pair
       0, shared with converter 0): each converter has a pair of its own;
   adc_apb_wrapper_2nd
@@ -52,6 +53,9 @@ a build directory, never into the tree:
     mk_2nd.py --dut <adc_apb_wrapper_2nd.v> <out>   the second's wrapper under the
                          module name the equivalence benches give their second
                          DUT (adc_apb_wrapper_rev1_dut)
+    mk_2nd.py --trial <cell 0>,<cell 1> <dir>   the two copies with these macros
+                         in place of KINDS, written into <dir>: to try a macro
+                         before the table below is changed
 """
 import re
 import os
@@ -60,8 +64,28 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGRI = os.path.normpath(os.path.join(HERE, ".."))
 
-# The macro of each converter of the second peripheral (the cell's name).
+# The macro of each converter of the second peripheral (the cell's name),
+# converter 0 first. To give a converter another macro: change the name here,
+# run this script, and commit the two copies with it.
 KINDS = ("sar_macro_hv", "sar_macro_hv")
+
+# What each cell needs beyond sar_macro_hv's pins (every cell has those, with
+# the same sense; <cell>_r is its mirrored variant). The control bits of an
+# improved macro come from the second peripheral's own pll_control register
+# (0x100: 32 bits, read/write, reset 0, which otherwise drives only the
+# behavioural stand-in dummy_pll): converter 0 has its bits [1:0], converter 1
+# its bits [9:8]; they reach sar_adc_2nd as aux[1:0] and aux[3:2]. Static
+# levels: a program changes them only while the converter is idle. All 0 (the
+# reset value): the macro behaves as sar_macro_hv.
+#   None    nothing more (sar_macro_hv, and sar_macro, the first peripheral's)
+#   "zero"  sar_macro_z, the zero on the input side: pins samplep and samplez.
+#           The lower bit of the converter's pair is "zero": samplep = sample &
+#           ~zero, samplez = sample & zero; sample itself goes to the macro as
+#           it is. With zero set a conversion converts the vn input against
+#           itself (0 V: the converter's own offset)
+#   "lift"  sar_macro_g, the common-mode lift: pins lift[1:0] = the converter's
+#           two bits
+EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_g": "lift"}
 
 
 def notice(src, module, what):
@@ -95,9 +119,16 @@ def substitute(text, subs, src):
     return text
 
 
+def kinds_checked():
+    for k in KINDS:
+        if k not in EXTRA:
+            sys.exit("mk_2nd.py: no macro %r in the table EXTRA (known: %s)" % (k, ", ".join(sorted(EXTRA))))
+    return KINDS
+
+
 def make_sar_adc():
     src = "ADC/sar_adc.v"
-    k0, k1 = KINDS
+    k0, k1 = kinds_checked()
     subs = [
         # the module
         ("module sar_adc #(\n", "module sar_adc_2nd #(\n", 1),
@@ -153,6 +184,40 @@ def make_sar_adc():
         ["converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each",
          "converter has an input pair of its own."],
     ]
+    # an improved macro's extra pins (EXTRA above)
+    if EXTRA[k0] or EXTRA[k1]:
+        subs.append((
+            "    input  wire [1:0] vinp,     // analog inputs, + side: pair k feeds instances 2k, 2k+1\n"
+            "    input  wire [1:0] vinn      // analog inputs, - side\n"
+            ");\n",
+            "    input  wire [1:0] vinp,     // analog inputs, + side: pair i is converter i's\n"
+            "    input  wire [1:0] vinn,     // analog inputs, - side\n"
+            "    input  wire [3:0] aux       // control bits of the improved macros (static levels from\n"
+            "                                // the clk domain, 0 at reset): [1:0] converter 0's,\n"
+            "                                // [3:2] converter 1's\n"
+            ");\n", 1))
+        what.append(["an input aux[3:0]: the control bits of the improved macros, [1:0] for",
+                     "converter 0's and [3:2] for converter 1's (0: as sar_macro_hv);"])
+    for i, k, sample, head, ind in (
+            (0, k0, "        .sample    (inst_sample[0]),\n", "`ifdef SAR_ADC_2ND_MIRROR_0\n", "    "),
+            (1, k1, "                .sample    (inst_sample[1]),\n", "`ifdef SAR_ADC_2ND_MIRROR_1\n", "            ")):
+        if EXTRA[k] == "zero":
+            # (the two substitutions act on the text the list above has already made)
+            subs.append((head,
+                         "%s// %s: the zero on the input side. While this converter's zero bit is set\n"
+                         "%s// its sampling closes the switch from vn to the P input (samplez) in place\n"
+                         "%s// of the one from vp (samplep); sample itself is not gated.\n"
+                         "%swire afe%d_zero    = aux[%d];\n"
+                         "%swire afe%d_samplep = inst_sample[%d] & ~afe%d_zero;\n"
+                         "%swire afe%d_samplez = inst_sample[%d] &  afe%d_zero;\n" %
+                         (ind, k, ind, ind, ind, i, 2 * i, ind, i, i, i, ind, i, i, i) + head, 1))
+            subs.append((sample, sample +
+                         "%s    .samplep   (afe%d_samplep),\n%s    .samplez   (afe%d_samplez),\n" % (ind, i, ind, i), 1))
+            what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its" % (i, 2 * i),
+                         "zero bit (samplep = sample & ~zero, samplez = sample & zero);"])
+        elif EXTRA[k] == "lift":
+            subs.append((sample, sample + "%s    .lift      (aux[%d:%d]),\n" % (ind, 2 * i + 1, 2 * i), 1))
+            what.append(["converter %d's macro has the pins lift[1:0] = aux[%d:%d];" % (i, 2 * i + 1, 2 * i)])
     with open(os.path.join(AGRI, src)) as f:
         text = f.read()
     return "ADC/sar_adc_2nd.v", notice(src, "sar_adc_2nd", what) + substitute(text, subs, src)
@@ -185,6 +250,19 @@ def make_wrapper():
         ["(with SAR_AMS defined the shim below still holds the first peripheral's",
          "sar_adc: the mixed-signal flow is not set up for this module.)"],
     ]
+    k0, k1 = kinds_checked()
+    if EXTRA[k0] or EXTRA[k1]:
+        subs.append(("        .vinp   (ADC_VINP),\n"
+                     "        .vinn   (ADC_VINN)\n"
+                     "    );\n",
+                     "        .vinp   (ADC_VINP),\n"
+                     "        .vinn   (ADC_VINN),\n"
+                     "        // the improved macros' control bits: pll_control (0x100) [1:0] for ADC\n"
+                     "        // instance 0's macro, [9:8] for instance 1's (reset 0: as sar_macro_hv)\n"
+                     "        .aux    ({pll_reg[9:8], pll_reg[1:0]})\n"
+                     "    );\n", 1))
+        what.insert(2, ["pll_control (0x100) bits [1:0] and [9:8] are the control bits of the improved",
+                        "macros of ADC instances 0 and 1 (%s, %s: ADC/sar_adc_2nd.v);" % (k0, k1)])
     with open(os.path.join(AGRI, src)) as f:
         text = f.read()
     return "Wrapper/adc_apb_wrapper_2nd.v", notice(src, "adc_apb_wrapper_2nd", what) + substitute(text, subs, src)
@@ -219,8 +297,21 @@ def bench_files():
 
 
 def main():
+    global KINDS
     if len(sys.argv) == 4 and sys.argv[1] in ("--sva", "--bench", "--dut"):
         bench_files()
+        return
+    if len(sys.argv) == 4 and sys.argv[1] == "--trial":
+        # the two copies with other macros, written somewhere else (never into the tree)
+        KINDS = tuple(sys.argv[2].split(","))
+        if len(KINDS) != 2:
+            sys.exit(__doc__)
+        os.makedirs(sys.argv[3], exist_ok=True)
+        for name, text in (make_sar_adc(), make_wrapper()):
+            path = os.path.join(sys.argv[3], os.path.basename(name))
+            with open(path, "w") as f:
+                f.write(text)
+            print("mk_2nd.py: wrote %s (trial: %s, %s)" % (path, KINDS[0], KINDS[1]))
         return
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] and not check:
