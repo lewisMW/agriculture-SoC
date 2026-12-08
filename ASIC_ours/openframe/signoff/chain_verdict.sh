@@ -75,7 +75,7 @@ done <<< "$MARKS"
 # the scan step's second verdict
 if grep -q "^STEP scan rc=0" "$O/status" && ! grep -q "^SCAN_MEMBERSHIP: PASS" "$O/scan.out" 2>/dev/null; then
     bad=$((bad+1)); echo "  scan: FAIL (no SCAN_MEMBERSHIP: PASS)"; fi
-for s in io drc fill atpg atpgfull atpgadc cfprj; do
+for s in io drc fill holdwhatif atpg atpgfull atpgadc cfprj; do
     line=$(grep -E "^STEP $s rc=" "$O/status" | tail -1)
     echo "  ($s: ${line:-not run}; not part of the verdict$( [ $s = drc ] && echo ': see drcclass'; [ $s = fill ] && echo ': see fillclass'))"
 done

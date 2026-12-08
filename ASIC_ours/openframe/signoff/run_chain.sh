@@ -27,6 +27,7 @@
 #   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
+#   holdwhatif  run_hold_whatif.sh: the database re-timed with the sign-off margins   19 min / 5 GB   exit 0 (no step of the re-timing failed; the ADC macros' control pins counted per macro)
 #   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
 #   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
 #   cf       make_cf_project.sh (then the shuttle's precheck in its container: run_precheck_cf.sh)
@@ -81,11 +82,18 @@
 #                 netlist, ROM image, and its records: of_mem_config.vh, of_adc_macros.txt),
 #                 if not the tree's Cadence/outputs. Default with CHAIN_DB: the outputs
 #                 directory beside the database's scripts directory
+#                 With CHAIN_DB the build's own flow directory (its Cadence directory) is
+#                 the design to check: OF_FLOW_DIR is set to it unless given, so that the
+#                 steps that read flow files (lec's dofile, the ATPG library, the timing
+#                 set-up) read that build's. The stream step stays with the build's own
+#                 tree: run it from there (run_stream_out.sh refuses other inputs)
 #   ADC_MACROS    the macro of each converter, only for a database of another build that
 #                 recorded none (no of_adc_macros.txt: the builds before 8 Dec 15:00)
 #   ANTENNA_ADC_ARGS  options for antenna_adc.py (e.g. "-rd margin=300": its region is the
 #                 macros' boxes grown by 800 um, which with macros in two rows is most of
 #                 the chip: more memory and time than the 5.3 GB and 5 to 12 min of one row)
+#   CHAIN_LVS_ARGS, CHAIN_FILL_ARGS  options for run_lvs.sh (both runs) and run_fill.sh,
+#                 e.g. "--dp 16" (Pegasus threads; 8 by default in all three runners)
 #   CHAIN_DRC_ARGS  options for run_chip_drc.sh (e.g. "--min-free-gb 12": it waits until
 #                 20 GB of memory are available by default, which lanes beside it may
 #                 not leave for a long time)
@@ -96,7 +104,7 @@
 # =====================================================================
 set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,96p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,104p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
 STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff io drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=${CHAIN_DB:-$OF/Cadence/scripts/openframe_project_wrapper_signoff}
@@ -108,6 +116,10 @@ DB="$(cd "$DB" && pwd)"
 if [ -n "${CHAIN_OUTPUTS:-}" ]; then OUTS=$CHAIN_OUTPUTS
 elif [ -n "${CHAIN_DB:-}" ] && [ -d "$(dirname "$DB")/../outputs" ]; then OUTS="$(cd "$(dirname "$DB")/../outputs" && pwd)"
 else OUTS=$OF/Cadence/outputs; fi
+# another build's database: its flow directory is the design to check
+if [ -n "${CHAIN_DB:-}" ] && [ -z "${OF_FLOW_DIR:-}" ] && [ -f "$(dirname "$DB")/setup_env.sh" ]; then
+    export OF_FLOW_DIR="$(cd "$(dirname "$DB")/.." && pwd)"
+fi
 if [ "$OUTS" != "$OF/Cadence/outputs" ]; then
     export SCAN_REPORT="${SCAN_REPORT:-$OUTS/openframe_project_wrapper_scan_chains_44pin.rep}" SCAN_DEF="${SCAN_DEF:-$OUTS/openframe_project_wrapper.def}"
 fi
@@ -143,10 +155,10 @@ for s in $STEPS; do case $s in
   stream)  run stream $(lk innovus) signoff/run_stream_out.sh $O/stream $DB PDK_ROOT=${CF_PDK_ROOT:?set CF_PDK_ROOT}
            judge census python3 signoff/block_census.py $O/stream/openframe_project_wrapper.pg.flat.v ${CENSUS_EXPECT:-} ;;
   census)  judge census python3 signoff/block_census.py $O/stream/openframe_project_wrapper.pg.flat.v ${CENSUS_EXPECT:-} ;;
-  lvs)     run lvs $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/run1
+  lvs)     run lvs $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/run1 ${CHAIN_LVS_ARGS:-}
            python3 signoff/lvs_port_ties.py $O/stream/openframe_project_wrapper.pg.v $O/lvs/run1/openframe_project_wrapper.lvsrpt.shorts > $O/porttie.out 2>&1
            echo "porttie rc=$?" | tee -a $O/status ;;
-  lvsfull) run lvsfull $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/full --bb-default --full adc --mem-gb 12 ;;
+  lvsfull) run lvsfull $(lk pegasus) signoff/run_lvs.sh $O/stream $O/lvs/full --bb-default --full adc --mem-gb 12 ${CHAIN_LVS_ARGS:-} ;;
   antenna) run antenna klayout -b -r signoff/antenna_adc.py -rd gds=$GDS -rd out=$O/antenna_adc.txt ${ANTENNA_ADC_ARGS:-}
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
@@ -164,9 +176,10 @@ for s in $STEPS; do case $s in
   drc)     run drc $(lk pegasus) ../Cadence/signoff/run_chip_drc.sh $GDS openframe_project_wrapper $O/drc ${CHAIN_DRC_ARGS:-}
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   drcclass) judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
-  fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc
+  fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc ${CHAIN_FILL_ARGS:-}
            judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
   fillclass) judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+  holdwhatif) run holdwhatif $(lk innovus) signoff/run_hold_whatif.sh $O/hold_whatif $DB ;;
   atpg)    NET_DIR=$O/scan/net run atpg signoff/run_atpg.sh $O/atpg $DB ;;
   atpgfull) NET_DIR=$O/scan/net PARTS=full run atpgfull signoff/run_atpg.sh $O/atpg_full $DB ;;
   atpgadc) NET_DIR=$O/scan/net PARTS=adc run atpgadc signoff/run_atpg.sh $O/atpg_adc $DB ;;
