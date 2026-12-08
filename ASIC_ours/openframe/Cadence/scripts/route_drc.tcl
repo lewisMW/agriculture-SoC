@@ -266,9 +266,16 @@ for {set _ap 1} {$_ap <= 2} {incr _ap} {
     puts "route_drc.tcl: antenna repair pass $_ap: $_an net(s) over the rule: $_anets"
     if {$_an == 0 || ![llength $_anets]} { break }
     # the nets by their exact names (a bus bit such as gpio_in[1] is a pattern to get_db)
-    set _all [get_db nets]; set _allnames [get_db $_all .name]; set _ao {}
-    foreach _nn $_anets { set _i [lsearch -exact $_allnames $_nn]; if {$_i >= 0} { lappend _ao [lindex $_all $_i] } }
+    set _all [get_db nets]; set _allnames [get_db $_all .name]; set _ao {}; set _lost {}
+    foreach _nn $_anets { set _i [lsearch -exact $_allnames $_nn]; if {$_i >= 0} { lappend _ao [lindex $_all $_i] } else { lappend _lost $_nn } }
     unset _all _allnames
+    # a name the report gives and the design does not have: nothing to reroute, so stop
+    # here and fail (the check below would still count the net)
+    if {[llength $_lost]} {
+        puts "route_drc.tcl: antenna repair pass $_ap: net(s) of the report not found in the design: $_lost"
+        lappend signoff_fail "antenna repair: net(s) of the report not found: $_lost"
+        break
+    }
     set _gone 0
     foreach _on $_ao {
         foreach _p [get_db $_on .loads] {
@@ -309,8 +316,24 @@ if {$n_ant_repaired > 0} {
     puts "route_drc.tcl: after the antenna repair: pins over max_transition $trans"
 }
 
-# free sites left in the rows (the report lists them; none is expected between cells)
-check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt
+# free sites left in the rows: none is expected between cells, and the passes above
+# take filler cells out and put them back, so a gap left is a failure (a gap of one or
+# two sites between n-wells is a DRC check_drc does not see and ChipFoundry's deck
+# does). The report lists one line per gap under its header and "Checking Power
+# Domain" lines.
+if {[catch {check_filler -out_file $REPORT_DIR/filler_06_signoff.rpt} _e] || ![file exists $REPORT_DIR/filler_06_signoff.rpt]} {
+    puts "route_drc.tcl: check_filler failed or wrote no report"
+    lappend signoff_fail "check_filler could not be run"
+} else {
+    set fh [open $REPORT_DIR/filler_06_signoff.rpt r]; set _txt [read $fh]; close $fh
+    set n_gaps 0
+    foreach _l [split $_txt \n] {
+        if {[string trim $_l] eq "" || [string match "#*" $_l] || [string match "Checking Power Domain*" $_l]} continue
+        incr n_gaps
+    }
+    puts "route_drc.tcl: free sites left in the rows: $n_gaps line(s) in reports/filler_06_signoff.rpt"
+    if {$n_gaps > 0} { lappend signoff_fail "$n_gaps gap(s) left in the rows (reports/filler_06_signoff.rpt)" }
+}
 
 # ---- the final checks -----------------------------------------------------------
 # Each one is caught so that the others still run and the database is still
