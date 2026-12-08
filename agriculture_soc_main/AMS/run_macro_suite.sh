@@ -114,8 +114,8 @@ run_one() {  # $1 test, $2 amsd file, $3 log tag
   printf "  inventory    : %s\n" "$(grep -m1 -A3 'Circuit inventory' $L | grep -oE '(bsim4|capacitor|resistor) +[0-9]+' | tr -s ' ' | paste -sd, -)"
   printf "  xrun errors  : %s\n" "$(grep -cE '\*E,' $L)"
   printf "  CHECK fails  : %s\n" "$(grep -c 'SENSING_CHECK FAIL' $L)"
-  printf "  AMSMON       : %s conversions, %s outside the ideal code +- the shim's AMS_TOL_LSB\n" "$(grep -c '^AMSMON t=.* CONV ' $L)" "$(grep -c '^AMSMON FAIL' $L)"
-  grep '^AMSMON FAIL' $L | head -2 | sed 's/^/    /'
+  printf "  AMSMON       : %s conversions, %s outside the ideal code +- the shim's AMS_TOL_LSB\n" "$(grep -o 'AMSMON t=[^ ]* lane [0-9]* CONV ' $L | wc -l)" "$(grep -o 'AMSMON FAIL' $L | wc -l)"
+  grep -o 'AMSMON FAIL.*' $L | head -2 | sed 's/^/    /'
   grep 'SENSING_CHECK FAIL' $L | head -2 | sed 's/^/    /'
   printf "  samples seen : %s\n" "$(grep 'SENSING_CHECK:' $L | tail -1)"
   printf "  firmware     : %s\n" "$(grep -v SENSING_CHECK $L | grep -oE 'Test Passed!|PSLVERR_TEST: PASS \(no hang\)|[Tt]est [Ff]ail[^\"]*|FAIL[^\"]*|did not acquire' | head -1)"
@@ -128,7 +128,8 @@ run_one() {  # $1 test, $2 amsd file, $3 log tag
   [ "$(grep -cE '\*E,' $L)" = 0 ] || ok=0
   grep -v SENSING_CHECK $L | grep -qE 'Test Passed!|PSLVERR_TEST: PASS' || ok=0
   [ "$(grep -c 'SENSING_CHECK FAIL' $L)" = 0 ] || ok=0
-  [ "$(grep -c '^AMSMON FAIL' $L)" = 0 ] || ok=0
+  # (not anchored: xmsim's progress dots can come first on the line)
+  [ "$(grep -o 'AMSMON FAIL' $L | wc -l)" = 0 ] || ok=0
   if [ $ok = 1 ]; then echo "  verdict      : clean"; else echo "  verdict      : NOT CLEAN"; fi
   RUN_OK=$ok
 }
