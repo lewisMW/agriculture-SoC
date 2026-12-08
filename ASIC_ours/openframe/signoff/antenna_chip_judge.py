@@ -6,17 +6,26 @@
 # Every report item is one error shape of a net over its limit, in the cell that holds the net.
 #   - In our own routing (the top cell) and in any cell not listed below: every item FAILS.
 #   - In the hard blocks we take as they are (the pre-built DFFRAM memories, the ADC macros):
-#     the items found on the candidate of 8 Dec (bbf4ba1, build 6) are KNOWN, counted per check
-#     and cell, each with its worst ratio. A block must show exactly that many items and none
-#     worse (the GDS of a block does not change, so neither do its items: a different count means
-#     a different block or a different check, and FAILS until this list is brought up to date).
+#     the items found on the candidate of 8 Dec (bbf4ba1, build 6) are KNOWN, per check and
+#     cell: their count, their ratio range, and their exact sorted list of ratios
+#     (antenna_chip_known.json, ratios rounded to 0.01). A block must show exactly that list,
+#     each ratio within 0.01 of its recorded value (the deck's arithmetic on the same block
+#     geometry gives the same numbers; 0.01 covers the rounding of the record), so that an
+#     item replaced by another of the same count and range fails too. The GDS of a block does
+#     not change, so neither do its items: anything else means a different block or a different
+#     check, and FAILS until the record is brought up to date.
 #     A known cell that is not in the layout (--cells, one cell name a line) is skipped.
 #   - Every check of the deck must have run (its category in a report) and every log given must
 #     end with the deck's ANTENNA_CHIP line, so that a stage that died cannot pass.
 # Exit 0 only on PASS.
+import json
+import os
 import re
 import sys
 from collections import defaultdict
+
+RATIO_TOL = 0.01
+KNOWN_LISTS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "antenna_chip_known.json")))
 
 CHECKS = ["li1 75+450A", "mcon 3+18A",
           "met1 400 no diffusion", "met1 2200+400A", "via1 3+18A",
@@ -99,11 +108,15 @@ def main(argv):
                     fails.append("%s in %s: items in a cell the layout does not have" % (chk, cell))
                 continue
             bad = [r for r in rs if not (lo <= r <= hi)]
-            if len(rs) == n and not bad:
+            rec = KNOWN_LISTS.get("%s|%s" % key, [])
+            same = len(rec) == len(rs) and all(abs(a - b) <= RATIO_TOL for a, b in zip(sorted(rs), rec))
+            if len(rs) == n and not bad and same:
                 v = "KNOWN"
             else:
                 v = "CHANGED (expected %d, worst %.1f)" % (n, hi)
-                fails.append("%s in %s: %d item(s), %d expected; %d outside %.1f-%.1f" % (chk, cell, len(rs), n, len(bad), lo, hi))
+                fails.append("%s in %s: %d item(s), %d expected; %d outside %.1f-%.1f; %s" % (
+                    chk, cell, len(rs), n, len(bad), lo, hi,
+                    "ratios as recorded" if same else "ratios differ from the record (antenna_chip_known.json)"))
             print("%-22s %-28s %5d %5d  %-19s %s" % (chk, cell, len(rs), n, rng, v))
         else:
             print("%-22s %-28s %5d %5s  %-19s %s" % (chk, cell, len(rs), "-", rng, "OVER"))
