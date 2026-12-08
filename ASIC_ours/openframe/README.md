@@ -403,11 +403,12 @@ The chip is built in variants (four or six converters, several memory arrangemen
 with or without the flash read block), so no check may carry a count of its own.
 Each check that counts or names something takes its expectation from the
 configuration, prints it, and fails on a difference. The one place is
-`signoff/adc_macros.py`: the converters of the build (`config.tcl`'s `adc_macros`
-cut to `adc_instances`, or the build's own record `Cadence/outputs/of_adc_macros.txt`
-when the flow wrote one), how they are spread over sensing peripherals (`groups`:
-four in the first, the others in the second), and the pads of each converter's
-inputs (`pads`).
+`signoff/adc_macros.py`: the converters of the build (the build's own record
+`Cadence/outputs/of_adc_macros.txt` when the flow wrote one, else as `config.tcl`
+resolves them: `adc_instances` names of `adc_macros` for the first sensing peripheral
+and, with `adc_2nd 1` and a tree whose RTL has it, the second peripheral's two), how
+they are spread over the peripherals (`groups`: 4, or 4 2), and the pads of each
+converter's inputs (`pads`).
 
 | Step (`<out>/<step>.out`) | What it expects | A difference it now catches |
 | --- | --- | --- |
@@ -438,7 +439,7 @@ two long runs beside them (`$T` the build tree, `$O` a new directory per build):
 ```
 CHAIN_JOIN=1 CHAIN_DRC_ARGS="--min-free-gb 12" signoff/run_chain.sh $T $O stream lvs drc lvsfull fill   # A: layout, Pegasus
 CHAIN_JOIN=1 CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
-    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff lec                                      # B: database
+    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff io lec                                   # B: database
 CHAIN_JOIN=1 signoff/run_chain.sh $T $O wait:stream antenna antchip                                    # C: KLayout
 CHAIN_JOIN=1 ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg                               # ATPG, hours
 PRECHECK_PDK_FROM=<an existing project's dependencies> \
@@ -448,7 +449,8 @@ signoff/chain_verdict.sh $O
 
 On the four-converter chip of 8 Dec the three lanes take about 33, 35 and 23 minutes
 by the steps' own times (stream 1, lvs 2, drc 6, lvsfull 2, fill 22; scan 3, sta 9.5,
-the input and rail checks 6 to 17, lec 4; antenna 4 to 9, antchip 17.5) against 90
+the input and rail checks 6 to 17, the pin timing table 2, lec 4; antenna 4 to 12,
+antchip 17.5) against 90
 minutes one after another; the lanes have not yet been run side by side on a build
 (the figure is the sum of measured steps). Memory: lvs 10 GB, fill 9, drc 8, lec 6,
 antenna 4.3 to 5.3 (measured; not the 3 the header had), sta and the rail check 5,
