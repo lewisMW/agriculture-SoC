@@ -59,6 +59,33 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   stay closed 80 us at 125 C (350 us at 85 C): a conversion's sampling is 2 x `adc_samplediv` clock cycles (51 us
   at most at 10 MHz; under about 6 MHz with the register near 255 it would pass 80 us), a calibration's is
   82 x `adc_samplediv` (65.6 us at reset);
+- converter 1's macro is `sar_macro_g`, for a sensor whose outputs sit near ground: `SENSING_ADC_AUX_LIFT1(n)` in
+  register 0x100 lifts both top plates after the sampling, by a quarter of vref (n = 1) or by half of it (n = 2
+  or 3), so that the comparator can decide with inputs down to ground; 0, the reset value, is the plain
+  converter. The converter takes the bits only while it waits, and no conversion starts before it has: write,
+  then convert (no conversion needs discarding). Its rules (the tables are in
+  `ASIC_ours/macros/sar_macro_g/README.md`):
+  - **a lift only on a channel whose sensor cannot exceed that lift's range.** The macro's README is the
+    authority; the ranges in which every code is right, at the lowest supply (1.60 V): `SENSING_ADC_LIFT_HALF`
+    (2; 3 acts as 2): both inputs 0 to 0.40 V, common mode 0.30 V or less; `SENSING_ADC_LIFT_QUARTER` (1): VINP
+    0 to 0.80 V, VINN 0.3 to 0.80 V, common mode 0.3 to 0.70 V (by the supply: inputs up to `vccd2`/2 - 0.4 V and
+    common mode up to `vccd2`/2 - 0.5 V; 0.75 x `vccd2` less the same). Up to 0.3 V above them the code is at most
+    one high (hot, high supply). From `vccd2`/2 (HALF) or 0.75 x `vccd2` (QUARTER) upwards the plates pass the
+    supply while the comparator decides: that is overstress, not only a wrong code. The code and the
+    code-to-volt formula are unchanged;
+  - **with a lift set keep `adc_clkdiv` (0x110) at 4**, the reset value (8 at most). The slow ADC clock that the
+    board note advises for a low common mode (16 to 32) is for the plain converters only: with the lift it is
+    not needed and costs up to 1 LSB on warm silicon (the sample of an input at ground droops through its open
+    switch); `sensing_adc_set_timing()` is for a converter WITHOUT a lift. **The two converters of this
+    peripheral share the one ADC clock**: while converter 1 has a lift set, converter 0 converts at that clock
+    too, so its sensor must be one that works at `adc_clkdiv` 4 to 8 (a common mode of about 0.64 V or more, the
+    board note's A5), or the two are used in turn (the lift off before the clock is slowed);
+  - **do not calibrate this converter in place while its inputs sit near ground.** A calibration keeps the
+    sampling switch closed, so the lift does not act, the comparator sees the inputs' own common mode and the
+    trim ends anywhere. Calibrate with the pair at mid level (a common mode of 0.8 V or more), or keep the reset
+    trim and subtract a zero reading;
+  - inputs at ground need a reference of 1.5 V or more (the lift is 127/256 or 64/256 of VREF);
+  - the board side of these rules is in `../BOARD.md` (T2, A5, C1);
 - **no converter is enabled at reset** (`adc_inst_en`, 0x11C, reads 0): call
   `sensing_adc_select(SENSING_ADC_2ND_BASE, 0x3)` (or write the register) before the first conversion. Its polling
   is on at reset like the first's, so until a converter is enabled every poll ends in the conversion time-out
@@ -82,9 +109,10 @@ second peripheral: its reset values, registers apart from the first's, six sampl
 trigger (printed as `sample 0x...` and `sample2 0x...` for `../sim/adc_lane_check.py`), both interrupt lines
 pending at the processor, each peripheral sampling on its own RTC's alarm (the second's samples 8 ticks of
 its own time apart), and conversions with the improved macros' control bits set, which the runner judges by
-the macros of the build (a zero on `sar_macro_z` must read mid-scale, through `samplez`). `NEG=1` runs it on the
-chip without the second peripheral, where it must fail; `AUXNEG=zero` gives the macro `samplep` whatever the
-bit says, where it must fail too. Such a chip
+the macros of the build (a zero on `sar_macro_z` must read mid-scale, through `samplez`; the lift pins of
+`sar_macro_g` must go to 11 and back while its converter waits). `NEG=1` runs it on the chip without the second
+peripheral, where it must fail; `AUXNEG=zero` gives the macro `samplep` whatever the bit says and `AUXNEG=lift`
+holds the lift pins at 00: each must fail too. Such a chip
 has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
 `BOARD=1`.
 

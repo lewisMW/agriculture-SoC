@@ -7,8 +7,8 @@
 // first one's line for line. The text below is the source's; what differs:
 //   - the module name; one or two converters (the blocks of converters 2 and 3
 //     below are never built);
-//   - converter 0's macro is sar_macro_z, converter 1's sar_macro_hv (the mirrored
-//     cells sar_macro_z_r and sar_macro_hv_r with SAR_ADC_2ND_MIRROR_0 / _1;
+//   - converter 0's macro is sar_macro_z, converter 1's sar_macro_g (the mirrored
+//     cells sar_macro_z_r and sar_macro_g_r with SAR_ADC_2ND_MIRROR_0 / _1;
 //     SAR_ADC_MIRROR_<i> does not act here);
 //   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
 //     converter has an input pair of its own.
@@ -20,6 +20,8 @@
 //   - converter 0's macro has the pins samplep and samplez: aux[0] is its zero
 //     bit, taken into the flops afe0_selp / afe0_selz (samplep = sample & selp,
 //     samplez = sample & selz; never both);
+//   - converter 1's macro has the pins lift[1:0]: aux[3:2] as taken into the
+//     flops afe1_lift;
 // Everything the text below says of the source's module holds for this one,
 // read with those differences.
 // -----------------------------------------------------------------------------
@@ -493,11 +495,21 @@ module sar_adc_2nd #(
     // ------------------------------------------------------------------------
     generate
         if (NADC > 1) begin : \g_adc[1]
-            assign aux_pend[1] = 1'b0;   // sar_macro_hv: no control bit
+            // sar_macro_g: the common-mode lift. lift[1:0] must stand still during a conversion:
+            // the macro gets the two bits (aux[3:2], levels from the clk domain, read on
+            // sar_clk like en and cal) as this converter took them on an edge where it
+            // waited (sWait); aux_hold keeps it from starting on that edge while they
+            // differ from the bits. Reset: 00 (the macro is then sar_macro_hv).
+            reg  [1:0] afe1_lift;
+            always @(posedge sar_clk or negedge rstn) begin
+                if (!rstn)              afe1_lift <= 2'b00;
+                else if (inst_wait[1])  afe1_lift <= aux[3:2];
+            end
+            assign aux_pend[1] = inst_act[1] & (afe1_lift != aux[3:2]);
 `ifdef SAR_ADC_2ND_MIRROR_1
-            sar_macro_hv_r u_afe (
+            sar_macro_g_r u_afe (
 `else
-            sar_macro_hv u_afe (
+            sar_macro_g u_afe (
 `endif
 `ifdef SAR_ADC_PG
                 .vdda      (vdda),
@@ -507,6 +519,7 @@ module sar_adc_2nd #(
                 .vp        (vinp[1]),            // pair 1: a pair of its own
                 .vn        (vinn[1]),
                 .sample    (inst_sample[1]),
+                .lift      (afe1_lift),
                 .clk       (inst_clkc[1]),
                 .ctlp      (inst_ctlp[15:8]),
                 .ctln      (inst_ctln[15:8]),
