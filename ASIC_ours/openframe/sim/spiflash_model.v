@@ -19,6 +19,22 @@
 // take effect when CSB rises, at once.
 // Timing: the output changes TV ns after the falling edge and is released TDIS
 // ns after CSB rises.
+// Timing checks on what the part is given (TIMING_CHECKS = 1, the default), each
+// failure one line "[OPENFRAME] ERROR: flash timing: ..." (the first 8) and one
+// more in timing_errors. The limits are parameters, in ns, set to the W25Q32JV's
+// figures or stricter (as the boot ROM's review of 5 Dec has them; check them
+// against the datasheet of the part fitted):
+//   TSHSL   CSB high between two commands (10; TSHSL_W, 50, after a program,
+//           erase or write-enable command)
+//   TSLCH   CSB low before the first rising clock edge (5)
+//   TCHSH   last rising clock edge before CSB rises (5)
+//   TCLH, TCLL  clock high and low (9: the 0x03 read's 50 MHz)
+//   TSU, THD    IO0 stable before and after the rising clock edge (2, 3)
+//   TRES1   after the 0xAB that ends a power-down the part takes no command
+//           for this long (3000): a command sent sooner is ignored
+// Reads may go on for as long as the clock does (the address counts up and
+// wraps at the model's size), and the select may stay low with the clock
+// stopped between two bytes: a controller that reads ahead does both.
 // A read that goes wrong once: with OF_FLASH_BAD_READS defined as n, the first
 // n read commands return one wrong bit (bit 7 of the byte at address
 // OF_FLASH_BAD_ADDR, by default 20: the fifth byte of the program in a boot
@@ -43,7 +59,13 @@
 module spiflash_model #(
   parameter FILE = "",
   parameter real TV = 7.0,
-  parameter real TDIS = 9.0
+  parameter real TDIS = 9.0,
+  parameter integer TIMING_CHECKS = 1,
+  parameter real TSHSL = 10.0, parameter real TSHSL_W = 50.0,
+  parameter real TSLCH = 5.0,  parameter real TCHSH = 5.0,
+  parameter real TCLH = 9.0,   parameter real TCLL = 9.0,
+  parameter real TSU = 2.0,    parameter real THD = 3.0,
+  parameter real TRES1 = 3000.0
 ) (
   input  wire csb,
   input  wire clk,
@@ -80,6 +102,41 @@ module spiflash_model #(
   wire hold = (io3 === 1'b0);
   wire [23:0] a16 = addr & (BYTES - 1);
 
+  // ------------------------------------------------------------ timing checks
+  integer  timing_errors = 0;
+  realtime t_csb_rise = -1.0, t_csb_fall = -1.0, t_clk_rise = -1.0, t_clk_fall = -1.0, t_io0 = -1.0;
+  realtime t_awake = 0.0;             // no command is taken before this (TRES1)
+  reg      last_was_write = 1'b0;     // the command that ended at the last rise of CSB
+  task tcheck (input [8*40-1:0] what, input real got, input real need);
+    begin
+      if (TIMING_CHECKS != 0 && got < need) begin
+        timing_errors = timing_errors + 1;
+        if (timing_errors <= 8)
+          $display("[OPENFRAME] ERROR: flash timing: %0s %0.1f ns, at least %0.1f ns needed, at %0t", what, got, need, $time);
+      end
+    end
+  endtask
+  always @(io0) t_io0 = $realtime;
+  always @(negedge csb) begin
+    if (t_csb_rise >= 0.0) tcheck("CSB high between commands", $realtime - t_csb_rise, last_was_write ? TSHSL_W : TSHSL);
+    t_csb_fall = $realtime; t_clk_rise = -1.0; t_clk_fall = -1.0;
+  end
+  always @(posedge clk) if (csb === 1'b0) begin
+    if (t_clk_rise < 0.0) tcheck("CSB low before the first clock edge", $realtime - t_csb_fall, TSLCH);
+    if (t_clk_fall >= 0.0) tcheck("clock low", $realtime - t_clk_fall, TCLL);
+    if (t_io0 > t_csb_fall) tcheck("IO0 set up before the clock edge", $realtime - t_io0, TSU);
+    t_clk_rise = $realtime;
+  end
+  always @(negedge clk) if (csb === 1'b0) begin
+    if (t_clk_rise >= 0.0) tcheck("clock high", $realtime - t_clk_rise, TCLH);
+    t_clk_fall = $realtime;
+  end
+  always @(io0) if (csb === 1'b0 && t_clk_rise >= 0.0) tcheck("IO0 held after the clock edge", $realtime - t_clk_rise, THD);
+  always @(posedge csb) begin
+    if (t_clk_rise >= 0.0) tcheck("last clock edge before CSB rises", $realtime - t_clk_rise, TCHSH);
+    t_csb_rise = $realtime;
+  end
+
   assign #(TV) io1 = (out_en && !hold) ? out_bit : 1'bz;
   wire out_off;
   assign #(TDIS) out_off = csb;
@@ -111,6 +168,7 @@ module spiflash_model #(
       if (nbytes == 1) begin
         cmd = shift_in;
         if (!powered && cmd != 8'hAB) cmd = 8'h00;
+        if ($realtime < t_awake) cmd = 8'h00;          // still waking (TRES1)
         if (busy && cmd != 8'h05) cmd = 8'h00;
         if (cmd == 8'h9F || cmd == 8'h05) reading = 1'b1;
       end else if (nbytes <= 4 && (cmd == 8'h03 || cmd == 8'h0B || cmd == 8'h02 || cmd == 8'h20)) begin
@@ -142,9 +200,10 @@ module spiflash_model #(
   // commands that act when CSB rises on a byte boundary
   integer j;
   reg [23:0] pa;
+  always @(posedge csb) last_was_write = (cmd == 8'h02 || cmd == 8'h20 || cmd == 8'hC7 || cmd == 8'h60 || cmd == 8'h06);
   always @(posedge csb) if ((nbits % 8) == 0) begin
     case (cmd)
-      8'hAB: powered = 1'b1;
+      8'hAB: begin if (!powered) t_awake = $realtime + TRES1; powered = 1'b1; end
       8'hB9: if (nbytes == 1) powered = 1'b0;
       8'h06: if (nbytes == 1) wel = 1'b1;
       8'h04: if (nbytes == 1) wel = 1'b0;

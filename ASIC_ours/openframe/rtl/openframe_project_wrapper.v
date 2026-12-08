@@ -42,6 +42,12 @@
 //                                         the flash is not selected.
 //   36, 37  left    P1[13], P1[14]        the flash's IO2/IO3 (its write-protect and
 //                                         hold inputs in plain SPI mode)
+//   39-42, 36, 37   (OF_HARDEN_XIP)       while the flash read block's hand-over bit is
+//                                         set (0x78000000; 0 after every reset) these six
+//                                         pads are that block's and not port pins: CSB,
+//                                         CLK and IO0 driven by it, IO1 an input, IO2 and
+//                                         IO3 driven high. A program then runs straight
+//                                         from the flash (rtl/of_xip_flash.v)
 //   14      right   FLASH_PROG            input with the pad's pull-down. High: the
 //                                         chip is held in reset and the FTDI's SPI
 //                                         lines are passed straight through to the
@@ -318,6 +324,23 @@ defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
 // down, so it is set on the peripheral itself.
 defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.sensor_wrapper.NUM_ADC_INSTANCES = `OF_ADC_INSTANCES;
 
+// Running a program straight from the board's flash (../sw/README.md, "A program run from the flash").
+// OF_HARDEN_XIP is the feature's one switch. 1: the sensing peripheral's bus slot also holds a flash read block
+// (of_xip_flash.v, 0x70000000), and the flash's six pads go to it while its hand-over bit is set; that bit is 0
+// after every reset, and the pads are then the port pins they are with the switch at 0. 0: no such block, and
+// the pads' logic below reduces to what it was (xip_en is constant 0).
+localparam OF_HARDEN_XIP = 1;
+defparam u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.OF_HARDEN_XIP = OF_HARDEN_XIP;
+wire [3:0] xip_do;                  // from the flash block: {hand-over, IO0, clock, select}
+wire       xip_di;                  // to it: the flash's IO1
+`ifdef OF_XIP_SIM_XMR
+// RTL simulation only, until the two signals have ports through the system's hierarchy
+assign xip_do = u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.XIP_DO;
+assign u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator.XIP_DI = xip_di;
+`else
+assign xip_do = 4'b0000;
+`endif
+
   nanosoc_chip u_nanosoc_chip (
 //`ifdef ASIC_TEST_PORTS
   .diag_mode   (soc_diag_mode     ),
@@ -386,10 +409,22 @@ wire ftdi_sdi = pad_gpio_port0_i[13];   // GPIO 2, FTDI -> chip
 wire ftdi_csb = pad_gpio_port0_i[14];   // GPIO 3
 wire ftdi_sck = pad_gpio_port0_i[15];   // GPIO 4
 wire flash_do = pad_gpio_port1_i[11];   // GPIO 42, the flash's IO1
-// a port pad that carries a passed-through signal while FLASH_PROG is high
-`define OF_PT_OUT(IDX, PO, PI, PZ, SRC) `OF_GPIO(IDX, 3'd5, (flash_prog ? SRC : PO), PI, (~flash_prog & PZ))
+// The flash block's hand-over (OF_HARDEN_XIP above): while xip_en is 1 the flash's select, clock and IO0 pads are
+// driven by the block, IO1 is an input, and IO2/IO3 (write-protect and hold, active low) are driven high.
+// FLASH_PROG comes first (the chip is then in reset, and the hand-over bit with it).
+wire xip_en   = (OF_HARDEN_XIP != 0) & xip_do[3] & ~flash_prog;
+wire xip_csb  = xip_do[0];
+wire xip_sck  = xip_do[1];
+wire xip_mosi = xip_do[2];
+assign xip_di = flash_do;
+// a port pad that carries a passed-through signal while FLASH_PROG is high, and the flash block's while xip_en is
+`define OF_PT_OUT(IDX, PO, PI, PZ, SRC, XSRC) `OF_GPIO(IDX, 3'd5, (flash_prog ? SRC : xip_en ? XSRC : PO), PI, (~flash_prog & ~xip_en & PZ))
 // a port pad that is an input while FLASH_PROG is high
 `define OF_PT_IN(IDX, PO, PI, PZ)       `OF_GPIO(IDX, 3'd5, PO, PI, (flash_prog | PZ))
+// the same, and an input while xip_en is high
+`define OF_PT_IN_X(IDX, PO, PI, PZ)     `OF_GPIO(IDX, 3'd5, PO, PI, (flash_prog | xip_en | PZ))
+// the same, but driven high while xip_en is high
+`define OF_PT_IN_HI(IDX, PO, PI, PZ)    `OF_GPIO(IDX, 3'd5, (xip_en | PO), PI, (flash_prog | (~xip_en & PZ)))
 
 // A port pad that has the pad's pull-up while PU is 1: drive mode 111, the weak
 // one (5 kohm to either rail), with the output value 1 and the driver enabled,
@@ -513,8 +548,8 @@ assign pad_adc_vinn[0] = analog_io[17];
 `OF_P0(33, 9)
 `OF_P0(34, 10)
 `OF_P0(35, 11)
-`OF_PT_IN(36, pad_gpio_port1_o[13], pad_gpio_port1_i[13], pad_gpio_port1_z[13])
-`OF_PT_IN(37, pad_gpio_port1_o[14], pad_gpio_port1_i[14], pad_gpio_port1_z[14])
+`OF_PT_IN_HI(36, pad_gpio_port1_o[13], pad_gpio_port1_i[13], pad_gpio_port1_z[13])
+`OF_PT_IN_HI(37, pad_gpio_port1_o[14], pad_gpio_port1_i[14], pad_gpio_port1_z[14])
 
 // bottom edge: the clock, the board's flash, the LED
 `OF_GPIO(38, 3'd1, 1'b0, pad_clk_i, 1'b1)
@@ -524,12 +559,12 @@ assign pad_adc_vinn[0] = analog_io[17];
 // select floats may be selected. So, like GPIO 0, this pad is not a
 // CF_gpio_config: the bidirectional setting while something drives it, the
 // input-with-pull-up setting while nothing does.
-wire fl_csb_hiz = ~flash_prog & pad_gpio_port1_z[8];
+wire fl_csb_hiz = ~flash_prog & ~xip_en & pad_gpio_port1_z[8];
 assign pad_gpio_port1_i[8]  = gpio_in[39];
 assign gpio_dm2[39]         = gpio_loopback_one[39];
 assign gpio_dm1[39]         = gpio_loopback_one[39];
 assign gpio_dm0[39]         = fl_csb_hiz;
-assign gpio_out[39]         = fl_csb_hiz | (flash_prog ? ftdi_csb : pad_gpio_port1_o[8]);
+assign gpio_out[39]         = fl_csb_hiz | (flash_prog ? ftdi_csb : xip_en ? xip_csb : pad_gpio_port1_o[8]);
 assign gpio_oeb[39]         = gpio_loopback_zero[39];
 assign gpio_inp_dis[39]     = gpio_loopback_zero[39];
 assign gpio_analog_en[39]   = gpio_loopback_zero[39];
@@ -539,9 +574,9 @@ assign gpio_ib_mode_sel[39] = gpio_loopback_zero[39];
 assign gpio_vtrip_sel[39]   = gpio_loopback_zero[39];
 assign gpio_slow_sel[39]    = gpio_loopback_zero[39];
 assign gpio_holdover[39]    = gpio_loopback_zero[39];
-`OF_PT_OUT(40, pad_gpio_port1_o[9],  pad_gpio_port1_i[9],  pad_gpio_port1_z[9],  ftdi_sck)
-`OF_PT_OUT(41, pad_gpio_port1_o[10], pad_gpio_port1_i[10], pad_gpio_port1_z[10], ftdi_sdi)
-`OF_PT_IN(42, pad_gpio_port1_o[11], pad_gpio_port1_i[11], pad_gpio_port1_z[11])
+`OF_PT_OUT(40, pad_gpio_port1_o[9],  pad_gpio_port1_i[9],  pad_gpio_port1_z[9],  ftdi_sck, xip_sck)
+`OF_PT_OUT(41, pad_gpio_port1_o[10], pad_gpio_port1_i[10], pad_gpio_port1_z[10], ftdi_sdi, xip_mosi)
+`OF_PT_IN_X(42, pad_gpio_port1_o[11], pad_gpio_port1_i[11], pad_gpio_port1_z[11])
 `OF_P1(43, 15)
 
 // reset from the frame (1.8 V domain, active low like NRST): the reset pad, and

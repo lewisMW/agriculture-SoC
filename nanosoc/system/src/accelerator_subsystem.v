@@ -15,7 +15,10 @@ module accelerator_subsystem #(
   parameter SYS_ADDR_W = 32,
   parameter SYS_DATA_W = 32,
   parameter ACC_ADDR_W = 16,
-  parameter IRQ_NUM    = 4
+  parameter IRQ_NUM    = 4,
+  // 1: the board's SPI flash is read-only memory at 0x70000000 (of_xip_flash.v), for a program run straight from
+  // the flash. 0: this subsystem is exactly what it was. Set by the OpenFrame wrapper (its OF_HARDEN_XIP).
+  parameter OF_HARDEN_XIP = 0
 ) (
   input  wire                      HCLK,       // Clock
   input  wire                      HRESETn,    // Reset
@@ -114,6 +117,39 @@ module accelerator_subsystem #(
   wire [2:0] PPROT;
   wire APBACTIVE;
 
+  // The slot's two slaves. Without OF_HARDEN_XIP the bridge to the sensing peripheral is the only one and takes
+  // the slot's signals as they are. With it, address bit 28 selects the flash block (0x70000000 to 0x7FFFFFFF);
+  // the peripheral keeps 0x60000000 to 0x6FFFFFFF, where every program addresses it.
+  wire                  apb_hsel;
+  wire                  apb_hreadyout;
+  wire                  apb_hresp;
+  wire [SYS_DATA_W-1:0] apb_hrdata;
+  generate if (OF_HARDEN_XIP != 0) begin : g_xip
+    wire        xip_hreadyout;
+    wire [31:0] xip_hrdata;
+    wire        xip_en, xip_csb, xip_sck, xip_mosi;
+    reg         dph_xip;            // the data phase on the bus belongs to the flash block
+    always @(posedge HCLK or negedge HRESETn)
+      if (!HRESETn)    dph_xip <= 1'b0;
+      else if (HREADY) dph_xip <= HSEL & HADDR[28] & HTRANS[1];
+    of_xip_flash u_xip_flash (
+      .HCLK(HCLK), .HRESETn(HRESETn),
+      .HSEL(HSEL & HADDR[28]), .HADDR(HADDR[27:0]), .HTRANS1(HTRANS[1]), .HWRITE(HWRITE), .HREADY(HREADY),
+      .HWDATA(HWDATA), .HREADYOUT(xip_hreadyout), .HRDATA(xip_hrdata),
+      .XIP_EN(xip_en), .FLASH_CSB(xip_csb), .FLASH_SCK(xip_sck), .FLASH_MOSI(xip_mosi), .FLASH_MISO(XIP_DI));
+    assign apb_hsel  = HSEL & ~HADDR[28];
+    assign HREADYOUT = dph_xip ? xip_hreadyout : apb_hreadyout;
+    assign HRESP     = dph_xip ? 1'b0          : apb_hresp;
+    assign HRDATA    = dph_xip ? xip_hrdata    : apb_hrdata;
+    assign XIP_DO    = {xip_en, xip_mosi, xip_sck, xip_csb};
+  end else begin : g_no_xip
+    assign apb_hsel  = HSEL;
+    assign HREADYOUT = apb_hreadyout;
+    assign HRESP     = apb_hresp;
+    assign HRDATA    = apb_hrdata;
+    assign XIP_DO    = 4'b0000;
+  end endgenerate
+
   cmsdk_ahb_to_apb  #(
   .ADDRWIDTH(SYS_ADDR_W),
   .REGISTER_RDATA(1),
@@ -123,7 +159,7 @@ module accelerator_subsystem #(
   /*input  wire*/.HRESETn(HRESETn), // Reset
   /*input  wire*/.PCLKEN(1),        // APB clock enable signal - If PCLK is same as HCLK, set PCLKEN to 1
 // AHB Input
-  /*input  wire*/.HSEL(HSEL),   // Device select
+  /*input  wire*/.HSEL(apb_hsel),   // Device select
   /*input  wire*/.HADDR(HADDR),            // Address
   /*input  wire*/.HTRANS(HTRANS),          // Transfer control
   /*input  wire*/.HSIZE(HSIZE),            // Transfer size
@@ -132,9 +168,9 @@ module accelerator_subsystem #(
   /*input  wire*/.HREADY(HREADY),      // Transfer phase done
   /*input  wire*/.HWDATA(HWDATA),    // Write data
 // AHB Output:
-  /*output reg*/ .HREADYOUT(HREADYOUT),  // Device ready
-  /*output wire*/.HRESP(HRESP),     // Device response
-  /*output wire*/.HRDATA(HRDATA),    // Read data output
+  /*output reg*/ .HREADYOUT(apb_hreadyout),  // Device ready
+  /*output wire*/.HRESP(apb_hresp),     // Device response
+  /*output wire*/.HRDATA(apb_hrdata),    // Read data output
 
 // APB Output:
   /*output wire*/.PADDR(PADDR),     // APB Address
@@ -234,8 +270,6 @@ adc_apb_wrapper_rev2 #(
 assign EXP_IRQ = {{(IRQ_NUM-1){1'b0}}, sensing_irq};
 // Default DMA REQ
 assign EXP_DRQ = 2'b00;
-// No flash read block here yet: its outputs are 0 (the pads stay port pins) and its input is not used
-assign XIP_DO = 4'b0000;
 
 // Default DMA350 stream loopback
 `ifdef DMAC_DMA350
