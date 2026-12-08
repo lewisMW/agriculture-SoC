@@ -100,7 +100,9 @@ def main(argv):
                     name = m.group(3)
                     if not m.group(1):
                         bare = name.lstrip("\\")
-                        if ffm.search(name):
+                        if ffm.search(name) and re.search(r"[_/.]en_q_reg$", bare):
+                            plain["a flip-flop memory's enable flop"] += 1
+                        elif ffm.search(name):
                             plain["a flip-flop memory's array"] += 1
                         else:
                             for what, rx in NONSCAN_OK:
@@ -212,12 +214,14 @@ def main(argv):
             nplain, nall = plain.get("a flip-flop memory's array", 0), sum(fftag.values())
             if words:
                 on = sw.get("OF_HARDEN_FF_SCAN", 0)
-                ok = (nplain == 0 and nall >= 32 * words) if on else (nplain == 32 * words)
-                print("  flip-flop memories %s the scan chains (OF_HARDEN_FF_SCAN %d): %d of their %d flops are plain flops, %d scan cells: %s" % (
-                    "ON" if on else "off", on, nplain, nall, nall - nplain, "ok" if ok else "FAIL"))
+                # an expansion RAM's array has one enable flop (no enable of its own: a plain flop when the array is off the chains)
+                nen, wen = plain.get("a flip-flop memory's enable flop", 0), sum(1 for a in build_config.ff_arrays(aw, sw) if a[4])
+                ok = (nplain == 0 and nen == 0 and nall >= 32 * words) if on else (nplain == 32 * words and nen == wen)
+                print("  flip-flop memories %s the scan chains (OF_HARDEN_FF_SCAN %d): %d of their %d flops are plain storage flops, %d plain enable flop(s) (%d expected), %d scan cells: %s" % (
+                    "ON" if on else "off", on, nplain, nall, nen, 0 if on else wen, nall - nplain - nen, "ok" if ok else "FAIL"))
                 if not ok:
-                    fails.append("the flip-flop memories' flops: %d plain and %d scan cells; with OF_HARDEN_FF_SCAN %d the storage flops (%d) must be %s" % (
-                        nplain, nall - nplain, on, 32 * words, "scan cells, none plain" if on else "plain flops, off the chains"))
+                    fails.append("the flip-flop memories' flops: %d plain storage flops, %d plain enable flops and %d scan cells; with OF_HARDEN_FF_SCAN %d the storage flops (%d) must be %s" % (
+                        nplain, nen, nall - nplain - nen, on, 32 * words, "scan cells, none plain" if on else "plain flops, off the chains, and the plain enable flops exactly %d (one for each expansion RAM's array)" % wen))
             stray = [i for cell, insts in blocks.items() if MEM.match(cell) for i in insts if i not in seen]
             if stray:
                 fails.append("memory block(s) outside the four memory regions: %s" % "; ".join(stray))

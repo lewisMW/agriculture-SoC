@@ -41,10 +41,12 @@ The records (each written by the build, none by the sign-off):
       give as flip-flops (kept off the chains: OF_HARDEN_FF_SCAN 0), that array's ADDRESS
       REGISTER by its name and its width, log2 of the array's words: 6 for 64 words, 7 for
       128, 8 for 256, 9 for 512 (a 1 kword instruction memory is two 512-word arrays: 9
-      and 9; the wrapper builds no larger array), and the one enable flop of an expansion
-      RAM's array. They are scan-type cells because synthesis used the scan multiplexer
-      as the register's enable; they are on no chain because the array's level is kept
-      out of scan. No scan test can load or observe them.
+      and 9; the wrapper builds no larger array). They are scan-type cells because
+      synthesis used the scan multiplexer as the register's enable; they are on no chain
+      because the array's level is kept out of scan. No scan test can load or observe
+      them. (The one enable flop of an expansion RAM's array has no enable of its own to
+      fold into a scan multiplexer: synthesis makes it a PLAIN flop, which the census
+      counts; it is not in this list.)
   build_config.py chain --db <db> --outputs <dir> [--other-build] [--env <file>]
       both of the above and the macro list, as run_chain.sh states them at the head of a
       chain; with --env the variables the steps need are written to <file> (sh syntax):
@@ -265,8 +267,6 @@ def offchain_spec(outputs):
             bits = words.bit_length() - 1
             items.append((r"re:%s\w*u_sram[_/]g_\w+\.%s[_/]m[_/]a_q_reg\[=%d" % (tag, arr, bits),
                           "the address register of the %s's %d-word flip-flop array %s" % (region, words, arr)))
-            if en:
-                items.append((r"re:%s\w*u_sram[_/]g_\w+\.%s[_/]m[_/]en_q_reg=1" % (tag, arr), "the enable flop of the %s's array" % region))
     return items
 
 
