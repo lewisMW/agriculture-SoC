@@ -85,6 +85,31 @@
  * answers nothing, which looks like no image), until a copy succeeds. A wrong
  * sum prints "flash: BAD SUM" or "memory: BAD SUM" each time.
  *
+ * A flash that says it is busy (built with OF_BUSY_WAIT only, which the
+ * Makefile sets with OF_XIP; without it this file compiles to the image it
+ * was before). A node that writes its own flash can be reset in the middle
+ * of a sector erase, which takes up to 0.4 s: at the next start the flash is
+ * still busy, the three looks above (40 ms) find nothing, and the ROM would
+ * stop with nobody there to press reset. So in each of the two waits between
+ * the looks the ROM first asks the flash for its status (command 0x05, which
+ * a busy part does answer). Only if the part answers busy does it wait
+ * longer: BUSY_WAIT (200,000 clock cycles, 20 ms at 10 MHz) and ask again,
+ * at most BUSY_ASKS (25) times in one wait: 5,000,000 clock cycles, 0.5 s at
+ * 10 MHz, plus the questions themselves (about 1,000 cycles each); in the
+ * two waits together 10,000,000 cycles, 1 s. When the part stops saying busy
+ * the next look follows at once. If it still says busy after a wait's last
+ * question the ROM prints "flash: busy" and goes on to the next look; a part
+ * that is busy for ever gets that line twice and then the usual verdict.
+ * "Busy" is the status byte read twice in one command, both the same, the
+ * write-in-progress bit (bit 0) set, and not all ones. A part that answers
+ * nothing (no flash, a floating data line at 0 or at 1) or two different
+ * bytes is not busy and gets the three looks and no more; the question takes
+ * the place of the first BUSY_COST turns of the wait it is asked in, so
+ * that such a board reaches the ROM's verdict no later than it did.
+ * (With OF_BUSY_WAIT the deepest stack is the question itself: 64 bytes for
+ * main, 8 for the wait, 24 for the question, 20 for the shift: 116 bytes,
+ * from 0x3000038C, against the 100 named below.)
+ *
  * With nothing to start, the ROM stops: it clears REMAP, so that the
  * instruction memory is at address 0 as it is when a program runs, and prints
  * the reason again every STOP_WAIT (0.12 s at 10 MHz), so that a terminal
@@ -156,6 +181,11 @@
 #define WAKE_WAIT   100u        /* the flash's wake-up time: 40 us at 10 MHz (it needs 3) */
 #define TRY_WAIT    50000u      /* between two reads of the flash: 20 ms at 10 MHz */
 #define STOP_WAIT   300000u     /* between two stop messages: 0.12 s at 10 MHz */
+#ifdef OF_BUSY_WAIT
+#define BUSY_WAIT   50000u      /* between two questions to a busy flash: 200,000 cycles, 20 ms at 10 MHz */
+#define BUSY_ASKS   25u         /* questions in one wait before a busy flash is given up: 0.5 s at 10 MHz */
+#define BUSY_COST   240u        /* what one question takes, in turns: taken off the wait after it */
+#endif
 /* 25 of UART2's bit times, which are OF_CLK_HZ / 38400 clock cycles each: two
  * characters, the bit that may pass before the first one starts, and four to
  * spare. It is a number of clock cycles, as UART2's divider is: right at any
@@ -410,6 +440,50 @@ static int flash_load(void)
     return r;
 }
 
+#ifdef OF_BUSY_WAIT
+/* Does the flash say that it is in the middle of an erase or a program? Its
+ * status register, read twice in one command (a part repeats it for as long
+ * as it is clocked): busy is both bytes the same, bit 0 (write in progress)
+ * set, and not all ones. A data line that floats reads 0x0000 or 0xFFFF. */
+static uint32_t flash_busy(void)
+{
+    uint32_t s;
+
+    P1_SET(FL_OUTS, FL_CSB | FL_IO2 | FL_IO3);  /* levels first, then drive */
+    CMSDK_GPIO1->OUTENABLESET = FL_OUTS;
+    fl_select();
+    s = fl_shift(0x050000u, 24) & 0xFFFFu;
+    fl_deselect();
+    CMSDK_GPIO1->OUTENABLECLR = FL_OUTS;
+    return (s & 1u) != 0 && s != 0xFFFFu && (s >> 8) == (s & 0xFFu);
+}
+
+/* The wait between two looks at the flash (in place of pause(n) there): first
+ * ask the flash whether it is busy. If it does not say so, this is the wait it
+ * always was: n turns, the question included. If it does, wait BUSY_WAIT and
+ * ask again, BUSY_ASKS times at most, and return as soon as it no longer says
+ * so (the next look follows at once); after the last question print "flash:
+ * busy" and return. The line goes to UART2 if its transmitter is on, and to
+ * the stream port, which is given up as in say() if no host takes it.
+ * (noclone: the call in main() is then the call of pause() it replaces, with
+ * the same argument, and main()'s code differs in that one target only.) */
+static void __attribute__((noinline, noclone)) flash_wait(uint32_t n)
+{
+    uint32_t b;
+
+    if (!flash_busy()) {
+        pause(n - BUSY_COST);
+        return;
+    }
+    for (b = BUSY_ASKS; ; ) {
+        pause(BUSY_WAIT);
+        if (!flash_busy()) return;
+        if (--b == 0) break;
+    }
+    (void)say(CH_STREAM | ((CMSDK_UART2->CTRL & CMSDK_UART_CTRL_TXEN_Msk) ? CH_UART2 : 0u), "flash: busy\n");
+}
+#endif
+
 /* ------------------------------------------------------------------- start */
 /* Do the first two words of the instruction memory look like a vector table?
  * The stack pointer: a multiple of 4 in the data memory's address range (the
@@ -475,7 +549,11 @@ int main(void)
                 ch = say(ch, r == -1 ? "flash: BAD SUM\n" : "memory: BAD SUM\n");
             }
             if (r > 0 || --t == 0) break;
+#ifdef OF_BUSY_WAIT
+            flash_wait(TRY_WAIT);               /* a flash that says it is busy is waited for */
+#else
             pause(TRY_WAIT);                    /* a flash that is busy answers nothing */
+#endif
         }
         if (r > 0) ch = say(ch, "flash: loaded\n");
         else if (bad & 2u) stop(ch0, "memory: BAD SUM, stopped\n");

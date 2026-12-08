@@ -382,6 +382,17 @@ flash, and needs no memory block for it. With no second image such a chip stops 
   After writing a flash that has no ordinary image, power the board off and on (not only RESET): the memory then
   holds nothing the ROM accepts, and it goes on to `flash: in place`.
 
+**A flash that is still busy at the start** (the ROM built with `OF_BUSY=1`, which follows `OF_XIP`). A node
+that writes its own flash can be reset in the middle of a sector erase (up to 0.4 s): at the next start the flash
+answers nothing but its status, the ROM's three looks 20 ms apart find no image, and the ROM of 8 Dec then stops
+for good. This ROM asks the flash's status in each of the two waits between its looks. Only a part that ANSWERS
+"busy" (the status byte twice, equal, bit 0 set, not all ones) is waited for: asked again every 200,000 clock
+cycles, at most 25 times a wait: 10,000,000 clock cycles in the two waits, 1.0 s at 10 MHz. Then the next look
+follows at once; after a wait's last question the ROM prints `flash: busy` and goes on to its usual verdict. A
+board with no flash, or a data line that floats at 0 or at 1, is not "busy": it gets the three looks and no more,
+and reaches the verdict a few clock cycles EARLIER than before (the question replaces a slightly longer piece of
+the wait). Nothing in the stop state changes: once stopped, the ROM does not touch the flash again.
+
 **A flash left in its power-down.** A program may put the flash into deep power-down (0xB9). After a reset the boot
 ROM wakes it (0xAB, then 40 us) before it reads anything, the hand-over included, so the ROM's start is not
 affected. A debug probe that switches the hand-over on by itself meets a flash that may still be asleep: the block
