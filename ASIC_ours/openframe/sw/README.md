@@ -48,7 +48,7 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
   masks are 0x1 to 0x3;
 - **on a chip from this tree it has a reference of its own: pad 14 (J10.27)**, for its two converters; pad 15
-  (J10.26) stays the first peripheral's four's. **FLASH_PROG is then pad 35 (J10.6)**, and port 0 bit 11 has no pad
+  (J10.26) stays the first peripheral's four's. **FLASH_PROG is then pad 35 (J10.6, inferred from the board table's neighbours: check it, `../BOARD.md` section 2)**, and port 0 bit 11 has no pad
   (it reads 0; writes reach no pin). Build 10 and the builds before this tree have one reference pin, pad 15, for all
   six converters, and FLASH_PROG on pad 14. `../BOARD.md` section 2 and rules A3, T6;
 - **on a chip from this tree both converters are `sar_macro_zg`**: the zero AND the lift on one macro, three control
