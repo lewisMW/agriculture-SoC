@@ -57,11 +57,19 @@ doctored copies. What no layout has shown yet, each with what a failure looks li
       one record (`antenna_chip_judge.py --print-record`). Until then every net of that
       kind over a limit fails, on purpose.
 - [ ] **A chip with `sar_macro_z` or `sar_macro_g`**: no build instantiates them yet.
-      Owed on the first one: the chain as for any macro kind, and for `sar_macro_z` the
-      check its builder's contract asks of the sign-off: at each macro the falling
-      edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every
-      view (fail beyond), and which of the three orders the build has, reported. Not
-      written yet.
+      Written and proven on stand-ins, owed on the first layout: the census, the macro
+      GDS check and the macro antenna check with their known items (six macros of four
+      kinds); the step `sampleedges` (at a `sar_macro_z` kind the falling edges of
+      `sample`, `samplep` and `samplez` within 5 ns in every view, the order reported:
+      the flow's `run_adc_sample_edges.sh`; the verdict requires `ADC_EDGES: PASS`);
+      `fill_in_macros.py` on the filled layout (no fill under a fill block of its
+      layer, no new device from fill poly or fill diffusion: `sar_macro_g` leaves gates
+      under no block; the met5 fill over `sar_macro_z`'s three switches is reported, as
+      its builder decided); the hold what-if's `166 control pins ... 4 extra`; the
+      macro antenna check's row for `sar_macro_g`'s `sample` pin, judged on its 1.7455
+      um2 of thin-oxide gate (the 1.0 um2 thick-oxide gate left out and listed); the
+      step `ffscan` (the flip-flop memories on or off the scan chains as the build's
+      records say).
 - [ ] **ATPG on a routed build of the round.** Done so far: the per-peripheral loop
       and the fast path on build 7's routed netlist (one peripheral: 74 tests, every one
       with parallel scan load and the first three serially, both SDF corners, no
