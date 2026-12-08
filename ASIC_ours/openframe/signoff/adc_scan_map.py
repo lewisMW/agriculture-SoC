@@ -41,6 +41,21 @@ them: NADC, or 0 for a wrapper without the register), which the bench sets in ev
 (5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
 bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
 Every chain must have polarity 0 throughout (no inverting link); the bench assumes it.
+Chip-wide (every peripheral's macros, whichever peripheral the map is for), marked by
+`define ADC_SCAN_MAP_V2 (a bench reading a map without it keeps its old behaviour):
+  - ADC_VREF_PADS, the pads that carry a reference (both pins of each are driven by the
+    bench), from the build's own record of each converter's reference port
+    (adc_macros.py vref: of_adc_vref.txt of OF_BUILD_OUTPUTS, else config.tcl), and the
+    task adc_vref_check, which names every converter whose macro's vref pin is not 1;
+  - the tasks adc_pin_hold and adc_pin_release for the macros with sampling-enable pins
+    (samplep/samplez: the zero) or a lift: while the chains shift, what reaches those
+    pins is whatever passes through the flops, which the macros' model rightly flags
+    (a sampling with neither enable, or both; a lift moved near a sampling). The bench
+    holds the MODEL's copies of those pins through each shift (its sp_c/sz_c as a normal
+    sampling, or as a zero if one is in progress; its lift_c as it stands), never a net of
+    the netlist (a pin's net may also be a scan flop's scan input), and gives them back
+    the pins' values before the first capture edge, so that everything the model sees in
+    a capture window is the logic's own.
 """
 import os
 import re
@@ -266,10 +281,80 @@ def main():
             o.append("`define ADC_COMPN_%d dut.%s " % (i, compn[k]))
         o.append("`define ADC_AFE_%d   dut.%s " % (i, afe[k]))
         o.append("`define ADC_MACRO_%d \"%s\"" % (i, cell[k]))
+    # ---- chip-wide: the references, and the macros whose pins the bench holds while shifting
+    allm = [(c, name, conns) for _, ms in groups for c, name, conns in ms]
+    vnets = adc_macros.vref_nets()
+    pads = []
+    for v in vnets:
+        mv = re.match(r"^analog(?:_noesd)?_io\[(\d+)\]$", v)
+        if not mv:
+            sys.exit("adc_scan_map: reference port %s (adc_macros.py vref) is not a pad's analog pin" % v)
+        pads.append(int(mv.group(1)))
+    o.append("`define ADC_SCAN_MAP_V2")
+    mask = 0
+    for pd in pads:
+        mask |= 1 << pd
+    o.append("localparam [43:0] ADC_VREF_PADS = 44'h%x;   // reference pads, converter by converter: %s"
+             % (mask, " ".join(str(pd) for pd in pads)))
+    o.append("localparam integer ADC_NMACRO = %d;   // the chip's ADC macros, all peripherals" % len(allm))
+    o.append("task adc_vref_check(output integer nbad); begin")
+    o.append("  nbad = 0;")
+    for i, (c, name, conns) in enumerate(allm):
+        if not re.search(r"\.vref\s*\(", conns):
+            continue
+        o.append("  if (dut.%s .vref !== 1'b1) begin nbad = nbad + 1; $display(\"ADC_SCAN: FAIL, converter %d (%s %s): its reference, pad %d (%s), reads %%b, not 1\", dut.%s .vref); end"
+                 % (name, i, c, name.lstrip("\\"), pads[i], vnets[i], name))
+    o.append("end endtask")
+    # The holds act on the macros' MODEL only (its variables sp_c, sz_c, lift_c, which its own
+    # always blocks copy from the pins), never on a net of the netlist: a pin's net may also feed
+    # a scan flop (on the rehearsal a lift bit's net is a scan flop's SCD), and a force on it
+    # would cut the chain.
+    hold, rel, regs = [], [], []
+    nh = 0
+    for i, (c, name, conns) in enumerate(allm):
+        zp = re.search(r"\.samplep\s*\(", conns) is not None
+        lf = re.search(r"\.lift\s*\(", conns) is not None
+        if not (zp or lf):
+            continue
+        nh += 1
+        d = "dut.%s " % name
+        if lf:
+            regs.append("reg [1:0] hold_lift_%d;" % i)
+            hold.append("  hold_lift_%d = %s.u_core.lift_c; force %s.u_core.lift_c = hold_lift_%d;" % (i, d, d, i))
+            rel.append("  release %s.u_core.lift_c; %s.u_core.lift_c = %s.lift;" % (d, d, d))
+        if zp:
+            # a zero's sampling in progress stays a zero; anything else is held as a normal one
+            # (one in progress with neither enable counted: nheld)
+            hold.append("  if (%s.sample === 1'b1 && %s.u_core.sz_seen === 1'b1 && %s.u_core.sp_seen !== 1'b1) begin force %s.u_core.sp_c = 1'b0; force %s.u_core.sz_c = 1'b1; end"
+                        % (d, d, d, d, d))
+            hold.append("  else begin if (%s.sample === 1'b1 && %s.u_core.sp_seen !== 1'b1 && %s.u_core.sz_seen !== 1'b1) nheld = nheld + 1; force %s.u_core.sp_c = 1'b1; force %s.u_core.sz_c = 1'b0; end"
+                        % (d, d, d, d, d))
+            rel.append("  release %s.u_core.sp_c; release %s.u_core.sz_c; %s.u_core.sp_c = %s.samplep; %s.u_core.sz_c = %s.samplez;"
+                       % (d, d, d, d, d, d))
+    # The lift flops on this map's chain (both peripherals' converters share it on the chips built
+    # so far): every trigger load sets them to 0, the lift the logic holds with the register's lift
+    # bits at their reset value, and the value the model is held at from the first shift on (the
+    # scan entry's reset does not reach them in scan mode, so after the alignment's random loads
+    # they would hold anything, and the model would see the lift move at the first capture)
+    lifts = [k for k, f in enumerate(acc) if re.search(r"(?:^|[/_.])afe\d_lift_reg\[\d\]$", f)]
+    o.append("localparam integer P_LIFT_N = %d;   // lift flops on chain %s, set to 0 by every trigger load" % (len(lifts), ACC))
+    o.append("integer P_LIFT [0:%d];" % max(len(lifts) - 1, 0))
+    if lifts:
+        o.append("initial begin %s end" % " ".join("P_LIFT[%d] = %d;" % (j, k) for j, k in enumerate(lifts)))
+    o.extend(regs)
+    o.append("localparam integer ADC_NHOLD = %d;   // macros with a zero or a lift (their model held while the chains shift)" % nh)
+    o.append("integer nheld = 0;   // samplings in progress with neither enable at a hold")
+    o.append("task adc_pin_hold; begin")
+    o.extend(hold)
+    o.append("end endtask")
+    o.append("task adc_pin_release; begin")
+    o.extend(rel)
+    o.append("end endtask")
     open(out, "w").write("\n".join(o) + "\n")
-    print("adc_scan_map: peripheral %d of %d (%s): %d chains, %s %d flops, %d ADC instance(s) (%s); the chip's %d macro(s) as %s names them; written %s"
+    print("adc_scan_map: peripheral %d of %d (%s): %d chains, %s %d flops, %d ADC instance(s) (%s); the chip's %d macro(s) as %s names them; references on pads %s; %d macro(s) with a zero or a lift held while shifting; written %s"
           % (which, len(groups), re.sub(r"^.*u_region_exp_", "", WRAP), len(rep_chains), ACC, len(acc), nadc,
-             " ".join(cell[i] for i in range(nadc)), len(want), adc_macros.source(), out))
+             " ".join(cell[i] for i in range(nadc)), len(want), adc_macros.source(),
+             " ".join(sorted(set(str(pd) for pd in pads), key=int)), nh, out))
 
 
 if __name__ == "__main__":

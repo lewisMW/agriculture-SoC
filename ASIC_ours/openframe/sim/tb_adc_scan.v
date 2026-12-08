@@ -39,7 +39,14 @@
 // The sensing wrapper's configuration flops must not change during a capture window:
 // only an APB write changes them, so a change means the CPU interfered.
 //
-// Plusargs: +TEST=<pin> +SE=<pin> (18, 19), +NCODES=<n> (16) +NCAL=<n> (6),
+// References and the macros' other pins: the references are driven on the pads the map names
+// (every converter's, from the build's record: pad 15, and pad 14 for a second peripheral built
+// on its own reference) and checked by name before the first clock; a macro with a zero or a lift
+// (samplep/samplez, lift) has those pins and sample held while the chains shift, because what
+// passes through the flops then is no sampling the logic ordered and the model would flag it;
+// they are let go before the first capture edge, and everything the model sees in a capture
+// window is the logic's own (run_adc_scan_test.sh fails on any "sar_macro_model: ERROR").
+// Plusargs: +TEST=<pin> +SE=<pin> (18, 19), +NCODES=<n> (16) +NCAL=<n> (6), +ADC_SCAN_NO_VREF=<pad>,
 //           +CAPMAX=<capture clocks before giving up> (2000)
 module tb_adc_scan;
   localparam PERIOD = 100;
@@ -49,8 +56,19 @@ module tb_adc_scan;
   reg         nrst, porb;
   wire [43:0] gout, goeb, ginp_dis, gib, gvtrip, gslow, ghold, gaen, gasel, gapol, gdm2, gdm1, gdm0;
   wire [43:0] analog_io, analog_noesd_io;
-  assign analog_io[15] = 1'b1;         // the ADC's reference, on whichever of pad 15's
-  assign analog_noesd_io[15] = 1'b1;   // two pins config.tcl chose (see tb_scan_gl.v)
+  // The references: both pins of every pad that carries one, as the frame model drives
+  // them (config.tcl chooses which pin the chip uses). Which pads: the map's ADC_VREF_PADS,
+  // from the build's own record of each converter's reference (adc_scan_map.py: pad 15
+  // for the first sensing peripheral, pad 14 for a second one built on a reference of its
+  // own); a map without it (an older map script): pad 15. +ADC_SCAN_NO_VREF=<pad> leaves
+  // that pad undriven: the negative control (the run must FAIL, naming the converters on
+  // it). Set at time 0, before the first clock.
+  reg [43:0] vref_drive;
+  genvar gv;
+  generate for (gv = 0; gv < 44; gv = gv + 1) begin : g_vref
+    assign analog_io[gv]       = vref_drive[gv] ? 1'b1 : 1'bz;
+    assign analog_noesd_io[gv] = vref_drive[gv] ? 1'b1 : 1'bz;
+  end endgenerate
 
   openframe_project_wrapper dut (
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),
@@ -68,6 +86,30 @@ module tb_adc_scan;
   );
 
 `include "adc_scan_map.vh"
+`ifndef ADC_SCAN_MAP_V2
+  localparam [43:0] ADC_VREF_PADS = 44'h8000;      // pad 15 alone (an older map: no record of the references)
+`endif
+  integer novref, nvbad;
+  initial begin
+    vref_drive = ADC_VREF_PADS;
+    if ($value$plusargs("ADC_SCAN_NO_VREF=%d", novref)) vref_drive[novref] = 1'b0;
+    else novref = -1;
+  end
+  // the macros' pins that the chains' shifting would drive through illegal patterns (the
+  // map's adc_pin_hold / adc_pin_release): held from the moment SE rises until it falls
+  reg pins_held = 1'b0;
+  task hold_pins; begin
+`ifdef ADC_SCAN_MAP_V2
+    if (!pins_held) adc_pin_hold;
+`endif
+    pins_held = 1'b1;
+  end endtask
+  task release_pins; begin
+`ifdef ADC_SCAN_MAP_V2
+    if (pins_held) adc_pin_release;
+`endif
+    pins_held = 1'b0;
+  end endtask
 
   integer test_pin, se_pin, fails, ncodes, ncal, capmax;
   reg clk;
@@ -126,6 +168,7 @@ module tb_adc_scan;
   task shift_load; begin
     // (every caller is in the quiet part of a cycle: scan_entry and capture end there)
     if (gin[se_pin] !== 1'b1) begin
+      hold_pins;
       gin[se_pin] = 1'b1;
       #5;
     end
@@ -151,6 +194,8 @@ module tb_adc_scan;
   // ---- scan entry, as on silicon ------------------------------------------------
   task scan_entry; begin
     gin[se_pin] = 1'b0; gin[test_pin] = 1'b1;
+    // (held pins stay held through the reset: the next release is at the first capture, after a
+    // trigger load has given the lift flops their legal value)
     for (i = 0; i < NCH; i = i + 1) gin[si_pin[i]] = 1'b0;
     nrst = 1'b0; cycles(20);
     nrst = 1'b1; cycles(100);   // the 64-clock reset hold, then the mode capture
@@ -320,6 +365,7 @@ module tb_adc_scan;
     // SE low now: shift_load returns 95 ns into a cycle, after its falling edge and before
     // the next rising edge, so every edge from here on is a capture edge
     gin[se_pin] = 1'b0;
+    release_pins;
     cfg0 = config_now(0);
     count0 = bus_acc(0);
     ncap = 0;
@@ -350,6 +396,12 @@ module tb_adc_scan;
     // every converter of this peripheral enabled (adc_inst_en): the reset value in the
     // first peripheral, 0 in a second one, whose converters would otherwise sit out
     for (ci = 0; ci < P_INST_EN_W; ci = ci + 1) want[ACC][P_INST_EN[ci]] = 1'b1;
+`ifdef ADC_SCAN_MAP_V2
+    // the lift flops of the macros with a lift: 0, the lift the logic holds with the register's
+    // lift bits at their reset value (the map's P_LIFT; the scan entry's reset does not reach
+    // them, so the alignment's random loads leave them anything)
+    for (ci = 0; ci < P_LIFT_N; ci = ci + 1) want[ACC][P_LIFT[ci]] = 1'b0;
+`endif
     shift_load;
     probe;
     if (!landed(0)) begin
@@ -398,6 +450,18 @@ module tb_adc_scan;
     if (!$value$plusargs("CAPMAX=%d", capmax)) capmax = 2000;
     dbg = $test$plusargs("DBG");
     #5 porb = 1'b1;
+    // the references, said and checked by name before the first clock edge
+    $write("ADC_SCAN: references driven on pads");
+    for (i = 0; i < 44; i = i + 1) if (vref_drive[i]) $write(" %0d", i);
+    if (novref >= 0) $write(" (pad %0d left undriven: +ADC_SCAN_NO_VREF)", novref);
+    $display("");
+`ifdef ADC_SCAN_MAP_V2
+    #1 adc_vref_check(nvbad);
+    if (nvbad) begin
+      fails = fails + 1;
+      $display("ADC_SCAN: FAIL, %0d converter(s) without a reference (above)", nvbad);
+    end
+`endif
 
     // ---- conversions --------------------------------------------------------------
     // 1. Enter scan mode 
@@ -531,6 +595,9 @@ module tb_adc_scan;
       end
     end
 
+`ifdef ADC_SCAN_MAP_V2
+    if (ADC_NHOLD) $display("ADC_SCAN: %0d macro(s) with a zero or a lift held while the chains shifted; %0d sampling(s) in progress at a hold given samplep", ADC_NHOLD, nheld);
+`endif
     if (fails == 0) $display("ADC_SCAN: PASS");
     else            $display("ADC_SCAN: FAIL (%0d)", fails);
     $finish;
