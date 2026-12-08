@@ -9,7 +9,8 @@
 # Usage: ./run_scan_check.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
 # The chains expected (pins, clock edge, length) come from synthesis's report,
-# ../Cadence/outputs/openframe_project_wrapper_scan_chains_44pin.rep (SCAN_REPORT=).
+# ../Cadence/outputs/openframe_project_wrapper_scan_chains_44pin.rep (SCAN_REPORT=); it
+# must hold SCAN_CHAINS of them (default 4), so that an empty report cannot pass.
 # Before the simulation, scan_membership.py traces every chain through the routed
 # netlist and requires the same flops as synthesis put in it (and chain_ACCEL to be
 # the accelerator subsystem only).
@@ -37,11 +38,15 @@ fi
 
 # 2. the chains synthesis built, as plusargs
 ARGS="$(python3 - "$REP" "$DFT" <<'EOF'
-import re, sys
+import os, re, sys
 rep, dft = open(sys.argv[1]).read(), open(sys.argv[2]).read()
 pin = lambda s: int(re.search(r'gpio_(?:in|out)\[(\d+)\]', s).group(1))
 var = lambda v: pin(re.search(r'^set\s+%s\s+(\S+)' % v, dft, re.M).group(1))
 chains = re.split(r'^Chain \d+: ', rep, flags=re.M)[1:]
+# as many chains as the design has (SCAN_CHAINS, default 4): none, or fewer, must not pass
+want = int(os.environ.get('SCAN_CHAINS', '4'))
+if len(chains) != want:
+    sys.exit('%d chain(s) in the scan report, %d expected (SCAN_CHAINS)' % (len(chains), want))
 args, clk = [], 0
 for i, c in enumerate(chains):
     si = pin(re.search(r'scan_in:\s+(\S+)', c).group(1))
