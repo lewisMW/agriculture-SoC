@@ -121,3 +121,39 @@ module DFFRAM128x32 (CLK, WE0, EN0, A0, Di0, Do0, VPWR, VGND);
   inout VPWR;
   inout VGND;
 endmodule
+
+// sar_macro_z: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_z (clk, ctln, ctlp, latch_out, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input sample;
+  input samplep;
+  input samplez;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
+
+// sar_macro_z_r: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_z_r (clk, ctln, ctlp, latch_out, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input sample;
+  input samplep;
+  input samplez;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
