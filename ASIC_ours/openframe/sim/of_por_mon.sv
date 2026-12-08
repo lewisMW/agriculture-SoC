@@ -25,7 +25,8 @@
 //               clock's first edge is then the release itself);
 //   reset pad   a 50 ns low pulse on the reset pad with the clock running,
 //               released at four phases of the clock;
-//   FLASH_PROG  the same with a pulse on the programming strap (GPIO 14).
+//   FLASH_PROG  the same with a pulse on the programming strap (GPIO 14; GPIO 35
+//               with OF_HARDEN_ADC2ND, where 14 is the second reference).
 // These pass when the configuration is the system one with both diagnostic
 // bits clear, and the reset into nanosoc_chip_cfg stayed low for the hold's
 // length in clock edges after the release (one fewer when an edge coincides
@@ -49,6 +50,11 @@ module of_por_mon;
 `define PM_PADS nanosoc_tb.u_nanosoc_chip_pads
 `define PM_OF   nanosoc_tb.u_nanosoc_chip_pads.u_openframe
 `define PM_CFG  nanosoc_tb.u_nanosoc_chip_pads.u_openframe.u_nanosoc_chip_cfg
+`ifdef OF_HARDEN_ADC2ND
+`define PM_FP   pad[35]
+`else
+`define PM_FP   pad[14]
+`endif
 
   wire clk = nanosoc_tb.CLK;
 
@@ -170,9 +176,9 @@ module of_por_mon;
     // the programming strap pulsed high with the clock running
     for (ph = 0; ph < 4; ph = ph + 1) begin
       @(posedge clk); #(3 + 5 * ph);
-      force `PM_PADS.pad[14] = 1'b1;
+      force `PM_PADS.`PM_FP = 1'b1;
       #1 load(8'b111_00000);
-      #49 release `PM_PADS.pad[14];
+      #49 release `PM_PADS.`PM_FP;
       judge("FLASH_PROG", 3'b111, ph, 1'b0);
       repeat (4) @(posedge clk);
     end

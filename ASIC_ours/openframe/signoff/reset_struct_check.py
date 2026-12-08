@@ -9,7 +9,8 @@ Traces every asynchronous clear (RESET_B/SET_B) and the scan pins of the cells
 below back through combinational cells (buffers, P&R's FE_* cells included) to
 flops and ports, and requires:
   C1 nrst_hold_reg[0..63]: 64 flops, none a scan cell; clear only from the ports
-     porb_l, resetb_l, gpio_in[14]
+     porb_l, resetb_l and ONE FLASH_PROG strap: gpio_in[14], or gpio_in[35] on a
+     chip whose second sensing peripheral has its own reference (pad 14 analog)
   C2 u_nanosoc_chip_cfg/sync_nrst_sr_reg[*]: clear only from nrst_hold_reg[63]
   C3 u_nanosoc_chip_cfg/cfg_{scan,bist,alt,sys}_reg, cfg_mode_reg[*]: clear only
      from u_nanosoc_chip_cfg/sync_nrst_sr_reg[6]
@@ -168,7 +169,9 @@ def main():
     hold = sel(r'nrst_hold_reg\[\d+\]')
     if len(hold) != 64: print('RESET_STRUCT C1: %d nrst_hold flops, expected 64' % len(hold)); bad += 1
     noscan = lambda i, t, p: ('%s is a scan cell (%s)' % (i, t)) if 'SCE' in p else None
-    report('C1 reset-hold clear', hold, 'RESET_B', [r'port:(porb_l|resetb_l|gpio_in\[14\])'], noscan)
+    c1 = report('C1 reset-hold clear', hold, 'RESET_B', [r'port:(porb_l|resetb_l|gpio_in\[14\]|gpio_in\[35\])'], noscan)
+    straps = sorted(s for s in c1 if s in ('port:gpio_in[14]', 'port:gpio_in[35]'))
+    if len(straps) != 1: print('RESET_STRUCT C1: %d FLASH_PROG straps reach the clear (%s), expected one' % (len(straps), ' '.join(straps))); bad += 1
     CFG = 'u_nanosoc_chip_cfg/'
     sync = sel(re.escape(CFG) + r'sync_nrst_sr_reg\[\d\]')
     if len(sync) != 8: print('RESET_STRUCT C2: %d sync_nrst_sr flops, expected 8' % len(sync)); bad += 1

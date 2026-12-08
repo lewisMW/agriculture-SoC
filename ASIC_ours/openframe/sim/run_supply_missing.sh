@@ -17,16 +17,58 @@
 # test still ends without the simulation timing out: the chip does not hang
 # on a converter without a supply. (Its codes are not checked: the model gives
 # X where silicon gives 0 or 1.)
-# Env: SUPPLY_CASES  the runs to make (default "OF_NO_VCCD2 OF_NO_ADC_VREF")
+# Two more cases for a chip whose second sensing peripheral has its own reference
+# (pad 14; OF_HARDEN_ADC2ND from 9 Dec), each with the short program of
+# of_adc2nd_test (both peripherals convert once) and the second peripheral on:
+#   3. OF_NO_ADC_VREF2       nothing on pad 14: the second peripheral's two
+#                            macros must report it, the first's four must not;
+#   4. OF_NO_ADC_VREF_SPLIT  nothing on pad 15: the first's four must report it,
+#                            the second's two must not.
+# They prove the split of the two references: at gate level by the models' own
+# supply check on the netlist's connections (the model's ERROR line names the
+# macro), in an RTL run by the frame model's stand-in for the power plan
+# ("[OPENFRAME] ERROR: ADC macro k ... reference pad n"), which shows only that
+# the bench drives and checks both pads.
+# Env: SUPPLY_CASES  the runs to make (default "OF_NO_VCCD2 OF_NO_ADC_VREF";
+#                    the two above by name)
 # Exit 0 only when every run made passes.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 1 ] || { sed -n '2,21p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,36p' "$0"; exit 2; }
 mkdir -p "$1"; RUN="$(cd "$1" && pwd)"
 if [ -n "${2:-}" ]; then NET="$2"; else NET=-; export RTL=1; fi
 RC=0
 for case_ in ${SUPPLY_CASES:-OF_NO_VCCD2 OF_NO_ADC_VREF}; do
-    case "$case_" in OF_NO_VCCD2|OF_NO_ADC_VREF) ;; *) echo "SUPPLY_CASES: OF_NO_VCCD2, OF_NO_ADC_VREF"; exit 2;; esac
+    case "$case_" in
+        OF_NO_VCCD2|OF_NO_ADC_VREF) ;;
+        OF_NO_ADC_VREF2|OF_NO_ADC_VREF_SPLIT)
+            # which reference is left out, and the second peripheral's short program
+            def=OF_NO_ADC_VREF2; [ "$case_" = OF_NO_ADC_VREF_SPLIT ] && def=OF_NO_ADC_VREF
+            echo "--- $case_"
+            [ "$NET" = - ] && export OF_ADC2ND=1
+            SMALL_SW=1 SW_DEFS=OF_ADC2ND_QUICK TIMEOUT_NS=${TIMEOUT_NS:-40000000} \
+                MAKE_ARGS="PROJ_SW_DIR=$(cd "$SD/../sw/testcodes" && pwd) ${MAKE_ARGS:-}" \
+                XRUN_OPTS="${XRUN_OPTS:-} +define+$def +sar_macro_supply_nofatal" \
+                "$SD/run_gl_sim.sh" "$NET" "$RUN/$case_" of_adc2nd_test > "$RUN/$case_.out" 2>&1
+            rc=$?
+            RL="$RUN/$case_/of_adc2nd_test/logs/run_of_adc2nd_test.log"
+            if [ "$NET" = - ]; then     # RTL: the frame model's stand-in names the macro by number
+                g1=$(grep -a -c -E '^\[OPENFRAME\] ERROR: ADC macro [0-3] .*reference pad 15' "$RL" 2>/dev/null)
+                g2=$(grep -a -c -E '^\[OPENFRAME\] ERROR: ADC macro [45] .*reference pad 14' "$RL" 2>/dev/null)
+            else                        # a netlist: the models' own supply check names the instance
+                g2=$(grep -a "sar_macro_model: ERROR" "$RL" 2>/dev/null | grep -c "sensor2_wrapper")
+                g1=$(grep -a "sar_macro_model: ERROR" "$RL" 2>/dev/null | grep -v "sensor2_wrapper" | grep -c "sensor_wrapper")
+            fi
+            echo "    reports: first peripheral's macros ${g1:-0}, second peripheral's ${g2:-0}"
+            if [ "$case_" = OF_NO_ADC_VREF2 ]; then want="${g2:-0} -ge 1 && ${g1:-0} -eq 0"; else want="${g1:-0} -ge 1 && ${g2:-0} -eq 0"; fi
+            if [ $rc != 0 ] && eval "[ $want ]" && ! grep -a -q "no end of test" "$RL" 2>/dev/null; then
+                echo "    pass: the missing reference is reported for its own peripheral's macros only, and the test ends"
+            else
+                echo "    FAIL: exit $rc; the fault must be reported for the one peripheral and the run must end"; RC=1
+            fi
+            continue;;
+        *) echo "SUPPLY_CASES: OF_NO_VCCD2, OF_NO_ADC_VREF, OF_NO_ADC_VREF2, OF_NO_ADC_VREF_SPLIT"; exit 2;;
+    esac
     echo "--- $case_"
     SMALL_SW=1 XRUN_OPTS="${XRUN_OPTS:-} +define+$case_ +sar_macro_supply_nofatal" \
         "$SD/run_gl_sim.sh" "$NET" "$RUN/$case_" adc_trigger_test > "$RUN/$case_.out" 2>&1
