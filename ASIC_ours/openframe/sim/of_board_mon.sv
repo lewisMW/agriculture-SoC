@@ -275,16 +275,19 @@ module of_board_mon;
   // A program that sets UART2 up again at once cuts the ROM's last line short
   // (UartStdOutInit() does): the program has started 20 character times after
   // the "flash: " line at the latest.
-  // (Cut short means a line begun and then left for 200 bit times. Silence with no
-  // line begun is not that: a ROM with the flash read block may be summing a
-  // program in the flash between "flash: no image" and "flash: in place", which
-  // takes longer than that.)
+  // (Cut short means a line begun and then left for 2,000 bit times, 52 ms. Two
+  // things in a ROM with the flash read block look like it and are not: silence
+  // with no line begun (the ROM sums the program in the flash between "flash: no
+  // image" and "flash: in place": 15 ms for the logger), and a pause after a
+  // line's first character (where the ROM would stop it prints on every channel it
+  // started with, and with no host the stream port holds that character for
+  // 20,000 polls, about 27 ms, before the ROM gives the port up and prints on).)
   initial begin : cut_short
     wait (t_flash != 0);
     forever begin
       #(20.0 * bit_ns);
       if (rom_done) disable cut_short;
-      if (line != "" && $realtime - t_last > 200.0 * bit_ns) begin
+      if (line != "" && $realtime - t_last > 2000.0 * bit_ns) begin
         $display("[BOARD] UART2 rom : %s   <- cut short (a program that sets UART2 up again at once does this)", line);
         line = "";
         rom_done = 1'b1;
