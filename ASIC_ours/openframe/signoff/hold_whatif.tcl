@@ -24,7 +24,7 @@
 #                    found them and the database is of the old flow)
 #   4 constraints  + 0.1 ns of clock uncertainty, 0.5 ns for hold at the memory
 #                    blocks, the pins' transitions and loads, the 15 ns limit to
-#                    the ADC macro's control pins
+#                    every ADC macro's control pins (27 a macro)
 #   5 derates      + 5 % early / late on-chip-variation derates, with the shared
 #                    clock path's pessimism removed
 #   then, for step 5: histograms, the 200 worst hold endpoints by kind, the
@@ -64,6 +64,11 @@
 #   SLOW_LIBS TYPICAL_LIBS FAST_LIBS   the three old library sets again, with the
 #                        extracted memory models: given, step 3 runs
 #   RC_SENS              1 to run step 6 (about 5 minutes more)
+#   ADC_COUNT            the ADC macros the configuration has (run_hold_whatif.sh gives
+#                        adc_macros.py count): the control-pin step fails if the design
+#                        has another number
+#   ADC_STEP_ONLY        1: only the ADC control pins' step (limit and report), in the
+#                        database's own views
 #   CPUS                 threads (8)
 #
 # Output in OUT:
@@ -148,6 +153,97 @@ proc wi_step {step} {
 proc wi_try {what body} {
     if {[catch {uplevel 1 $body} e]} { say "# STEP FAILED: $what: $e"; return 0 }
     return 1
+}
+
+# ---- the ADC macros' control pins: the procs of two steps further down (the limit in step 4, the report after
+# step 5), defined here so that ADC_STEP_ONLY can run them alone
+# the ADC macros' control pins (sar_macro* or the earlier sar_afe): on their own, so that a tool that will not take a
+# limit to a pin with no timing check does not cost the rest of the step.
+# The limit is each macro's own (constraints.sdc, ADC_DAC_MAX_DELAY: the digital part of the half ADC clock period in
+# which that macro's DAC settles, and its 27 arrivals within 15 ns of each other), so it is set per macro and does not
+# change with the number of macros: every macro of the chip must have its 27 control pins (sample, ctlp[7:0],
+# ctln[7:0], trima[4:0], trimb[4:0]; an improved macro's samplep, samplez or lift[1:0] are bounded with them, as in
+# constraints.sdc), and the macros must be as many as the configuration has (ADC_COUNT, from run_hold_whatif.sh:
+# adc_macros.py count; not checked if it is not given).
+proc adc_macro_insts {} {
+    return [concat [get_db insts -if {.base_cell.name == sar_afe*}] [get_db insts -if {.base_cell.name == sar_macro*}]]
+}
+# {the macro's 27 control pins} {its extra control pins}
+proc adc_ctl_pins_of {i} {
+    set base {}; set extra {}
+    foreach pat {sample ctlp* ctln* trima* trimb*} {
+        foreach p [get_db $i .pins -if ".base_name == $pat"] { lappend base $p }
+    }
+    foreach pat {samplep samplez lift*} {
+        foreach p [get_db $i .pins -if ".base_name == $pat"] { lappend extra $p }
+    }
+    return [list $base $extra]
+}
+proc adc_ctl_pins {} {
+    set pins {}
+    foreach i [adc_macro_insts] { lassign [adc_ctl_pins_of $i] b x; set pins [concat $pins $b $x] }
+    return $pins
+}
+proc adc_ctl_limit {} {
+    global adc_limit ADC_COUNT
+    set adc_insts [adc_macro_insts]
+    if {[llength $adc_insts] == 0} { error "no ADC macro (sar_macro*, sar_afe*) in the design" }
+    if {[info exists ADC_COUNT] && $ADC_COUNT ne "" && [llength $adc_insts] != $ADC_COUNT} {
+        error "found [llength $adc_insts] ADC macros, the configuration has $ADC_COUNT"
+    }
+    set adc_n_extra 0
+    foreach i $adc_insts {
+        lassign [adc_ctl_pins_of $i] b x
+        if {[llength $b] != 27} { error "found [llength $b] control pins on [get_db $i .name], not 27" }
+        incr adc_n_extra [llength $x]
+    }
+    set adc_pins [adc_ctl_pins]
+    set_max_delay 15.0 -to $adc_pins
+    set adc_limit 1
+    say "# the 15 ns limit is set to [llength $adc_pins] control pins: [llength $adc_insts] ADC macro(s) (expected: [expr {[info exists ADC_COUNT] && $ADC_COUNT ne {} ? $ADC_COUNT : {not given}}]), 27 each, $adc_n_extra extra (samplep, samplez, lift)"
+}
+
+# the ADC macros' control pins: when they arrive, and how far apart, macro by macro (the limit is each macro's own)
+proc adc_ctl_report {} {
+    global OUT adc_limit
+    say ""
+    if {!$adc_limit} { say "# the ADC macros' control pins: the 15 ns limit could not be set (see above)"; return }
+    set fh [open $OUT/adc_control_pins.txt w]
+    puts $fh "# slack against the 15 ns limit, slow setup view: slack path_delay pin <- startpoint"
+    set n_all 0; set n_timed_all 0; set worst ""; set widest 0.0; set n_macro 0
+    foreach i [adc_macro_insts] {
+        lassign [adc_ctl_pins_of $i] b x
+        set lo ""; set hi ""; set n_timed 0; set n_pins [expr {[llength $b] + [llength $x]}]
+        foreach pin [concat $b $x] {
+            set p [report_timing -collection -late -view default_analysis_view_setup -to $pin -max_paths 1]
+            if {![sizeof_collection $p]} { puts $fh "untimed [get_db $pin .name]"; continue }
+            set s [get_property $p slack]; incr n_timed
+            puts $fh "$s [get_property $p path_delay] [get_db $pin .name] <- [get_property $p launching_point_name]"
+            if {$lo eq "" || $s < $lo} { set lo $s }; if {$hi eq "" || $s > $hi} { set hi $s }
+        }
+        incr n_all $n_pins; incr n_timed_all $n_timed; incr n_macro
+        if {$n_timed} {
+            say "#   [get_db $i .name]: $n_timed of $n_pins timed; slack [format %.3f $lo] to [format %.3f $hi] ns, arriving within [format %.3f [expr {$hi - $lo}]] ns of each other"
+            if {$worst eq "" || $lo < $worst} { set worst $lo }
+            if {$hi - $lo > $widest} { set widest [expr {$hi - $lo}] }
+        } else { say "#   [get_db $i .name]: NONE of its $n_pins control pins is timed" }
+    }
+    close $fh
+    if {$n_timed_all == 0} { say "# the ADC macros' control pins: NONE is timed: the tool does not take a limit to these pins"
+    } elseif {$n_timed_all != $n_all} { error "the ADC macros' control pins: only $n_timed_all of $n_all are timed against the 15 ns limit ($n_macro macros)"
+    } else { say "# the ADC macros' control pins: $n_timed_all of $n_all timed against the 15 ns limit ($n_macro macros); worst slack [format %.3f $worst] ns; within one macro the arrivals are at most [format %.3f $widest] ns apart (adc_control_pins.txt)" }
+}
+
+# ---- the ADC control pins' steps alone (ADC_STEP_ONLY 1): the limit set in the database's own views and the
+# per-macro report, nothing else: to try them in a few minutes (the whole what-if takes twenty)
+if {[info exists ADC_STEP_ONLY] && $ADC_STEP_ONLY} {
+    set adc_limit 0
+    wi_try "the 15 ns limit to the ADC macros' control pins" { adc_ctl_limit }
+    wi_try "ADC control pins" { adc_ctl_report }
+    close $SUM
+    set fh [open $OUT/HOLD_WHATIF_DONE w]; puts $fh "[clock format [clock seconds]] $DB (ADC_STEP_ONLY)"; close $fh
+    puts "HOLD_WHATIF_DONE $OUT"
+    exit 0
 }
 
 # ---- 1. as built -----------------------------------------------------------------
@@ -247,24 +343,8 @@ wi_try "constraints" {
     set_load -max 0.075 $out_ports
     wi_step constraints
 }
-# the ADC macros' control pins (sar_macro* or the earlier sar_afe): on their own, so that a tool that will not take a
-# limit to a pin with no timing check does not cost the rest of the step
-proc adc_ctl_pins {} {
-    set pins {}
-    foreach i [concat [get_db insts -if {.base_cell.name == sar_afe*}] [get_db insts -if {.base_cell.name == sar_macro*}]] {
-        foreach pat {sample ctlp* ctln* trima* trimb*} {
-            foreach p [get_db $i .pins -if ".base_name == $pat"] { lappend pins $p }
-        }
-    }
-    return $pins
-}
 set adc_limit 0
-wi_try "the 15 ns limit to the ADC macro's control pins" {
-    set adc_pins [adc_ctl_pins]
-    if {[llength $adc_pins] != 27} { error "found [llength $adc_pins] control pins on the ADC macro, not 27" }
-    set_max_delay 15.0 -to $adc_pins
-    set adc_limit 1
-}
+wi_try "the 15 ns limit to the ADC macros' control pins" { adc_ctl_limit }
 
 # ---- 5. derates and pessimism removal -----------------------------------------------------
 wi_try "derates" {
@@ -361,25 +441,8 @@ wi_try "memory pins" {
     }
 }
 
-# the ADC macro's control pins: when they arrive, and how far apart
-wi_try "ADC control pins" {
-    say ""
-    if {!$adc_limit} { say "# the ADC macro's control pins: the 15 ns limit could not be set (see above)" } else {
-        set fh [open $OUT/adc_control_pins.txt w]
-        puts $fh "# slack against the 15 ns limit, slow setup view: slack path_delay pin <- startpoint"
-        set lo ""; set hi ""; set n_timed 0
-        foreach pin [adc_ctl_pins] {
-            set p [report_timing -collection -late -view default_analysis_view_setup -to $pin -max_paths 1]
-            if {![sizeof_collection $p]} { puts $fh "untimed [get_db $pin .name]"; continue }
-            set s [get_property $p slack]; incr n_timed
-            puts $fh "$s [get_property $p path_delay] [get_db $pin .name] <- [get_property $p launching_point_name]"
-            if {$lo eq "" || $s < $lo} { set lo $s }; if {$hi eq "" || $s > $hi} { set hi $s }
-        }
-        close $fh
-        if {$n_timed} { say "# the ADC macro's control pins: $n_timed of 27 timed against the 15 ns limit; slack [format %.3f $lo] to [format %.3f $hi] ns, so they arrive within [format %.3f [expr {$hi - $lo}]] ns of each other (adc_control_pins.txt)"
-        } else { say "# the ADC macro's control pins: NONE is timed: the tool does not take a limit to these pins" }
-    }
-}
+# the ADC macros' control pins: when they arrive, and how far apart (adc_ctl_report, above)
+wi_try "ADC control pins" { adc_ctl_report }
 
 # the constraint checks and the paths per kind of check
 wi_try "reports" {

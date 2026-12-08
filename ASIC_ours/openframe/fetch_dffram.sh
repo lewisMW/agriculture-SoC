@@ -95,6 +95,24 @@ done; done
 for c in ss tt ff; do for w in min nom max; do
     [ -f "$REL/timing/pt-etm/DFFRAM512x32/$c/DFFRAM512x32.$w.lib" ] || { echo "ERROR: $REL/timing/pt-etm/DFFRAM512x32/$c/DFFRAM512x32.$w.lib was not fetched"; exit 1; }
 done; done
+# The release's nine extracted models misspell the ground pin: pin("VNGD"), where the
+# LEF, the netlists and the other libraries have VGND (the repository corrected it
+# later, on its main branch: 35e9325). Read as they are, each DFFRAM512x32 instance
+# gets a signal input pin VNGD that no netlist connects and no layout has (Innovus:
+# "PIN VNGD ... does not have a physical port"), and VGND is "in LEF but not in the
+# timing library". Copies with only that name corrected go beside the originals, in
+# timing/pt-etm-vgnd; the flow's views take them when they are there
+# (Cadence/scripts/openframe_project_wrapper.mmmc) and the originals when not.
+for c in ss tt ff; do for w in min nom max; do
+    o="$REL/timing/pt-etm/DFFRAM512x32/$c/DFFRAM512x32.$w.lib"
+    f="$REL/timing/pt-etm-vgnd/DFFRAM512x32/$c/DFFRAM512x32.$w.lib"
+    if [ ! -f "$f" ] || [ "$o" -nt "$f" ]; then
+        mkdir -p "$(dirname "$f")"
+        sed 's/VNGD/VGND/g' "$o" > "$f.tmp" && mv "$f.tmp" "$f"
+    fi
+    # exactly the pin's two lines differ, and no VNGD is left
+    [ "$(diff "$o" "$f" | grep -c '^<')" = 2 ] && ! grep -q VNGD "$f" || { echo "ERROR: $f is not $o with pin VNGD renamed"; exit 1; }
+done; done
 if [ -n "$SIM" ] && [ ! -f "$REL/timing/sdf/max/DFFRAM512x32.Slowest.sdf" ]; then
     # the release's gate netlist and SDF (named as the small blocks' are)
     git -C "$REL" sparse-checkout add '/hdl/gl/DFFRAM512x32.v' \
@@ -102,5 +120,6 @@ if [ -n "$SIM" ] && [ ! -f "$REL/timing/sdf/max/DFFRAM512x32.Slowest.sdf" ]; the
 fi
 echo "DFFRAM macros in $DIR:"; grep -H -m1 SIZE "$DIR"/layout/lef/*.lef
 echo "released 512-word block ($REL_TAG) in $REL:"; grep -H -m1 SIZE "$REL"/layout/lef/DFFRAM512x32.lef
+echo "its extracted models with the ground pin's name corrected: $(ls "$REL"/timing/pt-etm-vgnd/DFFRAM512x32/*/*.lib | wc -l) files in timing/pt-etm-vgnd"
 echo "extracted timing models: $(ls "$DIR"/timing/pt-etm/*/*/*.lib | wc -l) files (DFFRAM128x32, DFFRAM256x32; ss, tt, ff; min, nom, max)"
 [ -z "$SIM" ] || ls "$DIR"/hdl/gl/*.v "$REL"/hdl/gl/*.v

@@ -28,8 +28,8 @@
 #     A recorded cell that is not in the layout (--cells, one cell name a line) is skipped.
 #     DFFRAM512x32 is one of two hardenings under one name (../Cadence/scripts/config.tcl's
 #     of_dffram512: the repository's main-branch block or the released one), each with its
-#     own items: the record of the one config.tcl names is used (--dffram512 overrides, to
-#     judge a layout of another build; a config.tcl without the line is a tree from before
+#     own items: the record of the one config.tcl names is used (--dffram512, or OF_DFFRAM512
+#     in the environment as for dffram512.sh, overrides, to judge a layout of another build; a config.tcl without the line is a tree from before
 #     the choice existed: the repository's block). The released block's record has keys
 #     "<check>|DFFRAM512x32@release"; its items were counted on the block alone, with this
 #     deck (8 Dec); for the repository's block that count is the chip's.
@@ -130,6 +130,8 @@ def main(argv):
         else:
             reports.append(a)
     src512 = "--dffram512" if which512 else "config.tcl's of_dffram512"
+    if which512 is None and os.environ.get("OF_DFFRAM512"):
+        which512, src512 = os.environ["OF_DFFRAM512"], "OF_DFFRAM512 (environment)"
     if which512 is None:
         which512 = config_dffram512()
     if which512 not in VARIANTS_512:
@@ -221,6 +223,8 @@ def main(argv):
                 worst[cell] = (w, chk)
     print("memory blocks, worst ratio over its limit: %s" % (
         "; ".join("%s %.2f x (%s)" % (c, worst[c][0], worst[c][1]) for c in sorted(worst)) or "no item in a memory block"))
+    print("memory blocks: %s" % ("the limit factor %.2f applied (an item over that many times its limit fails)" % mem_factor
+                                 if mem_factor is not None else "no limit factor applied (--memory-limit-factor): their items are judged by the records alone"))
     if mem_factor is not None:
         for c in sorted(worst):
             if not (worst[c][0] <= mem_factor):

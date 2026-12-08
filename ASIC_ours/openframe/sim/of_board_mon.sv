@@ -210,7 +210,8 @@ module of_board_mon;
           $display("[BOARD] UART2 rom : %s", line);
           // of_boot.c: after its "flash: " line (unless that says it stopped) the
           // ROM prints "REMAP->IMEM0" and starts the program
-          if (line == "REMAP->IMEM0") rom_done = 1'b1;
+          // (or "flash: in place", and runs a program straight from the flash)
+          if (line == "REMAP->IMEM0" || line == "flash: in place") rom_done = 1'b1;
 `ifdef OF_BOARD_END_ON_STOP
           else if (line.len() >= 9 && line.substr(line.len() - 9, line.len() - 1) == ", stopped") rom_stopped = 1'b1;
 `endif
@@ -297,13 +298,23 @@ module of_board_mon;
   // A program that sets UART2 up again at once cuts the ROM's last line short
   // (UartStdOutInit() does): the program has started 20 character times after
   // the "flash: " line at the latest.
-  initial begin
+  // (Cut short means a line begun and then left for 2,000 bit times, 52 ms. Two
+  // things in a ROM with the flash read block look like it and are not: silence
+  // with no line begun (the ROM sums the program in the flash between "flash: no
+  // image" and "flash: in place": 15 ms for the logger), and a pause after a
+  // line's first character (where the ROM would stop it prints on every channel it
+  // started with, and with no host the stream port holds that character for
+  // 20,000 polls, about 27 ms, before the ROM gives the port up and prints on).)
+  initial begin : cut_short
     wait (t_flash != 0);
-    #(200.0 * bit_ns);
-    if (!rom_done) begin
-      $display("[BOARD] UART2 rom : %s   <- cut short (a program that sets UART2 up again at once does this)", line);
-      line = "";
-      rom_done = 1'b1;
+    forever begin
+      #(20.0 * bit_ns);
+      if (rom_done) disable cut_short;
+      if (line != "" && $realtime - t_last > 2000.0 * bit_ns) begin
+        $display("[BOARD] UART2 rom : %s   <- cut short (a program that sets UART2 up again at once does this)", line);
+        line = "";
+        rom_done = 1'b1;
+      end
     end
   end
   initial begin

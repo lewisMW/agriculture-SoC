@@ -102,7 +102,11 @@ KNOWN = [
          # via1 cuts drawn in the macro's top cell, in the macro's top cell itself. Same
          # gate (0.1455 um2), same met2 plane (9,452 / 9,439 um2), same ratios: the met1
          # squares reach the gate only through met2, so they add nothing to any stage.
-         kinds={"sar_macro": _XI9, "sar_macro_hv": _XI9, "sar_macro_r": _XI9, "sar_macro_hv_r": _XI9},
+         # (sar_macro_z and sar_macro_g, 8 Dec: sar_macro_hv's arrays with, for z, three more
+         # switches on the input side and, for g, the lift on the control lines; nothing
+         # added on the arrays' termination, so the same item with the same numbers)
+         kinds={"sar_macro": _XI9, "sar_macro_hv": _XI9, "sar_macro_r": _XI9, "sar_macro_hv_r": _XI9,
+                "sar_macro_z": _XI9, "sar_macro_z_r": _XI9, "sar_macro_g": _XI9, "sar_macro_g_r": _XI9},
          circuits=("", "__sar"),                 # <kind> or <kind>__sar
          ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
