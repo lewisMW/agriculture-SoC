@@ -69,7 +69,7 @@ reference the lifted plates sit at the comparator's floor.
   the top plates go above `vdda` while the comparator decides (inputs at 1.8 V with `lift` = 1x put 2.7 V on its 1.8 V input gates
   in every conversion). Use a lift only on a channel whose sensor cannot exceed
   the range. Every other mistake with these pins costs a wrong code only.
-- **With a lift keep the normal ADC clock (`adc_clkdiv` 4).** The slow clocks
+- **With a lift keep the normal ADC clock (`adc_clkdiv` 4; 8 at most).** The slow clocks
   that `BOARD.md` advises for a sensor near ground on the plain macros
   (`adc_clkdiv` 16 to 32) are wrong here: the open sampling switch of an input
   at ground has its gate and its source at ground and now the whole lift
@@ -140,7 +140,7 @@ The fill blocks, the decoupling and the met1 under the arrays are
 | Noise | not simulated; nothing is added to the top plates |
 | Reference | the release draws about 8 pC more from `vref` per conversion (estimate: 23 pC without) |
 | Control pins | the gated lines pass two gates (well under 1 ns) and load the chip with a gate and 10 to 20 µm of met1 instead of 80 µm of met3 |
-| Hold time | with a lift and one input at ground, the lifted plate droops through the open switch when hot: `adc_clkdiv` 4 only (see the proof table) |
+| Hold time | with a lift and one input at ground, the lifted plate droops through the open switch when hot: `adc_clkdiv` 4, 8 at most (see the proof table) |
 | `sample` | one more thick-oxide inverter and one gate on the pin. The pin now reaches a thick-oxide gate (1.0 of its 2.7455 µm² of gate area in the LEF, which carries no oxide class, so it is counted as thin); its antenna ratio inside the macro is 84.5 of 400. A chip-level check that takes the whole figure as thin gate understates the ratio on the thin gates by 2.7455/1.7455 = 1.57: for the net into `sample` read the limit as 254 |
 | Fill | the delay row lies under fill blocks; the 16 `sarg_nor2` and 13 of the 15 inverters of the lift (x 221 to 278 µm, y 170 to 425 µm) lie under none, so they are the first devices of a converter macro that the chip's fill can reach. They are static gates; the DRC and LVS of the first filled chip with this macro are the check: no marker and no extra device in the window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm from the macro's origin (x 14.8 to 79.9 µm in the mirrored cell). A marker there is cured by a fill block over the strip (one regeneration; it takes about 57 × 255 µm out of the fill of diff, poly, li1 and met1) |
 | Top-plate excursions | see below |
@@ -170,7 +170,7 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 | `lift` = 1x at the top of its range (set `hspec`) | 251 of 252; the one wrong (−1 LSB at sf 125 °C 1.95 V) is at a common mode of `vdda`/2 − 0.2 V; at `vdda`/2 − 0.25 V exact everywhere. The stated limit is lower: it comes from the extraction (below) |
 | `lift` = 01 up to a common mode of 0.75·`vdda` − 0.2 V (set `qspec`) | exact in 294 of 294; the stated limit is lower (the extraction, below) |
 | reference below the supply (the reviewer's runs: fs −40 °C, `vdda` 1.8 V, `lift` = 1x, both inputs near ground) | exact with `vref` 1.5, 1.4 and 1.3 V; 2 of 10 wrong with 1.2 V |
-| hold: `lift` = 1x at a half period of 1.6 µs and 3.2 µs (`adc_clkdiv` 16, 32), set `half` | ff 125 °C, 1.6 and 1.95 V: 1 of 14 and 3 of 14 conversions 1 LSB off (one input at ground, the other 0.4 V or more away); fs 125 °C and tt 85 °C: exact; at 400 ns exact at every corner |
+| hold: `lift` = 1x at a half period of 1.6 µs and 3.2 µs (`adc_clkdiv` 16, 32), set `half` | ff 125 °C, 1.6 and 1.95 V: 1 of 14 and 3 of 14 conversions 1 LSB off (one input at ground, the other 0.4 V or more away); fs 125 °C and tt 85 °C: exact; at 400 ns exact at every corner; at 800 ns (`adc_clkdiv` 8) ff 125 °C 1.95 V: 14 of 14 exact |
 | 1 kΩ and 10 kΩ in series with each input and 5 pF at the pin; a sampling time of 0.8 µs | no code changes (tt; ss, fs, sf −40 °C 1.6 V) |
 | `lift` = 01 below its range | common mode 0.20 V: 1 LSB wrong at fs and ss −40 °C 1.6 V; `vn` at ground with `vp` high: 1 to 2 LSB low at sf (the N plate dips below ground at the release) |
 | **`lift` = 00 against `sar_macro_hv`**, mid-scale and the whole range (sets `off`, `ref`) | the same code in 294 of 294 conversions (4 of them wrong in both: full-scale negative at sf reads 2 or 3) |
