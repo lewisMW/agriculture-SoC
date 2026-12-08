@@ -46,7 +46,10 @@ LAYERS = [(65, "diff"), (66, "poly"), (67, "li1"), (68, "met1"), (69, "met2"), (
 BLOCK, FILL, DRAWN = 98, 99, 20
 # places named by a macro's builder, in um from the macro cell's own origin: (what, x1, y1, x2, y2)
 PLACES = {"sar_macro_g": ("the lift row: thin-oxide gates under no fill block", 213.9, 143.6, 279.0, 425.7),
-          "sar_macro_g_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7)}
+          "sar_macro_g_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7),
+          # (sar_macro_zg: the zero on the lift's core: the same row at the same place)
+          "sar_macro_zg": ("the lift row: thin-oxide gates under no fill block", 213.9, 143.6, 279.0, 425.7),
+          "sar_macro_zg_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7)}
 GDS_IN = globals().get("gds")
 OUT = globals().get("out")
 TOPNAME = globals().get("top")
