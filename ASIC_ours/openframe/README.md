@@ -203,8 +203,9 @@ pads and the boot are those of build 7.
 | A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged; the data memory all flip-flops (`OF_HARDEN_DMEM_FF` 1024: no data-memory block, its flops kept off the scan chains), the other two at 0 |
 | The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
 | Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | merged, on: the second peripheral (`g_adc2nd.sensor2_wrapper`, at offset 0x1000 of the first, its converters off at reset), two `sar_macro_hv` in a second row; six macros, six comparator clock gates, two ADC clock dividers |
-| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
-| Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
+| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `localparam OF_HARDEN_XIP` in `rtl/openframe_project_wrapper.v` (the boot ROM's variant follows it) | no | merged, on: the flash read block (`g_xip.*`, 160 flops on the scan chains) at 0x70000000, its hand-over register at 0x78000000, the ROM with the fallback (`sw/bootrom/of_bootrom_xip.ref`); the flash pads' round trip is bounded in the constraints (30 ns each way) and judged in the pin timing against the board's period; in build 10 (not signed off as this is written) |
+| The second peripheral's RTC from the first team's own source instead of a second copy of the licensed block | the second peripheral's source (`RTC/rtc_control_2nd.v`) | no | merged; 39 flops on the 1 Hz tick, brought onto a scan chain by the flow's scan set-up; four register differences at 0x200 and up against the first peripheral (`sw/README.md`); in build 10 |
+| Improved converter macros for the two added converters: `sar_macro_z` (an on-chip zero for the offset) and `sar_macro_g` (a sensor near ground) | the macro cells named in the second peripheral's source | no | the macros' views are merged (`ASIC_ours/macros/sar_macro_z`, `sar_macro_g`) and the sign-off knows both kinds; not instantiated: converters 4 and 5 are `sar_macro_hv` until the macros' reviews pass |
 
 ## What is here
 
@@ -479,16 +480,34 @@ and, with `adc_2nd 1` and a tree whose RTL has it, the second peripheral's two),
 they are spread over the peripherals (`groups`: 4, or 4 2), and the pads of each
 converter's inputs (`pads`).
 
+The configuration is the BUILD's, not that of the tree the scripts are run from. Every
+`run_chain.sh` begins with `signoff/build_config.py`, which reads what the build under
+check is made of from the build's own records and stops the lane if they contradict
+each other: the 512-word block's hardening from the database's own
+`libs/lef/DFFRAM512x32.lef` (its SIZE line, the test `config.tcl` applies), cross-checked
+with the synthesis log's echo of `of_dffram512` and with the tree; the macro of each
+converter from `outputs/of_adc_macros.txt`; the memory arrangement from
+`outputs/of_mem_config.vh` and the switches of the build tree's `rtl/sl_sram_dffram.v`;
+the flash read block from the wrapper's `localparam OF_HARDEN_XIP` and the second
+peripheral from `OF_HARDEN_ADC2ND`. The steps then take the block's views
+(`OF_DFFRAM512`), the macro list and the expectations (`OF_BUILD_OUTPUTS`) from those
+records. So a chain run with a newer tree's scripts on an earlier build's database
+(`CHAIN_DB=<database>`; the outputs and the flow directory follow it) judges that build
+as it was built. Only the stream-out stays with the build's own tree: it refuses a
+database whose build inputs are not its checkout's.
+
 | Step (`<out>/<step>.out`) | What it expects | A difference it now catches |
 | --- | --- | --- |
-| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the configuration's, converter by converter and peripheral by peripheral; the memory blocks are listed, and compared with `CENSUS_EXPECT="<cell>=<n> ..."` when given; the round's features are named as the netlist shows them | a build whose switch fell back, or a stream-out of another build |
+| `config` (`build_config.py`, the head of every lane) | the build's records agree with each other and, for the tree's own build, with the tree; the released block's views are where `DFFRAM512_ROOT` says | a database checked against another build's configuration; LVS taking a block's pins from the other hardening's LEF |
+| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the build's, converter by converter and peripheral by peripheral; each memory region holds exactly the blocks, or the flip-flops (32 a word), its records give; the flash read block and the second peripheral are there exactly when the build's switches say so; every flop that is not a scan cell is the reset hold register's (64), the configuration block's (6) or a flip-flop memory array's; `CENSUS_EXPECT="<cell>=<n> ..."` adds more | a memory that fell back to another arrangement; logic the scan set-up did not bring onto a chain (the scan check follows scan cells only) |
 | `lvs` (`check_macro_supplies.py`), `lvsfull` (`lvs_isolate_macros.py`) | as many placements of each macro kind as configured; each supply pin on its rail; the substrate marker over every macro | a macro left without the marker; a kind too many |
 | `antenna` (`antenna_adc.py`), `macrogds` (`adc_macro_gds_check.py`) | the placements per kind; the known item per macro kind (a kind without an entry has none: every net of it over a limit fails) | a macro the check did not find, and so did not check |
-| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening `config.tcl` names); a block without a record: none; nothing in our routing | a new block or macro kind with items nobody judged |
+| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening the database holds); a block without a record: none; nothing in our routing; no item of a memory block over twice its limit (`MEMORY_LIMIT_FACTOR`, default 2; `none` judges by the records alone and does not pass the verdict) | a new block or macro kind with items nobody judged; a memory block that does not meet the hardened chip's criterion |
 | `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; every scan flop on no chain is in the mode-capture block (16 cells) | a scan cell stitched nowhere |
 | `rom` (`run_romcheck.sh`) | the image's sha256 is the recorded one; every word of the synthesised ROM (as many as its address width gives) equals the image | a ROM that changed without its record |
 | `adcscan` (`adc_scan_map.py`, `tb_adc_scan.v`) | the macros are the configuration's; one run per sensing peripheral, each with its converters enabled | a peripheral that was never exercised |
 | `sta` (`run_sta.sh`) | one comparator clock gate per converter, each with its check lines; one ADC clock divider per sensing peripheral; every expected view | a gate or a divider that was not timed |
+| `io`, `iojudge` (`io_timing_summary.py`) | a table, and on a chip with the flash read block one judged line: clock to `gpio_out[40]`, the output pad (15 ns into 90 pF), the flash's clock to output (7 ns), the board (1 ns), the input pad (2.1 ns) and the set-up of `gpio_in[42]` within the board's 100 ns period; the same sum against the 50 ns constraint clock and the system clock it allows | a read from the flash that cannot close on the board |
 | `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
 | `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
 | `atpg` (`atpg_cutpoints.py`) | one stand-in per configured converter; one block per sensing peripheral | a converter whose decision ATPG saw as unknown |
@@ -502,31 +521,46 @@ without judging does not pass), then `CHAIN: PASS`, `FAIL` or `INCOMPLETE`.
 The steps need not run one after another. With `CHAIN_JOIN=1` several `run_chain.sh`
 share one output directory, each with its own steps; `wait:<step>` holds a lane until
 a step of another lane has passed; `CHAIN_LOCK_INNOVUS=innovus2` and
-`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. Three lanes and
-two long runs beside them (`$T` the build tree, `$O` a new directory per build):
+`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. The lanes
+(`$T` the build tree, `$O` a new directory per build; `DRC_MIN_FREE_GB=12` in the
+environment so that neither DRC waits for 20 GB):
 
 ```
-CHAIN_JOIN=1 CHAIN_DRC_ARGS="--min-free-gb 12" signoff/run_chain.sh $T $O stream lvs drc lvsfull fill   # A: layout, Pegasus
-CHAIN_JOIN=1 CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
-    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff io lec                                   # B: database
-CHAIN_JOIN=1 signoff/run_chain.sh $T $O wait:stream antenna antchip                                    # C: KLayout
-CHAIN_JOIN=1 ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg                               # ATPG, hours
+export CHAIN_JOIN=1 DRC_MIN_FREE_GB=12
+signoff/run_chain.sh $T $O stream lvs drc lvsfull fill                 # P: the stream-out, then Pegasus (one lock)
+signoff/run_chain.sh $T $O scan rom reset adcscan sta io holdwhatif    # A: the Innovus lock
+CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
+    signoff/run_chain.sh $T $O reff lec                                # B: the second Innovus lock
+signoff/run_chain.sh $T $O wait:stream antenna                         # K1: KLayout
+ANTENNA_JOBS=4 signoff/run_chain.sh $T $O wait:stream antchip          # K2: four KLayout runs, about 3 GB each
+ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg            # ATPG (atpgfull and atpgadc: its halves, for two lanes)
 PRECHECK_PDK_FROM=<an existing project's dependencies> \
-    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>                      # the shuttle's precheck
+    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>   # the shuttle's precheck
 signoff/chain_verdict.sh $O
 ```
 
-On the four-converter chip of 8 Dec the three lanes take about 33, 35 and 23 minutes
-by the steps' own times (stream 1, lvs 2, drc 6, lvsfull 2, fill 22; scan 3, sta 9.5,
-the input and rail checks 6 to 17, the pin timing table 2, lec 4; antenna 4 to 12,
-antchip 17.5) against 90
-minutes one after another; the lanes have not yet been run side by side on a build
-(the figure is the sum of measured steps). Memory: lvs 10 GB, fill 9, drc 8, lec 6,
-antenna 4.3 to 5.3 (measured; not the 3 the header had), sta and the rail check 5,
-the precheck up to 10. The DRC, the fill's DRC and the precheck each wait for free
-memory before they start, so on a 32 GB machine the lanes fall back to one after
-another under pressure instead of failing. One chain run leaves 4.7 GB (the fill 2.0,
-lvs 1.0, the stream-out 0.7).
+The short verdicts can be run again on an earlier run's outputs with a newer tree's
+judges (`census`, `antjudge`, `iojudge`, `drcclass`, `fillclass`, with `CHAIN_JOIN=1`,
+`CHAIN_DB=<that build's database>` and that run's `$O`): the earlier output file is
+moved aside, the new status line is the one the verdict reads.
+
+One after another the chain took 110 minutes on build 7 (8 Dec, a loaded machine:
+stream 1, lvs 2, lvsfull 2, antenna 4, antchip 17.5, scan 2.7, adcscan 0.4, lec 4,
+sta 9.5, the input check 1, the rail check 17, drc 6 and fill 25, of which 18 were
+waiting for 20 GB to be free, the hold what-if 19). By those step times the lanes are:
+P about 18 minutes (lvs 10 GB, lvsfull up to 12, fill 9; 8 Pegasus threads a run),
+A about 34 (the hold what-if last; 6 GB), B about 22 (5 GB), K1 4 (5.3 GB), K2 not
+yet timed on the chip (one run of every stage: 17.5 minutes, 2.9 GB; in four groups it
+gave the same counts and records on a macro's layout). The bound is Innovus: 56 minutes
+of it on two locks. About 45 GB if every lane peaked together; the lanes have not yet
+been run side by side on a build, so 35 minutes is a sum of measured steps, not a
+measurement. More Pegasus threads buy little: the chip DRC of build 7's layout took
+1 min 52 s with 8 threads, 1 min 25 s with 16 and 2 min 4 s with 32 on the loaded
+machine, with identical results; the runners keep 8 (`CHAIN_DRC_ARGS`, `CHAIN_LVS_ARGS`,
+`CHAIN_FILL_ARGS` take `--dp <n>`). The DRC, the fill's DRC and the precheck each wait
+for free memory before they start, so under pressure the lanes fall back to one after
+another instead of failing. One chain run leaves 4.7 GB (the fill 2.0, lvs 1.0, the
+stream-out 0.7).
 
 What must have passed before anything is sent: the stream-out with its census, the
 black-box LVS with the macro supplies and the port ties, both antenna checks, the scan
