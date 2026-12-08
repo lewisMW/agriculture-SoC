@@ -33,7 +33,7 @@ if {[sizeof_collection $cfg_scan_q] != 1} {
 set_case_analysis 1 $cfg_scan_q
 set_case_analysis 1 [get_ports {gpio_in[18]}]          ;# TEST
 set_case_analysis 1 [get_ports {resetb_l porb_l}]
-set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
+# FLASH_PROG: held off, below (its port follows the build)
 
 # The ADC macros (config.tcl's adc_macros): one per instance, found and counted. The
 # macros on the core hold the comparator's latch inside (their latch_out is timed
@@ -43,6 +43,7 @@ set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
 # such a latch.
 if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_zg sar_macro_zg2 sar_macro_r sar_macro_hv_r sar_macro_zg_r sar_macro_zg2_r sar_afe} }
 set scan_adc_n 0
+set scan_adc_n2 0
 foreach scan_adc_c $scan_adc_cells {
     foreach_in_collection scan_adc_m [get_cells -quiet -hierarchical -filter "ref_name == $scan_adc_c"] {
         set scan_adc_p [string map {[ \\[ ] \\]} [string range [get_object_name $scan_adc_m] 0 end-5]]
@@ -54,12 +55,28 @@ foreach scan_adc_c $scan_adc_cells {
             error "constraints_scan.sdc: a comparator latch of standard cells beside [get_object_name $scan_adc_m] ($scan_adc_c has its own)"
         }
         incr scan_adc_n
+        if {[string match *sensor2_wrapper* [get_object_name $scan_adc_m]]} { incr scan_adc_n2 }
     }
 }
 if {[info exists adc_macros] && $scan_adc_n != [llength $adc_macros]} {
     error "constraints_scan.sdc: $scan_adc_n ADC macros found, config.tcl has [llength $adc_macros]"
 }
 if {$scan_adc_n == 0} { error "constraints_scan.sdc: no ADC macro found ($scan_adc_cells)" }
+
+# FLASH_PROG: GPIO 14, or GPIO 35 on a chip with the second sensing peripheral
+# (config.tcl's adc_2nd; constraints.sdc says why), cross-checked against the netlist
+# (the second peripheral's macros, under its sensor2_wrapper, counted above). The other
+# pad is not held: without the second peripheral gpio_in[35] is P0[11]; with it
+# gpio_in[14] has no load. One command: if a check fails, nothing is held.
+if {![info exists ::adc_2nd]} {
+    error "constraints_scan.sdc: config.tcl's adc_2nd is not set (source ../scripts/config.tcl first): the strap FLASH_PROG's port depends on it; nothing held"
+} elseif {($scan_adc_n2 > 0) != ($::adc_2nd != 0)} {
+    error "constraints_scan.sdc: config.tcl's adc_2nd is $::adc_2nd, but the netlist has $scan_adc_n2 ADC macro(s) of the second sensing peripheral: the strap FLASH_PROG's port cannot be told; nothing held"
+} else {
+    if {$::adc_2nd} { set FLASH_PROG_PAD 35 } else { set FLASH_PROG_PAD 14 }
+    set_case_analysis 0 [get_ports "gpio_in\[$FLASH_PROG_PAD\]"]   ;# FLASH_PROG
+    puts "constraints_scan.sdc: the strap FLASH_PROG gpio_in\[$FLASH_PROG_PAD\] held at 0 (config.tcl's adc_2nd $::adc_2nd; $scan_adc_n2 macro(s) of the second sensing peripheral in the netlist)"
+}
 
 # scan data: P0[0..3] in (gpio 24-27), P1 out (gpio 0, 7, 8, 9); the frame's pads
 # are outside the wrapper, so the ports are the boundary, as in constraints.sdc

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reset_struct_check.py <netlist.v[.gz]> [--hier]
+"""reset_struct_check.py <netlist.v[.gz]> [--hier] [--strap <port>]
 
 Structural check of the chip's reset and test-mode capture path, text only.
   default : the flat routed netlist (sim/write_sim_netlist.tcl: <TOP>.sim.v)
@@ -10,7 +10,9 @@ below back through combinational cells (buffers, P&R's FE_* cells included) to
 flops and ports, and requires:
   C1 nrst_hold_reg[0..63]: 64 flops, none a scan cell; clear only from the ports
      porb_l, resetb_l and ONE FLASH_PROG strap: gpio_in[14], or gpio_in[35] on a
-     chip whose second sensing peripheral has its own reference (pad 14 analog)
+     chip whose second sensing peripheral has its own reference (pad 14 analog).
+     --strap <port> names the build's strap (strap_pad_check.py --print-strap, from
+     the build's records): then C1 requires exactly that one
   C2 u_nanosoc_chip_cfg/sync_nrst_sr_reg[*]: clear only from nrst_hold_reg[63]
   C3 u_nanosoc_chip_cfg/cfg_{scan,bist,alt,sys}_reg, cfg_mode_reg[*]: clear only
      from u_nanosoc_chip_cfg/sync_nrst_sr_reg[6]
@@ -119,7 +121,13 @@ def parse_hier(text):
     return cells, alias, tp
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    argv = sys.argv[1:]
+    strap = None
+    if '--strap' in argv:
+        k = argv.index('--strap')
+        if k + 1 >= len(argv) or not re.fullmatch(r'gpio_in\[(14|35)\]', argv[k + 1]): print(__doc__); sys.exit(2)
+        strap = 'port:' + argv[k + 1]; del argv[k:k + 2]
+    args = [a for a in argv if not a.startswith('--')]
     if len(args) != 1: print(__doc__); sys.exit(2)
     text = read(args[0])
     cells, alias, ports = parse_hier(text) if '--hier' in sys.argv else parse_flat(text)
@@ -172,6 +180,8 @@ def main():
     c1 = report('C1 reset-hold clear', hold, 'RESET_B', [r'port:(porb_l|resetb_l|gpio_in\[14\]|gpio_in\[35\])'], noscan)
     straps = sorted(s for s in c1 if s in ('port:gpio_in[14]', 'port:gpio_in[35]'))
     if len(straps) != 1: print('RESET_STRUCT C1: %d FLASH_PROG straps reach the clear (%s), expected one' % (len(straps), ' '.join(straps))); bad += 1
+    elif strap and straps != [strap]: print('RESET_STRUCT C1: the FLASH_PROG strap that reaches the clear is %s; the build\'s strap is %s (--strap)' % (straps[0], strap)); bad += 1
+    elif strap: print('RESET_STRUCT C1: the strap is the build\'s, %s (--strap)' % strap)
     CFG = 'u_nanosoc_chip_cfg/'
     sync = sel(re.escape(CFG) + r'sync_nrst_sr_reg\[\d\]')
     if len(sync) != 8: print('RESET_STRUCT C2: %d sync_nrst_sr flops, expected 8' % len(sync)); bad += 1

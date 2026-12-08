@@ -300,7 +300,7 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
    seconds and overwrites the instruction memory). Then either a debug probe on SWD (3.3 V, pulls SWDIO up, 1 MHz or slower): attach after the
    `stopped` line, halt, load the image at address 0, request a system reset: the ROM prints
    `flash: skipped, warm reset` and starts it. Or write the board's flash from its USB port through the chip with
-   `sw/flashprog.py` (J12.2 wired to FLASH_PROG's pin, J10.6 on a chip from this tree (revision B's pin: find pad 35 on a revision A board), J10.27 before, so that it drives FLASH_PROG; **never to J10.27 on a chip from this tree, where it is the second reference: the tool drives 3.3 V on whatever J12.2 is wired to**; it keeps the USB chip's ACBUS0 high, the
+   `sw/flashprog.py` (J12.2 wired to FLASH_PROG's pin, J10.6 on a chip from this tree (revision B's pin: find pad 35 on a revision A board), J10.27 before, so that it drives FLASH_PROG; **never to J10.27 on a chip from this tree, where it is the second reference: the tool drives 3.3 V on whatever J12.2 is wired to**; it raises FLASH_PROG only with `--strap-pin` naming that pin, J10.6 or J10.27; it keeps the USB chip's ACBUS0 high, the
    board's UART buffer off, and leaves ACBUS1, the chip's reset, alone; `sw/README.md`, "Writing the board's
    flash", has the recipe, the SWD commands and what is still untested). Fallback: hold RESET (J10.1 to ground) and program the flash with any
    3.3 V SPI programmer on J7. After writing, RESET: `flash: loaded`, then the program. A program that writes the

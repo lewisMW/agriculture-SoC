@@ -51,6 +51,9 @@ Used as a module (import adc_macros) and from the shell:
                               (vref_nets() below: pad 15's pin, and with config.tcl's adc_vref2
                               pad 14's for the second sensing peripheral's converters)
   adc_macros.py vrefgroups    each reference net with its converters: <net>:<i>,<j>,...
+  adc_macros.py pad14 [<wrapper.v>]  "yes <why>" or "no <why>": does the wrapper (default this
+                              tree's) make pad 14 an analog pad with OF_HARDEN_ADC2ND (the
+                              guard config.tcl's adc_vref2 has: wrapper_pad14_why below)
   adc_macros.py count         the number of ADC instances (converters)
   adc_macros.py groups        the converters per sensing peripheral instance, the first
                               peripheral first (e.g. "4", or "4 2" with six converters)
@@ -305,31 +308,91 @@ def vref_net():
 
 # The reference's pads (9 Dec): pad 15 for the first sensing peripheral's converters; with
 # config.tcl's adc_vref2 (env OF_ADC_VREF2) pad 14 for the second peripheral's, on a tree whose
-# wrapper makes pad 14 an analog pad with the second peripheral (as config.tcl decides it: the
-# line `OF_GPIO(14, 3'd0, ...) in an `ifdef OF_HARDEN_ADC2ND branch, or the word
-# OF_ADC_VREF2_PAD14 in the file).
-VREF2_MARK = "OF_ADC_VREF2_PAD14"
+# wrapper makes pad 14 an analog pad with the second peripheral, decided as config.tcl's
+# of_wrapper_pad14_analog decides it (the two must agree): comments out; among the lines that
+# hold with OF_HARDEN_ADC2ND defined exactly one names pad 14, and it is
+# `OF_GPIO(14, 3'd0, <out>, , <oeb>) (mode 0, nothing on its input); a pad-14 line under any
+# other condition makes it no. (Until 9 Dec the word OF_ADC_VREF2_PAD14 anywhere in the file
+# also made it yes, a comment included; that is gone.)
+
+
+def strip_comments(text):
+    """the text's lines with // ... and /* ... */ taken out (line count kept)"""
+    out, inb = [], False
+    for line in text.split("\n"):
+        o = ""
+        while line:
+            if inb:
+                e = line.find("*/")
+                if e < 0:
+                    line = ""
+                    break
+                line, inb = line[e + 2:], False
+                continue
+            a, b = line.find("//"), line.find("/*")
+            if a < 0 and b < 0:
+                o += line
+                break
+            if b < 0 or (0 <= a < b):
+                o += line[:a]
+                break
+            o += line[:b] + " "
+            line, inb = line[b + 2:], True
+        out.append(o)
+    return out
+
+
+def wrapper_pad14_why(path=None):
+    """(True, why) if the wrapper configures pad 14 as an analog pad whenever OF_HARDEN_ADC2ND is
+    defined, else (False, why)"""
+    path = path or WRAPPER_RTL
+    if not os.path.exists(path):
+        return False, "no %s" % path
+    stack, hold, unsure = [], [], []
+    for n, line in enumerate(strip_comments(open(path, errors="replace").read()), 1):
+        m = re.match(r"^\s*`(ifdef|ifndef)\s+(\w+)", line)
+        if m:
+            stack.append([m.group(1), m.group(2), "then"])
+            continue
+        if re.match(r"^\s*`elsif\b", line):
+            if stack:
+                stack[-1][1] = "(elsif)"
+            continue
+        if re.match(r"^\s*`else\b", line):
+            if stack:
+                stack[-1][2] = "else"
+            continue
+        if re.match(r"^\s*`endif\b", line):
+            stack = stack[:-1]
+            continue
+        if not re.search(r"`\w+\s*\(\s*14\s*,|\bgpio_\w+\s*\[\s*14\s*\]", line):
+            continue
+        st = "hold"
+        for kind, name, br in stack:
+            if name == "OF_HARDEN_ADC2ND":
+                if (kind == "ifdef") != (br == "then"):
+                    st = "off"
+                    break
+            else:
+                st = "unsure"
+        if st == "hold":
+            hold.append((n, line.strip()))
+        elif st == "unsure":
+            unsure.append((n, line.strip()))
+    if unsure:
+        return False, "pad 14 is named under a condition other than OF_HARDEN_ADC2ND (line %d: %s)" % unsure[0]
+    if len(hold) != 1:
+        return False, "%d lines name pad 14 with OF_HARDEN_ADC2ND defined (%s); exactly one expected" % (
+            len(hold), ", ".join(str(n) for n, _ in hold))
+    n, line = hold[0]
+    if not re.match(r"^`OF_GPIO\(\s*14\s*,\s*3'd0\s*,[^,]*,\s*,[^,]*\)$", line):
+        return False, "pad 14's line with OF_HARDEN_ADC2ND (line %d: %s) is not `OF_GPIO(14, 3'd0, <out>, , <oeb>): not mode 0 with nothing on its input" % (n, line)
+    return True, "line %d: %s" % (n, line)
 
 
 def wrapper_pad14_analog(path=None):
     """does the wrapper make pad 14 an analog pad with the second peripheral?"""
-    path = path or WRAPPER_RTL
-    if not os.path.exists(path):
-        return False
-    text = open(path, errors="replace").read()
-    if VREF2_MARK in text:
-        return True
-    inside = False
-    for line in text.splitlines():
-        if re.match(r"^\s*`ifdef\s+OF_HARDEN_ADC2ND\s*($|//)", line):
-            inside = True
-            continue
-        if re.match(r"^\s*`(else|endif|ifdef|ifndef|elsif)", line):
-            inside = False
-            continue
-        if inside and re.match(r"^\s*`OF_GPIO\(\s*14\s*,\s*3'd0\s*,", line):
-            return True
-    return False
+    return wrapper_pad14_why(path)[0]
 
 
 def vref_record():
@@ -341,7 +404,7 @@ def vref_nets():
     """[the port converter 0's vref is on, converter 1's, ...] of this build, resolved as the
     macro list is: ADC_VREFS (environment, space-separated) > the build's of_adc_vref.txt (one line,
     config.tcl writes it in every flow stage) > config.tcl (adc_vref_pin, adc_vref2, adc_2nd, the
-    wrapper's word). Exits if the list is not one net per converter."""
+    wrapper's pad-14 line). Exits if the list is not one net per converter."""
     n = len(instances())
     env = os.environ.get("ADC_VREFS", "").split()
     if env:
@@ -391,6 +454,9 @@ def main(argv):
         print("inputs=%s output=%s" % (" ".join(p["inputs"]), " ".join(p["outputs"])))
     elif cmd == "vref":
         print(" ".join(vref_nets()))
+    elif cmd == "pad14" and len(argv) <= 2:
+        ok, why = wrapper_pad14_why(argv[1] if len(argv) == 2 else None)
+        print("%s %s" % ("yes" if ok else "no", why))
     elif cmd == "vrefgroups":
         print(" ".join("%s:%s" % (v, ",".join(map(str, cs))) for v, cs in vref_groups()))
     elif cmd == "pads":

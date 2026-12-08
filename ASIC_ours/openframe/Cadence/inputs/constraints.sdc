@@ -197,12 +197,31 @@ set_false_path -hold -from [get_ports {resetb_l porb_l}]
 set_ideal_network [get_ports {resetb_l porb_l}]
 set_false_path -from [get_ports {gpio_loopback_one[*] gpio_loopback_zero[*]}]
 
-# Flash programming (openframe_project_wrapper.v). The strap FLASH_PROG, GPIO 14,
-# is static: it holds the chip in reset and switches four pads to the
-# pass-through. The pass-through itself is combinational, pad to pad (the
-# FTDI's CSB, SCK and SDI to the flash, the flash's IO1 back): 15 ns each way
-# leaves an SPI clock of several MHz, the pads' own delays included.
-set_false_path -from [get_ports {gpio_in[14]}]
+# Flash programming (openframe_project_wrapper.v). The strap FLASH_PROG is static:
+# it holds the chip in reset and switches four pads to the pass-through. The
+# pass-through itself is combinational, pad to pad (the FTDI's CSB, SCK and SDI to
+# the flash, the flash's IO1 back): 15 ns each way leaves an SPI clock of several
+# MHz, the pads' own delays included.
+# The strap's pad follows the build: GPIO 14, or GPIO 35 on a chip with the second
+# sensing peripheral (config.tcl's adc_2nd, which writes `define OF_HARDEN_ADC2ND for
+# the RTL: the wrapper then makes pad 14 that peripheral's reference, an analog pad
+# with no load, and puts the strap on pad 35, where P0[11] was). Only the strap's port
+# is cut here: on a chip without the second peripheral gpio_in[35] is P0[11], an
+# ordinary input that is timed. config.tcl is sourced before this file by synthesis
+# and by the place stage (the saved databases keep the constraints as resolved here),
+# and the switch is cross-checked against the netlist (the number of sensing
+# peripherals sar_adc.sdc found above). constraints_scan.sdc holds the same port off.
+# One command: if either check fails, the tools report the error (Genus and Innovus go
+# on reading, SDC-202) and NO port is cut, so neither pad is left untimed by mistake.
+if {![info exists ::adc_2nd]} {
+    error "constraints.sdc: config.tcl's adc_2nd is not set (source ../scripts/config.tcl first): the strap FLASH_PROG's port depends on it; no port cut"
+} elseif {$sar_adc_n_per != ($::adc_2nd ? 2 : 1)} {
+    error "constraints.sdc: config.tcl's adc_2nd is $::adc_2nd, but the netlist has $sar_adc_n_per sensing peripheral(s) with ADC macros: the strap FLASH_PROG's port cannot be told; no port cut"
+} else {
+    if {$::adc_2nd} { set FLASH_PROG_PAD 35 } else { set FLASH_PROG_PAD 14 }
+    puts "constraints.sdc: the strap FLASH_PROG is gpio_in\[$FLASH_PROG_PAD\] (config.tcl's adc_2nd $::adc_2nd; $sar_adc_n_per sensing peripheral(s) in the netlist)"
+    set_false_path -from [get_ports "gpio_in\[$FLASH_PROG_PAD\]"]
+}
 set_max_delay 15 -from [get_ports {gpio_in[2] gpio_in[3] gpio_in[4] gpio_in[42]}] \
                  -to   [get_ports {gpio_out[1] gpio_oeb[1] gpio_out[39] gpio_out[40] gpio_out[41]}]
 # The flash read block's pads (../../rtl/of_xip_flash.v, the wrapper's OF_HARDEN_XIP; 8 Dec).
