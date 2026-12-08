@@ -36,7 +36,7 @@
 #                           the program must match (default: anything);
 #      BOARD_SILENT_MS=<n>  the run ends when UART2 has been silent this long
 #                           after the program started, in ms of the board's
-#                           time (default 30);
+#                           time (default 30; 150 with XIP or XIP_TEST);
 #      BOARD_FLOAT=<0|1>    what a floating header pin reads (default 1). The
 #                           board has no pulls on its header pins: a program
 #                           must pass with either. 0 also stands for a
@@ -56,8 +56,9 @@
 #                           line may come from the ROM;
 #      DEADMEM="<blocks>"   the blocks whose read data is held at 0 from time
 #                           0, any of dmem imem_lo imem_hi expram (with ROMLESS
-#                           the default is dmem; "" for none);
-#      XIP_TEST=<program>   (RTL only) a second program in the flash, linked to
+#                           the default is dmem; "" for none). Also on a
+#                           netlist (the blocks as models, not MEM_GATES);
+#      XIP_TEST=<program>   (RTL or a netlist) a second program in the flash, linked to
 #                           run straight from it (run_gl_sim.sh). With
 #                           DEADMEM naming imem_lo the boot ROM cannot start
 #                           the first program and must run this one from the
@@ -66,7 +67,7 @@
 #                           place" and the program's lines, and no
 #                           "REMAP->IMEM0". With a working memory the first
 #                           program must start as ever;
-#      XIP=1                (RTL only) TESTNAME itself is such a program and
+#      XIP=1                (RTL or a netlist; with ROMLESS RTL only) TESTNAME itself is such a program and
 #                           the only one in the flash (run_gl_sim.sh FLASH=xip):
 #                           the ROM finds no ordinary image ("flash: no
 #                           image") and runs it from the flash ("flash: in
@@ -79,8 +80,9 @@
 #                           instruction memory's lower block);
 #      XIP_BAD=1            with XIP_TEST or XIP (not ROMLESS): one bit of the
 #                           program in the flash is wrong (run_gl_sim.sh). PASS
-#                           is then that the ROM does NOT run it: its stop line
-#                           on UART2, no "flash: in place", no program line.
+#                           is then that the ROM does NOT run it: "flash: BAD
+#                           SUM at 0x2000" and its stop line on UART2, no
+#                           "flash: in place", no program line.
 #                           Give TIMEOUT_NS: the run ends there;
 #      OF_LD=<script>       the program's linker script (run_gl_sim.sh); with
 #                           ROMLESS the default is ../sw/openframe_expram.ld.
@@ -100,14 +102,19 @@ fi
 export CLK_HALF_NS="${CLK_HALF_NS:-50}"
 export TIMEOUT_NS="${TIMEOUT_NS:-400000000}"
 unset NOHOST            # run_gl_sim.sh's own no-host run stops when the program starts
+# A program run from the flash is some fifty times slower than one in the instruction memory, and its first
+# character comes about 30 ms after the ROM's last line (board_uart_init() first lets the ROM's characters out,
+# with a delay loop sized for the instruction memory's speed): more silence is allowed there.
+[ -n "${XIP:-}${XIP_TEST:-}" ] && BOARD_SILENT_MS="${BOARD_SILENT_MS:-150}"
 MON="$SD/of_board_mon.sv -top of_board_mon +define+OF_BOARD_LINES=$NEED"
 MON="$MON +define+OF_BOARD_SILENT_MS=${BOARD_SILENT_MS:-30} +define+OF_BOARD_FLOAT=${BOARD_FLOAT:-1}"
 NDEAD=0; INPLACE=
 if [ -n "${ROMLESS:-}${DEADMEM:-}${XIP:-}${XIP_TEST:-}" ]; then
-    [ -n "${RTL:-}" ] || { echo "ROMLESS, DEADMEM, XIP and XIP_TEST need RTL=1"; exit 2; }
+    [ -n "${MEM_GATES:-}" ] && [ -n "${DEADMEM:-}" ] && { echo "DEADMEM needs the memory blocks as models (no MEM_GATES)"; exit 2; }
     MON="$MON $SD/of_dead_mem.sv -top of_dead_mem"
 fi
 if [ -n "${ROMLESS:-}" ]; then
+    [ -n "${RTL:-}" ] || { echo "ROMLESS=1 needs RTL=1"; exit 2; }
     if [ -n "${XIP:-}" ]; then
         export FLASH=xip                # the program in the flash only, run from there
         DEADMEM="${DEADMEM-dmem imem_hi}"
@@ -176,7 +183,7 @@ elif [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ]; then
     why=""
     FIRST="memory: BAD SUM"; LAST="memory: BAD SUM, stopped"
     [ -n "${XIP:-}" ] && { FIRST="flash: no image"; LAST="flash: no image, memory: no program, stopped"; }
-    for l in "nanosoc OpenFrame boot" "$FIRST" "$LAST"; do
+    for l in "nanosoc OpenFrame boot" "$FIRST" "flash: BAD SUM at 0x2000" "$LAST"; do
         rom "$l" || fail "the boot ROM's line \"$l\" did not come out of UART2 whole"
     done
     rom "flash: in place" && fail "the boot ROM started the damaged program"
@@ -196,7 +203,9 @@ else
 fi
 [ "$(grep -a -c -E "^\[DEADMEM\] .* reads? [0-9a-f]{8}$" "$RL")" = "$NDEAD" ] || fail "of_dead_mem did not kill the $NDEAD block(s) asked for"
 grep -a -q "pad configuration check PASSED" "$RL" || fail "the pad configuration check did not pass"
-grep -a -q "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" && fail "errors (above)"
+# (a run in which the ROM must stop ends on the time limit: that one line is not an error then)
+ENDS=; [ -n "$INPLACE" ] && [ -n "${XIP_BAD:-}" ] && ENDS="no end of test"
+grep -a "^\[OPENFRAME\] ERROR\|^\[BOARD\] ERROR" "$RL" | grep -v -e "${ENDS:-^\$}" | grep -q . && fail "errors (above)"
 
 if [ -n "${EXPECT_FAIL:-}" ]; then
     [ -z "$why" ] && { echo "RESULT: PASS, where a FAIL was expected"; exit 1; }

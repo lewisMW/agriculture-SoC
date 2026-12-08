@@ -3,6 +3,9 @@
 // ROM, for sim/run_board_sim.sh ROMLESS=1 (a second top module beside the SoC
 // Labs testbench; it reaches into the design by name).
 //
+// The dead blocks work on a netlist as well (the blocks' paths come from
+// openframe_gl_paths.vh); +OF_ROMLESS and +OF_XIP_HANDOVER name signals of the RTL
+// and exist only with OF_RTL_SIM.
 // Plusargs:
 //   +OF_KILL_DMEM, +OF_KILL_IMEM_HI, +OF_KILL_IMEM_LO, +OF_KILL_EXPRAM (both)
 //        that block's read data (Do0) is forced to +OF_DEADVAL=<hex> (default 0)
@@ -51,10 +54,12 @@ module of_dead_mem;
       force `ODM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
       $display("[DEADMEM] both expansion RAMs read %08h", deadval);
     end
+`ifdef OF_RTL_SIM
     if ($test$plusargs("OF_ROMLESS")) begin
       force `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.SYSIO_REMAP_CTRL = 1'b0;
       $display("[DEADMEM] start without the boot ROM: remap held at 0, the image's own vectors");
     end
+`endif
   end
 `ifdef OF_RTL_SIM
 `define ODM_ACC `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator
