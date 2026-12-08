@@ -47,6 +47,10 @@ The records (each written by the build, none by the sign-off):
       them. (The one enable flop of an expansion RAM's array has no enable of its own to
       fold into a scan multiplexer: synthesis makes it a PLAIN flop, which the census
       counts; it is not in this list.)
+  build_config.py ffscan [--outputs <dir>]
+      on or off: are the flip-flop memories of the build on the scan chains, as its records
+      say (the switch OF_HARDEN_FF_SCAN of the build tree's rtl/sl_sram_dffram.v; off for a
+      tree without the switch). For ffscan_struct_check.py --expect.
   build_config.py chain --db <db> --outputs <dir> [--other-build] [--env <file>]
       both of the above and the macro list, as run_chain.sh states them at the head of a
       chain; with --env the variables the steps need are written to <file> (sh syntax):
@@ -367,6 +371,8 @@ def main(argv):
             print(",".join(i for i, _ in offchain_spec(outs)))
             for i, w in offchain_spec(outs):
                 print("  %s: %s" % (i, w), file=sys.stderr)
+        elif cmd == "ffscan":
+            print("on" if memory_records(outs)[1].get("OF_HARDEN_FF_SCAN", 0) else "off")
         elif cmd == "chain" and "db" in a:
             print("build_config.py: database %s" % a["db"])
             print("                 outputs  %s%s" % (outs, " (another build's than this tree's: CHAIN_DB)" if a["other"] else ""))

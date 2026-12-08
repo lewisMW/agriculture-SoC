@@ -130,6 +130,11 @@ look at the layout itself, not at the LEFs: `antenna_adc.py` in and round the AD
 macros, and `run_antenna_chip.sh` over the whole chip, the memory blocks' insides
 included (Magic's whole-chip check does not finish on this chip, misses violations
 when hierarchical and counts a diode as a gate).
+- **Thick-oxide gates**: `antenna_adc.py` judges a net that has thin-oxide and
+  thick-oxide gates by its thin-oxide gate area alone, and lists what it left out
+  (the model it follows counts every gate alike, which understates the ratio the thin
+  gates see: on `sar_macro_g`'s `sample` pin, 1.0 of 2.7455 um2 is one thick-oxide
+  gate).
 - **The ADC macros' known item**: the arrays' termination-capacitor driver (`XI9`
   in each `cdac_8b`, a 0.15 um2 gate tied to a ground-plane fragment of met2 before
   met4 joins it to `vssa`), 35,973 at met2 against 3,748. A damaged oxide there costs
@@ -511,6 +516,7 @@ database whose build inputs are not its checkout's.
 | `sampleedges` (`run_adc_sample_edges.sh`) | at each macro with the zero on the input side (`sar_macro_z` kinds) the falling edges of `sample`, `samplep` and `samplez` within 5 ns of each other in every view, and the order they come in (the measurement script comes with the first build that has such a macro); `NONE`, with no run made, on a build without one | the two enables ending the sampling apart from the core's own switch |
 | `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
 | `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
+| `fillmacros` (`fill_in_macros.py`, run by `fill`) | on the filled layout, in every ADC macro's box: no fill shape under a fill block of its own layer, and no fill poly over drawn diffusion or drawn poly over fill diffusion (reported: the fill under no block by layer; the met5 fill where a macro blocks met4 and not met5) | a fill block that was not read; a device made by fill, which the LVS, run before fill, would not see |
 | `atpg` (`atpg_cutpoints.py`, `atpg_ffmem.py`) | one stand-in per configured converter; one block per sensing peripheral; a flip-flop memory's cells set apart from the fault model exactly as its size predicts; every generated test simulated | a converter whose decision ATPG saw as unknown; logic hidden in the memory's exclusion |
 | the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
 

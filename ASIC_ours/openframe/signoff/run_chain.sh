@@ -18,6 +18,7 @@
 #   antenna  antenna_adc.py, adc_macro_gds_check.py               5-9 min / 5.3 GB  ANTENNA_ADC: PASS (KNOWN COUNT PASS, MACROS as expected); ADC_MACRO_GDS: PASS
 #   antchip  run_antenna_chip.sh, the whole chip                  17-25 min / 3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' recorded items exactly; no memory block's item over MEMORY_LIMIT_FACTOR, default 2, times its limit). ANTENNA_JOBS=4: its four stage groups side by side, about 3 GB each
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
+#   ffscan   ffscan_struct_check.py on scan's netlist (run by scan, in a tree that has the script)   seconds   FFSCAN_STRUCT: PASS (the flip-flop memories on or off the scan chains as the build's records say: off: no memory clock gate has a test enable, no storage flop is on a chain; on: every gate's test enable comes from the chip's one scan enable, every storage flop is on a chain behind its gate)
 #   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=<n> mismatches=0 x=0 (Icarus on PATH)
 #   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS (one run of the bench per sensing peripheral)
@@ -28,6 +29,7 @@
 #   io       run_io_timing.sh: every pin against the clock pin        2 min / 4 GB    a table, not a verdict; with the flash read block: FLASH_ROUND_TRIP: PASS (clock out, 7 ns, data back, within the board's period)
 #   drc      run_chip_drc.sh on the stream GDS; drc_classes.py     3 min / 8 GB    DRC_CLASSES: PASS (run_chip_drc.sh's own exit 1 is normal: the verdict is drcclass)
 #   fill     run_fill.sh, the drc run as --before; drc_classes.py  22 min / 9 GB   DRC_CLASSES: PASS for the filled layout (every windowed density rule after the fill)
+#   fillmacros  fill_in_macros.py on the FILLED layout (run by fill; KLayout)   1 min / 1 GB    FILL_IN_MACROS: PASS (in every ADC macro's box no fill under a fill block of its layer, and no new device: no fill poly over drawn diffusion, no drawn poly over fill diffusion)
 #   holdwhatif  run_hold_whatif.sh: the database re-timed with the sign-off margins   19 min / 5 GB   exit 0 (no step of the re-timing failed; the ADC macros' control pins counted per macro)
 #   atpg     run_atpg.sh on scan's netlist                         see its header  ATPG: PASS (the whole chip, then each sensing peripheral's ADC block: coverage floors, every test simulated at both SDF corners with no miscompare)
 #   atpgfull, atpgadc   the same in two halves with outputs of their own (<out>/atpg_full, <out>/atpg_adc), for two lanes side by side; both must say ATPG: PASS
@@ -173,7 +175,13 @@ for s in $STEPS; do case $s in
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
            ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
-  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB ;;
+  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB
+           [ -f signoff/ffscan_struct_check.py ] && judge ffscan python3 signoff/ffscan_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v --expect "$(python3 signoff/build_config.py ffscan)" --off-chain u_nanosoc_chip_cfg/ ;;
+  ffscan)  if [ -f signoff/ffscan_struct_check.py ]; then
+               judge ffscan python3 signoff/ffscan_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v --expect "$(python3 signoff/build_config.py ffscan)" --off-chain u_nanosoc_chip_cfg/
+           else
+               echo "ffscan: this tree has no signoff/ffscan_struct_check.py (it comes with the switch OF_HARDEN_FF_SCAN): nothing run" | tee -a "$O/status"
+           fi ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
@@ -193,8 +201,10 @@ for s in $STEPS; do case $s in
            judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   drcclass) judge drcclass python3 signoff/drc_classes.py $O/drc/violations.txt ;;
   fill)    run fill $(lk pegasus) ../Cadence/signoff/run_fill.sh $GDS openframe_project_wrapper $O/fill --before $O/drc ${CHAIN_FILL_ARGS:-}
-           judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+           judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt
+           run fillmacros $(lk layout) klayout -b -r signoff/fill_in_macros.py -rd gds=$O/fill/openframe_project_wrapper.filled.gds -rd out=$O/fill_in_macros.txt ;;
   fillclass) judge fillclass python3 signoff/drc_classes.py $O/fill/drc_filled/violations.txt --filled --density $O/fill/density_before_after.txt ;;
+  fillmacros) run fillmacros $(lk layout) klayout -b -r signoff/fill_in_macros.py -rd gds=$O/fill/openframe_project_wrapper.filled.gds -rd out=$O/fill_in_macros.txt ;;
   holdwhatif) run holdwhatif $(lk innovus) signoff/run_hold_whatif.sh $O/hold_whatif $DB ;;
   atpg)    NET_DIR=$O/scan/net run atpg signoff/run_atpg.sh $O/atpg $DB ;;
   atpgfull) NET_DIR=$O/scan/net PARTS=full run atpgfull signoff/run_atpg.sh $O/atpg_full $DB ;;
