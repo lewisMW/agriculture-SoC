@@ -18,6 +18,10 @@
 # own two rules): their verdicts are drcclass and fillclass. io is required for its one
 # judged line, the flash round trip within the board's period (on a chip without the flash
 # read block the same two pins are port pins and the line is there all the same).
+# lvs and lvsfull must also say LVS_STAMPING: PASS (lvs_stamping.py: the extraction joined
+# no two nets through a well or the substrate; the comparison's MATCH does not show that).
+# run_lvs.sh prints the line; for a chain whose own run_lvs.sh is older, the step lvsjudge
+# of this tree's run_chain.sh reads the runs' summaries and adds it to their outputs.
 # sampleedges is the end of sampling at the macros with the zero on the input side: PASS,
 # or NONE on a build that has no such macro.
 # ffscan (the flip-flop memories on or off the scan chains as the build's records say, run
@@ -38,9 +42,9 @@ O="${1%/}"; MODE="${2:-}"
 MARKS='config:^BUILD_CONFIG: PASS
 stream:^RESULT +PASS
 census:^memories expected, from the build.s records&&^CENSUS: PASS
-lvs:^Run Result +: MATCH&&^RESULT PASS
+lvs:^Run Result +: MATCH&&^RESULT PASS&&^LVS_STAMPING: PASS
 porttie:^RESULT PASS
-lvsfull:^Run Result +: MATCH
+lvsfull:^Run Result +: MATCH&&^LVS_STAMPING: PASS
 antenna:^ANTENNA_ADC: PASS
 macrogds:^ADC_MACRO_GDS: PASS
 antchip:^memory blocks: the limit factor (2\.00|[01]\.[0-9]+) applied&&^ANTENNA_CHIP_JUDGE: PASS
