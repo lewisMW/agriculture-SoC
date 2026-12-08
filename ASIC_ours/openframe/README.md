@@ -988,6 +988,62 @@ and takes the read data into its own register. A read costs two wait states, a
 write one. With it the same test passes: 2,196 reads, 1,804 writes, 3,217 of the
 transfers back to back, 0 failures, for both block sizes.
 
+### The released 512-word block; the netlist decides which blocks there are (8 Dec 2026)
+
+**Two hardenings of DFFRAM512x32.** The blocks' repository has the 512-word block
+twice under one name: at its main branch a re-hardening of March 2024 (commit
+6757e22), which `fetch_dffram.sh` fetched and every build up to build 7 used, and
+the release that the shuttle's IP manager installs, tag `DFFRAM512x32-v1.0.1`
+(commit 02f2636, December 2023; the installed LEF, GDS, gate netlist and libraries
+have the tag's git blob hashes).
+
+| | repository (main branch) | release (v1.0.1) |
+| --- | --- | --- |
+| Size (um) | 1199.160 x 1031.665 | 1186.960 x 1021.295 |
+| Pins | address, clock, enables on the bottom edge; data in and out on the right | clock and enables on the bottom; data in on the right; address and data out on the TOP edge (as DFFRAM128x32) |
+| Supply straps (met4) | 20 VPWR, 20 VGND | 20 VPWR, 19 VGND |
+| Nets over the process-antenna limit inside the block (our whole-chip deck) | 89; worst 2.05 times its limit (819 against 400 on met1; 4215 against 2952 on met3) | 27; worst 1.79 times (718 against 400 on met1; 2972 against 2904 on met3) |
+| A pin's net inside the block (side area, overlay generator) | up to 302.8 um2 (A0[0], met2) | at most 25.4 um2: every pin is buffered at the edge |
+| Clock to Do0, slow corner | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
+| A0 set-up, slow corner, to the falling / rising clock | up to 5.44 / 6.6 ns | up to 5.90 / 8.1 ns |
+| Clock path inside the block, slow corner | 2.9 to 3.0 ns | 3.1 to 4.5 ns |
+| Timing libraries | one per corner (`timing/lib/<corner>/`) | as the two small blocks: `timing/lib` Slowest/Typical/Fastest scalars, and extracted models `timing/pt-etm` (the files main still carries for this block are the release's) |
+| Behavioural model (`hdl/sim`) | the same file | the same file |
+
+`Cadence/scripts/config.tcl` has ONE line for it, `set of_dffram512 repository|release`.
+With `release` the block's views come from a directory of their own,
+`ip/DFFRAM512x32-v1.0.1` beside `ip/OL-DFFRAM` (`fetch_dffram.sh` puts them there;
+`DFFRAM512_ROOT` overrides), config.tcl stops if the LEF there is the other
+hardening's, the flow reads `Cadence/inputs/antenna/dffram_antenna_release512.lef`
+as the antenna overlay, the views time the block with its extracted models as they
+do the small blocks, `signoff/dffram512.sh` tells the scripts after the build
+(stream-out: that directory first; LVS: its LEF), and the whole-chip antenna judge
+takes the released block's record. The RTL, the module name and the benches'
+behavioural model do not change; a gate-level run with the memories as gates needs
+the release's gate netlist and SDF (`fetch_dffram.sh --sim`). The block's clock pin
+keeps its 3.0 ns pin insertion delay (`cts_setup.tcl`).
+
+**The floorplan follows the netlist.** `rtl/sl_sram_dffram.v` builds each memory
+from blocks or from flip-flops (its `OF_HARDEN_*` switches); no flow setting names
+the result. `floorplan.tcl` has seven places and gives each to its block if the
+netlist has it: the instruction memory's `ram_lo` and `ram_hi` (DFFRAM512x32), the
+data memory as one DFFRAM256x32 or as two DFFRAM128x32 (`g_1k.u_ram_lo`,
+`g_1k.u_ram_hi`, side by side where the 256-word block stood, one row lower so
+that the channel to the expansion pair above stays 126 um), and the two expansion
+memories. Any subset may be there, none included; a block without a place, or two
+blocks that overlap, stop the flow. The pin edges are read from each block's LEF
+(met2 stays open at the top edge only for a block with pins there). All three
+blocks' LEFs and libraries stay loaded whatever the netlist has; stream-out merges
+only the masters used; the antenna judge skips a block that is not in the layout
+and fails an item in a block the layout does not have.
+
+**Twice the limit.** `signoff/antenna_chip_judge.py` prints each memory block's
+worst item as a multiple of its limit and, with `--memory-limit-factor 2`
+(`MEMORY_LIMIT_FACTOR=2 signoff/run_antenna_chip.sh`), fails above it: build 7's
+layout fails (DFFRAM256x32 4.50 times, the repository's DFFRAM512x32 2.05), a
+layout on the released 512-word block and 128-word blocks only does not (1.79
+and 1.50).
+
 ### Using a block in the layout
 
 - The LEFs declare no symmetry: Innovus places the blocks unrotated only
