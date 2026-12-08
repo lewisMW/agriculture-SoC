@@ -34,3 +34,9 @@ $(ACCELERATOR_DIR)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v
 $(ACCELERATOR_DIR)/ADC/sar_adc_2nd.v
 $(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_2nd.v
 $(ACCELERATOR_DIR)/Wrapper/sens_apb_split.v
+// The second peripheral's RTC control when mk_2nd.py's RTC is "first_team": the
+// first team's RTC of 2025 (module rtc_control) and its adapter's copy (module
+// rtc_control_2nd). Read whichever RTC is chosen (not instantiated with "pl031"),
+// so that the choice is one line of that script.
+$(ACCELERATOR_DIR)/RTC/rtc_control.v
+$(ACCELERATOR_DIR)/RTC/rtc_control_2nd.v

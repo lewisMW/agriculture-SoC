@@ -8,6 +8,8 @@ change for it:
 
     ADC/sar_adc.v                     ->  ADC/sar_adc_2nd.v             module sar_adc_2nd
     Wrapper/adc_apb_wrapper_rev1.v    ->  Wrapper/adc_apb_wrapper_2nd.v module adc_apb_wrapper_2nd
+    RTC/rtc_control_v1core.v          ->  RTC/rtc_control_2nd.v         module rtc_control_2nd
+                                          (used only with RTC = "first_team", below)
 
 Why copies and not parameters of the one module: the macro of converter 0 is an
 instance at module level (u_afe). Its cell can follow a parameter only inside a
@@ -33,10 +35,14 @@ originals is therefore this list and nothing else:
   adc_apb_wrapper_2nd
     - the module name, and sar_adc_2nd in place of sar_adc;
     - a parameter ADC_INST_EN_RESET, the reset value of adc_inst_en (0x11C).
-      Its default, all ones, is the first peripheral's.
+      Its default, all ones, is the first peripheral's;
+    - its RTC control: RTC below;
+  rtc_control_2nd
+    - the module name (RTC/rtc_control_2.v and RTC/rtc_control_v1core.v both
+      declare rtc_control_2: the first peripheral keeps the first of them).
 
 Usage (from anywhere):
-    mk_2nd.py            write the two copies
+    mk_2nd.py            write the copies
     mk_2nd.py --check    write nothing; exit 1 if a copy in the tree is not
                          what this script would write (a source changed and
                          the copy was not made again, or a copy was edited).
@@ -53,9 +59,14 @@ a build directory, never into the tree:
     mk_2nd.py --dut <adc_apb_wrapper_2nd.v> <out>   the second's wrapper under the
                          module name the equivalence benches give their second
                          DUT (adc_apb_wrapper_rev1_dut)
-    mk_2nd.py --trial <cell 0>,<cell 1> <dir>   the two copies with these macros
-                         in place of KINDS, written into <dir>: to try a macro
-                         before the table below is changed
+    mk_2nd.py --as-first <adc_apb_wrapper_2nd.v> <out>   the second's wrapper under the
+                         first's module name (adc_apb_wrapper_rev2), for the
+                         acceptance regression, which builds a peripheral of
+                         that name
+    mk_2nd.py --trial <cell 0>,<cell 1>,<rtc> <dir>   the copies with these macros
+                         and this RTC in place of KINDS and RTC, written into
+                         <dir>: to try a choice before the tables below change
+    mk_2nd.py --rtc      print RTC (for the benches)
 """
 import re
 import os
@@ -87,22 +98,43 @@ KINDS = ("sar_macro_hv", "sar_macro_hv")
 #           two bits
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_g": "lift"}
 
+# The RTC control of the second peripheral (its instance u_rtc). To change it:
+# change the name here, run this script, and commit the copies with it.
+#   "pl031"       the first peripheral's: module rtc_control_2 of
+#                 RTC/rtc_control_2.v, around the licensed RTC block
+#   "first_team"  the first team's own RTC of 2025, RTC/rtc_control.v (module
+#                 rtc_control, used as that file is), driven by its adapter
+#                 RTC/rtc_control_v1core.v. The adapter has rtc_control_2's
+#                 name, parameters and ports, so it is written here a second
+#                 time as module rtc_control_2nd (RTC/rtc_control_2nd.v) and
+#                 the second peripheral's wrapper instantiates that. No
+#                 licensed block in the second peripheral then. What a program
+#                 sees differently at 0x200 and up is in the adapter's header
+#                 (the match register read-only, a time load taking effect on
+#                 the second tick, the alarm flags lingering a tick, four wait
+#                 states an access).
+# RTC/rtc_control_2nd.v is written, checked and listed for synthesis whichever
+# is chosen, so that the choice is this one line.
+RTC = "first_team"
+RTC_MODULE = {"pl031": "rtc_control_2", "first_team": "rtc_control_2nd"}
 
-def notice(src, module, what):
+
+def notice(src, module, what, intro=None):
     lines = [
         "// -----------------------------------------------------------------------------",
         "// GENERATED FILE: do not edit. Written by agriculture_soc_main/Wrapper/mk_2nd.py",
         "// from agriculture_soc_main/%s; change that file or the script and run the" % src,
         "// script again (mk_2nd.py --check fails while this copy is stale).",
         "//",
+    ] + (intro or [
         "// Module %s: the logic of the SECOND sensing peripheral, which is the" % module,
         "// first one's line for line. The text below is the source's; what differs:",
-    ]
+    ])
     for item in what:              # one item: its first line, then its continuation lines
         lines += ["//   - " + item[0]] + ["//     " + more for more in item[1:]]
     lines += [
-        "// Everything the text below says of the first peripheral's module holds for",
-        "// this one, read with those differences.",
+        "// Everything the text below says of the source's module holds for this one,",
+        "// read with those differences.",
         "// -----------------------------------------------------------------------------",
         "",
     ]
@@ -250,6 +282,13 @@ def make_wrapper():
         ["(with SAR_AMS defined the shim below still holds the first peripheral's",
          "sar_adc: the mixed-signal flow is not set up for this module.)"],
     ]
+    if RTC not in RTC_MODULE:
+        sys.exit("mk_2nd.py: RTC is %r (known: %s)" % (RTC, ", ".join(sorted(RTC_MODULE))))
+    if RTC == "first_team":
+        subs.append(("    rtc_control_2 #(\n", "    rtc_control_2nd #(\n", 1))
+        what.insert(2, ["its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first",
+                        "team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.",
+                        "At 0x200-0x21C a program sees that RTC's registers (the adapter's header);"])
     k0, k1 = kinds_checked()
     if EXTRA[k0] or EXTRA[k1]:
         subs.append(("        .vinp   (ADC_VINP),\n"
@@ -268,8 +307,26 @@ def make_wrapper():
     return "Wrapper/adc_apb_wrapper_2nd.v", notice(src, "adc_apb_wrapper_2nd", what) + substitute(text, subs, src)
 
 
+def make_rtc():
+    src = "RTC/rtc_control_v1core.v"
+    subs = [("module rtc_control_2 #(\n", "module rtc_control_2nd #(\n", 1)]
+    what = [
+        ["the module name: rtc_control_2nd. (RTC/rtc_control_2.v, the first peripheral's",
+         "RTC control, declares rtc_control_2 as well; this one is the second",
+         "peripheral's when mk_2nd.py's RTC is \"first_team\", and is not instantiated",
+         "otherwise.) The core it drives, rtc_control of RTC/rtc_control.v, is the first",
+         "team's file as it is."],
+    ]
+    with open(os.path.join(AGRI, src)) as f:
+        text = f.read()
+    intro = ["// Module rtc_control_2nd: the adapter of the first team's RTC (rtc_control,",
+             "// RTC/rtc_control.v) a second time, for the SECOND sensing peripheral. The text",
+             "// below is the source's; what differs:"]
+    return "RTC/rtc_control_2nd.v", notice(src, "rtc_control_2nd", what, intro) + substitute(text, subs, src)
+
+
 def bench_files():
-    """The --sva, --bench and --dut modes (see the usage)."""
+    """The --sva, --bench, --dut and --as-first modes (see the usage)."""
     mode, src, dst = sys.argv[1:4]
     with open(src) as f:
         text = f.read()
@@ -290,6 +347,8 @@ def bench_files():
         ], src)
     elif mode == "--dut":
         out = substitute(text, [("module adc_apb_wrapper_2nd #(\n", "module adc_apb_wrapper_rev1_dut #(\n", 1)], src)
+    elif mode == "--as-first":
+        out = substitute(text, [("module adc_apb_wrapper_2nd #(\n", "module adc_apb_wrapper_rev2 #(\n", 1)], src)
     else:
         sys.exit(__doc__)
     with open(dst, "w") as f:
@@ -297,27 +356,31 @@ def bench_files():
 
 
 def main():
-    global KINDS
-    if len(sys.argv) == 4 and sys.argv[1] in ("--sva", "--bench", "--dut"):
+    global KINDS, RTC
+    if len(sys.argv) == 4 and sys.argv[1] in ("--sva", "--bench", "--dut", "--as-first"):
         bench_files()
         return
+    if sys.argv[1:] == ["--rtc"]:
+        print(RTC)
+        return
     if len(sys.argv) == 4 and sys.argv[1] == "--trial":
-        # the two copies with other macros, written somewhere else (never into the tree)
-        KINDS = tuple(sys.argv[2].split(","))
-        if len(KINDS) != 2:
+        # the copies with other choices, written somewhere else (never into the tree)
+        choice = sys.argv[2].split(",")
+        if len(choice) != 3:
             sys.exit(__doc__)
+        KINDS, RTC = tuple(choice[:2]), choice[2]
         os.makedirs(sys.argv[3], exist_ok=True)
-        for name, text in (make_sar_adc(), make_wrapper()):
+        for name, text in (make_sar_adc(), make_wrapper(), make_rtc()):
             path = os.path.join(sys.argv[3], os.path.basename(name))
             with open(path, "w") as f:
                 f.write(text)
-            print("mk_2nd.py: wrote %s (trial: %s, %s)" % (path, KINDS[0], KINDS[1]))
+            print("mk_2nd.py: wrote %s (trial: %s, %s, %s)" % (path, KINDS[0], KINDS[1], RTC))
         return
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] and not check:
         sys.exit(__doc__)
     stale = 0
-    for name, text in (make_sar_adc(), make_wrapper()):
+    for name, text in (make_sar_adc(), make_wrapper(), make_rtc()):
         path = os.path.join(AGRI, name)
         if check:
             try:
@@ -336,7 +399,7 @@ def main():
             print("mk_2nd.py: wrote agriculture_soc_main/%s" % name)
     if check:
         # (the form the peripheral's sign-off script reads: a copy up to date passes, a stale one fails)
-        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (2 - stale, stale))
+        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (3 - stale, stale))
     sys.exit(1 if stale else 0)
 
 

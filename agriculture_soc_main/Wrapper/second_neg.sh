@@ -47,6 +47,8 @@ one mux    split 's/assign PRDATA  = sel_b ? PRDATA_B  : PRDATA_A;/assign PRDATA
     "read data taken from the wrong peripheral"
 one ready  split 's/assign PREADY  = sel_b ? PREADY_B  : PREADY_A;/assign PREADY  = PREADY_A;/' "" \
     "the second peripheral's wait states not passed to the bridge"
+one readya split 's/assign PREADY  = sel_b ? PREADY_B  : PREADY_A;/assign PREADY  = sel_b ? PREADY_B  : 1'"'"'b1;/' "" \
+    "the first peripheral's wait states not passed to the bridge"
 one enable split 's/assign PENABLE_B = PENABLE \& sel_b;/assign PENABLE_B = PENABLE;/' "" \
     "the second peripheral shown the enable of every access"
 one enreset none "" "-GEN_RESET=3" \
