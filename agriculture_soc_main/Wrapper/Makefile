@@ -41,6 +41,14 @@
 #                   converters: every output and 21 registers, twice a cycle
 #   make lec2nd     Conformal: the second peripheral's modules against the
 #                   first's (lec_2nd.sh; needs Conformal)
+#   make aux2nd     the control bits of the improved macros (sens_2nd_aux_tb):
+#                   the second peripheral as mk_2nd.py writes it with sar_macro_z
+#                   (the zero: samplep, samplez) and sar_macro_g (lift[1:0]),
+#                   whatever its KINDS says today, on cells of the bench's own:
+#                   the enables never high together, moving only with sample;
+#                   a bit is taken only while the converter waits, a start is
+#                   held until it is; make aux2nd-neg: six changed designs must
+#                   fail it (aux_neg.sh)
 #   make acc2nd     the peripheral's acceptance regression (../verif/acceptance)
 #                   on the second peripheral's modules: its wrapper under the
 #                   first's module name, its ADC logic and its RTC control, as
@@ -98,7 +106,8 @@ ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
 .PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean \
-        check2nd second second-neg second-sva multi2nd equiv2nd lec2nd acc2nd
+        check2nd second second-neg second-sva multi2nd equiv2nd lec2nd acc2nd \
+        aux2nd aux2nd-src aux2nd-run aux2nd-neg
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -196,6 +205,28 @@ equiv2nd:
 	$(call eq2_run,$(EQ2_TAG)_long,equiv_long_tb,equiv/equiv_long_tb.sv,)
 	$(call eq2_run,$(EQ2_TAG)_long16n2,equiv_long_tb,equiv/equiv_long_tb.sv,-GADDR_WIDTH=16 -GN=2)
 	@bash ./equiv2nd_run.sh "$(SEC_DIR)" "$(EQ2_TAG)" "$(EQ2_OPS)" $(EQ2_SEEDS)
+
+# The improved macros' control bits. aux2nd-src writes the second peripheral with
+# both improved macros into the build directory (mk_2nd.py --trial) and gives the
+# two cells the names of the bench's own (aux_cell_z, aux_cell_g: the pins, and
+# the core's model behind them), so the bench needs no model of either macro.
+AUX_DIR  = $(SEC_DIR)/aux
+AUX_ADC ?= $(AUX_DIR)/sar_adc_2nd_cells.v
+AUX_TAG ?= wrap_aux2nd
+AUX_RTC  = $(if $(filter 1,$(SEC_RTC_FT)),$(AUX_DIR)/src/rtc_control_2nd.v $(filter-out $(SENS_DUT),$(AGRI)/RTC/rtc_control.v))
+aux2nd-src:
+	@mkdir -p $(AUX_DIR)/src
+	@python3 ./mk_2nd.py --trial sar_macro_z,sar_macro_g,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(AUX_DIR)/src > /dev/null
+	@sed 's/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
+
+aux2nd-run:
+	$(call tb_run,$(AUX_TAG),sens_2nd_aux_tb,./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v $(AUX_ADC) $(AUX_RTC),$(RTC_INC) --assert,)
+
+aux2nd: aux2nd-src aux2nd-run
+
+# Pass: "=== SENS-2ND-AUX-NEG: n of n changed designs FAILED the bench ===".
+aux2nd-neg: aux2nd-src
+	@bash ./aux_neg.sh "$(MAKE)" "$(abspath $(AUX_DIR))/neg" "$(abspath $(AUX_DIR))/sar_adc_2nd_cells.v"
 
 # Pass: the regression's own last line, "ACCEPTANCE second: ... 0 failed, 0 skipped of <n>",
 # with the counts of "acceptance.sh <tree> --config open" (first team's RTC) or
