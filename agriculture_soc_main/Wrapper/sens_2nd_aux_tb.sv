@@ -55,6 +55,27 @@
 //          mid-scale again, a normal conversion its own code, the trim not at
 //          an end stop); the same calibration with the bit clear, on the live
 //          input, runs the trim to an end stop.
+// With AUX_ZG defined (make aux2nd when mk_2nd.py's KINDS has sar_macro_zg, or
+// AUX_ZG=1) the DUT is written with sar_macro_zg for BOTH converters (the zero
+// AND the lift on one macro) and register 0x100 has three bits a converter:
+// bit 0 converter 0's zero, [3:2] its lift, [9:8] converter 1's lift, bit 10 its
+// zero (bit 0 and [9:8] as above). Every test above then runs as written (on
+// the fields it names), the ALWAYS checks watch both converters' enables and
+// both lifts, and:
+//   AUX-9  the third bit of each converter: converter 1's zero (bit 10) and
+//          converter 0's lift (bits [3:2]), each written with a trigger at once
+//          (the start held until taken, the sampling with the new value); each
+//          lift value reaches converter 0's pins and stands still through a
+//          conversion; every one of the four fields moves its own pins and no
+//          other; zero and lift together on both converters: both lanes
+//          mid-scale, sampled through samplez with the lift at its value.
+//   AUX-10 (only with +aux_cm, which make aux2nd-model gives: it needs the
+//          model's common-mode law) on each converter with its inputs near
+//          ground (vp 0.5 V, vn 0 V): a zero with lift 1x reads mid-scale with
+//          no missed decision; a lifted normal conversion reads the input's
+//          ideal code; the same zero with lift 00 misses decisions (the
+//          macro's contract: a zero at ground needs the lift). With the model's
+//          lift pins dead (+sar_macro_lift_dead) the bench must fail.
 // Ends with "=== SENS-2ND-AUX: P PASSED, F FAILED ===". Changed designs that
 // must fail it: aux_neg.sh (make aux2nd-neg).
 // make aux2nd-model builds the same bench with the macros' OWN cells, on their
@@ -103,7 +124,46 @@ module aux_cell_g (
                       .trima(trima), .trimb(trimb), .latch_out(latch_out));
 endmodule
 
+// sar_macro_zg as this bench sees it: aux_cell_z's sampling rule and counts, and
+// the lift pins (which do not change a code here)
+module aux_cell_zg (
+    input  wire       vp, vn, sample, samplep, samplez, clk,
+    input  wire [1:0] lift,
+    input  wire [7:0] ctlp, ctln,
+    input  wire [4:0] trima, trimb,
+    output wire       latch_out
+);
+    sar_macro u_core (.vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+                      .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    bit          seen_p = 1'b0, seen_z = 1'b0;
+    int unsigned n_norm = 0, n_zero = 0, n_neither = 0, n_mixed = 0, n_both = 0;
+    always @(samplep or samplez) begin
+        if (samplep === 1'b1 && samplez === 1'b1) n_both++;
+        if (samplep === 1'b1) seen_p = 1'b1;
+        if (samplez === 1'b1) seen_z = 1'b1;
+    end
+    always @(negedge sample) if ($realtime > 0.0) begin
+        #0.2;                                   // after the core has taken its inputs at this edge
+        if (seen_p && seen_z)       n_mixed++;
+        else if (seen_z) begin n_zero++; u_core.vsp = u_core.vsn; end   // the P input sampled vn
+        else if (seen_p)            n_norm++;
+        else                        n_neither++;
+        seen_p = 1'b0; seen_z = 1'b0;
+    end
+endmodule
+
 module sens_2nd_aux_tb;
+    // register 0x100: each converter's fields
+`ifdef AUX_ZG
+    localparam bit ZG = 1'b1;
+    localparam logic [31:0] OWNED = 32'h0000_070D;   // bit 0, [3:2], [9:8], bit 10
+`else
+    localparam bit ZG = 1'b0;
+    localparam logic [31:0] OWNED = 32'h0000_0301;   // bit 0, [9:8]
+`endif
+    localparam logic [31:0] Z0 = 32'h0000_0001, Z1 = 32'h0000_0400;
+    function automatic logic [31:0] L0(input int n); return 32'(n & 3) << 2; endfunction
+    function automatic logic [31:0] L1(input int n); return 32'(n & 3) << 8; endfunction
     localparam logic [11:0]
         A_STATUS = 12'h004, A_MEAS_LO = 12'h00C, A_PLL = 12'h100, A_TRIG = 12'h108, A_CAL = 12'h10C, A_CLKDIV = 12'h110,
         A_TRIMB = 12'h134,
@@ -141,6 +201,19 @@ module sens_2nd_aux_tb;
     wire       s1   = uut.u_adc.\g_adc[1] .u_afe.sample;
     wire [1:0] lf1  = uut.u_adc.\g_adc[1] .u_afe.lift;
     wire       wait1 = uut.u_adc.inst_wait[1];
+    wire       wait0 = uut.u_adc.inst_wait[0];
+`ifdef AUX_ZG
+    wire [1:0] lf0  = uut.u_adc.u_afe.lift;
+    wire       sp1  = uut.u_adc.\g_adc[1] .u_afe.samplep, sz1 = uut.u_adc.\g_adc[1] .u_afe.samplez;
+    wire       selp1 = uut.u_adc.\g_adc[1] .afe1_selp, selz1 = uut.u_adc.\g_adc[1] .afe1_selz;
+    wire [31:0] c1_norm = uut.u_adc.\g_adc[1] .u_afe.n_norm, c1_zero = uut.u_adc.\g_adc[1] .u_afe.n_zero,
+                c1_neither = uut.u_adc.\g_adc[1] .u_afe.n_neither, c1_mixed = uut.u_adc.\g_adc[1] .u_afe.n_mixed,
+                c1_both = uut.u_adc.\g_adc[1] .u_afe.n_both;
+`else
+    wire [1:0] lf0  = 2'b00;                    // (converter 0 has no lift)
+    wire       sp1  = s1, sz1 = 1'b0, selp1 = 1'b1, selz1 = 1'b0;   // (converter 1 has no zero)
+    wire [31:0] c1_norm = 0, c1_zero = 0, c1_neither = 0, c1_mixed = 0, c1_both = 0;
+`endif
 
     // what converter 0's cell counted (the bench's cell, or the macro's model: the same names)
     wire [31:0] c_norm = uut.u_adc.u_afe.n_norm, c_zero = uut.u_adc.u_afe.n_zero, c_neither = uut.u_adc.u_afe.n_neither,
@@ -191,6 +264,51 @@ module sens_2nd_aux_tb;
         if (wait1_pre !== 1'b1) n_lift_bad++;
         chg1 = 1'b1; n_lift_chg++;
     end
+    // the same for converter 1's enables and converter 0's lift (AUX_ZG; constants otherwise)
+    int unsigned n_both1 = 0, n_follow_bad1 = 0, n_edge_bad1 = 0, n_sp1 = 0, n_sz1 = 0;
+    real t_s1r = -1.0, t_s1f = -1.0;
+    always @(sp1 or sz1) if (sp1 === 1'b1 && sz1 === 1'b1) n_both1++;
+    always @(s1 or sp1 or sz1) begin
+        #0.2;
+        if (PRESETn && ((s1 === 1'b1 && (sp1 ^ sz1) !== 1'b1) || (s1 === 1'b0 && (sp1 | sz1) !== 1'b0))) n_follow_bad1++;
+    end
+    always @(posedge s1) t_s1r = $realtime;
+    always @(negedge s1) t_s1f = $realtime;
+`ifdef AUX_ZG
+    always @(posedge sp1) begin automatic real t = $realtime; n_sp1++; #0.2; if (t != t_s1r) n_edge_bad1++; end
+    always @(posedge sz1) begin automatic real t = $realtime; n_sz1++; #0.2; if (t != t_s1r) n_edge_bad1++; end
+    always @(negedge sp1) if ($realtime > 0.0) begin automatic real t = $realtime; #0.2; if (t != t_s1f) n_edge_bad1++; end
+    always @(negedge sz1) if ($realtime > 0.0) begin automatic real t = $realtime; #0.2; if (t != t_s1f) n_edge_bad1++; end
+`endif
+    logic s1_pre = 1'b0, wait0_pre = 1'b1;
+    bit   chg0l = 1'b0, chg1s = 1'b0;
+    int unsigned n_sel1_bad = 0, n_lift0_bad = 0, n_sel1_chg = 0, n_lift0_chg = 0;
+    always @(posedge sar_clk) begin
+        if (PRESETn && chg1s && s1 !== 1'b0)    n_sel1_bad++;
+        if (PRESETn && chg0l && wait0 !== 1'b1) n_lift0_bad++;
+        chg0l = 1'b0; chg1s = 1'b0;
+        s1_pre = s1; wait0_pre = wait0;
+    end
+    always @(selp1 or selz1) if (PRESETn && $realtime > 0.0) begin
+        if (s1_pre !== 1'b0) n_sel1_bad++;
+        chg1s = 1'b1; n_sel1_chg++;
+    end
+    always @(lf0) if (PRESETn && $realtime > 0.0) begin
+        if (wait0_pre !== 1'b1) n_lift0_bad++;
+        chg0l = 1'b1; n_lift0_chg++;
+    end
+`ifdef AUX_ZG
+    // the models' decisions missed for a low common mode (CM_LAW, AUX-10), counted only
+    // while the converter's sample is low: those of a conversion
+    int unsigned cmiss0 = 0, cmiss1 = 0;
+    always @(uut.u_adc.u_afe.u_core.n_cm_miss) if (s0 === 1'b0) cmiss0++;
+    always @(uut.u_adc.\g_adc[1] .u_afe.u_core.n_cm_miss) if (s1 === 1'b0) cmiss1++;
+`endif
+    // the lifts and enables each sampling had (at the rise of sample, after its edge has settled)
+    logic [1:0] lf0_at = 2'b00, lf1_at = 2'b00;
+    logic       sz0_at = 1'b0, sz1_at = 1'b0;
+    always @(posedge s0) begin #0.2; lf0_at = lf0; sz0_at = sz0; end
+    always @(posedge s1) begin #0.2; lf1_at = lf1; sz1_at = sz1; end
     // +aux_trace: the start path, change by change
     bit trace = 1'b0;
     initial trace = $test$plusargs("aux_trace");
@@ -264,7 +382,7 @@ module sens_2nd_aux_tb;
     logic [31:0] r;
     logic [7:0]  ref0, ref1;
     bit          ok;
-    int unsigned a, b, c, d, h, nz, nn, nbad;
+    int unsigned a, b, c, d, h, nz, nn, nbad, nz1 = 0, nn1 = 0;
     time         t0, dly_plain, dly_held, gap_plain, gap_held;
 
     initial begin
@@ -284,7 +402,9 @@ module sens_2nd_aux_tb;
         check(n_s0 > a && n_s1 > d, "AUX-1 both converters sampled");
         check(n_sp0 - b == n_s0 - a && n_sz0 == c,
               $sformatf("AUX-1 samplep with every sampling (%0d of %0d), samplez never (%0d)", n_sp0 - b, n_s0 - a, n_sz0 - c));
-        check(lf1 == 2'b00, "AUX-1 lift 00");
+        check(lf1 == 2'b00 && lf0 == 2'b00, "AUX-1 lift 00 (both converters' when both have one)");
+        if (ZG) check(n_sp1 == n_s1 && n_sz1 == 0 && selp1 === 1'b1 && selz1 === 1'b0,
+                      $sformatf("AUX-1 converter 1: samplep with every sampling (%0d of %0d), samplez never (%0d), the selection vp", n_sp1, n_s1, n_sz1));
         check(selp === 1'b1 && selz === 1'b0, "AUX-1 the selection: vp");
 
         // --------------------------------------------------------------- AUX-2
@@ -364,10 +484,12 @@ module sens_2nd_aux_tb;
         check(ok && lf1 == 2'b00, "AUX-4 the pins follow when it has finished");
         // the bits that belong to nobody
         d = n_lift_chg; a = n_sel_chg;
-        wr(A_PLL, 32'hFFFF_FCFE); cyc(6 * 2 * SLOW);
+        h = n_lift0_chg; c = n_sel1_chg;
+        wr(A_PLL, ~OWNED); cyc(6 * 2 * SLOW);
         conv(r, ok);
-        check(ok && r[7:0] == ref0 && lf1 == 2'b00 && n_lift_chg == d && n_sel_chg == a,
-              "AUX-4 every other bit of pll_control set: no control moves, a normal conversion");
+        check(ok && r[7:0] == ref0 && r[15:8] == ref1 && lf1 == 2'b00 && lf0 == 2'b00 && n_lift_chg == d && n_sel_chg == a
+              && n_lift0_chg == h && n_sel1_chg == c,
+              $sformatf("AUX-4 every other bit of pll_control set (0x%08h): no control moves, a normal conversion", ~OWNED));
         wr(A_PLL, 32'h0); cyc(4);
 
         // --------------------------------------------------------------- AUX-5
@@ -379,24 +501,32 @@ module sens_2nd_aux_tb;
         wr(A_ALARM, 32'h1); wr(A_RTCCTRL, 32'h1);
         for (int i = 0; i < 400; i++) begin
             automatic logic [31:0] s;
-            wr(A_PLL, {22'h0, 2'($urandom_range(0, 3)), 7'h0, 1'($urandom_range(0, 1))});
+            if (ZG) wr(A_PLL, (32'($urandom_range(0, 1)) * Z0) | L0($urandom_range(0, 3)) | L1($urandom_range(0, 3))
+                         | (32'($urandom_range(0, 1)) * Z1));
+            else    wr(A_PLL, {22'h0, 2'($urandom_range(0, 3)), 7'h0, 1'($urandom_range(0, 1))});
             cyc($urandom_range(0, 120));
             rd(A_STATUS, s);
             if (s[1:0] != 2'b00) begin
                 rd(A_MEAS_LO, r);
                 if (r[7:0] == ref0) nn++; else if (mid(r[7:0])) nz++; else nbad++;
-                if (r[15:8] != ref1) nbad++;
+                if (ZG) begin if (r[15:8] == ref1) nn1++; else if (mid(r[15:8])) nz1++; else nbad++; end
+                else if (r[15:8] != ref1) nbad++;
             end
         end
         wr(A_RTCCTRL, 32'h0); wait_idle(); wr(A_PLL, 32'h0); wr(A_FCLR, 32'h1); wr(A_ALARM, 32'h5);
         $display("INFO AUX-5 %0d words read: %0d normal, %0d zero; the cell saw %0d normal and %0d zero samplings",
                  nn + nz, nn, nz, c_norm - a, c_zero - b);
+        if (ZG) $display("INFO AUX-5 converter 1: %0d normal, %0d zero", nn1, nz1);
         check(nbad == 0, $sformatf("AUX-5 every stored word is a whole normal or a whole zero conversion (%0d are neither)", nbad));
         check(nn >= 5 && nz >= 5, $sformatf("AUX-5 both kinds occur (%0d normal, %0d zero)", nn, nz));
+        if (ZG) check(nn1 >= 5 && nz1 >= 5, $sformatf("AUX-5 converter 1: both kinds occur (%0d normal, %0d zero)", nn1, nz1));
         wr(A_CLKDIV, SLOW); cyc(6 * 2 * SLOW);
 
         // --------------------------------------------------------------- AUX-6
         $display("--- AUX-6 a converter held in reset does not hold the other up ---");
+        // (from an idle ADC with the cleared bits taken: AUX-5 may end with a conversion under way)
+        wait_adc_idle(); cyc(6 * 2 * SLOW);
+        check(selz === 1'b0 && selp === 1'b1, "AUX-6 before it: converter 0's selection is vp");
         wr(A_INST_EN, 32'h2); wr(A_INST_RST, 32'h1); cyc(6 * 2 * SLOW);
         wr(A_PLL, 32'h0000_0001); cyc(6 * 2 * SLOW);
         check(selz === 1'b0 && uut.pll_reg[0] === 1'b1, "AUX-6 converter 0, in reset, has not taken its changed bit");
@@ -424,6 +554,8 @@ module sens_2nd_aux_tb;
         check(sz0 === 1'b1, "AUX-7 samplez is high");
         cyc(3); #3; PRESETn = 1'b0;
         #1; check(s0 === 1'b0 && sp0 === 1'b0 && sz0 === 1'b0 && selp === 1'b0 && selz === 1'b0, "AUX-7 in reset: sample and both enables low, no selection");
+        if (ZG) check(s1 === 1'b0 && sp1 === 1'b0 && sz1 === 1'b0 && selp1 === 1'b0 && selz1 === 1'b0 && lf0 == 2'b00 && lf1 == 2'b00,
+                      "AUX-7 in reset: converter 1's sample and enables low, no selection, both lifts 00");
         cyc(6); PRESETn = 1'b1; cyc(20);
         setup(); wr(A_CLKDIV, SLOW); cyc(6 * 2 * SLOW);
         rd(A_PLL, r); check(r == 32'h0, "AUX-7 pll_control is 0 again");
@@ -462,6 +594,120 @@ module sens_2nd_aux_tb;
             wr(A_PLL, 32'h1); calibrate0(ok); wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
         end
 
+
+        // --------------------------------------------------------------- AUX-9
+        if (ZG) begin
+            $display("--- AUX-9 the third bit of each converter (sar_macro_zg on both) ---");
+            wait_adc_idle(); wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+            // (a) converter 1's zero, bit 10: written with a trigger at once
+            wait_adc_idle();
+            a = n_s1; b = n_sp1; c = n_sz1; h = n_held;
+            wr(A_PLL, Z1); wr(A_TRIG, 32'h1);
+            take(r, ok); wait_idle();
+            check(ok && mid(r[15:8]) && r[7:0] == ref0,
+                  $sformatf("AUX-9 bit 10 and a trigger at once: converter 1's conversion is a zero (0x%02h), converter 0's its input (0x%02h)", r[15:8], r[7:0]));
+            check(n_sz1 - c == n_s1 - a && n_sp1 == b && n_s1 > a,
+                  $sformatf("AUX-9 converter 1: samplez with every sampling since (%0d of %0d), samplep never (%0d)", n_sz1 - c, n_s1 - a, n_sp1 - b));
+            check(n_held > h, $sformatf("AUX-9 the start was held until converter 1 had taken its zero bit (%0d edges)", n_held - h));
+            check(selp === 1'b1 && selz === 1'b0 && lf0 == 2'b00 && lf1 == 2'b00, "AUX-9 bit 10 moves no other control");
+            wr(A_PLL, 32'h0); wr(A_TRIG, 32'h1); take(r, ok); wait_idle();
+            check(ok && r[15:8] == ref1, $sformatf("AUX-9 bit 10 cleared, a trigger at once: converter 1 converts its input again (0x%02h)", r[15:8]));
+            // (b) converter 0's lift, bits [3:2]: each value reaches its pins, and nothing else moves
+            wait_adc_idle(); cyc(6 * 2 * SLOW);
+            for (int v = 1; v <= 3; v++) begin
+                wr(A_PLL, L0(v)); cyc(6 * 2 * SLOW);
+                check(lf0 == 2'(v) && lf1 == 2'b00 && selp === 1'b1 && selz === 1'b0 && selp1 === 1'b1 && selz1 === 1'b0,
+                      $sformatf("AUX-9 pll_control[3:2] = %0d: converter 0's lift %0d (is %b), no other control moved", v, v, lf0));
+            end
+            conv(r, ok);
+            check(ok && r[7:0] == ref0 && r[15:8] == ref1, $sformatf("AUX-9 both convert with converter 0's lift set (0x%08h)", r));
+            // (c) written while converter 0 converts: its pins stand still until it has finished
+            a = n_s0; d = n_lift0_chg;
+            wr(A_TRIG, 32'h1);
+            while (n_s0 == a) cyc(1);
+            wr(A_PLL, 32'h0);
+            check(wait0 !== 1'b1 && uut.pll_reg[3:2] == 2'b00, "AUX-9 the bits are in the register while converter 0 converts");
+            check(lf0 == 2'b11 && n_lift0_chg == d, "AUX-9 converter 0's lift pins stand still meanwhile");
+            take(r, ok); wait_idle(); cyc(6 * 2 * SLOW);
+            check(ok && lf0 == 2'b00, "AUX-9 they follow when it has finished");
+            // (d) converter 0's lift written with a trigger at once: the sampling has it
+            wait_adc_idle(); h = n_held; a = n_s0;
+            wr(A_PLL, L0(2)); wr(A_TRIG, 32'h1);
+            while (n_s0 == a) cyc(1);
+            #1;
+            check(lf0_at == 2'b10 && n_held > h,
+                  $sformatf("AUX-9 lift written and a trigger at once: the start held (%0d edges), the sampling has lift 10 (%b)", n_held - h, lf0_at));
+            take(r, ok); wait_idle();
+            // (e) each of the four fields alone moves its own pins and no other (from an idle ADC)
+            wait_adc_idle(); wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+            wr(A_PLL, Z0); cyc(6 * 2 * SLOW);
+            check(selz === 1'b1 && selz1 === 1'b0 && lf0 == 2'b00 && lf1 == 2'b00, "AUX-9 bit 0 alone: converter 0's zero only");
+            wr(A_PLL, Z1); cyc(6 * 2 * SLOW);
+            check(selz === 1'b0 && selz1 === 1'b1 && lf0 == 2'b00 && lf1 == 2'b00, "AUX-9 bit 10 alone: converter 1's zero only");
+            wr(A_PLL, L0(3)); cyc(6 * 2 * SLOW);
+            check(selz === 1'b0 && selz1 === 1'b0 && lf0 == 2'b11 && lf1 == 2'b00, "AUX-9 bits [3:2] alone: converter 0's lift only");
+            wr(A_PLL, L1(3)); cyc(6 * 2 * SLOW);
+            check(selz === 1'b0 && selz1 === 1'b0 && lf0 == 2'b00 && lf1 == 2'b11, "AUX-9 bits [9:8] alone: converter 1's lift only");
+            // (f) zero and lift together on both converters
+            wr(A_PLL, Z0 | L0(2) | Z1 | L1(1)); cyc(6 * 2 * SLOW);
+            a = n_s0;
+            conv(r, ok);
+            check(ok && mid(r[7:0]) && mid(r[15:8]),
+                  $sformatf("AUX-9 zero and lift on both converters: both lanes mid-scale (0x%08h)", r));
+            check(n_s0 > a && sz0_at === 1'b1 && sz1_at === 1'b1 && lf0_at == 2'b10 && lf1_at == 2'b01,
+                  $sformatf("AUX-9 ... sampled through samplez on both, with lift 10 and 01 (samplez %b %b, lift %b %b)", sz0_at, sz1_at, lf0_at, lf1_at));
+            wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+            conv(r, ok);
+            check(ok && r[7:0] == ref0 && r[15:8] == ref1 && lf0 == 2'b00 && lf1 == 2'b00, "AUX-9 all cleared: both normal, no lift");
+        end
+
+        // -------------------------------------------------------------- AUX-10
+        // (the model's common-mode law: only on the macros' own models, +aux_cm). A decision
+        // missed while sample is high is not counted: sarlogic clocks the comparator once in
+        // its sampling state (en_co_clk is set on entering it) and does not use that decision;
+        // the lift acts only after sample falls, so with the inputs at ground that one is slow
+        // whatever the lift. The conversion's own decisions are the ones counted (cmiss0/1).
+`ifdef AUX_ZG
+        if ($test$plusargs("aux_cm")) begin
+            automatic logic [31:0] m0, m1;
+            automatic logic [7:0]  ideal;
+            $display("--- AUX-10 inputs near ground: a zero needs the lift (the models' common-mode law) ---");
+            wait_adc_idle(); wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+            // both converters: vp 0.5 V, vn 0 V (vcm 0.25, vp - vn 0.5); decisions slow down below 0.7 V
+            uut.u_adc.u_afe.u_core.vcm = 0.25;            uut.u_adc.u_afe.u_core.vdc = 0.5;
+            uut.u_adc.\g_adc[1] .u_afe.u_core.vcm = 0.25; uut.u_adc.\g_adc[1] .u_afe.u_core.vdc = 0.5;
+            uut.u_adc.u_afe.u_core.cm_law = 1;            uut.u_adc.\g_adc[1] .u_afe.u_core.cm_law = 1;
+            ideal = 8'd163;                                // floor(0.5 / (2 x 1.8 / 256) + 128)
+            // a zero with lift 1x on both: both plates at vn + VREF/2
+            wr(A_PLL, Z0 | L0(2) | Z1 | L1(2)); cyc(6 * 2 * SLOW);
+            m0 = cmiss0; m1 = cmiss1;
+            conv(r, ok);
+            check(ok && mid(r[7:0]) && mid(r[15:8]) && cmiss0 == m0 && cmiss1 == m1,
+                  $sformatf("AUX-10 a zero with lift 1x, vn at ground: both lanes mid-scale, no decision of a conversion missed (0x%08h; missed %0d, %0d)",
+                            r, cmiss0 - m0, cmiss1 - m1));
+            // a lifted normal conversion near ground: the input's own code
+            wr(A_PLL, L0(2) | L1(2)); cyc(6 * 2 * SLOW);
+            m0 = cmiss0; m1 = cmiss1;
+            conv(r, ok);
+            check(ok && r[7:0] == ideal && r[15:8] == ideal && cmiss0 == m0 && cmiss1 == m1,
+                  $sformatf("AUX-10 a normal conversion with lift 1x near ground reads the ideal code 0x%02h (0x%08h)", ideal, r));
+            // the same zero WITHOUT the lift: decisions at a common mode of 0 V are missed
+            wr(A_PLL, Z0 | Z1); cyc(6 * 2 * SLOW);
+            m0 = cmiss0; m1 = cmiss1;
+            conv(r, ok);
+            check(cmiss0 > m0 && cmiss1 > m1,
+                  $sformatf("AUX-10 in-bench control: the same zero with lift 00 misses decisions of the conversion on both (%0d, %0d missed; 0x%08h)",
+                            cmiss0 - m0, cmiss1 - m1, r));
+            // as found
+            wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+            uut.u_adc.u_afe.u_core.cm_law = 0;            uut.u_adc.\g_adc[1] .u_afe.u_core.cm_law = 0;
+            uut.u_adc.u_afe.u_core.vcm = 0.9;             uut.u_adc.u_afe.u_core.vdc = 0.907;
+            uut.u_adc.\g_adc[1] .u_afe.u_core.vcm = 0.9;  uut.u_adc.\g_adc[1] .u_afe.u_core.vdc = -0.443;
+            conv(r, ok); conv(r, ok);
+            check(ok && r[7:0] == ref0 && r[15:8] == ref1, $sformatf("AUX-10 as found again (0x%08h)", r));
+        end
+`endif
+
         // ------------------------------------------------------------- summary
         cyc(20);
         check(n_both == 0 && c_both == 0, $sformatf("ALWAYS never: samplep and samplez high together (%0d times)", n_both));
@@ -473,6 +719,16 @@ module sens_2nd_aux_tb;
               $sformatf("ALWAYS every sampling had one input for its whole length (%0d with none, %0d with both in turn)",
                         c_neither, c_mixed));
         check(n_sel_chg >= 20 && n_lift_chg >= 20, $sformatf("the controls did move (%0d selection changes, %0d lift changes)", n_sel_chg, n_lift_chg));
+        if (ZG) begin
+            check(n_both1 == 0 && c1_both == 0, $sformatf("ALWAYS never (converter 1): samplep and samplez high together (%0d times)", n_both1));
+            check(n_follow_bad1 == 0, $sformatf("ALWAYS follow (converter 1): one enable with sample high, none with it low (%0d violations)", n_follow_bad1));
+            check(n_edge_bad1 == 0, $sformatf("ALWAYS edges (converter 1): the enables move only when sample moves (%0d violations)", n_edge_bad1));
+            check(n_sel1_bad == 0, $sformatf("ALWAYS still (converter 1): the selection changed only between two ADC clock edges with sample low (%0d violations in %0d changes)", n_sel1_bad, n_sel1_chg));
+            check(n_lift0_bad == 0, $sformatf("ALWAYS still (converter 0): the lift changed only between two ADC clock edges with converter 0 waiting (%0d violations in %0d changes)", n_lift0_bad, n_lift0_chg));
+            check(c1_neither == 0 && c1_mixed == 0,
+                  $sformatf("ALWAYS every sampling of converter 1 had one input for its whole length (%0d with none, %0d with both in turn)", c1_neither, c1_mixed));
+            check(n_sel1_chg >= 6 && n_lift0_chg >= 6, $sformatf("converter 1's selection and converter 0's lift did move (%0d, %0d changes)", n_sel1_chg, n_lift0_chg));
+        end
         check(n_timeout == 0, $sformatf("no conversion timed out (%0d)", n_timeout));
         $display("\n=== SENS-2ND-AUX: %0d PASSED, %0d FAILED ===", pass_count, fail_count);
         $finish;
