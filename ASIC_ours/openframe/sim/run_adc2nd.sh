@@ -27,9 +27,10 @@
 # The improved macros. The runner reads the cell of each of the second
 # peripheral's converters from ADC/sar_adc_2nd.v and judges what the program
 # printed with their control bits set (of_adc2nd_aux_mon.sv watches the pins):
-#   converter 0 = sar_macro_z: "zero2" must read mid-scale in lane 0 (0x7F or
-#     0x80), that sampling must have gone through samplez, and samplep and
-#     samplez must never have been high together;
+#   converter 0 = sar_macro_z (or sar_macro_zb, the same pins): "zero2" must
+#     read mid-scale in lane 0 (0x7F or 0x80), that sampling must have gone
+#     through samplez, and samplep and samplez must never have been high
+#     together;
 #   converter 1 = sar_macro_g: lift must have gone to 11 and back to 00, each
 #     time while converter 1 waited.
 # AUXNEG=zero or AUXNEG=lift: negative controls, the selection or the lift
@@ -47,15 +48,16 @@ A2V="$SD/../../../agriculture_soc_main/ADC/sar_adc_2nd.v"
 K0="$(sed -n 's/^    \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
 K1="$(sed -n 's/^            \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
 [ -n "$K0" ] && [ -n "$K1" ] || { echo "run_adc2nd.sh: the macros of $A2V were not found by their u_afe lines"; exit 2; }
+Z0=; case "$K0" in sar_macro_z|sar_macro_zb) Z0=1 ;; esac      # converter 0 has the zero on the input side
 if [ -n "${NEG:-}" ]; then export OF_ADC2ND=0
 else
     export OF_ADC2ND=1 XRUN_OPTS="${XRUN_OPTS:-} +define+OF_HARDEN_ADC2ND"
     MON=
-    [ "$K0" = sar_macro_z ] && MON="$MON +define+OF_ADC2ND_Z0"
+    [ -n "$Z0" ] && MON="$MON +define+OF_ADC2ND_Z0"
     [ "$K1" = sar_macro_g ] && MON="$MON +define+OF_ADC2ND_G1"
     case "${AUXNEG:-}" in
         "")   ;;
-        zero) [ "$K0" = sar_macro_z ] || { echo "AUXNEG=zero: converter 0 is $K0, not sar_macro_z"; exit 2; }; MON="$MON +define+OF_ADC2ND_NEG_ZERO" ;;
+        zero) [ -n "$Z0" ] || { echo "AUXNEG=zero: converter 0 is $K0, not sar_macro_z"; exit 2; }; MON="$MON +define+OF_ADC2ND_NEG_ZERO" ;;
         lift) [ "$K1" = sar_macro_g ] || { echo "AUXNEG=lift: converter 1 is $K1, not sar_macro_g"; exit 2; }; MON="$MON +define+OF_ADC2ND_NEG_LIFT" ;;
         *)    echo "AUXNEG is '$AUXNEG'; zero or lift"; exit 2 ;;
     esac
@@ -75,13 +77,13 @@ if [ $rc -eq 0 ]; then
     echo "    the second peripheral's macros: converter 0 $K0, converter 1 $K1; zero2 0x$WZ, lift2 0x$WL, plain2 0x$WP"
     if [ -z "$WZ" ] || [ -z "$WL" ] || [ -z "$WP" ]; then echo "    ERROR: the program did not print zero2, lift2 and plain2"; rc=1; fi
     if grep -a -q '^\[ADC2ND\] ERROR' "$RL"; then echo "    ERROR: $(grep -a -m1 '^\[ADC2ND\] ERROR' "$RL")"; rc=1; fi
-    if [ "$K0" = sar_macro_z ]; then
+    if [ -n "$Z0" ]; then
         case "${WZ:6:2}" in
-            7F|80) echo "    converter 0 (sar_macro_z): the zero reads mid-scale (0x${WZ:6:2})" ;;
-            *)     echo "    ERROR: converter 0 (sar_macro_z): the zero reads 0x${WZ:6:2}, not mid-scale"; rc=1 ;;
+            7F|80) echo "    converter 0 ($K0): the zero reads mid-scale (0x${WZ:6:2})" ;;
+            *)     echo "    ERROR: converter 0 ($K0): the zero reads 0x${WZ:6:2}, not mid-scale"; rc=1 ;;
         esac
         grep -a -q '^\[ADC2ND\] converter 0: sampling [0-9]* through samplez' "$RL" \
-            || { echo "    ERROR: converter 0 (sar_macro_z): no sampling went through samplez"; rc=1; }
+            || { echo "    ERROR: converter 0 ($K0): no sampling went through samplez"; rc=1; }
     fi
     if [ "$K1" = sar_macro_g ]; then
         if grep -a '^\[ADC2ND\] converter 1: lift ' "$RL" | sed -n '/lift 11/,$p' | grep -q 'lift 00'; then

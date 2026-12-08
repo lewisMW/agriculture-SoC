@@ -78,7 +78,7 @@ AGRI = os.path.normpath(os.path.join(HERE, ".."))
 # The macro of each converter of the second peripheral (the cell's name),
 # converter 0 first. To give a converter another macro: change the name here,
 # run this script, and commit the two copies with it.
-KINDS = ("sar_macro_hv", "sar_macro_hv")
+KINDS = ("sar_macro_z", "sar_macro_hv")
 
 # What each cell needs beyond sar_macro_hv's pins (every cell has those, with
 # the same sense; <cell>_r is its mirrored variant). The control bits of an
@@ -107,7 +107,10 @@ KINDS = ("sar_macro_hv", "sar_macro_hv")
 #           the flops change only while sample is low and stays low
 #   "lift"  sar_macro_g, the common-mode lift: pins lift[1:0] = the converter's
 #           two bits as taken (two flops, reset 00)
-EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_g": "lift"}
+#   sar_macro_zb is sar_macro_z with a booster on its input switches: the same
+#   pins and the same logic, so the choice between the two is the name in KINDS.
+EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_zb": "zero",
+         "sar_macro_g": "lift"}
 
 # The RTC control of the second peripheral (its instance u_rtc). To change it:
 # change the name here, run this script, and commit the copies with it.

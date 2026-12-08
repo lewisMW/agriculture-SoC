@@ -43,6 +43,22 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
 
 - it has two converters, each on an input pair of its own (converter 0: pads 22 and 23; converter 1: pads 10 and
   11): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance masks are 0x1 to 0x3;
+- converter 0's macro is `sar_macro_z`: `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
+  conversions convert the vn input against itself, so lane 0 of the word is the converter's own offset about
+  mid-scale (127.5) whatever the sensor does: read it to know the offset, or run the calibration with the bit set
+  to trim against a true zero, with no switch on the board. The vn pad must be where a normal conversion works
+  (the board note's common-mode rule), and the rule for the source (a capacitor at the pin, or a source of
+  15 kohm or less) holds for the zero as for a normal conversion. The converter takes the bit only while it
+  waits, and no conversion starts before it has: write, then convert;
+- **the sampling phase: keep `adc_samplediv` (0x114) at its reset value 8 (1.6 us at 10 MHz) or more with a
+  real sensor**, on both peripherals: with 15 kohm in the source and no capacitor at the pin, 0.8 us is not
+  enough for any of the thick-oxide converters (1 to 6 LSB off). 4 (0.8 us) only for a source well under
+  15 kohm or with the pin capacitor the board note asks for, and **never under 4 on this peripheral**
+  (`sar_macro_z` has two switches in series with each input). The chip does not refuse a smaller value;
+  `sensing_adc_set_timing()` never lowers the register and raises it to that floor. The sampling switch may
+  stay closed 80 us at 125 C (350 us at 85 C): a conversion's sampling is 2 x `adc_samplediv` clock cycles (51 us
+  at most at 10 MHz; under about 6 MHz with the register near 255 it would pass 80 us), a calibration's is
+  82 x `adc_samplediv` (65.6 us at reset);
 - **no converter is enabled at reset** (`adc_inst_en`, 0x11C, reads 0): call
   `sensing_adc_select(SENSING_ADC_2ND_BASE, 0x3)` (or write the register) before the first conversion. Its polling
   is on at reset like the first's, so until a converter is enabled every poll ends in the conversion time-out
@@ -64,8 +80,11 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
 **Tested:** `../sim/run_adc2nd.sh <run_dir>` runs `testcodes/of_adc2nd_test` on the chip's RTL built with the
 second peripheral: its reset values, registers apart from the first's, six samples from each peripheral on its own
 trigger (printed as `sample 0x...` and `sample2 0x...` for `../sim/adc_lane_check.py`), both interrupt lines
-pending at the processor, and each peripheral sampling on its own RTC's alarm (the second's samples 8 ticks of
-its own time apart). `NEG=1` runs it on the chip without the second peripheral, where it must fail. Such a chip
+pending at the processor, each peripheral sampling on its own RTC's alarm (the second's samples 8 ticks of
+its own time apart), and conversions with the improved macros' control bits set, which the runner judges by
+the macros of the build (a zero on `sar_macro_z` must read mid-scale, through `samplez`). `NEG=1` runs it on the
+chip without the second peripheral, where it must fail; `AUXNEG=zero` gives the macro `samplep` whatever the
+bit says, where it must fail too. Such a chip
 has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
 `BOARD=1`.
 

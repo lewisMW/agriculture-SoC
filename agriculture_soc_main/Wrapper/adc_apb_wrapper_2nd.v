@@ -10,6 +10,8 @@
 //     for converter i;
 //   - the parameter ADC_INST_EN_RESET: the reset value of adc_inst_en (0x11C).
 //     Its default, all ones, is the first peripheral's reset value;
+//   - pll_control (0x100) bits [1:0] and [9:8] are the control bits of the improved
+//     macros of ADC instances 0 and 1 (sar_macro_z, sar_macro_hv: ADC/sar_adc_2nd.v);
 //   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
 //     team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.
 //     At 0x200-0x21C a program sees that RTC's registers (the adapter's header);
@@ -812,7 +814,10 @@ module adc_apb_wrapper_2nd #(
         .valid  (adc_raw_valid),
         .result (adc_result),
         .vinp   (ADC_VINP),
-        .vinn   (ADC_VINN)
+        .vinn   (ADC_VINN),
+        // the improved macros' control bits: pll_control (0x100) [1:0] for ADC
+        // instance 0's macro, [9:8] for instance 1's (reset 0: as sar_macro_hv)
+        .aux    ({pll_reg[9:8], pll_reg[1:0]})
     );
 `endif
     // <<< added

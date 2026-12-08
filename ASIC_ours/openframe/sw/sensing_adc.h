@@ -78,11 +78,20 @@
 /* The second peripheral's register 0x100. Which converter has which macro is the build's choice
  * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
  *   converter 0 as sar_macro_z: with ZERO0 set its conversions convert the vn input against itself, so the
- *     code is the converter's own offset about mid-scale (vn must be where a normal conversion works);
+ *     code is the converter's own offset about mid-scale (vn must be where a normal conversion works; the
+ *     board's rule for the source holds as for a normal conversion). A calibration run with the bit set trims
+ *     against a true zero. The sampling phase: keep adc_samplediv (0x114) at its reset value 8 (1.6 us at
+ *     10 MHz) or more with a real sensor: with 15 kohm in the source and no capacitor at the pin, 0.8 us is
+ *     not enough for any thick-oxide converter. 4 (SENSING_ADC_2ND_SAMPLE_NS, 0.8 us) only for a source well
+ *     under 15 kohm or with the pin capacitor the board note asks for; never under 4 on this macro (two
+ *     switches in series). The chip does not refuse a smaller value; sensing_adc_set_timing() never lowers
+ *     the register and raises it to this floor;
  *   converter 1 as sar_macro_g: LIFT1(n) lifts both top plates after sampling (n = 0 none, 1 a quarter of
  *     vref, 2 or 3 half of it) for inputs near ground; discard one conversion after changing it, and
  *     calibrate with 0. */
 #define SENSING_ADC_AUX_ZERO0    0x00000001u
+#define SENSING_ADC_2ND_SAMPLE_NS 800u         /* shortest sampling phase of the second peripheral (sar_macro_z),
+                                                * for a stiff source; with a real sensor: the reset 1.6 us or more */
 #define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)
 
 /* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
@@ -213,14 +222,18 @@ static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_
 
 /* adc_clkdiv and adc_samplediv for a sensor whose common mode (VINP + VINN) / 2 falls as low as cm_min_mv, at a
  * system clock of pclk_khz (BOARD.md A5, T2: half period 400 ns down to 0.67 V, 0.8 us to 0.64 V, 1.6 us to
- * 0.62 V, 3.2 us to 0.59 V, the worst corner; never longer than 3.2 us, for the hold on warm silicon; sampling at
- * least 400 ns). Returns the adc_clkdiv written, or -1 if cm_min_mv is below 590 (it then writes the 3.2 us
- * setting: outside the rule). Call after sensing_adc_quiet(). */
+ * 0.62 V, 3.2 us to 0.59 V, the worst corner; never longer than 3.2 us, for the hold on warm silicon). The
+ * sampling phase: adc_samplediv is never lowered (with a real sensor keep the reset value 8, 1.6 us at 10 MHz, or
+ * more); it is raised to the floor for a stiff source if it is below it: 400 ns, and SENSING_ADC_2ND_SAMPLE_NS
+ * on the second peripheral, whose converter 0 has one more switch in series with each input. Returns the
+ * adc_clkdiv written, or -1 if cm_min_mv is below 590 (it then writes the 3.2 us setting: outside the rule).
+ * Call after sensing_adc_quiet(). */
 static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t pclk_khz)
 {
     uint32_t half_ns = cm_min_mv >= 670u ? 400u : cm_min_mv >= 640u ? 800u : cm_min_mv >= 620u ? 1600u : 3200u;
     uint32_t clkdiv = (half_ns * pclk_khz + 999999u) / 1000000u;      /* system clocks per half period */
-    uint32_t sdmin = (200u * pclk_khz + 999999u) / 1000000u;          /* 2 x samplediv clocks >= 400 ns */
+    uint32_t smp_ns = (base == (uintptr_t)SENSING_ADC_2ND_BASE) ? SENSING_ADC_2ND_SAMPLE_NS : 400u;
+    uint32_t sdmin = ((smp_ns / 2u) * pclk_khz + 999999u) / 1000000u; /* 2 x samplediv clocks >= smp_ns */
     uint32_t sd = SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) & 0xFFu;
     if (clkdiv < 1u) clkdiv = 1u;
     if (clkdiv > 255u) clkdiv = 255u;
