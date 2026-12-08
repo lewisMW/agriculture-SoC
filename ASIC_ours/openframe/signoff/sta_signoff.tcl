@@ -5,7 +5,8 @@
 # limit in every setup view. Then:
 #   - the comparators' clock gates by name: the gate that drives each ADC macro's clk
 #     pin, its worst hold and set-up check in every view (review round 4, clocks-3);
-#     the clock-gating checks per view in reports of their own;
+#     the clock-gating checks per view in reports of their own; and the ADC clock
+#     dividers, one per sensing peripheral that holds macros;
 #   - set-up at the slow COLD corner (ss -40 C 1.60 V, the slowcold hold view made a
 #     set-up view here: at 1.60 V many sky130 cells are slower cold than hot, and the
 #     flow never times set-up there), with one clock source latency per clock for both
@@ -64,6 +65,24 @@ foreach m [get_db insts -if {.base_cell.name == sar_macro* || .base_cell.name ==
 }
 set gnames {}; foreach g $gates { lappend gnames [get_db $g .base_name] }
 puts $fh [format "%-6s %d comparator clock gate(s): %s" gates [llength $gates] [join $gnames " "]]
+# the ADC clock dividers: each sensing peripheral (a sar_adc: its macros are <sar_adc>u_afe
+# and <sar_adc>g_adc[i].u_afe) has a divider flop of its own, <sar_adc>sar_clk_reg, the
+# source of its comparator clocks (sar_adc.sdc). One line: how many peripherals hold
+# macros, and how many of them have their divider (run_sta.sh expects the configuration's).
+set _pers {}
+foreach m [get_db insts -if {.base_cell.name == sar_macro* || .base_cell.name == sar_afe*}] {
+    set _n [get_db $m .name]
+    if {![regexp {^(.*)g_adc\[[0-9]+\]\.u_afe$} $_n -> _pre] && ![regexp {^(.*)u_afe$} $_n -> _pre]} { set _pre $_n }
+    if {[lsearch -exact $_pers $_pre] < 0} { lappend _pers $_pre }
+}
+set _ndiv 0; set _dnames {}
+foreach _pre $_pers {
+    # (the name as a pattern: the generate block's brackets taken literally)
+    set _d [get_db insts [string map {[ \\[ ] \\]} ${_pre}sar_clk_reg]]
+    if {[llength $_d] == 1} { incr _ndiv; lappend _dnames [get_db $_d .base_name] }
+}
+puts $fh [format "%-6s %d ADC clock divider(s) for %d sensing peripheral(s) with macros%s" dividers $_ndiv [llength $_pers] \
+    [expr {$_ndiv == [llength $_pers] ? "" : ": FAIL, a peripheral without its sar_clk_reg"}]]
 foreach {sides views} [list late $SETUP_VIEWS early $HOLD_VIEWS] {
     foreach v $views {
         set kind [expr {$sides eq "late" ? "setup" : "hold"}]

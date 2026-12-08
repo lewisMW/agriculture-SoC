@@ -55,7 +55,7 @@ if {[info exists ::env(OF_MEM)]} { set of_mem $::env(OF_MEM) }
 # path is 3.1 to 4.5 ns at the slow corner against 2.9 to 3.0: the difference shows
 # as hold margin at its inputs, and the larger address set-up is not made worse by
 # an earlier clock).
-set of_dffram512 repository
+set of_dffram512 release
 switch -- $of_mem {
     prebuilt {
         set dffram_dir [file normalize ../../ip/OL-DFFRAM]

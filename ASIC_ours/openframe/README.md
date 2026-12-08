@@ -14,6 +14,10 @@ Apache-2.0; `chipfoundry/cf-precheck` for the submission checks.
 
 ## The candidate (8 Dec 2026): build 6, commit bbf4ba1
 
+(Build 7, the rebuild this section speaks of, and the builds after it are in "The
+hardening round" below, which names the newest signed-off build; what follows here is
+build 6 as it was written up.)
+
 **The layout to submit is build 6 of 8 Dec, commit bbf4ba1** (the macros of
 994ffbc), signed off by the flow and by the chain below. A rebuild with the fixes of
 review round 4 that touch the layout (an antenna repair pass after the last hold
@@ -136,6 +140,60 @@ when hierarchical and counts a diode as a gate).
   met2 9 (worst 532), at met3 35 (worst 1,802 without diffusion, 4,215 against
   2,200 + 400 A), at met4 5 (worst 3,120). A known risk of those blocks, which we
   cannot repair; the whole-chip check lists them, counted, so that a new one fails.
+
+## The hardening round (8 Dec 2026): a train of builds
+
+After build 7 the chip is hardened feature by feature, each behind a switch, and the
+integration branch is built and signed off again and again with whatever has been
+merged. **The layout to submit is the newest build whose sign-off chain has passed**
+(`signoff/chain_verdict.sh <chain output>`: `CHAIN: PASS`, and the shuttle's precheck).
+This section says what that build holds; it is brought up to date build by build, and
+only from what was measured on the build: the chain's census (`<chain output>/census.out`,
+`signoff/block_census.py`) names the hard blocks and the round's features as the
+layout's own netlist shows them, whatever the switches say.
+
+### The newest signed-off build
+
+**Build 7 of 8 Dec, commit a829971**: the tree of build 6 with the layout fixes of
+review round 4, and none of this round's features. Its census: four converters
+(`sar_macro`, `sar_macro_hv`, `sar_macro`, `sar_macro_hv`) in one sensing peripheral, on
+pads 16/17 and 12/13; memory blocks DFFRAM512x32 twice (the 4 kbyte instruction
+memory), DFFRAM256x32 (the 1 kbyte data memory) and DFFRAM128x32 twice (the expansion
+RAMs); 5003 scan flops, 4987 of them on the four chains and 16 in the mode-capture
+block; no second peripheral, no flash read block, no flip-flop memory.
+
+- The flow's own sign-off: DRC 0, antenna 0, set-up +0.157 ns, hold +0.073 ns.
+- The chain (8 Dec, 13:36 to 15:08, one step after another): stream-out; LVS with the
+  macros as black boxes and at transistor level (MATCH; macro supplies and port ties
+  pass); the macro antenna check (the known item 8 times of 8) and the whole-chip one
+  (179 items, each a hard block's recorded one, none in our routing; the worst memory
+  item at 4.50 times its limit in the 256-word block, 2.05 in the 512-word, 1.50 in the
+  128-word); the scan check (chains of 1544, 107, 1668 and 1668 bits); the ROM read-back
+  (512 words); the reset structure; the ADC scan test; both equivalence checks; timing
+  (no failing endpoint in any view; the four comparator gates within their floors);
+  the inputs' routes 9.5 to 21.0 ohm; the rails 2.17 mV with the pad's term, the
+  reference 4.3 to 5.8 ohm and the supplies 3.5 to 5.0 ohm to each macro; the DRC (only
+  the known classes); the fill (every windowed density rule passes after it; the
+  whole-chip met1 32.1 % and met3 30.3 % of 33 % stay short, as on every layout).
+- Judged again with this round's verdicts on the same outputs (the census, the DRC
+  classes before and after the fill, each converter's pads, the macro count of the rail
+  analysis, the scan flops off the chains): all pass.
+- Not done on build 7 as this is written: the shuttle's precheck (build 6's passed 14 of
+  14) and ATPG.
+
+### The features and their switches
+
+Every feature can be left out: with its switch off the RTL, the netlist's function, the
+pads and the boot are those of build 7.
+
+| Feature | Switch, and where | In the newest signed-off build | On the integration branch (as merged; not signed off until a build says so) |
+| --- | --- | --- | --- |
+| The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on |
+| A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged, all at 0 |
+| The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `repository` |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | the pass-through of the inputs only; the peripheral is not merged |
+| A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
+| Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
 
 ## What is here
 
@@ -360,8 +418,9 @@ LVS on the merged GDS confirms the join (below).
 
 `signoff/` wraps the chip flow's scripts (`ASIC_ours/Cadence/signoff`, whose README
 explains them) for the wrapper. `signoff/run_chain.sh <build tree> $R` runs them all in
-order on a build (its header has each step's time, memory and pass); one by one, with
-run output outside the repo, in any directory `$R`:
+order on a build (its header has each step's time, memory and pass; in lanes, with a
+verdict: "The chain in lanes" below); one by one, with run output outside the repo, in
+any directory `$R`:
 
 ```
 signoff/run_stream_out.sh $R/stream PDK_ROOT=<sky130A directory>   # merged GDS + netlists, ~1 min
@@ -395,6 +454,87 @@ cf precheck --project-root <project_dir>
 Use a new `$R` for each run: `run_scan_check.sh` reuses a netlist it finds in its
 output directory. (`run_sta.sh` removes an earlier run's summary first; several
 runners move an existing output directory aside.)
+
+### The chain in lanes, its verdict, and what each check expects (8 Dec 2026)
+
+The chip is built in variants (four or six converters, several memory arrangements,
+with or without the flash read block), so no check may carry a count of its own.
+Each check that counts or names something takes its expectation from the
+configuration, prints it, and fails on a difference. The one place is
+`signoff/adc_macros.py`: the converters of the build (the build's own record
+`Cadence/outputs/of_adc_macros.txt` when the flow wrote one, else as `config.tcl`
+resolves them: `adc_instances` names of `adc_macros` for the first sensing peripheral
+and, with `adc_2nd 1` and a tree whose RTL has it, the second peripheral's two), how
+they are spread over the peripherals (`groups`: 4, or 4 2), and the pads of each
+converter's inputs (`pads`).
+
+| Step (`<out>/<step>.out`) | What it expects | A difference it now catches |
+| --- | --- | --- |
+| `census` (`block_census.py`, after the stream-out) | the netlist's ADC macros are the configuration's, converter by converter and peripheral by peripheral; the memory blocks are listed, and compared with `CENSUS_EXPECT="<cell>=<n> ..."` when given; the round's features are named as the netlist shows them | a build whose switch fell back, or a stream-out of another build |
+| `lvs` (`check_macro_supplies.py`), `lvsfull` (`lvs_isolate_macros.py`) | as many placements of each macro kind as configured; each supply pin on its rail; the substrate marker over every macro | a macro left without the marker; a kind too many |
+| `antenna` (`antenna_adc.py`), `macrogds` (`adc_macro_gds_check.py`) | the placements per kind; the known item per macro kind (a kind without an entry has none: every net of it over a limit fails) | a macro the check did not find, and so did not check |
+| `antchip` (`antenna_chip_judge.py`) | in each hard block exactly its recorded items (`antenna_chip_known.json`, `antenna_chip_known_adc.json`; DFFRAM512x32 by the hardening `config.tcl` names); a block without a record: none; nothing in our routing | a new block or macro kind with items nobody judged |
+| `scan` (`scan_membership.py`, `tb_scan_gl.v`) | the chains of synthesis's report, flop for flop; every scan flop on no chain is in the mode-capture block (16 cells) | a scan cell stitched nowhere |
+| `rom` (`run_romcheck.sh`) | the image's sha256 is the recorded one; every word of the synthesised ROM (as many as its address width gives) equals the image | a ROM that changed without its record |
+| `adcscan` (`adc_scan_map.py`, `tb_adc_scan.v`) | the macros are the configuration's; one run per sensing peripheral, each with its converters enabled | a peripheral that was never exercised |
+| `sta` (`run_sta.sh`) | one comparator clock gate per converter, each with its check lines; one ADC clock divider per sensing peripheral; every expected view | a gate or a divider that was not timed |
+| `sigreff`, `iranalog` | one row per configured converter, each input on its pads (16/17, 16/17, 12/13, 12/13, then 22/23 and 10/11); as many macros in the rail analysis as configured; limits 3.5 mV per net, 7 mV with the pad, 10 ohm reference and supplies | a converter on the wrong pads; a macro that drew no current |
+| `drcclass`, `fillclass` (`drc_classes.py`) | no REAL rule in our routing; in standard-cell layout only the library's own `CDR.li.5` and `licon.8a`; inside blocks only the memory and connection blocks' known rules; after the fill every windowed density rule passes | a new rule, or a known rule in a new place (the DRC's own status is 1 on every build) |
+| `atpg` (`atpg_cutpoints.py`) | one stand-in per configured converter; one block per sensing peripheral | a converter whose decision ATPG saw as unknown |
+| the precheck (`run_precheck_cf.sh`: `cf_blackbox.py`, `oeb_expect.py`) | every ADC macro of the netlist has a black box that is its LEF's pin list; the output-enable report has no error, the analog pads are the configuration's, and each pad has exactly its known warnings | a pad whose configuration changed by accident (the shuttle's own check passes with any warnings) |
+
+`signoff/chain_verdict.sh <out>` reads the result: one line per step, from the status
+file and from the pass mark in the step's own output (a tool that ended with status 0
+without judging does not pass), then `CHAIN: PASS`, `FAIL` or `INCOMPLETE`.
+`--before-submission` requires only what nothing may be sent without (below).
+
+The steps need not run one after another. With `CHAIN_JOIN=1` several `run_chain.sh`
+share one output directory, each with its own steps; `wait:<step>` holds a lane until
+a step of another lane has passed; `CHAIN_LOCK_INNOVUS=innovus2` and
+`CHAIN_LOCK_XCELIUM=xcelium2` give a lane the second lock of a pair. Three lanes and
+two long runs beside them (`$T` the build tree, `$O` a new directory per build):
+
+```
+CHAIN_JOIN=1 CHAIN_DRC_ARGS="--min-free-gb 12" signoff/run_chain.sh $T $O stream lvs drc lvsfull fill   # A: layout, Pegasus
+CHAIN_JOIN=1 CHAIN_LOCK_INNOVUS=innovus2 CHAIN_LOCK_XCELIUM=xcelium2 \
+    signoff/run_chain.sh $T $O scan rom reset adcscan sta reff io lec                                   # B: database
+CHAIN_JOIN=1 signoff/run_chain.sh $T $O wait:stream antenna antchip                                    # C: KLayout
+CHAIN_JOIN=1 ATPG_TIMEOUT_H=10 signoff/run_chain.sh $T $O wait:scan atpg                               # ATPG, hours
+PRECHECK_PDK_FROM=<an existing project's dependencies> \
+    signoff/run_precheck_cf.sh $O <new project directory> <new staging directory>                      # the shuttle's precheck
+signoff/chain_verdict.sh $O
+```
+
+On the four-converter chip of 8 Dec the three lanes take about 33, 35 and 23 minutes
+by the steps' own times (stream 1, lvs 2, drc 6, lvsfull 2, fill 22; scan 3, sta 9.5,
+the input and rail checks 6 to 17, the pin timing table 2, lec 4; antenna 4 to 12,
+antchip 17.5) against 90
+minutes one after another; the lanes have not yet been run side by side on a build
+(the figure is the sum of measured steps). Memory: lvs 10 GB, fill 9, drc 8, lec 6,
+antenna 4.3 to 5.3 (measured; not the 3 the header had), sta and the rail check 5,
+the precheck up to 10. The DRC, the fill's DRC and the precheck each wait for free
+memory before they start, so on a 32 GB machine the lanes fall back to one after
+another under pressure instead of failing. One chain run leaves 4.7 GB (the fill 2.0,
+lvs 1.0, the stream-out 0.7).
+
+What must have passed before anything is sent: the stream-out with its census, the
+black-box LVS with the macro supplies and the port ties, both antenna checks, the scan
+check, the ROM read-back, the reset structure, the ADC scan test, the equivalence
+checks, the timing verdict, the input and rail checks, the DRC classes, and the
+shuttle's precheck with the output-enable list (131 minutes one check after another
+on build 6: the long pole, so it starts the minute the LVS has passed). What may end
+after: the transistor-level LVS of the macros (two minutes: in practice it is there),
+our own fill (a what-if: the shuttle fills), ATPG and the hold what-if.
+
+Without ATPG the chain still shows, on the routed netlist: every scan chain shifts
+exactly its length with the scan entry as on silicon and holds the flops synthesis
+gave it; no scan flop is off the chains; the scan-out pads drive; SE alone shifts
+nothing after a functional reset; every reset source recovers the chip from scan and
+from each test mode; each sensing peripheral converts and calibrates through capture
+clocks with its comparators mocked; and the timing verdict covers shift and capture,
+set-up and hold, at three corners. ATPG adds the stuck-at coverage figure (floors
+95 % for the chip, 99 % for an ADC block) and the patterns simulated with the slow
+and the fast-cold delays. No function of the chip depends on it.
 
 `run_stream_out.sh` has no default for `PDK_ROOT=` and stops without it: it merges
 the standard cells' GDS from that PDK copy. For the ChipFoundry run it is
@@ -847,6 +987,62 @@ transfer, holds address, data and controls on the macro until the access is over
 and takes the read data into its own register. A read costs two wait states, a
 write one. With it the same test passes: 2,196 reads, 1,804 writes, 3,217 of the
 transfers back to back, 0 failures, for both block sizes.
+
+### The released 512-word block; the netlist decides which blocks there are (8 Dec 2026)
+
+**Two hardenings of DFFRAM512x32.** The blocks' repository has the 512-word block
+twice under one name: at its main branch a re-hardening of March 2024 (commit
+6757e22), which `fetch_dffram.sh` fetched and every build up to build 7 used, and
+the release that the shuttle's IP manager installs, tag `DFFRAM512x32-v1.0.1`
+(commit 02f2636, December 2023; the installed LEF, GDS, gate netlist and libraries
+have the tag's git blob hashes).
+
+| | repository (main branch) | release (v1.0.1) |
+| --- | --- | --- |
+| Size (um) | 1199.160 x 1031.665 | 1186.960 x 1021.295 |
+| Pins | address, clock, enables on the bottom edge; data in and out on the right | clock and enables on the bottom; data in on the right; address and data out on the TOP edge (as DFFRAM128x32) |
+| Supply straps (met4) | 20 VPWR, 20 VGND | 20 VPWR, 19 VGND |
+| Nets over the process-antenna limit inside the block (our whole-chip deck) | 89; worst 2.05 times its limit (819 against 400 on met1; 4215 against 2952 on met3) | 27; worst 1.79 times (718 against 400 on met1; 2972 against 2904 on met3) |
+| A pin's net inside the block (side area, overlay generator) | up to 302.8 um2 (A0[0], met2) | at most 25.4 um2: every pin is buffered at the edge |
+| Clock to Do0, slow corner | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
+| A0 set-up, slow corner, to the falling / rising clock | up to 5.44 / 6.6 ns | up to 5.90 / 8.1 ns |
+| Clock path inside the block, slow corner | 2.9 to 3.0 ns | 3.1 to 4.5 ns |
+| Timing libraries | one per corner (`timing/lib/<corner>/`) | as the two small blocks: `timing/lib` Slowest/Typical/Fastest scalars, and extracted models `timing/pt-etm` (the files main still carries for this block are the release's) |
+| Behavioural model (`hdl/sim`) | the same file | the same file |
+
+`Cadence/scripts/config.tcl` has ONE line for it, `set of_dffram512 repository|release`.
+With `release` the block's views come from a directory of their own,
+`ip/DFFRAM512x32-v1.0.1` beside `ip/OL-DFFRAM` (`fetch_dffram.sh` puts them there;
+`DFFRAM512_ROOT` overrides), config.tcl stops if the LEF there is the other
+hardening's, the flow reads `Cadence/inputs/antenna/dffram_antenna_release512.lef`
+as the antenna overlay, the views time the block with its extracted models as they
+do the small blocks, `signoff/dffram512.sh` tells the scripts after the build
+(stream-out: that directory first; LVS: its LEF), and the whole-chip antenna judge
+takes the released block's record. The RTL, the module name and the benches'
+behavioural model do not change; a gate-level run with the memories as gates needs
+the release's gate netlist and SDF (`fetch_dffram.sh --sim`). The block's clock pin
+keeps its 3.0 ns pin insertion delay (`cts_setup.tcl`).
+
+**The floorplan follows the netlist.** `rtl/sl_sram_dffram.v` builds each memory
+from blocks or from flip-flops (its `OF_HARDEN_*` switches); no flow setting names
+the result. `floorplan.tcl` has seven places and gives each to its block if the
+netlist has it: the instruction memory's `ram_lo` and `ram_hi` (DFFRAM512x32), the
+data memory as one DFFRAM256x32 or as two DFFRAM128x32 (`g_1k.u_ram_lo`,
+`g_1k.u_ram_hi`, side by side where the 256-word block stood, one row lower so
+that the channel to the expansion pair above stays 126 um), and the two expansion
+memories. Any subset may be there, none included; a block without a place, or two
+blocks that overlap, stop the flow. The pin edges are read from each block's LEF
+(met2 stays open at the top edge only for a block with pins there). All three
+blocks' LEFs and libraries stay loaded whatever the netlist has; stream-out merges
+only the masters used; the antenna judge skips a block that is not in the layout
+and fails an item in a block the layout does not have.
+
+**Twice the limit.** `signoff/antenna_chip_judge.py` prints each memory block's
+worst item as a multiple of its limit and, with `--memory-limit-factor 2`
+(`MEMORY_LIMIT_FACTOR=2 signoff/run_antenna_chip.sh`), fails above it: build 7's
+layout fails (DFFRAM256x32 4.50 times, the repository's DFFRAM512x32 2.05), a
+layout on the released 512-word block and 128-word blocks only does not (1.79
+and 1.50).
 
 ### Using a block in the layout
 

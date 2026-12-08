@@ -116,12 +116,15 @@ set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
 set mem_ref "DFFRAM*"
 if {[info exists ::env(OF_MEM)] && [string match compiler_* $::env(OF_MEM)]} { set mem_ref "RAM*" }
 set mem_cells [get_cells -quiet -hierarchical -filter "ref_name =~ $mem_ref"]
-if {[sizeof_collection $mem_cells] < 4} {
-    error "constraints.sdc: expected the memory blocks ($mem_ref), found [sizeof_collection $mem_cells] of them"
+# (Any number of them, none included: ../../rtl/sl_sram_dffram.v builds each memory from
+# blocks or from flip-flops, by its OF_HARDEN_* switches. Five on build 7. Until 8 Dec
+# fewer than 4 stopped here; what the netlist has is now reported by floorplan.tcl, which
+# stops on a block it has no place for.)
+if {[sizeof_collection $mem_cells] > 0} {
+    set mem_clk_pins {}
+    foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
+    set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 }
-set mem_clk_pins {}
-foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
-set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
 # switches) and trima[4:0], trimb[4:0] (the comparator trim; at the macros on the

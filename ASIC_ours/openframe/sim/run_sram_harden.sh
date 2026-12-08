@@ -20,7 +20,9 @@
 #          The cases with DFFRAM128x32 in the data memory are marked IDLE=differ:
 #          after a cycle with CS low the 128-word block returns 0 where the
 #          256-word block of the reference holds its last word (the blocks' gate
-#          netlists; their structural source holds in both).
+#          netlists; their structural source holds in both). expramff512 does
+#          as the 128-word block's netlist does, and so differs there from its
+#          source and its model (IDLE=differ with rtl and pg).
 #   model  what the DFFRAM blocks are on both sides:
 #            gl   ChipFoundry's gate netlists (OL-DFFRAM hdl/gl), default;
 #            rtl  the blocks' structural source (OL-DFFRAM hdl/rtl), same cells;
@@ -56,7 +58,9 @@ case "$BASE" in
     dmemff1024)   AW=10; DUT=", .OF_HARDEN_DMEM_FF(1024)";;
     imemff2048)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(2048)";;
     imemff4096)   AW=12; DUT=", .OF_HARDEN_IMEM_FF(4096)";;
-    expramff512)  AW=9;  DUT=", .OF_HARDEN_EXPRAM_FF(512)";;
+    expramff512)  AW=9;  DUT=", .OF_HARDEN_EXPRAM_FF(512)"
+                  # (the flip-flops return 0 after an idle cycle as the 128-word block's NETLIST does; its source and its model hold)
+                  [ "$MODEL" = gl ] || IDLE=differ;;
     *) echo "case: dmem128 dmemff256 dmemff512 dmem128ff256 dmem128ff512 dmemff1024 imemff2048 imemff4096 expramff512 (each also with _en)"; exit 2;;
 esac
 DUT="$DUT, .OF_HARDEN_FF_CG($CGV)"

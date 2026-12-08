@@ -19,6 +19,48 @@ the list below passes on it. Every earlier layout (the 28 Nov one, 64c2be6, no
 scan; the scan layouts of 5 to 7 Dec on `sar_afe`; builds 1 to 5 of 8 Dec) is
 superseded. The sections after the next are kept for their history.
 
+**8 Dec, afternoon:** the rebuild is build 7 (a829971), and after it comes a train of
+builds of the hardening round (README, "The hardening round": it names the newest
+signed-off build and what it holds). The list below was worked through on build 7 by
+the chain (README, the same section, for what each step showed); the sections after it
+are kept for their history.
+
+## The hardening round (8 Dec): owed on the first build that has each feature
+
+The sign-off chain takes its counts from the configuration and can be run in lanes
+(README, "The chain in lanes"); every check was tried on build 7's outputs and on
+doctored copies. What no layout has shown yet, each with what a failure looks like:
+
+- [ ] **The chain on a layout with a feature on.** Expected lines: census `memory
+      block DFFRAM128x32 x4` and no 256-word block with the two-block data memory;
+      the whole-chip antenna judge `recorded blocks not in this layout (skipped):
+      DFFRAM256x32`, and `DFFRAM512x32: the released block's record` with 27 items when
+      `of_dffram512` is `release` (then `MEMORY_LIMIT_FACTOR=2` must pass); with the
+      second peripheral six macros, six comparator gates, two dividers, converters 4
+      and 5 on pads 22/23 and 10/11, the ADC scan test run twice. A count that is not
+      the configuration's fails in the step that counts it, with both numbers.
+- [ ] **The lanes side by side** on one build: the times in the README are sums of
+      steps measured one after another.
+- [ ] **The shuttle's precheck through `signoff/run_precheck_cf.sh`**, a whole run (131
+      min on build 6 by hand; the runner was tried with three quick checks), and the
+      output-enable list on a build with more analog pads: 20 warnings are predicted
+      with pads 10, 11, 22, 23 analog (16 today); the flash read block's pads (36, 37,
+      39 to 42) have no expectation yet, `oeb_expect.py --pad` gives one.
+- [ ] **A new macro kind's antenna record**: `signoff/run_antenna_chip.sh <macro.gds>
+      <out> <macro>` and `antenna_adc.py` on the macro's own GDS, the items looked at,
+      then one entry in `antenna_adc.py`'s per-kind table and one record in
+      `signoff/antenna_chip_known_adc.json` (`antenna_chip_judge.py --print-record`).
+      Until then every net of that kind over a limit fails, on purpose. (The deck on
+      `sar_macro` and `sar_macro_hv` alone gives their recorded items exactly, plus 16
+      input-pin nets that have a driver only on the chip.)
+- [ ] **ATPG through the per-peripheral loop** (`run_atpg.sh`: the stand-ins are those
+      of build 6's passing run, byte for byte, on a one-peripheral netlist; no Modus run
+      has been made through the new loop), and on a chip with flip-flop memories (kept
+      off the scan chains).
+- [ ] **The timing script to its end from the round's tree** (`run_sta.sh` with the
+      divider line: stopped by a time limit on a loaded machine after the gate lines;
+      the first chain run from the merged tree is its test).
+
 ## Sign-off of a layout on the new ADC macros (done on build 6; owed on the rebuild)
 
 `signoff/run_chain.sh <tree> <out>` runs these in order on one build, each into the
