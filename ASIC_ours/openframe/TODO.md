@@ -588,7 +588,9 @@ These change the layout, so they come before the final sign-off run.
       sits on the data line), run at 1 to 5 MHz, and handle the image's size.
       The script is still to write and to try.
 - [ ] **A host adapter** on the header pins for the host link (HOSTIO4 or
-      FT1248): the board has none. A host that uploads a program while the
+      FT1248; FT1248 only on a chip with the second sensing peripheral,
+      whose pads 10 and 11 are converter inputs): the board has none. A
+      host that uploads a program while the
       flash holds one must also write 0x50494B53 to 0x30000000, or the boot
       ROM loads the flash's program over it, and should wait for REMAP to read
       0 before it uploads (the ROM may still be copying). Once REMAP is 0 a
