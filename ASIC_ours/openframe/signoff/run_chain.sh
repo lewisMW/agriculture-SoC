@@ -17,6 +17,7 @@
 #   antenna  antenna_adc.py, adc_macro_gds_check.py               6 min / 3 GB    ANTENNA_ADC: PASS (KNOWN COUNT PASS); ADC_MACRO_GDS: PASS
 #   antchip  run_antenna_chip.sh, the whole chip                  25 min / 3.3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' known items exactly)
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
+#   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=512 mismatches=0 x=0 (Icarus on PATH)
 #   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS
 #   lec      run_lec.sh both                                       10 min / 6 GB   lec1 and lec2 PASS (read the unmapped counts)
@@ -40,7 +41,7 @@ set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 2 ] || { sed -n '2,40p' "$0"; exit 2; }
 T="$(cd "$1" && pwd)" || exit 2; O="${2%/}"; shift 2
-STEPS="${*:-stream lvs lvsfull antenna antchip scan reset adcscan lec sta reff drc fill atpg cf}"
+STEPS="${*:-stream lvs lvsfull antenna antchip scan rom reset adcscan lec sta reff drc fill atpg cf}"
 OF=$T/ASIC_ours/openframe; DB=$OF/Cadence/scripts/openframe_project_wrapper_signoff
 [ -d "$DB" ] || { echo "no sign-off database $DB"; exit 2; }
 [ -e "$O" ] && mv "$O" "$O.prev-$(date +%Y%m%d-%H%M%S)"
@@ -61,6 +62,7 @@ for s in $STEPS; do case $s in
            run macrogds klayout -b -r signoff/adc_macro_gds_check.py -rd gds=$GDS -rd out=$O/adc_macro_gds.txt ;;
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   scan)    run scan $(lk xcelium) signoff/run_scan_check.sh $O/scan $DB ;;
+  rom)     run rom signoff/run_romcheck.sh $OF/Cadence/outputs/openframe_project_wrapper_gate.v $OF/Cadence/outputs/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
   lec)     run lec $(lk conformal) signoff/run_lec.sh $O/lec both $DB ;;
