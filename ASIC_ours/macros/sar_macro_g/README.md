@@ -138,10 +138,11 @@ changes the code; corners ss, ff, fs, sf, tt at −40 and 125 °C, 1.6 and 1.95 
 | **Layout**: Pegasus LVS of `sar_macro_g` and `sar_macro_g_r` | MATCH, 36 ports; a netlist with one gate on the wrong trunk: MISMATCH |
 | Pegasus DRC | no real violation; the 17 density and fill rules of `sar_macro_hv` |
 | ChipFoundry FEOL / BEOL / off-grid decks on the two GDS | 0 / 0 / 0 |
+| The exported GDS against `sar_macro_hv`'s, flattened, layer by layer | every shape that differs lies in the strip right of the arrays (x from 212.69 µm); removed from `sar_macro_hv`: the met3 of the ten cut lines only |
 | LEF against `sar_macro_hv`'s | the same size; all 34 pins identical (direction, layer, rectangles); `lift[0]`, `lift[1]` added |
 | Antenna (`signoff/antenna_adc.py`, the macro alone) | no net of the lift is over its limit. Over the limit are the four XI9 items of the arrays, with `sar_macro_hv`'s ratios (the script must be told the new cell names to count them as known), and the six control lines that are not gated (946.7 at met3; on `sar_macro_hv` alone all sixteen are). The ten gated lines fall from 896 to 77 |
 | Extraction | 738 FETs, 718 MIM capacitors, 48.4k C, 35.0k R; the netlist after the last layout change (fill blocks only) is byte-identical to the one before |
-| **Extracted closed loop** (the macro's own extraction, all of it; post-layout solver) | fs −40 °C 1.8 V, `lift` = 1x, both inputs within 3.5 LSB of ground: the first four conversions exact (128, 127, 131, 124); `lift` = 00 at the same corner: 63 (stuck). The rest of the runs (ss and sf −40 °C, ff 125 °C, the limits of the ranges, mid-scale against the extracted `sar_macro_hv`) were still running when this was written: the round's status file has them |
+| **Extracted closed loop** (the whole macro's extraction; post-layout solver; expected code from the extraction's own transfer, gain 1.0157 as `sar_macro_hv`'s) | fs −40 °C 1.8 V, `lift` = 1x, inputs (7 mV, 0), (0, 7 mV), (49 mV, 0), (0, 49 mV), (68 mV, 32 mV), (457 mV, 0), (0, 443 mV), (104 mV, 97 mV): 128, 127, 131, 124, 130, 161, 96, 128: 8 of 8 as expected (the two at ±32 codes sit on a boundary of the extracted transfer). The control, `lift` = 00 at the same corner and inputs: 192, 63, 192, 127 (33 to 64 codes wrong). Further corners (ss and sf −40 °C, ff 125 °C), the ranges' limits and mid-scale against the extracted `sar_macro_hv`: in the round's status file |
 | Not simulated | noise; mismatch (Monte Carlo); the reference pin's network at the release (estimate above) |
 
 ## Files
