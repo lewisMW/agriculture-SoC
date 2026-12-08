@@ -81,6 +81,7 @@ RELATED_POWER = {"vinp": "vdda", "vinn": "vdda", "sample": "vdda",   # the switc
 # end on gates that run from vdda, not on the bit drivers
 RELATED_POWER_PIN = {"sar_macro_g": dict([("ctlp<%d>" % i, "vdda") for i in range(7)] +
                                          [("ctln<%d>" % i, "vdda") for i in (7, 6, 0)])}
+RELATED_POWER_PIN["sar_macro_zg"] = RELATED_POWER_PIN["sar_macro_g"]      # the same core (sar_g) behind the zero's switches
 RELATED_GROUND = "vssa"
 SUPPLY_NAMES = [s[0] for s in SUPPLIES]
 SUPPLY_KIND = {s[0]: s[1] for s in SUPPLIES}
@@ -436,7 +437,7 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
         w("   COMMON MODE OF ABOUT 0.8 V THE DECISION TAKES TENS OF NS, which this\n")
         w("   library cannot express: keep the inputs' common mode at 0.8 V or above.\n")
         if "lift<0>" in pins:
-            w("   LIFT (sar_macro_g): with lift = 01 or 1x both top plates are raised by vref/4 or\n")
+            w("   LIFT (%s): with lift = 01 or 1x both top plates are raised by vref/4 or\n" % re.sub(r"_r$", "", CELL))
             w("   vref/2 after `sample` falls, so the comparator works at the inputs' common mode\n")
             w("   plus that step: the 0.8 V above is then asked of the sum. lift is static while a\n")
             w("   conversion runs; it has no timing arc.\n")
