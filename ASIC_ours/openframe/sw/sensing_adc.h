@@ -42,6 +42,9 @@
  *     (0x224) and the polling switch (0x228) work as the first's. Keep the FIRST peripheral's rtc_prescale
  *     at 16 or more (a tick of at least 32 clock cycles) while this RTC is in use;
  *   - its interrupt is interrupt 12 at the processor (the first's is 11);
+ *   - register 0x100 (SENSING_ADC_R_AUX; reset 0) holds the control bits of its improved macros, where a
+ *     build has them (SENSING_ADC_AUX_* below). A converter takes its bits only while it waits, and no
+ *     conversion starts before it has: write them, then convert; a conversion under way is not disturbed;
  *   - a chip without it reads 0 everywhere in its window (adc_inst_num 0): sensing_adc_2nd_present().
  */
 #ifndef SENSING_ADC_H
@@ -53,6 +56,7 @@
 /* register offsets used here (the register map: agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v) */
 #define SENSING_ADC_R_STATUS     0x004u   /* [1:0] FIFO (0 empty), [3:2] ADC (0 idle) */
 #define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
+#define SENSING_ADC_R_AUX        0x100u   /* second peripheral: control bits of its improved macros */
 #define SENSING_ADC_R_TRIGGER    0x108u
 #define SENSING_ADC_R_CLKDIV     0x110u
 #define SENSING_ADC_R_SAMPLEDIV  0x114u
@@ -70,6 +74,16 @@
 #define SENSING_ADC_REG(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))
 
 #define SENSING_ADC_2ND_BASE     0x60001000u   /* the second sensing peripheral: 0x1000 above the first */
+
+/* The second peripheral's register 0x100. Which converter has which macro is the build's choice
+ * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
+ *   converter 0 as sar_macro_z: with ZERO0 set its conversions convert the vn input against itself, so the
+ *     code is the converter's own offset about mid-scale (vn must be where a normal conversion works);
+ *   converter 1 as sar_macro_g: LIFT1(n) lifts both top plates after sampling (n = 0 none, 1 a quarter of
+ *     vref, 2 or 3 half of it) for inputs near ground; discard one conversion after changing it, and
+ *     calibrate with 0. */
+#define SENSING_ADC_AUX_ZERO0    0x00000001u
+#define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)
 
 /* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
 static inline int sensing_adc_2nd_present(void)

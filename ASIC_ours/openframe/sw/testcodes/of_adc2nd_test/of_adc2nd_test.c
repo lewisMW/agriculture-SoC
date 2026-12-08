@@ -18,6 +18,11 @@
  *     with no trigger, printed as "sample2 0x...", the last three 8 ticks of its own RTC apart (7 to 9 as
  *     read here, printed as "dt"; the first comes at once if an alarm was held, so the first gap is not
  *     judged), and the first has stored samples of its own meanwhile (one is printed as "sample 0x...").
+ *  6. the control bits of the improved macros (register 0x100 of the second peripheral): a conversion with
+ *     converter 0's zero bit set is printed as "zero2 0x...", one with converter 1's lift at 11 (after one
+ *     discarded) as "lift2 0x...", one with all bits 0 again as "plain2 0x...". Judged here: they arrive, no
+ *     lane 1 at a rail. What the words must be depends on the macros of the build: sim/run_adc2nd.sh judges
+ *     that (a zero reads mid-scale on sar_macro_z).
  * Ends with "** TEST PASSED **" or "** TEST FAILED **". (The check texts are short: the program must fit
  * 4 kbyte.)
  */
@@ -149,6 +154,20 @@ int main(void)
     R(BASE, R_PRESC) = presc;
     SC_CHECK(bad == 0u, "2nd: 4 polled, 8 ticks apart");
     SC_CHECK(n != 0u && rails(s, 4u) == 0u, "1st polled on its own RTC");
+
+    /* 6. the improved macros' control bits: written, then a conversion at once */
+    bad = 0;
+    R(BASE2, SENSING_ADC_R_AUX) = SENSING_ADC_AUX_ZERO0;
+    if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2 >> 8, 1u)) bad++;
+    sp_str_hex_nl("zero2 ", s2);
+    R(BASE2, SENSING_ADC_R_AUX) = SENSING_ADC_AUX_LIFT1(3u);
+    if (sensing_adc_convert(BASE2, &s2) != 0) bad++;            /* one discarded after a change of the lift */
+    if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 2u)) bad++;
+    sp_str_hex_nl("lift2 ", s2);
+    R(BASE2, SENSING_ADC_R_AUX) = 0u;
+    if (sensing_adc_convert(BASE2, &s2) != 0 || rails(s2, 2u)) bad++;
+    sp_str_hex_nl("plain2 ", s2);
+    SC_CHECK(bad == 0u, "aux bits: 4 conversions");
 
     /* as found: the second's converters off again, polling as it was */
     sensing_adc_select(BASE2, 0u);
