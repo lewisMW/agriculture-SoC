@@ -227,6 +227,13 @@ EOF
     grep -q "^IGNORE_MEASURES:" "$W/modus.out" || { say "$P: atpg/ignore_measures was not applied"; imbad=1; }
     grep -q "^IGNORE_MEASURES: 0 " "$W/modus.out" && { say "$P: a line of atpg/ignore_measures matches no scan flop"; imbad=1; }
     f="$L/log_create_logic_tests_FULLSCAN_$EXP"
+    # the part must generate tests and reach its coverage floor (ATPG_MIN_COV_<PART>, static
+    # test coverage in %: full 95, adc 99 by default), so that an empty run cannot pass
+    local cov ntests covmin covok=0
+    covmin=$(eval echo "\${ATPG_MIN_COV_$(echo $P | tr a-z A-Z):-}"); [ -n "$covmin" ] || covmin=$([ "$P" = full ] && echo 95 || echo 99)
+    cov=$(grep -h -A3 "Testmode Statistics: FULLSCAN" "$f" 2>/dev/null | awk '/^ *Total Static/ {print $(NF-1)}' | tail -1)
+    ntests=$(grep -h -A6 "Final Pattern Statistics" "$f" 2>/dev/null | awk '/^ *(Scan|Logic) / {n += $NF} END {print n+0}')
+    awk -v c="${cov:-0}" -v m="$covmin" -v n="${ntests:-0}" 'BEGIN {exit !(c >= m && n > 0)}' && covok=1
     if [ -f "$f" ]; then
         grep -h -A3 "Testmode Statistics: FULLSCAN" "$f" | tail -2 | tee -a "$SUM"
         grep -h -A3 "^ *Global Statistics" "$f" | tail -1 | sed 's/^Total Static/Global      /' | tee -a "$SUM"
@@ -241,6 +248,7 @@ EOF
     grep -q "There are 4 controllable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
       && grep -q "There are 4 observable scan chains" "$L/log_verify_test_structures_FULLSCAN" \
       && [ $simok -eq 0 ] && [ $imbad -eq 0 ] && ! grep -q "^RUN_ERROR" "$W/modus.out" \
+      && { [ $covok -eq 1 ] || { say "$P: static test coverage ${cov:-none} % with ${ntests:-0} test(s), floor $covmin %"; false; }; } \
       && { say "$P: PASS"; return 0; }
     say "$P: FAIL"; return 1
 }

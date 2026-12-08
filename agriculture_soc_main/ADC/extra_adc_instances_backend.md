@@ -106,8 +106,9 @@ instances (7 Dec: `vinp[1:0]`/`vinn[1:0]`, pair k on instances 2k and 2k+1; pads
    LEF and libs of any variant used (today only `sar_afe.lef`). USER NOTE: ask me how to floorplan and route it.
 5. **Analog nets:** `vref` now goes to every macro, each input pair's `vinp`/`vinn`
    to its two macros. They stay plain
-   wires (`dont_touch`), longer and branched; each input samples 8.19 pF per
-   instance (the analog team has the note on the sampling time). The analog-input
+   wires (`dont_touch`), longer and branched; each input samples 9.65 pF per
+   instance, 19.3 pF per pad with both instances of a pair (the analog team has
+   the note on the sampling time). The analog-input
    routing (`adc_inputs.tcl`) and `ir_drop_analog.tcl` (vccd2, vssd2, the reference)
    cover every macro.
 6. **New timing paths:**

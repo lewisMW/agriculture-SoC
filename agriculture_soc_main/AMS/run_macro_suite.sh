@@ -100,10 +100,11 @@ DEFS="+define+SENSING_CHECK"
 run_one() {  # $1 test, $2 amsd file, $3 log tag
   local T=$1 X=$2 TAG=$3 L F
   F=${MACRO_SUITE_FIN_HZ:-$(fin_of "$T")}
-  printf "  settings     : input %s Hz, ADC_CLK_DIV %s, ADC_SAMPLE_DIV %s\n" "$F" "$CLKDIV" "$SMPDIV"
+  F1=$(awk -v f="$F" 'BEGIN { printf "%.1f", 0.7 * f }')   # pair 1 (four converters): 0.7 x, same bound
+  printf "  settings     : input %s Hz (pair 1: %s Hz), ADC_CLK_DIV %s, ADC_SAMPLE_DIV %s\n" "$F" "$F1" "$CLKDIV" "$SMPDIV"
   timeout 7200 make -C nanosoc_tech run_xr TESTNAME=$T ACCELERATOR=yes TOOL_CHAIN=gcc \
       SAR_AMS_INCLUDE=yes AMS_ACF="$A/AMS/acf_sky130.scs" \
-      XRUN_EXTRA_SRC="$X -defparam $W.u_adc.FIN_HZ=$F -defparam $W.ADC_CLK_DIV=$CLKDIV -defparam $W.ADC_SAMPLE_DIV=$SMPDIV" \
+      XRUN_EXTRA_SRC="$X -defparam $W.u_adc.FIN_HZ=$F -defparam $W.u_adc.FIN1_HZ=$F1 -defparam $W.ADC_CLK_DIV=$CLKDIV -defparam $W.ADC_SAMPLE_DIV=$SMPDIV" \
       EXTRA_DEFINES="$DEFS" < /dev/null > "$OUT/macro_${TAG}_$T.log" 2>&1
   L=$REPO_ROOT/nanosoc/simulate/sim/$T/logs/run_$T.log
   printf "  spectre      : %s\n" "$(grep -oE 'spectre completes with [0-9]+ errors?, [0-9]+ warnings?' $L | head -1)"

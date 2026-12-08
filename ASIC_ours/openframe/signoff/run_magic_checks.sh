@@ -16,6 +16,11 @@
 #               A self-test runs first: an inverter whose input carries 1000 um of
 #               met1 must be reported (about 2900 against 400), the same with
 #               1.5 um must not. If it does not come out so, the check fails.
+#               NOT the whole-chip antenna sign-off (review round 4, antenna-4): on
+#               this chip it does not finish, it misses violations when it reads the
+#               GDS hierarchically, and it counts an antenna diode as a gate. The
+#               whole-chip check is run_antenna_chip.sh (KLayout); keep this one for
+#               flattened clips.
 #   drc         Magic's DRC of the whole chip (the sky130 tech file's full rule set,
 #               ChipFoundry's optional Magic DRC): count per rule. Slow.
 #   extraction  what the extraction of the antenna step reports about the layout

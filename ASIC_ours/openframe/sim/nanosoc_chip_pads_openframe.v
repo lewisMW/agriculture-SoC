@@ -322,6 +322,40 @@ module nanosoc_chip_pads (
   task ft_start; begin ft_csb = 1'b0; #(`OF_FT_HALF_NS); ft_oe_check(1'b0); end endtask
   task ft_stop;  begin #(`OF_FT_HALF_NS) ft_csb = 1'b1; #(2 * `OF_FT_HALF_NS); ft_oe_check(1'b1); end endtask
 
+`ifdef OF_FLASH_PROG_TRACE
+  reg [7:0] ft_out [0:2047];
+  task ft_tool_replay;
+    integer fd, r, nout, nin, chk, k, v, nt, nchk;
+    begin
+      ft_bad = 0; nt = 0; nchk = 0;
+      fd = $fopen("flash_trace.txt", "r");
+      if (fd == 0) $display("[OPENFRAME] ERROR: no flash_trace.txt for OF_FLASH_PROG_TRACE");
+      while (fd != 0 && $fscanf(fd, "%d %d %d", nout, nin, chk) == 3) begin
+        for (k = 0; k < nout; k = k + 1) begin r = $fscanf(fd, "%h", v); ft_out[k] = v; end
+        ft_start;
+        for (k = 0; k < nout; k = k + 1) ft_byte(ft_out[k]);
+        for (k = 0; k < nin; k = k + 1) begin
+          ft_byte(8'h00);
+          if (chk) begin
+            r = $fscanf(fd, "%h", v); nchk = nchk + 1;
+            if (ft_rx !== v[7:0]) begin
+              ft_bad = ft_bad + 1;
+              if (ft_bad <= 4) $display("[OPENFRAME] ERROR: tool transfer %0d, byte %0d read %h, the tool's model %h", nt, k, ft_rx, v[7:0]);
+            end
+          end
+        end
+        ft_stop;
+        nt = nt + 1;
+      end
+      if (fd != 0) $fclose(fd);
+      if (ft_bad == 0 && nchk > 0)
+        $display("[OPENFRAME] flash written through the chip by the programming tool's transfers: %0d transfers, %0d bytes read back as the tool expects, %0d page programs, at %0t", nt, nchk, u_flash.programs, $time);
+      else
+        $display("[OPENFRAME] ERROR: the programming tool's transfers through the chip: %0d of %0d bytes read back wrong (%0d transfers)", ft_bad, nchk, nt);
+    end
+  endtask
+`endif
+
   initial begin
     for (ft_i = 0; ft_i < 65536; ft_i = ft_i + 1) of_fl[ft_i] = 8'hxx;
     $readmemh(`OF_FLASH_FILE, of_fl);
@@ -337,6 +371,15 @@ module nanosoc_chip_pads (
     ft_drv = 1'b1;
     #(`OF_FT_HALF_NS);
     ft_oe_check(1'b1);              // FLASH_PROG high, the flash not yet selected
+`ifdef OF_FLASH_PROG_TRACE
+    // The transfers of the programming tool (sw/flashprog.py --trace, made against
+    // its own flash model), replayed byte for byte through the chip into this
+    // flash model. A line of flash_trace.txt: "<bytes out> <bytes in> <check>",
+    // the bytes out, then (check 1) the bytes the tool read back: its identity
+    // and data reads are checked here, its status reads are not (this model
+    // erases and programs at once).
+    ft_tool_replay;
+`else
     // the part's identity, read through the chip
     ft_start; ft_byte(8'h9F); ft_byte(8'h00); ft_a = ft_rx; ft_byte(8'h00); ft_a = {ft_a[7:0], ft_rx}; ft_byte(8'h00); ft_a = {ft_a[15:0], ft_rx}; ft_stop;
     if (ft_a[23:0] === 24'hEF4016) $display("[OPENFRAME] flash identity through the chip: %06h", ft_a[23:0]);
@@ -359,6 +402,7 @@ module nanosoc_chip_pads (
     ft_stop;
     if (ft_bad == 0 && ft_n > 0) $display("[OPENFRAME] flash written and read back through the chip: %0d bytes, %0d page programs, at %0t", ft_n, u_flash.programs, $time);
     else $display("[OPENFRAME] ERROR: flash written through the chip: %0d of %0d bytes read back wrong", ft_bad, ft_n);
+`endif
     if (ft_oe_bad == 0) $display("[OPENFRAME] GPIO 1 drove only while the USB chip selected the flash: %0d checks", ft_oe_n);
     else $display("[OPENFRAME] ERROR: GPIO 1's driver was in the wrong state at %0d of %0d checks", ft_oe_bad, ft_oe_n);
     // the USB chip lets go, the strap falls: the chip starts

@@ -23,9 +23,10 @@
 //   Q6  trim read-back: mac_trima/mac_trimb (instance i in [5i+4:5i]) are the
 //       codes on each macro's trim pins, after reset, after a calibration and
 //       with the override on; mac_trimb is the calibration's code
-//   (Q3, Q4 and Q7 follow the model's trim law: with +sar_macro_trim_law=1,
-//   the core's, the offsets are +/-31.2 and +/-21.3 mV, inside its range, and the
-//   summary line is SAR_ADC_QUAD[core-trim].)
+//   (Q3, Q4 and Q7 follow the model's trim law. On its default, the core's law
+//   at 2.1 mV a unit, the offsets are +/-26.1 and +/-16.3 mV, inside its range,
+//   and the summary line is SAR_ADC_QUAD[core-trim]; with +sar_macro_trim_law=0,
+//   the linear law, they are +/-40 and +/-25 mV and the line SAR_ADC_QUAD.)
 //   Q7  trim override (trim_ovr_en, trima_ovr, trimb_ovr, in the macro's
 //       sense): only the instances enabled take the codes given; their
 //       conversions follow those codes (the model's code for vd + vos +
@@ -226,7 +227,7 @@ module sar_adc_quad_tb;
         real vos [N];
         do_reset();     // (first: the models read their plusargs at time 0)
         // inside the core's trim range, and off its 2.5 mV grid (no ties)
-        if (law(0) == 1) vos = '{0.0312, -0.0312, 0.0213, -0.0213};
+        if (law(0) == 1) vos = '{0.0261, -0.0261, 0.0163, -0.0163};
         else             vos = '{0.040, -0.040, 0.025, -0.025};
 
         // Q1: wiring of the input pairs
@@ -309,7 +310,7 @@ module sar_adc_quad_tb;
 
         // Q7: override instances 1 and 3 with codes that cancel their offsets
         // (linear law: -40 and -25 mV, trima - trimb = +8 and +5 codes at 5 mV;
-        // the core's: -31.2 and -21.3 mV, +12 and +8 units at 2.5 mV), leave 0 and
+        // the core's: -26.1 and -16.3 mV, +12 and +8 units at 2.1 mV), leave 0 and
         // 2 on sarlogic's codes
         begin
             int a [N], b [N];

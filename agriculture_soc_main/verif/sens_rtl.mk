@@ -42,7 +42,7 @@ else
   FSM_RTL  ?= $(SENS_RTL_DIR)/FSM/wrapper_control.v
   WRAP_RTL ?= $(SENS_RTL_DIR)/Wrapper/adc_apb_wrapper_rev1.v
 endif
-# RTC_FILES (the licensed RTC block's sources, or the STUB_RTC stand-in) is
+# RTC_FILES (the licensed RTC block's sources) is
 # set by the including makefile; it is expanded where RTC_RTL is used.
 ifeq ($(SENS_CFG),open)
   RTC_RTL  ?= $(SENS_RTL_DIR)/RTC/rtc_control_v1core.v $(SENS_RTL_DIR)/RTC/rtc_control.v
