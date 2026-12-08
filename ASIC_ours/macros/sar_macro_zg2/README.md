@@ -43,13 +43,16 @@ regenerate them, don't edit them.
    added or moved. Drive of each bit, the team's inverter counted as one
    unit (nfet / pfet):
 
-   | Bit (unit capacitors) | Team's inverter | Added nfet | Added pfet | Total, in units (nfet / pfet) |
+   | Bit (unit capacitors) | Team's inverter | Added nfet (L 0.15 µm) | Added pfet (L 0.18 µm) | Total, in units (nfet / pfet) |
    |---|---|---|---|---|
-   | 7 (128) | 0.42 / 0.55 µm | 3 fingers × 0.98 µm | 4 × 2.065 µm | 8 / 16 |
-   | 6 (64) | 0.42 / 0.55 µm | 3 × 0.42 µm | 4 × 0.965 µm | 4 / 8 |
-   | 5 (32) | 0.42 / 0.55 µm | 1 × 0.42 µm | 3 × 0.55 µm | 2 / 4 |
+   | 7 (128) | 0.42 / 0.55 µm | 3 fingers × 0.98 µm | 4 × 2.58 µm | 8 / 16 |
+   | 6 (64) | 0.42 / 0.55 µm | 3 × 0.42 µm | 4 × 1.205 µm | 4 / 8 |
+   | 5 (32) | 0.42 / 0.55 µm | 1 × 0.42 µm | 3 × 0.69 µm | 2 / 4 |
 
-   All L = 0.15 µm. Bits 7, 6 and 5 are scaled together and binary (scaling
+   The pfets are 0.18 µm long and 1.25 times as wide as the 0.15 µm set
+   first built (4 × 2.065 / 4 × 0.965 / 3 × 0.55 µm): the same drive, and 13
+   times less leakage from `vref` when hot (section "Why the helper pfets are
+   0.18 µm long"). Bits 7, 6 and 5 are scaled together and binary (scaling
    bit 7 alone moves the excursion to bits 6 and 5 at the first trial), and
    with about twice the pfet units of nfet units, because the team's inverter
    pulls down about twice as hard as it pulls up: so each scaled bit rises and
@@ -75,14 +78,18 @@ regenerate them, don't edit them.
    (n+ in the substrate, the pin to `vssa`) and a `diode_pd2nw_05v5` (p+ in an
    n-well, the pin to `vdda`), 10 × 2 µm each; the n+ diode inside a closed
    p-tap ring on `vssa` joined to the left guard strip, the p+ diode's well
-   tied to the `vdda` strap. In the margin between the `vssa` strap and the
+   tied to the `vdda` strap and given a contacted n-tap strip of its own (the
+   pcell ties its well with an n+ diffusion only, which latch-up checks do not
+   count as a tap). In the margin between the `vssa` strap and the
    arrays (x 7.4 to 30.1 µm of the unmirrored cell, y 263.8 to 303.3 µm).
    Section "Input clamps" below.
 7. **The comparator is `comparator_bin`** (another builder's copy of the
    team's `comparator`, same place and pins): its trim arrays carry 8, 4, 2,
    1 and 3/4 units on the five trim bits, so the 32 codes give 32 distinct
    levels (the team's 8, 4, 2, 1, 1 give 17). The trim's sense is unchanged
-   (cross `trima` / `trimb` at the instance, as for `sar_macro_zg`); its law
+   (cross `trima` / `trimb` at the instance, as for `sar_macro_zg`). This
+   answers, for this macro, the TODO item "Trim bits 0 and 1 are one unit
+   each, so the 32 trim codes give 17 levels": 32 levels here. Its law
    (the threshold against the code) is in that cell's own documents, and the
    behavioural model, the firmware's dither and the calibration's table must
    use it on a converter with this macro. LVS black boxes: `sarcta__C0` and

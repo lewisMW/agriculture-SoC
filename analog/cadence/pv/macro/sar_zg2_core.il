@@ -6,7 +6,8 @@
 ;                      bit drivers; the team's devices and wires are kept as
 ;                      they are, no pin is added or moved:
 ;                        - helper drivers for the top bits (ZG2_HELP): per bit
-;                          an nfet_01v8 and a pfet_01v8 pcell in parallel with
+;                          an nfet_01v8 and a pfet_01v8 pcell (the pfet at
+;                          L 0.18 um: ZG2_PL) in parallel with
 ;                          the bit's own minimum inverter: gate on the bit's
 ;                          control line ctl<b>, drain on its bottom-plate line
 ;                          vbottom<b>, source and body on vssa / vref;
@@ -56,16 +57,22 @@
 ; in the cell (through the hierarchy) before drawing: it may touch only
 ; top-level metal of its own net; the script stops naming the conflict.
 ;
-;   ZG2_HELP="7:n:3:0.98,7:p:4:2.065,..."  per helped bit and type: fingers and
+;   ZG2_HELP="7:n:3:0.98,7:p:4:2.58,..."  per helped bit and type: fingers and
 ;             finger width (um). Default (the balanced set of the macro's README):
-;             bit 7 n 3 x 0.98 + p 4 x 2.065, bit 6 n 3 x 0.42 + p 4 x 0.965, bit 5
-;             n 1 x 0.42 + p 3 x 0.55: with the team's own inverter (n 0.42, p 0.55)
-;             8 / 16, 4 / 8 and 2 / 4 inverter units. "none": no helpers.
+;             bit 7 n 3 x 0.98 + p 4 x 2.58, bit 6 n 3 x 0.42 + p 4 x 1.205, bit 5
+;             n 1 x 0.42 + p 3 x 0.69: with the team's own inverter (n 0.42, p 0.55)
+;             8 / 16, 4 / 8 and 2 / 4 inverter units (the pfets at L 0.18 and 1.25
+;             times the width of the L 0.15 set 4 x 2.065 / 4 x 0.965 / 3 x 0.55,
+;             which drives the same and leaks 13 times less from vref when hot).
+;             "none": no helpers.
 ;   ZG2_TAPS=0  leaves the antenna tap out.
 ;   ZG2_CMP=<cell>  the core's comparator I2 (layout and schematic): default comparator_bin
 ;             (the comparator with 32 distinct trim levels, hd/macro-trim); "none" keeps
 ;             the team's comparator.
 ;   ZG2_ARR / ZG2_CORE  override the two cell names (scratch runs).
+;   ZG2_PMODEL=pfet_01v8_hvt  the helper pfets' device (layout pcell and schematic
+;             symbol, same pcell family and finger pitch at L 0.15): default pfet_01v8.
+;   ZG2_PL=<um>  the helper pfets' gate length (finger pitch L + 0.28): default 0.18.
 ;
 ; Run (batch) from a dir whose cds.lib includes analog/cadence/cds.lib, after
 ; sar_zg_core.il:
@@ -74,13 +81,18 @@
 
 load(strcat(getShellEnvVar("MACRO_DIR") "/schgen.il"))
 
-let((lib arrName coreName cmpName help taps cv tf plan insts bits nets colA colB xP xN ySt sp)
+let((lib arrName coreName cmpName help taps pModel pL cv tf plan insts bits nets colA colB xP xN ySt sp)
 lib = "sar_adc"
 arrName = getShellEnvVar("ZG2_ARR") || "cdac_8b_k"
 coreName = getShellEnvVar("ZG2_CORE") || "sar_zg2"
 cmpName = getShellEnvVar("ZG2_CMP") || "comparator_bin"
 when(cmpName == "none" cmpName = nil)
 taps = getShellEnvVar("ZG2_TAPS") != "0"
+pModel = getShellEnvVar("ZG2_PMODEL") || "pfet_01v8"
+pL = atof(getShellEnvVar("ZG2_PL") || "0.18")
+unless(pL >= 0.15 && pL <= 0.5 && abs(pL / 0.005 - round(pL / 0.005)) < 1e-6 error("ZG2_PL: 0.15 .. 0.5 um on the 5 nm grid, not %L" pL))
+procedure(zgL(ty) if(ty == "p" pL 0.15))
+unless(member(pModel '("pfet_01v8" "pfet_01v8_hvt")) error("ZG2_PMODEL: pfet_01v8 or pfet_01v8_hvt, not %s" pModel))
 procedure(zkSnap(v) round(v / 0.005) * 0.005)
 procedure(zkCopy(src dst view)
   let((s d) s = dbOpenCellViewByType(lib src view nil "r")
@@ -91,7 +103,7 @@ procedure(zkCopy(src dst view)
 
 ; ---- the helpers: (bit type fingers fw)
 help = nil
-let((spec) spec = getShellEnvVar("ZG2_HELP") || "7:n:3:0.98,7:p:4:2.065,6:n:3:0.42,6:p:4:0.965,5:n:1:0.42,5:p:3:0.55"
+let((spec) spec = getShellEnvVar("ZG2_HELP") || "7:n:3:0.98,7:p:4:2.58,6:n:3:0.42,6:p:4:1.205,5:n:1:0.42,5:p:3:0.69"
   unless(spec == "none"
     foreach(f parseString(spec ",")
       let((p) p = parseString(f ":")
@@ -104,7 +116,7 @@ foreach(h help
     error("ZG2_HELP: fingers >= 1, fw 0.42 .. 3.0 on the 5 nm grid: %L" h))
   when(cadr(h) == "p" && caddr(h) > 4 error("ZG2_HELP: at most 4 pfet fingers fit column B: %L" h))
   when(cadr(h) == "n" && caddr(h) > 7 error("ZG2_HELP: at most 7 nfet fingers fit column A: %L" h)))
-printf("ZG2 helpers %L, antenna tap %L, array %s, core %s, comparator %L\n" help taps arrName coreName cmpName)
+printf("ZG2 helpers %L (pfets %s L %g), antenna tap %L, array %s, core %s, comparator %L\n" help pModel pL taps arrName coreName cmpName)
 
 ; ---------------------------------------------------------- array layout --
 cv = zkCopy("cdac_8b" arrName "layout_hv")
@@ -165,9 +177,9 @@ foreach(b bits
           x0 = if(ty == "p" xP xN)
           net = sprintf(nil "vbottom<%d>" bit)
           vnet = if(ty == "p" "vref" "vssa")
-          ; strips: k = 0 .. f, centre x0 - 0.14 + 0.43 k; even = source, odd = drain
+          ; strips: k = 0 .. f, centre x0 - 0.14 + (L + 0.28) k; even = source, odd = drain
           xd = nil xs = nil
-          for(k 0 f if(oddp(k) xd = cons(x0 - 0.14 + 0.43 * k xd) xs = cons(x0 - 0.14 + 0.43 * k xs)))
+          for(k 0 f if(oddp(k) xd = cons(x0 - 0.14 + (zgL(ty) + 0.28) * k xd) xs = cons(x0 - 0.14 + (zgL(ty) + 0.28) * k xs)))
           xd = reverse(xd) xs = reverse(xs)
           insts = cons(list(ty bit f fw x0 y0 net sprintf(nil "ctl<%d>" bit) vnet) insts)
           ; drains: a via on every strip at mid-height, a met2 bar, a met2 riser down onto the line
@@ -231,11 +243,16 @@ let((bad lays)
                    if(dbobjectp(h) list(h~>layerName h~>net && h~>net~>name h~>bBox) h)))))))
   lays = '("nwell" "diff" "tap" "poly" "li1" "met1" "licon1" "mcon" "npc" "nsdm" "psdm")
   foreach(d insts
-    let((x0 y0 f fw w)
+    let((x0 y0 f fw w wm)
       x0 = nth(4 d) y0 = nth(5 d) f = nth(2 d) fw = nth(3 d)
-      w = list(x0 - 0.445 - 0.3:y0 - 0.51 - 0.3 x0 + 0.43 * (f - 1) + 0.15 + 0.445 + 0.3:y0 + fw + 0.81 + 0.3)
+      w = list(x0 - 0.445 - 0.3:y0 - 0.51 - 0.3 x0 + (zgL(nth(0 d)) + 0.28) * (f - 1) + zgL(nth(0 d)) + 0.445 + 0.3:y0 + fw + 0.81 + 0.3)
+      ; the pcell's contacts and metal end at its last source/drain strip (centre x0 - 0.14 + (L + 0.28) f, 0.23 wide):
+      ; for those layers the box ends 0.3 beyond it (the well and implants reach 0.445 beyond the last gate)
+      wm = list(car(w) x0 - 0.14 + (zgL(nth(0 d)) + 0.28) * f + 0.115 + 0.3:cadadr(w))
       foreach(l lays
-        when(zHits(w l) bad = bad + 1 printf("ZG2 CONFLICT: device %L: %s in its box %L\n" d l w)))))
+        let((hits) hits = zHits(if(member(l '("li1" "met1" "licon1" "mcon")) wm w) l)
+          when(hits bad = bad + 1 printf("ZG2 CONFLICT: device %L: %s in its box %L: %L\n" d l w
+                                         mapcar(lambda((h) if(dbobjectp(h) h~>bBox h)) hits)))))))
   unless(bad == 0 error("%s: %d conflict(s): nothing drawn" arrName bad))
   printf("ZG2 checked: %d planned shapes and vias, %d devices: no conflict\n" length(plan) length(insts)))
 
@@ -253,8 +270,8 @@ foreach(d insts
   let((ty bit f fw x0 y0 i nm)
     ty = nth(0 d) bit = nth(1 d) f = nth(2 d) fw = nth(3 d) x0 = nth(4 d) y0 = nth(5 d)
     nm = sprintf(nil "H%d%s" bit upperCase(ty))
-    i = dbCreateParamInstByMasterName(cv "sky130_fd_pr_main" if(ty == "p" "pfet_01v8" "nfet_01v8") "layout" nm x0:y0 "R0" 1
-          list(list("l" "string" "0.15u") list("fw" "string" sprintf(nil "%gu" fw)) list("fingers" "float" float(f))
+    i = dbCreateParamInstByMasterName(cv "sky130_fd_pr_main" if(ty == "p" pModel "nfet_01v8") "layout" nm x0:y0 "R0" 1
+          list(list("l" "string" sprintf(nil "%gu" zgL(ty))) list("fw" "string" sprintf(nil "%gu" fw)) list("fingers" "float" float(f))
                list("w" "string" sprintf(nil "%gu" f * fw))
                list("connectGates" "string" "Bottom") list("sdMetSwitch" "boolean" t)
                list("tap" "string" "Detached") list("topTap" "boolean" t)))
@@ -263,7 +280,7 @@ foreach(d insts
       let((tm) tm = dbFindTermByName(i~>master car(tc))
         when(tm dbCreateInstTerm(zkNet(cadr(tc)) i tm))))
     printf("ZG2 device %s: %s %d x %g um (W %g) at (%g, %g), D %s G %s S/B %s, box %L\n" nm
-           if(ty == "p" "pfet_01v8" "nfet_01v8") f fw f * fw x0 y0 nth(6 d) nth(7 d) nth(8 d) i~>bBox)))
+           if(ty == "p" pModel "nfet_01v8") f fw f * fw x0 y0 nth(6 d) nth(7 d) nth(8 d) i~>bBox)))
 printf("ZG2 %s/layout_hv: %d shapes, %d instances, bBox %L\n" arrName length(cv~>shapes) length(cv~>instances) cv~>bBox)
 dbSave(cv) dbClose(cv)
 
@@ -275,11 +292,11 @@ let((x y)
     let((ty bit f fw nm master i)
       ty = nth(0 d) bit = nth(1 d) f = nth(2 d) fw = nth(3 d)
       nm = sprintf(nil "H%d%s" bit upperCase(ty))
-      master = dbOpenCellViewByType("sky130_fd_pr_main" if(ty == "p" "pfet_01v8" "nfet_01v8") "symbol" nil "r")
+      master = dbOpenCellViewByType("sky130_fd_pr_main" if(ty == "p" pModel "nfet_01v8") "symbol" nil "r")
       i = dbCreateInst(cv master nm x:y "R0")
       unless(i error("cannot place %s in the schematic" nm))
       ; parameters as the pcell's callbacks set them (per finger: fw x 0.265 um2, 2 (fw + 0.265) um)
-      foreach(pr list(list("l" "string" "150n") list("fw" "string" sprintf(nil "%gu" fw)) list("w" "string" sprintf(nil "%gu" f * fw))
+      foreach(pr list(list("l" "string" sprintf(nil "%dn" round(zgL(ty) * 1000.0))) list("fw" "string" sprintf(nil "%gu" fw)) list("w" "string" sprintf(nil "%gu" f * fw))
                       list("fingers" "string" sprintf(nil "%d" f)) list("m" "string" "1")
                       list("as" "string" sprintf(nil "%gf" fw * 265.0)) list("ad" "string" sprintf(nil "%gf" fw * 265.0))
                       list("ps" "string" sprintf(nil "%gu" 2.0 * (fw + 0.265))) list("pd" "string" sprintf(nil "%gu" 2.0 * (fw + 0.265))))

@@ -79,7 +79,7 @@ library (sar_macro_zg2_r__tt_100C_1v80) {
       direction : input ; capacitance : 0.01738 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vn) {
-      direction : input ; capacitance : 0.07336 ; related_power_pin : vdda ; related_ground_pin : vssa ;
+      direction : input ; capacitance : 0.07337 ; related_power_pin : vdda ; related_ground_pin : vssa ;
     }
     pin (vp) {
       direction : input ; capacitance : 0.06648 ; related_power_pin : vdda ; related_ground_pin : vssa ;
@@ -102,7 +102,7 @@ library (sar_macro_zg2_r__tt_100C_1v80) {
         direction : input ; capacitance : 0.01081 ; related_power_pin : vref ; related_ground_pin : vssa ;
       }
       pin (ctln[5]) {
-        direction : input ; capacitance : 0.01788 ; related_power_pin : vref ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.01916 ; related_power_pin : vref ; related_ground_pin : vssa ;
       }
       pin (ctln[6]) {
         direction : input ; capacitance : 0.00382 ; related_power_pin : vdda ; related_ground_pin : vssa ;
@@ -135,7 +135,7 @@ library (sar_macro_zg2_r__tt_100C_1v80) {
         direction : input ; capacitance : 0.00404 ; related_power_pin : vdda ; related_ground_pin : vssa ;
       }
       pin (ctlp[7]) {
-        direction : input ; capacitance : 0.03501 ; related_power_pin : vref ; related_ground_pin : vssa ;
+        direction : input ; capacitance : 0.04150 ; related_power_pin : vref ; related_ground_pin : vssa ;
       }
     }
     bus (lift) {
