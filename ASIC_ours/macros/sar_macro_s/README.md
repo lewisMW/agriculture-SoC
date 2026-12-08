@@ -109,7 +109,12 @@ untouched.
 | `00` | as `sar_macro_hv` | | |
 
 - **Static while a conversion runs**; discard the first conversion after a
-  change of mode.
+  change of mode. The first sampling after a change starts from plates in the
+  old mode's state: after a conversion of code 0 in a single-ended mode, a
+  change to mode `10` takes all 255 units of the P array down at once, and the
+  P plate sits at its junction's clamp (−0.7 to −0.8 V in simulation) for the
+  nanoseconds until the sampling switch has closed. Within one mode the lowest
+  plate of the sweep is −0.57 V.
 - **`vn` is the sensor's ground**, within 0.1 V of the chip's. The comparator
   works at vn + `vref`/2 and its offset grows with that level: with `vn` at
   0.2 V or more a code is 1 low at the hot sf corner; from `vdda`/2 upwards
