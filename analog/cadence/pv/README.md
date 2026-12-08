@@ -1106,6 +1106,83 @@ LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zb --gnd vssa --filter
 AFE_NAME=sar_macro_zb SCH=runs/sar_macro_zb.sch.scs macro/export_macro.sh --cell sar_macro_zb --cell sar_macro_zb_r
 ```
 
+## Substrate tie strips: `sar_macro_zs` and `sar_macro_zbs` (8 Dec 2026)
+
+`sar_macro_zs` is `sar_macro_z`, and `sar_macro_zbs` is `sar_macro_zb`, with
+two bars of substrate tie on `vssa`, one down each side of the macro
+(`ASIC_ours/macros/sar_macro_zs/README.md`). No device, no pin, nothing on
+met2 or above: the schematic, the CDL, the LEF and the behavioural model are
+the parent's.
+
+**Why.** The circuit band (y 75 to 494 µm) has the decoupling rows above and
+below it, with body ties on `vssa` along their full width. Left of the outer
+`vssa` strap (x 0 to 7.7 µm) and right of the other (x 285.3 to 293.8 µm)
+nothing was drawn below met3: on those two sides the nearest substrate ties
+of a chip are the standard-cell rows' own, 10 µm outside the macro, on the
+digital ground.
+
+**What.** `macro/sar_guard.il`, loaded by `sar_macro_z.il` and
+`sar_macro_zb.il` and run with `MACRO_GUARD=1` (the cell's name then gets an
+`s`): in each margin one bar, 3 µm wide (x 2 to 5 µm and 288.8 to 291.8 µm),
+y 1.0 to 568.3 µm, of tap, p-implant, licon (five across, a row every
+2.4 µm), li1, mcon and met1, joined in met1 to the two `vssa` strap stacks
+that each decoupling row already has. With the rows' ties this is a ring of
+ties on the macro's own ground round the band. `latch_out` leaves the core on
+met1 across the right-hand bar: the script finds every met1 crossing (at any
+level of the hierarchy) and interrupts the bar's met1 and mcon 1 µm either
+side of it; tap and li1 run on underneath. It stops if a margin holds
+anything below met1, or if the strap stacks are not where it expects them.
+Without the switch both generators make their cells as before (same shape
+counts: 19,713 and 19,734).
+
+| Check (8 Dec 2026) | `sar_macro_zs`, `sar_macro_zs_r` | `sar_macro_zbs`, `sar_macro_zbs_r` |
+|---|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --sch-views schematic_hv`) | MATCH, 36 ports, both | MATCH, 36 ports, both |
+| The generator with `GUARD_NEG=1` (one joint drawn a strap too far, into the `vdda` stack): LVS | MISMATCH | |
+| Spectre netlist of the schematic against the parent's, names apart | 0 differing lines | 0 differing lines |
+| Pegasus DRC, real violations | 0 (the parent's 17 density and fill rules), both | 0 (the same), both |
+| ChipFoundry FEOL / BEOL / off-grid decks on the exported GDS | 0 / 0 / 0, both | 0 / 0 / 0, both |
+| Extraction | 662 FETs, 733 MIM caps, 46.1k C, 42.6k R (parent 45.2k C, 34.3k R) | 663 FETs, 733 MIM caps, 46.2k C, 42.6k R (45.3k C, 34.3k R) |
+| Extracted capacitances against the parent's | top plates unchanged to 0.01 fF; `vp`, `vn` +0.26 fF; each digital pin that crosses the right bar +0.12 fF; `latch_out` +0.20 fF; `vref` +64 fF to `vssa` | the same |
+| `signoff/antenna_adc.py` on the macro alone | 186 net-layer pairs, 20 over: the parent's items and ratios | 190 pairs, 20 over: the parent's |
+| `check_views.py`; LEF and liberty against the parent's | AGREE; the LEF is the parent's but for the name; 32 pin capacitances of the liberty differ, by at most 0.26 fF | the same |
+| Extracted conversions, tt 27 °C 1.8 V and sf -40 °C 1.6 V, 15 kΩ sources, four each (171, a zero, 84, the bottom of the range) | codes, residues and plate minima equal `sar_macro_z`'s to 0.001 mV | equal `sar_macro_zb`'s to 0.001 mV |
+
+The 64 fF between `vref` and `vssa` is 1.2 % of what `vref` already has to
+ground (5.3 pF). The extractor places it on the two bars (about 17 fF on each
+bar's met1 and as much on its li1); the only `vref` metal that runs along the
+bars is the `vref` strap on met4, 15 µm away behind the `vssa` and `vdda`
+straps, so the figure is doubtful as physics; its sign is harmless (more
+decoupling of the reference). An earlier version of the bars with a contact
+every 0.6 µm in both directions passed the same checks and gave the same
+capacitances but put 33k more resistors into the extracted netlist; the mesh
+was thinned for that reason alone.
+
+**What is not proven, and cannot be here: the benefit.** The flow has no
+model of the substrate, so nothing above says that less of the logic's
+switching reaches the comparator with the bars than without, or how much, or
+that the bars do not bring more of it onto `vssa` at the edge nearest the
+logic. What is proven is that the cells are their parents electrically and
+that they are clean. A measurement needs silicon: the on-chip zero's code
+spread with the processor busy against idle, on a converter with the bars
+and on one without.
+
+**Not built.** An n-well ring on `vdda` outside the ties: it collects minority
+carriers, not the bounce of a digital ground, and it would put the analog
+supply's well at the macro's edge. A deep n-well under the n-channel devices:
+they are inside the analog team's cells; a deep well changes every one of
+their bodies and adds its enclosure and spacing rules to the whole band.
+
+**Regenerate** (after the parent's cells):
+```
+MACRO_GUARD=1 MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_z.il      # sar_macro_zs; MACRO_VARIANT=r for _r
+MACRO_GUARD=1 MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zb.il     # sar_macro_zbs
+./run_lvs.sh sar_adc sar_macro_zs --blackbox sarcta__C0 --sch-views schematic_hv
+./run_drc.sh sar_adc sar_macro_zs
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zs --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro_zs SCH=runs/sar_macro_zs.sch.scs macro/export_macro.sh --cell sar_macro_zs --cell sar_macro_zs_r
+```
+
 ## `sar_macro_g`: the macro with a common-mode lift (8 Dec 2026)
 
 `sar_macro_g` is `sar_macro_hv` for a sensor near ground: after sampling, both
