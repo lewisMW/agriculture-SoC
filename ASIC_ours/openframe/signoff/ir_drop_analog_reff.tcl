@@ -25,9 +25,21 @@ rename exit {}
 rename __of_ir_exit exit
 if {$::OF_IR_EXIT ne "0"} { exit $::OF_IR_EXIT }
 
-foreach _p {vref vdda vss} {
+# one report per net: the reference's per reference net (two with config.tcl's
+# adc_vref2: VREFS and VREF_INSTS from ir_drop_analog.tcl), with the macros on it
+set _jobs {}
+if {[info exists VREFS]} {
+    foreach _v $VREFS { lappend _jobs [list vref $_v $VREF_INSTS($_v)] }
+} else {
+    lappend _jobs [list vref $NET(vref) [get_db $AFES .name]]
+}
+lappend _jobs [list vdda $NET(vdda) [get_db $AFES .name]] [list vss $NET(vss) [get_db $AFES .name]]
+foreach _job $_jobs {
+    lassign $_job _p _net _names
+    set NET($_p) $_net
     set _list {}
     foreach _a $AFES {
+        if {[lsearch -exact $_names [get_db $_a .name]] < 0} continue
         set _pg [get_db $_a .pg_pins -if ".base_name == $_p"]
         if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $_a .pg_pins -if {.base_name == vssa}] }
         lappend _list [list [get_db $_a .name] [get_db $_pg .base_name]]
@@ -37,7 +49,7 @@ foreach _p {vref vdda vss} {
     # engine also skips such a name as written (7 Dec, build 1: only u_afe reported), so
     # each is given a second time with its brackets escaped, as in a DEF; the rows are
     # matched back to the instances below, once each.
-    set _lf [file normalize reff_list_$_p.txt]
+    set _lf [file normalize reff_list_[string map {[ _ ] _} $_net].txt]
     set _fh [open $_lf w]
     foreach _e $_list {
         set _i [lindex $_e 0]

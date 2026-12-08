@@ -1,7 +1,8 @@
 # =====================================================================
 # ir_drop_analog.tcl -- static IR drop and resistance of the ADC's supplies (the frame
 # nets its vdda and ground pins are on, vccd2 and vssd2, and the reference net,
-# pad 15's analog_noesd_io[15] or analog_io[15]) of the routed
+# pad 15's analog_noesd_io[15] or analog_io[15], and pad 14's for the second sensing
+# peripheral's macros with config.tcl's adc_vref2) of the routed
 # OpenFrame wrapper, with Innovus' early rail analysis.
 #
 #   innovus -stylus -no_gui -batch \
@@ -50,18 +51,30 @@ set AFE_NAME [get_db $AFE .name]
 set AFE_NAMES [get_db $AFES .name]
 # the macros' supply pins and the nets they are on. The ground pin is vssa on the
 # macro without a digital supply (28 Nov) and vss on the earlier one; either way it
-# is kept under the name vss below. Every macro on the same nets.
+# is kept under the name vss below. Every macro on the same vdda and vss nets; the
+# reference may be on two nets (config.tcl's adc_vref2, 9 Dec: the second sensing
+# peripheral's macros on pad 14's pin): VREFS lists them, the first macro's first, and
+# VREF_INSTS(<net>) the macros on each. NET(vref) is the first macro's.
+set VREFS {}
+array unset VREF_INSTS
 foreach _a $AFES {
     foreach _p {vdda vref vss} {
         set _pg [get_db $_a .pg_pins -if ".base_name == $_p"]
         if {$_pg eq "" && $_p eq "vss"} { set _pg [get_db $_a .pg_pins -if {.base_name == vssa}] }
         if {$_pg eq ""} { puts "IR_ANALOG_ERROR: ADC macro [get_db $_a .name] has no $_p pin"; exit 1 }
         set _nn [get_db $_pg .net.name]
+        if {$_p eq "vref"} {
+            if {[lsearch -exact $VREFS $_nn] < 0} { lappend VREFS $_nn }
+            lappend VREF_INSTS($_nn) [get_db $_a .name]
+            if {![info exists NET(vref)]} { set NET(vref) $_nn }
+            continue
+        }
         if {[info exists NET($_p)] && $NET($_p) ne $_nn} { puts "IR_ANALOG_ERROR: ADC macro [get_db $_a .name]'s $_p is on $_nn, the first macro's on $NET($_p)"; exit 1 }
         set NET($_p) $_nn
     }
 }
 puts "IR_ANALOG: $AFE_NAME: vdda on $NET(vdda), vref on $NET(vref), vss on $NET(vss); currents $IVDDA_MA mA (vdda), $IVREF_MA mA (vref)"
+if {[llength $VREFS] > 1} { puts "IR_ANALOG: vref nets: [join [lmap _v $VREFS {string cat $_v : [llength $VREF_INSTS($_v)]}] { }]" }
 puts "IR_ANALOG: macros [llength $AFES]: $AFE_NAMES (each draws those currents)"
 puts "IR_ANALOG: limit $LIMIT_MV mV"
 
@@ -71,13 +84,15 @@ set_db power_write_static_currents true
 set_db power_output_dir $OUT/power
 foreach _a $AFE_NAMES {
     set_power [expr {$VDDA * $IVDDA_MA}] -insts $_a -pg_net $NET(vdda)
-    set_power [expr {$VREF * $IVREF_MA}] -insts $_a -pg_net $NET(vref)
+}
+foreach _v $VREFS {
+    foreach _a $VREF_INSTS($_v) { set_power [expr {$VREF * $IVREF_MA}] -insts $_a -pg_net $_v }
 }
 report_power -view $VIEW -out_file $OUT/power.rpt
 set _cur {}
-foreach _p {vdda vref vss} {
-    set _f $OUT/static_$NET($_p).ptiavg
-    if {![file exists $_f]} { puts "IR_ANALOG_ERROR: report_power wrote no current file for $NET($_p)"; exit 1 }
+foreach _n [concat [list $NET(vdda)] $VREFS [list $NET(vss)]] {
+    set _f $OUT/static_$_n.ptiavg
+    if {![file exists $_f]} { puts "IR_ANALOG_ERROR: report_power wrote no current file for $_n"; exit 1 }
     lappend _cur $_f
 }
 
@@ -140,9 +155,9 @@ proc pin_sources {net file} {
     }
     return $out
 }
-foreach _p {vdda vref vss} {
-    set PP($_p) $OUT/[string map {[ _ ] _} $NET($_p)].pp
-    puts "IR_ANALOG: sources on $NET($_p): [join [pin_sources $NET($_p) $PP($_p)] {, }]"
+foreach _n [concat [list $NET(vdda)] $VREFS [list $NET(vss)]] {
+    set PP($_n) $OUT/[string map {[ _ ] _} $_n].pp
+    puts "IR_ANALOG: sources on $_n: [join [pin_sources $_n $PP($_n)] {, }]"
 }
 
 # ---- 4. rail analysis, with effective resistance ------------------------------
@@ -153,12 +168,12 @@ set_rail_analysis_config -method era_static -accuracy xd -analysis_view $VIEW \
     -power_grid_libraries [list $OUT/pgv/techonly.cl] -temperature $TEMP -report_voltage_drop true \
     -enable_reff_analysis true -write_instance_reff_report $OUT/reff_insts.txt
 set_pg_nets -net $NET(vdda) -voltage $VDDA -threshold [expr {$VDDA - $_lim}]
-set_pg_nets -net $NET(vref) -voltage $VREF -threshold [expr {$VREF - $_lim}]
+foreach _v $VREFS { set_pg_nets -net $_v -voltage $VREF -threshold [expr {$VREF - $_lim}] }
 set_pg_nets -net $NET(vss)  -voltage 0.0   -threshold $_lim
 # (a plain string: a Tcl list would brace the reference's name, analog_noesd_io[15] or
 # analog_io[15], which the rail engine rejects)
-set_rail_analysis_domain -domain_name analog -power_nets "$NET(vdda) $NET(vref)" -ground_nets $NET(vss)
-foreach _p {vdda vref vss} { set_power_pads -net $NET($_p) -format xy -file $PP($_p) }
+set_rail_analysis_domain -domain_name analog -power_nets "$NET(vdda) [join $VREFS { }]" -ground_nets $NET(vss)
+foreach _n [concat [list $NET(vdda)] $VREFS [list $NET(vss)]] { set_power_pads -net $_n -format xy -file $PP($_n) }
 set_power_data -format current $_cur
 report_rail -type domain -output_dir $OUT/rail analog
 
