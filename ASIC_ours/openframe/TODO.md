@@ -65,11 +65,11 @@ doctored copies. What no layout has shown yet, each with what a failure looks li
       `fill_in_macros.py` on the filled layout (no fill under a fill block of its
       layer, no new device from fill poly or fill diffusion: `sar_macro_g` leaves gates
       under no block; the met5 fill over `sar_macro_z`'s three switches is reported, as
-      its builder decided); the hold what-if's `166 control pins ... 4 extra`. Not
-      written: the thick-oxide gate on `sar_macro_g`'s `sample` net in the macro antenna
-      check (it counts every gate alike: read that row with the limit 254 where it says
-      400); the step for the flip-flop memories' scan switch
-      (`ffscan_struct_check.py`, run by hand until then).
+      its builder decided); the hold what-if's `166 control pins ... 4 extra`; the
+      macro antenna check's row for `sar_macro_g`'s `sample` pin, judged on its 1.7455
+      um2 of thin-oxide gate (the 1.0 um2 thick-oxide gate left out and listed); the
+      step `ffscan` (the flip-flop memories on or off the scan chains as the build's
+      records say).
 - [ ] **ATPG on a routed build of the round.** Done so far: the per-peripheral loop
       and the fast path on build 7's routed netlist (one peripheral: 74 tests, every one
       with parallel scan load and the first three serially, both SDF corners, no

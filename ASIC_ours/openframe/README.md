@@ -130,6 +130,11 @@ look at the layout itself, not at the LEFs: `antenna_adc.py` in and round the AD
 macros, and `run_antenna_chip.sh` over the whole chip, the memory blocks' insides
 included (Magic's whole-chip check does not finish on this chip, misses violations
 when hierarchical and counts a diode as a gate).
+- **Thick-oxide gates**: `antenna_adc.py` judges a net that has thin-oxide and
+  thick-oxide gates by its thin-oxide gate area alone, and lists what it left out
+  (the model it follows counts every gate alike, which understates the ratio the thin
+  gates see: on `sar_macro_g`'s `sample` pin, 1.0 of 2.7455 um2 is one thick-oxide
+  gate).
 - **The ADC macros' known item**: the arrays' termination-capacitor driver (`XI9`
   in each `cdac_8b`, a 0.15 um2 gate tied to a ground-plane fragment of met2 before
   met4 joins it to `vssa`), 35,973 at met2 against 3,748. A damaged oxide there costs
