@@ -66,6 +66,37 @@
 // gives no decision and latch_out keeps its value. A clk edge to or from X/Z
 // makes latch_out X until the next decision.
 //
+// The improved macros for converters 4 and 5 (hardening round, 8 Dec) are this
+// model under their own names, each with its one new control (the core below has
+// them as internal regs, zs and lift_c, which only the variants' modules write;
+// in sar_macro and the four cells above they stay 0 and nothing changes):
+//   sar_macro_z (and sar_macro_z_r): sar_macro_hv + an on-chip zero, pin samplez.
+//     While samplez is 1 the two top plates are tied to each other and to vdda
+//     (0 V differential at a common mode of vdda; + VZ_RES on the vp side, what
+//     the zero switches leave, default 0); when it falls the plates are released
+//     as when sample falls. The logic steers: sample = s & ~zero, samplez =
+//     s & zero. sample and samplez high together is a contract violation: the
+//     model prints "sar_macro_model: ERROR" (once) and decides X while it lasts.
+//     Parameter ZERO_DEAD = 1 (or +sar_macro_zero_dead): samplez is ignored, as
+//     if the pin were stuck at 0 -- the negative control of a bench that uses the
+//     zero (nothing is then sampled and the code is the stale one).
+//   sar_macro_g (and sar_macro_g_r): sar_macro_hv + a common-mode lift, pins
+//     lift[1:0]. Once sample has fallen both top plates are lifted by VREF/4
+//     (lift = 01) or VREF/2 (1x); 00 is sar_macro_hv exactly. The differential
+//     voltage and the codes do not change; the comparator's common mode does.
+// The comparator and the common mode (CM_LAW, +sar_macro_cm_law=1; default 0 =
+// off, as the model was until this round): the core's comparator takes longer to
+// decide the lower the common mode of its inputs (study adc-cm: 13 ns at 0.70 V,
+// 74 ns at 0.60 V, 0.7 us at 0.50 V, 9 us at 0.40 V at tt 27 C). With CM_LAW 1 a
+// decision takes TDEC + CM_T70 * exp((0.70 - cm) / CM_EFOLD), cm the mean of the
+// two top plates (lift included); if clk falls first there is no decision and
+// latch_out keeps its value, as for a short pulse: a converter whose inputs sit
+// near ground then gives wrong codes at a 400 ns half period, and right ones
+// with the lift or a longer half period. Each such missed decision is counted
+// (n_cm_miss) and the first one printed.
+// The report (+sar_macro_report) is unchanged; +sar_macro_report_ideal adds the
+// ideal code of the sampled input to each line ("... code 0x<cc> ideal 0x<ii>").
+//
 // Supplies. With USE_POWER_PINS the model has vdda, vssa and vref and reads
 // them: at a rising clk edge they must be 1, 0 and 1; otherwise latch_out is X
 // and the first such edge prints "sar_macro_model: ERROR" and ends the
@@ -88,9 +119,13 @@ module sar_macro #(
     parameter real    RAMP_T    = 1.0e-3,
     parameter real    CPAR      = 0.0,
     parameter real    TDEC      = 2.3,     // ns, clk rise -> decision
-    parameter real    TLATCH    = 0.5      // ns, decision -> latch_out through the
+    parameter real    TLATCH    = 0.5,     // ns, decision -> latch_out through the
                                            // buffers, latch and driver: TDEC + TLATCH
                                            // = about the .lib's tt arc (3.1 / 2.9 ns)
+    parameter integer CM_LAW    = 0,       // 1: the decision time depends on the common mode
+    parameter real    CM_T70    = 13.0,    // ns, the extra decision time at a common mode of 0.70 V
+    parameter real    CM_EFOLD  = 0.047,   // V of common mode per factor e of decision time
+    parameter real    VZ_RES    = 0.0      // V, sar_macro_z: what its zero leaves on vp - vn
 )(
 `ifdef USE_POWER_PINS
     inout  wire       vdda,
@@ -122,6 +157,13 @@ module sar_macro #(
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
+    // the variants' controls: written only by sar_macro_z* (zs: its samplez pin)
+    // and sar_macro_g* (lift_c: its lift pins); 0 in every other cell
+    reg       zs = 1'b0;
+    reg [1:0] lift_c = 2'b00;
+    reg       zs_q, zs_bad, report_ideal;
+    integer   cm_law, n_cm_miss, n_zero, ideal_code;
+    real      cm_t70, cm_efold, vz_res, cm_now, t_dec;
 
     assign latch_out = (sup_ok && !sup_bad) ? q : 1'bx;
 
@@ -151,6 +193,11 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_cpar=%f",    cpar))    ;
         if ($value$plusargs("sar_macro_trim_law=%d", trim_law))   ;
         if ($value$plusargs("sar_macro_vtrim_unit=%f", vtrim_unit)) ;
+        zs_q = 1'b0; zs_bad = 1'b0; n_cm_miss = 0; n_zero = 0; ideal_code = 0;
+        cm_law = CM_LAW; cm_t70 = CM_T70; cm_efold = CM_EFOLD; vz_res = VZ_RES;
+        report_ideal = $test$plusargs("sar_macro_report_ideal");
+        if ($value$plusargs("sar_macro_cm_law=%d", cm_law)) ;
+        if ($value$plusargs("sar_macro_vz_res=%f", vz_res)) ;
         $display("sar_macro_model: behavioural %m: mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f trim_law=%0d",
                  mode, vcm, vamp, fin_hz, vdc, vos, trim_law);
     end
@@ -188,9 +235,41 @@ module sar_macro #(
         end
     endfunction
 
-    // bottom plates while the switches are closed
-    always @(sample or ctlp or ctln)
-        if (sample === 1'b1) begin csp = ctlp; csn = ctln; end
+    // the lift of both top plates once the switches are open (sar_macro_g)
+    function real vlift;
+        input [1:0] l;
+        vlift = l[1] ? vref_v / 2.0 : l[0] ? vref_v / 4.0 : 0.0;
+    endfunction
+
+    // the ideal code of a sampled vp - vn (the report's "ideal")
+    function integer ideal_of;
+        input real vd;
+        integer c;
+        begin
+            c = $rtoi($floor(vd / (2.0 * vref_v / 256.0) + 128.0));
+            ideal_of = (c < 0) ? 0 : (c > 255) ? 255 : c;
+        end
+    endfunction
+
+    // bottom plates while the switches are closed (sample, or the zero's)
+    always @(sample or zs or ctlp or ctln)
+        if (sample === 1'b1 || zs === 1'b1) begin csp = ctlp; csn = ctln; end
+
+    // sar_macro_z: the zero switches open: the plates hold vdda on both sides
+    always @(zs) begin
+        if (zs === 1'b0 && zs_q === 1'b1) begin
+            vsp = vref_v + vz_res; vsn = vref_v;
+            n_samples = n_samples + 1; n_zero = n_zero + 1;
+            ideal_code = ideal_of(vsp - vsn);
+            conv_code = 8'h00; conv_bits = 0;      // a conversion starts
+        end
+        zs_q = zs;
+    end
+    always @(sample or zs)
+        if (sample === 1'b1 && zs === 1'b1 && !zs_bad) begin
+            zs_bad = 1'b1;
+            $display("sar_macro_model: ERROR at %0t (%m): sample and samplez are high together (the inputs are joined to vdda through the zero switches)", $time);
+        end
 
     // switches open: hold the inputs
     always @(sample) begin
@@ -198,6 +277,7 @@ module sar_macro #(
             vsp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
             vsn = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
             n_samples = n_samples + 1;
+            ideal_code = ideal_of(vsp - vsn);
         end
         sample_q = sample;
     end
@@ -207,9 +287,17 @@ module sar_macro #(
     // in between, so every edge is seen (a pulse shorter than TDEC gives no
     // decision; an edge to X/Z in the meantime cancels it).
     integer dec_tok = -1;              // the edge number of a decision now due
+    reg     dec_pend = 1'b0;           // CM_LAW: a decision is under way
     reg     q_new;
     always @(clk) begin
         gen = gen + 1;                 // any edge cancels a decision in flight
+        // CM_LAW: clk falls before the comparator has decided: no decision, latch_out kept
+        if (clk === 1'b0 && clk_q === 1'b1 && dec_pend) begin
+            dec_pend = 1'b0;
+            n_cm_miss = n_cm_miss + 1;
+            if (n_cm_miss == 1)
+                $display("sar_macro_model: %0t %m the comparator had not decided when clk fell (common mode %.3f V, it needs %.0f ns): latch_out kept; counted from here on (n_cm_miss)", $time, cm_now, t_dec);
+        end
         if (clk === 1'b1 && clk_q === 1'b0) begin
             if (!sup_ok) begin
                 n_sup_err = n_sup_err + 1;
@@ -217,8 +305,18 @@ module sar_macro #(
                     $display("sar_macro_model: ERROR at %0t (%m): clocked without its supplies (vdda 1, vssa 0, vref 1 needed); latch_out is X", $time);
                     if (!sup_nofatal) $finish;
                 end
-            end else
+            end else if (cm_law == 0)
                 dec_tok <= #(TDEC) gen;
+            else begin
+                // the common mode the comparator sees at this edge sets its decision time
+                if (zs === 1'b1)          cm_now = vref_v;
+                else if (sample === 1'b1) cm_now = (mode == 3) ? 0.5 * (vext_p + vext_n) : vcm;
+                else cm_now = 0.5 * (vtop(vsp, csp, ctlp) + vtop(vsn, csn, ctln)) + vlift(lift_c);
+                t_dec = TDEC + cm_t70 * $exp((0.70 - cm_now) / cm_efold);
+                if (t_dec > 1.0e9) t_dec = 1.0e9;
+                dec_pend = 1'b1;
+                dec_tok <= #(t_dec) gen;
+            end
         end else if (clk !== 1'b0 && clk !== 1'b1)
             q = 1'bx;
         clk_q = clk;
@@ -226,22 +324,28 @@ module sar_macro #(
 
     always @(dec_tok)
         if (dec_tok == gen && clk === 1'b1) begin
-            if (sample === 1'b1) begin     // switches closed: the top plates are the inputs
+            dec_pend = 1'b0;
+            if (zs === 1'b1) begin         // sar_macro_z's zero: both plates at vdda
+                vtp = vref_v + vz_res;
+                vtn = vref_v;
+            end else if (sample === 1'b1) begin     // switches closed: the top plates are the inputs
                 vtp = (mode == 3) ? vext_p : vcm + 0.5 * vdiff_at($realtime * 1.0e-9);
                 vtn = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
             end else begin
-                vtp = vtop(vsp, csp, ctlp);
-                vtn = vtop(vsn, csn, ctln);
+                vtp = vtop(vsp, csp, ctlp) + vlift(lift_c);
+                vtn = vtop(vsn, csn, ctln) + vlift(lift_c);
             end
             n_decisions = n_decisions + 1;
-            q_new = (vtp + vos + vt(trima) > vtn + vt(trimb));
+            q_new = (sample === 1'b1 && zs === 1'b1) ? 1'bx : (vtp + vos + vt(trima) > vtn + vt(trimb));
             q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
-            if (sample === 1'b0 && conv_bits < 8) begin
+            if (sample === 1'b0 && zs !== 1'b1 && conv_bits < 8) begin
                 conv_code = {conv_code[6:0], q_new};
                 conv_bits = conv_bits + 1;
                 if (conv_bits == 8) begin
                     n_conv = n_conv + 1;
-                    if (report)
+                    if (report && report_ideal)
+                        $display("sar_macro_model: %0t %m conversion %0d code 0x%02h ideal 0x%02h", $time, n_conv, conv_code, ideal_code[7:0]);
+                    else if (report)
                         $display("sar_macro_model: %0t %m conversion %0d code 0x%02h", $time, n_conv, conv_code);
                 end
             end
@@ -330,4 +434,122 @@ module sar_macro_hv_r (
         .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
         .trima(trima), .trimb(trimb), .latch_out(latch_out));
 endmodule
+
+// ---------------------------------------------------------------------------
+// The improved macros of the hardening round (converters 4 and 5): the core
+// model with its extra control (see the header). sar_macro_z: the on-chip zero.
+// sar_macro_g: the common-mode lift. Each with its mirrored cell.
+// ---------------------------------------------------------------------------
+module sar_macro_z #(
+    parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0)
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire       samplez   // the on-chip zero: top plates to each other and to vdda while 1
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead;
+    initial zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+    always @(samplez) u_core.zs = zdead ? 1'b0 : samplez;
+endmodule
+
+module sar_macro_z_r #(
+    parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0)
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire       samplez   // the on-chip zero: top plates to each other and to vdda while 1
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead;
+    initial zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+    always @(samplez) u_core.zs = zdead ? 1'b0 : samplez;
+endmodule
+
+module sar_macro_g (
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    always @(lift) u_core.lift_c = lift;
+endmodule
+
+module sar_macro_g_r (
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2
+);
+    sar_macro u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    always @(lift) u_core.lift_c = lift;
+endmodule
+
 `endif

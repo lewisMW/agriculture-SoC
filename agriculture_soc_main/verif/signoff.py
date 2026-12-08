@@ -72,6 +72,7 @@ STEPS = [
     ("adc_model",   "free", "make -C ADC model",       ["SAR_AFE_MODEL"]),
     ("adc_macro_model", "free", "make -C ADC macro-model", ["SAR_MACRO_MODEL", "SAR_MACRO_MODEL[pg]"]),
     ("adc_quad",    "free", "make -C ADC quad",        ["SAR_ADC_QUAD", "SAR_ADC_QUAD[core-trim]"]),
+    ("adc_macro_var", "free", "make -C ADC macro-var", ["SAR_MACRO_VAR", "SAR_MACRO_VAR[pg]"]),
     # the second sensing peripheral's two source files are copies of sar_adc.v and of the wrapper,
     # written by Wrapper/mk_2nd.py: a change to either source must not leave a copy behind
     ("second_src",  "free", "make -C Wrapper check2nd", ["MK-2ND"]),

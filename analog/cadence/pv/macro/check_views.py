@@ -155,9 +155,11 @@ def check(d, cell):
             p = pins[n]
             if p["dir"] != lef[n]["dir"]:
                 err.append("%s: %s is %s, LEF says %s" % (f, n, p["dir"], lef[n]["dir"]))
-            if p["power"] != em.RELATED_POWER.get(em.busof(n)[0]) or p["ground"] != em.RELATED_GROUND:
+            # by bus, unless export_macro.py names the pin itself for this macro (RELATED_POWER_PIN)
+            want_pw = em.RELATED_POWER_PIN.get(re.sub(r"_r$", "", cell), {}).get(n, em.RELATED_POWER.get(em.busof(n)[0]))
+            if p["power"] != want_pw or p["ground"] != em.RELATED_GROUND:
                 err.append("%s: %s has related pins %s/%s, expected %s/%s" % (
-                    f, n, p["power"], p["ground"], em.RELATED_POWER.get(em.busof(n)[0]), em.RELATED_GROUND))
+                    f, n, p["power"], p["ground"], want_pw, em.RELATED_GROUND))
 
     # Verilog stub
     vsup, vpins = read_v(os.path.join(d, cell + ".v"), cell)

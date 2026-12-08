@@ -190,8 +190,8 @@ pads and the boot are those of build 7.
 | --- | --- | --- | --- |
 | The 1 kbyte data memory from two 128-word blocks instead of the 256-word block (whose own wiring has the worst antenna ratio of the chip, 4.5 times its limit) | `OF_HARDEN_DMEM_128` in `rtl/sl_sram_dffram.v` | no: one 256-word block | merged, on |
 | A memory, or part of it, from flip-flops (`sl_sram_ff`), so that the chip does not depend on a pre-built block | `OF_HARDEN_DMEM_FF`, `OF_HARDEN_IMEM_FF`, `OF_HARDEN_EXPRAM_FF` (bytes from flip-flops) in `rtl/sl_sram_dffram.v` | no | merged, all at 0 |
-| The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `repository` |
-| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | the pass-through of the inputs only; the peripheral is not merged |
+| The shuttle's released 512-word block (27 antenna items, the worst 1.79 times its limit) in place of the repository's later one (89 items, 2.05 times) | `of_dffram512` in `Cadence/scripts/config.tcl` (`repository` or `release`) | no: the repository's block | merged, at `release` ("The released 512-word block" under Memories) |
+| Two more converters, each on a pad pair of its own (pads 22/23 and 10/11), as a second instance of the sensing peripheral | `adc_2nd` in `Cadence/scripts/config.tcl` (`OF_HARDEN_ADC2ND`) | no: four converters | the flow for six macros (a second row, `adc_2nd` at 1) and the pass-through of the inputs; the peripheral's RTL is not merged, and without it a build has four converters whatever the switch says |
 | A program run straight from the board's flash, and the boot ROM falling back to it when the instruction memory fails | `OF_HARDEN_XIP` | no | the two pass-through ports only, tied off; the block is not merged |
 | Improved converter macros for the two added converters | the macro cells named in the second peripheral's source | no | not merged |
 
@@ -1004,8 +1004,8 @@ have the tag's git blob hashes).
 | Supply straps (met4) | 20 VPWR, 20 VGND | 20 VPWR, 19 VGND |
 | Nets over the process-antenna limit inside the block (our whole-chip deck) | 89; worst 2.05 times its limit (819 against 400 on met1; 4215 against 2952 on met3) | 27; worst 1.79 times (718 against 400 on met1; 2972 against 2904 on met3) |
 | A pin's net inside the block (side area, overlay generator) | up to 302.8 um2 (A0[0], met2) | at most 25.4 um2: every pin is buffered at the edge |
-| Clock to Do0, slow corner | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
-| A0 set-up, slow corner, to the falling / rising clock | up to 5.44 / 6.6 ns | up to 5.90 / 8.1 ns |
+| Clock to Do0, slow corner (scalar libraries, over the output load) | 7.5 to 16.5 ns | 13.3 to 23.0 ns |
+| A0 set-up, slow corner, to the falling / rising clock (the scalar libraries' worst pin) | 5.44 / 6.6 ns | 5.90 / 8.1 ns (its extracted model, which the flow uses: 3.2 to 6.4 / 4.7 to 8.6 ns over the data and clock transitions) |
 | Clock path inside the block, slow corner | 2.9 to 3.0 ns | 3.1 to 4.5 ns |
 | Timing libraries | one per corner (`timing/lib/<corner>/`) | as the two small blocks: `timing/lib` Slowest/Typical/Fastest scalars, and extracted models `timing/pt-etm` (the files main still carries for this block are the release's) |
 | Behavioural model (`hdl/sim`) | the same file | the same file |

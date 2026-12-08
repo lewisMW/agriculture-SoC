@@ -16,8 +16,8 @@ it expects:
      the library cells' own CDR.li.5 and licon.8a (the same on every build since
      November; their counts follow the number of cells and are not judged);
   4. a REAL rule with results inside a block (ip-internal) is in IP_KNOWN for that kind of
-     block: the pre-built memory blocks' own CDR.li.5 and x.prBndry, the frame's
-     connection blocks' x.prBndry. Kinds of block: DFFRAM (DFFRAM<w>x<b>, RAM<n>), ADC
+     block: the pre-built memory blocks' own CDR.li.5, licon.8a (their library cells') and
+     x.prBndry, the frame's connection blocks' x.prBndry. Kinds of block: DFFRAM (DFFRAM<w>x<b>, RAM<n>), ADC
      (sar_macro*, sar_afe*), CONNECTION (v*_connection), IO (the pads). A rule in a
      block kind that is not listed (an ADC macro has none) fails;
   5. the "KNOWN notices" (the ADC macros' older fill-block layers, every result inside a
@@ -37,7 +37,13 @@ import sys
 
 STD_KNOWN = {"CDR.li.5", "licon.8a"}
 IP_KNOWN = {            # rule -> kinds of block it is known in
+    # the memory blocks are made of the same library cells: the library's two rules may be
+    # reported inside one (a hierarchical result is listed once, wherever its first placement
+    # is). Measured: the repository's 512- and the 256-word block show CDR.li.5 on the chip
+    # of 8 Dec; the released 512-word block's own GDS shows CDR.li.5 (7), licon.8a (1) and
+    # x.prBndry (8), and nothing else
     "CDR.li.5": {"DFFRAM"},
+    "licon.8a": {"DFFRAM"},
     "x.prBndry": {"DFFRAM", "CONNECTION"},
 }
 FILLED_STD = {"x.prBndry"}
