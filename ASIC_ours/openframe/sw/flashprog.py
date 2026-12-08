@@ -23,10 +23,14 @@ What it does, in order (the W25Q32JV's datasheet):
 
 A program to be run straight from the flash (--xip; linked with openframe_xip.ld) is written the same way to its
 own place, flash address 0x2000 (mkflashimg.py has the format), before the ordinary one; with --xip alone the
-ordinary image and everything else below 0x2000 is left as it is.
+ordinary image and everything else below 0x2000 is left as it is. Writing the ordinary image alone leaves a program
+at 0x2000 in place, and it stays the boot ROM's fallback: the tool says so when one is there; --erase-xip erases the
+sector of its header, so that the ROM finds none. After writing a flash that holds no ordinary image, power the board
+off and on: through FLASH_PROG the instruction memory keeps its old program, which the ROM would otherwise start.
 
 Usage:
-  flashprog.py [PROGRAM] [--xip XIPPROGRAM] [--url ftdi://ftdi:232h/1] [--freq 1e6] [--prog-pin ad5|none] [--verify]
+  flashprog.py [PROGRAM] [--xip XIPPROGRAM | --erase-xip] [--url ftdi://ftdi:232h/1] [--freq 1e6] [--prog-pin ad5|none]
+              [--verify]
   flashprog.py PROGRAM --trace TRACE.txt     no hardware: against the flash model below; writes the SPI
                                              transactions for the gate-level bench (sim/run_gl_sim.sh FLASH=prog
                                              FLASH_TOOL=1 replays them through the chip into its flash model)
@@ -330,9 +334,16 @@ class ModelPort:
 
 # --------------------------------------------------------------------------------------------- the session
 
-def program(port, img, force_id=False, verify_only=False, log=print, xip=None):
+def xip_header(fl):
+    """The length of the program to run from the flash that the flash's header at 0x2000 describes, or None."""
+    magic, n, _crc, ninv = struct.unpack("<4I", fl.read(mkflashimg.XIP_OFFSET, 16))
+    return n if magic == mkflashimg.XIP_MAGIC and ninv == (~n & 0xFFFFFFFF) else None
+
+
+def program(port, img, force_id=False, verify_only=False, log=print, xip=None, erase_xip=False):
     """img: the ordinary image, from flash address 0 (None: leave it alone); xip: the image of a program to run
-    straight from the flash, from mkflashimg.XIP_OFFSET (None: leave it alone). xip is written first."""
+    straight from the flash, from mkflashimg.XIP_OFFSET (None: leave it alone). xip is written first. erase_xip
+    (without xip): erase the sector of that program's header, so that the boot ROM finds none."""
     fl = Flash(port, log)
     fl.identify(force_id)
     if verify_only:
@@ -342,10 +353,20 @@ def program(port, img, force_id=False, verify_only=False, log=print, xip=None):
             fl.verify(img)
         return
     fl.unprotect()
+    if erase_xip:
+        fl.erase_sector(mkflashimg.XIP_OFFSET)
+        if fl.read(mkflashimg.XIP_OFFSET, 16) != b"\xff" * 16:
+            raise FlashError("the sector at 0x%06x did not read erased" % mkflashimg.XIP_OFFSET)
+        log("erased the sector at 0x%06x: no program to run from the flash" % mkflashimg.XIP_OFFSET)
     if xip is not None:
         fl.write_image(xip, mkflashimg.XIP_OFFSET, mkflashimg.xip_check)
     if img is not None:
         fl.write_image(img)
+    if xip is None and not erase_xip:
+        n = xip_header(fl)
+        if n is not None:
+            log("note: a program to run from the flash stands at 0x%x (%d bytes) and stays the boot ROM's fallback: "
+                "--xip PROGRAM writes a new one, --erase-xip removes it" % (mkflashimg.XIP_OFFSET, n))
 
 
 def selftest():
@@ -447,6 +468,23 @@ def selftest():
     bad[100] ^= 1
     case("the check for such an image fails on one wrong bit", mkflashimg.xip_check(bytes(bad)) is not None and
          mkflashimg.xip_check(bytes(m.mem[X0:X0 + len(ximg)])) is None)
+    # the ordinary image alone over a flash that holds a program to run from it: left in place, and said so
+    m = FlashModel()
+    program(ModelPort(m), img, log=lambda s: None, xip=ximg)
+    said = []
+    program(ModelPort(m), img, log=said.append)
+    case("the ordinary image alone, a flash program at 0x2000: left in place, and a note names it",
+         m.mem[X0:X0 + len(ximg)] == ximg and any("stays the boot ROM's fallback" in t for t in said))
+    said = []
+    program(ModelPort(FlashModel()), img, log=said.append)
+    case("the ordinary image alone on a blank flash: no such note", not any("fallback" in t for t in said))
+    # --erase-xip: the header's sector erased, the ordinary image left; the ROM's check then finds no program
+    m = FlashModel()
+    program(ModelPort(m), img, log=lambda s: None, xip=ximg)
+    program(ModelPort(m), None, log=lambda s: None, erase_xip=True)
+    case("--erase-xip: the program's header is gone (its sector erased), the ordinary image left as it is",
+         [a for k, a in m.log if k == "erase"][-1:] == [X0] and all(b == 0xFF for b in m.mem[X0:X0 + SECTOR])
+         and mkflashimg.xip_check(bytes(m.mem[X0:X0 + len(ximg)])) is not None and m.mem[:len(img)] == img)
     print("selftest: %d of %d cases pass" % (sum(results), len(results)))
     return all(results)
 
@@ -455,6 +493,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("program", nargs="?")
     ap.add_argument("--xip", help="a program to run straight from the flash (openframe_xip.ld), written at 0x2000")
+    ap.add_argument("--erase-xip", action="store_true",
+                    help="erase the program to run from the flash (the sector of its header at 0x2000)")
     ap.add_argument("--url", default="ftdi://ftdi:232h/1")
     ap.add_argument("--freq", type=float, default=1e6, help="SPI clock in Hz (default 1 MHz)")
     ap.add_argument("--prog-pin", choices=("ad5", "none"), default="ad5",
@@ -466,8 +506,10 @@ def main():
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if selftest() else 1)
-    if not a.program and not a.xip:
+    if not a.program and not a.xip and not a.erase_xip:
         ap.error("a program or a flash image is needed (or --xip with a program to run from the flash)")
+    if a.erase_xip and (a.xip or a.verify):
+        ap.error("--erase-xip goes with neither --xip nor --verify")
     try:
         img = ximg = None
         if a.program:
@@ -480,17 +522,24 @@ def main():
                   % (len(ximg), len(ximg) - 16, mkflashimg.XIP_OFFSET))
         if a.trace:
             port = ModelPort(FlashModel())
-            program(port, img, a.force_id, a.verify, xip=ximg)
+            program(port, img, a.force_id, a.verify, xip=ximg, erase_xip=a.erase_xip)
             port.write_trace(a.trace)
             print("flashprog: %d transfers written to %s" % (len(port.trace), a.trace))
             return
         port = FtdiPort(a.url, a.freq, a.prog_pin == "ad5")
         try:
-            program(port, img, a.force_id, a.verify, xip=ximg)
+            program(port, img, a.force_id, a.verify, xip=ximg, erase_xip=a.erase_xip)
         finally:
             port.close()
-        print("flashprog: done. Open the serial port (38,400 8N1) and press RESET: \"flash: loaded\""
-              + ("" if img is not None else ", or with no ordinary image \"flash: in place\""))
+        if img is not None or a.verify:
+            print("flashprog: done. Open the serial port (38,400 8N1) and press RESET: \"flash: loaded\"")
+        elif ximg is None:
+            print("flashprog: done. The flash holds no program to run from it.")
+        else:
+            print("flashprog: done. No ordinary image was written: POWER THE BOARD OFF AND ON (not only RESET), then "
+                  "open the serial port (38,400 8N1). The instruction memory kept its old program through FLASH_PROG, "
+                  "and after RESET alone the ROM would start that one; after a power cycle, with a flash program "
+                  "there: \"flash: in place\"")
     except FlashError as e:
         sys.exit("flashprog: " + str(e))
 
