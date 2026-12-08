@@ -1055,6 +1055,35 @@ layout fails (DFFRAM256x32 4.50 times, the repository's DFFRAM512x32 2.05), a
 layout on the released 512-word block and 128-word blocks only does not (1.79
 and 1.50).
 
+**The release's models misspell the ground pin.** Its nine extracted models declare
+`pin("VNGD")`; read as they are, each DFFRAM512x32 instance gets a signal input pin
+VNGD that no netlist connects and no layout has. `fetch_dffram.sh` writes copies with
+only that name corrected to `timing/pt-etm-vgnd`, and the views take those when they
+are there (the first build with them: every block has its 79 signal pins, VGND and
+VPWR are taken as supplies).
+
+**First builds on it (8 Dec 2026).** The build with the released block and the data
+memory as two 128-word blocks went through the flow's sign-off stage: DRC 0 (the
+frame's six pin markers only), antenna 0, max_transition 0, set-up +0.102 ns, hold
++0.118 ns (the build before it, repository block and one 256-word data block:
++0.157 and +0.073). The chip's worst set-up path is still a half-cycle path into
+the instruction memory (the upper block's A0, set-up at the pin 5.71 ns against
+5.44); the release's enable and clock pins are at its bottom left, a millimetre from
+the logic, and the enable was the worst path after the clock tree (-0.001 ns)
+before the optimisation after routing took it to +0.20. Data-out keeps +17.6 ns.
+
+**Flip-flop memories and the placer.** A memory built from flip-flops has no block in
+its place; `floorplan.tcl` prints each array's cell count and area. `OF_FF_GUIDES`
+(in `floorplan.tcl`) says what the placer is told: `0` nothing (the default: a
+1 kbyte array alone was placed where its block had stood); `guide` a soft guide over
+the memory's free places (it brings the arrays home but lets them overflow: in a
+trial with every memory an array, 2,287 cells of the 4 kbyte array ended under the
+top ADC row); `region` a hard region over those places less the keep-out round the
+ADC macros (200 um from the macros' edges, one box per row: the ADC section's
+`adc_ff_keepout`), which is the setting for a chip with every memory as flip-flops.
+Trial figures for that chip (a stand-in, 122,624 array cells): it places, with the
+early global route overflow of the chips that route clean (0.14 % H, 0.18 % V).
+
 ### Using a block in the layout
 
 - The LEFs declare no symmetry: Innovus places the blocks unrotated only
