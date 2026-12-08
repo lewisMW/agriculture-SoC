@@ -30,7 +30,8 @@
 `define ACC_AFE `ACC_ADC.u_afe
 
 module acc_tb #(
-    parameter int AW = 16      // PADDR width: 16 as in the nanosoc chip, 12 in the open SoC
+    parameter int AW = 16,     // PADDR width: 16 as in the nanosoc chip, 12 in the open SoC
+    parameter int NADC = 1     // converters (NUM_ADC_INSTANCES): acceptance.sh --nadc
 );
     // ---------------------------------------------------------------- map
     localparam logic [15:0]
@@ -58,7 +59,7 @@ module acc_tb #(
     wire  [31:0]   RTC_PRESCALE;
     logic          CLK1HZ;
 
-    adc_apb_wrapper_rev2 #(.ADDR_WIDTH(AW), .DATA_WIDTH(32)) dut (
+    adc_apb_wrapper_rev2 #(.ADDR_WIDTH(AW), .DATA_WIDTH(32), .NUM_ADC_INSTANCES(NADC)) dut (
         .PCLK(PCLK), .CLK1HZ(CLK1HZ), .RTC_PRESCALE(RTC_PRESCALE),
         .PRESETn(PRESETn), .nPOR(nPOR),
         .PSEL(PSEL), .PADDR(PADDR), .PENABLE(PENABLE), .PWRITE(PWRITE),
@@ -156,8 +157,32 @@ module acc_tb #(
         logic [31:0] dummy;
         apb(1'b1, a, d, strb, dummy);
     endtask
+    // Several converters (NADC > 1, acceptance.sh --nadc): the tests drive converter 0 and
+    // read lane 0 of a sample word; the other converters convert a fixed input of their own
+    // (code 40 + 50 i, set below), and every sample word read is checked for it here: lane i
+    // must hold converter i's code. The test then sees lane 0 alone, so each check means what
+    // it means with one converter. (An empty FIFO reads 0: nothing to check.)
+    localparam logic [31:0] IMASK = (32'h1 << NADC) - 32'h1;   // one bit per converter
+    logic [31:0] meas_word = 32'h0;
+    int unsigned n_lane_words = 0, n_lane_bad = 0;
+    function automatic int oth_code(input int i); return 40 + 50 * i; endfunction
     task automatic rd(input logic [15:0] a, output logic [31:0] d);
         apb(1'b0, a, 32'h0, 4'h0, d);
+        if (NADC > 1 && a == A_MEAS_LO) begin
+            meas_word = d;
+            if (d !== 32'h0) begin
+                n_lane_words++;
+                for (int i = 1; i < NADC; i++) begin
+                    int l = int'(d[8*i +: 8]);
+                    if (l < oth_code(i) - 1 || l > oth_code(i) + 1) begin
+                        n_lane_bad++;
+                        if (n_lane_bad <= 3)
+                            $display("NOTE %s: sample word 0x%08h: lane %0d holds %0d, converter %0d's input is code %0d", tname, d, i, l, i, oth_code(i));
+                    end
+                end
+            end
+            d = {24'h0, d[7:0]};
+        end
     endtask
 
     // read and check
@@ -199,6 +224,21 @@ module acc_tb #(
     function automatic real acc_vt(input int c);
         return (`ACC_AFE.trim_law == 1) ? ((c + 1) / 2) * `ACC_AFE.vtrim_unit : c * `ACC_AFE.vtrim_lsb;
     endfunction
+    // the other converters' fixed inputs (NADC > 1): dc, the centre of code 40 + 50 i; their
+    // trims stay at the reset value (balanced). The odd instances are sar_macro_hv: the model
+    // is its u_core.
+    function automatic real code_v(input int c); return (real'(c) + 0.5 - 128.0) * 1.8 / 128.0; endfunction
+    generate
+        if (NADC > 1) begin : g_oth1
+            initial begin #1; `ACC_ADC.\g_adc[1] .u_afe.u_core.mode = 2; `ACC_ADC.\g_adc[1] .u_afe.u_core.vdc = code_v(oth_code(1)); end
+        end
+        if (NADC > 2) begin : g_oth2
+            initial begin #1; `ACC_ADC.\g_adc[2] .u_afe.mode = 2; `ACC_ADC.\g_adc[2] .u_afe.vdc = code_v(oth_code(2)); end
+        end
+        if (NADC > 3) begin : g_oth3
+            initial begin #1; `ACC_ADC.\g_adc[3] .u_afe.u_core.mode = 2; `ACC_ADC.\g_adc[3] .u_afe.u_core.vdc = code_v(oth_code(3)); end
+        end
+    endgenerate
     task automatic set_code(input int c);
         real vd;
         vref_now = `ACC_AFE.vref_v;
@@ -330,8 +370,8 @@ module acc_tb #(
         rd_chk("ADC_CLKDIV reset value",    A_CLKDIV,  R_CLKDIV);
         rd_chk("ADC_SAMPLEDIV reset value", A_SDIV,    R_SDIV);
         rd_chk("IRQ_ENABLE reset value",    A_IRQEN,   32'h0);
-        rd_chk("ADC_INST_EN reset value (the one ADC instance enabled)", A_INSTEN, 32'h1);
-        rd_chk("ADC_INST_NUM reads the number of ADC instances (1)",   A_INSTNUM, 32'h1);
+        rd_chk((NADC == 1) ? "ADC_INST_EN reset value (the one ADC instance enabled)" : "ADC_INST_EN reset value (every ADC instance enabled)", A_INSTEN, IMASK);
+        rd_chk($sformatf("ADC_INST_NUM reads the number of ADC instances (%0d)", NADC), A_INSTNUM, NADC);
         rd_chk("ADC_INST_RST reset value",  A_INSTRST, 32'h0);
         rd_chk("FIFO_CLEAR reads 0",        A_FCLR,    32'h0);
         rd_chk("RTC_ALARM_OFF reset value", A_ALARM,   R_ALARM);
@@ -370,7 +410,7 @@ module acc_tb #(
         wr(A_RTCCTRL, 32'h0);          // no autonomous samples during this test
         rw_one("PLL_CONTROL",   A_PLL,    32'hFFFF_FFFF);
         rw_one("AMUX",          A_AMUX,   32'hFFFF_FFFF);
-        rw_one("ADC_CAL",       A_CAL,    32'h0000_0001);
+        rw_one("ADC_CAL",       A_CAL,    IMASK);
         rw_one("ADC_CLKDIV",    A_CLKDIV, 32'h0000_00FF);
         rw_one("ADC_SAMPLEDIV", A_SDIV,   32'h0000_00FF);
         rw_one("IRQ_ENABLE",    A_IRQEN,  32'h0000_0003);
@@ -414,7 +454,7 @@ module acc_tb #(
         rd_chk("CAL unchanged by unmapped writes",  A_CAL,  32'h0);
         rd_chk("CLKDIV unchanged by unmapped writes", A_CLKDIV, R_CLKDIV);
         rd_chk("IRQ_ENABLE unchanged by unmapped writes", A_IRQEN, 32'h0);
-        rd_chk("ADC_INST_EN unchanged by unmapped writes", A_INSTEN, 32'h1);
+        rd_chk("ADC_INST_EN unchanged by unmapped writes", A_INSTEN, IMASK);
         rd_chk("ADC_INST_RST unchanged by unmapped writes", A_INSTRST, 32'h0);
         rd_chk("RTC_CTRL unchanged by unmapped writes", A_RTCCTRL, 32'h0);
         rd_chk("RTC_PRESCALE unchanged by unmapped writes", A_PRESC, P);
@@ -1879,6 +1919,9 @@ module acc_tb #(
         // wrapper's own registers never inserted a wait state
         chk(n_slverr == 0, "in the whole test: no PSLVERR", "0", $sformatf("%0d", n_slverr));
         chk(n_wrap_waits == 0, "in the whole test: no wait state outside the RTC window", "0", $sformatf("%0d", n_wrap_waits));
+        if (NADC > 1)
+            chk(n_lane_bad == 0, $sformatf("in the whole test: in every sample word read (%0d) each other lane holds its own converter's code", n_lane_words),
+                "0 wrong lanes", $sformatf("%0d", n_lane_bad));
         $display("=== ACC %s: %0d PASSED, %0d FAILED ===", tname, n_pass, n_fail);
         $finish;
     end

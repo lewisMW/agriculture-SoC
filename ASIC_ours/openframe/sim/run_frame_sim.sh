@@ -58,8 +58,11 @@ if grep -a -q -E "will not fit in region|region .* overflowed by" "$RUN/make_sw.
 python3 "$SD/../sw/mkflashimg.py" "$RUN/sw/of_logger_sim/image.hex" --hex "$RUN/flash_logger.hex" \
     || { echo "no flash image (see $RUN/make_sw.log)"; exit 2; }
 
-# the data memory's instance in this netlist (its first word is set at time 0)
+# the block of the data memory that holds its first word, in this netlist (the word is
+# set at time 0): the one 256-word block, or the lower of two 128-word blocks
 DMEM="$(grep -o -E '^ *DFFRAM256x32 +\\[^ ]*region_dmem_0[^ ]* ' "$NET/$TOP.sim.v" | head -1 | awk '{print $2}')"
+[ -n "$DMEM" ] || DMEM="$(grep -o -E '^ *DFFRAM128x32 +\\[^ ]*region_dmem_0[^ ]*ram_lo[^ ]* ' "$NET/$TOP.sim.v" | head -1 | awk '{print $2}')"
+[ -n "$DMEM" ] || echo "    note: no data-memory block with word 0 in this netlist (flip-flops?): the word is not set at time 0"
 { echo "\`default_nettype wire"
   [ -n "$DMEM" ] && printf '`define FRAME_DMEM u_frame.user_project.%s \n' "$DMEM"; } > "$RUN/frame_defs.v"
 # spiflash_model.v includes the paths file of run_gl_sim.sh (for a monitor not used here)

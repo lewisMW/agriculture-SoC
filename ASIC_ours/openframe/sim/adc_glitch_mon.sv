@@ -41,6 +41,9 @@ module adc_glitch_mon (
       if (s.substr(k, k + 6) == "g_adc[1") inst = 1;
       else if (s.substr(k, k + 6) == "g_adc[2") inst = 2;
       else if (s.substr(k, k + 6) == "g_adc[3") inst = 3;
+    // a second sensing peripheral's converters (g_adc2nd.sensor2_wrapper): adc4, adc5
+    for (int k = 0; k + 14 < s.len(); k++)
+      if (s.substr(k, k + 14) == "sensor2_wrapper") begin inst = inst + 4; break; end
     me = $sformatf("adc%0d", inst);
     runt_ns = 5.0;
     maxprint = 12;
