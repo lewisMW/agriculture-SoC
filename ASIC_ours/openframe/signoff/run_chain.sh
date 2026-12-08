@@ -18,6 +18,7 @@
 #   antenna  antenna_adc.py, adc_macro_gds_check.py               5-9 min / 5.3 GB  ANTENNA_ADC: PASS (KNOWN COUNT PASS, MACROS as expected); ADC_MACRO_GDS: PASS
 #   antchip  run_antenna_chip.sh, the whole chip                  17-25 min / 3 GB ANTENNA_CHIP_JUDGE: PASS (nothing in our routing; the blocks' recorded items exactly; no memory block's item over MEMORY_LIMIT_FACTOR, default 2, times its limit). ANTENNA_JOBS=4: its four stage groups side by side, about 3 GB each
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
+#   ffscan   ffscan_struct_check.py on scan's netlist (run by scan, in a tree that has the script)   seconds   FFSCAN_STRUCT: PASS (the flip-flop memories on or off the scan chains as the build's records say: off: no memory clock gate has a test enable, no storage flop is on a chain; on: every gate's test enable comes from the chip's one scan enable, every storage flop is on a chain behind its gate)
 #   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=<n> mismatches=0 x=0 (Icarus on PATH)
 #   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS (one run of the bench per sensing peripheral)
@@ -174,7 +175,13 @@ for s in $STEPS; do case $s in
   antchip) run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
   antjudge) [ -f "$O/antchip.out" ] && mv "$O/antchip.out" "$O/antchip.out.first-$(date +%H%M%S)"
            ANTENNA_JUDGE_ONLY=1 run antchip signoff/run_antenna_chip.sh $GDS $O/antenna_chip ;;
-  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB ;;
+  scan)    TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_XCELIUM="$(lk xcelium)" run scan signoff/run_scan_check.sh $O/scan $DB
+           [ -f signoff/ffscan_struct_check.py ] && judge ffscan python3 signoff/ffscan_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v --expect "$(python3 signoff/build_config.py ffscan)" --off-chain u_nanosoc_chip_cfg/ ;;
+  ffscan)  if [ -f signoff/ffscan_struct_check.py ]; then
+               judge ffscan python3 signoff/ffscan_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v --expect "$(python3 signoff/build_config.py ffscan)" --off-chain u_nanosoc_chip_cfg/
+           else
+               echo "ffscan: this tree has no signoff/ffscan_struct_check.py (it comes with the switch OF_HARDEN_FF_SCAN): nothing run" | tee -a "$O/status"
+           fi ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
   reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
