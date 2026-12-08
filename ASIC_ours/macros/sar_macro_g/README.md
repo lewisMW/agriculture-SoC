@@ -81,7 +81,13 @@ reference the lifted plates sit at the comparator's floor.
   its bit 7 has risen) and the code reads up to 2 LSB low at the sf corner.
 - Calibration: as for `sar_macro_hv`, with both inputs at a common mode where
   the plain comparator works (0.8 V or more). The lift does nothing while
-  `sample` is high, so its setting does not matter during calibration.
+  `sample` is high, so its setting does not matter during calibration. **Use a
+  pad level near the one the lifted plates will have (0.9 V for inputs at
+  ground with `lift` = 1x), not higher:** the trim is a capacitive imbalance
+  in a dynamic comparator, and what it cancels depends on the common mode. A
+  trim found at 1.2 V leaves one code at 0.89 V (the run of the macro with
+  the zero on this core, `../sar_macro_zg/README.md`; that macro can read the
+  remainder with its zero, this one cannot).
 
 ## How it works
 
