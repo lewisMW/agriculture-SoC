@@ -6,6 +6,7 @@
 #                 [--fsm <file>] [--rtc <file>] [--wrap <file>]
 #                 [--add <file>]... [--run <dir>] [--only <test,test,...>]
 #                 [--list] [--label <text>] [--no-existing] [--jobs <n>] [--clean]
+#                 [--nadc <n>]
 #
 # Builds the peripheral (module adc_apb_wrapper_rev2 and everything under it)
 # from the RTL of <worktree>. --config picks the files (agriculture_soc_main/):
@@ -21,6 +22,9 @@
 #   ref2026  the modules written in 2026: FSM/wrapper_control_2.v,
 #            Wrapper/adc_apb_wrapper_rev2.v, RTC/rtc_control_2.v + the licensed
 #            block. Expected: everything passes.
+# --nadc <n> builds the peripheral with NUM_ADC_INSTANCES = <n> converters (default: the
+# module's own default, one). The tests drive and read converter 0, lane 0 of each sample
+# word; the other converters convert their model's default input into the other lanes.
 # The options below put other files in place of the configuration's:
 #   --fsm   the state machine (module wrapper_control_2)
 #   --rtc   the RTC control (module rtc_control_2)
@@ -70,7 +74,7 @@ AGRI="$WT/agriculture_soc_main"
 FSM=""; RTC=""; WRAP=""; CONFIG=present
 FIFO="$AGRI/FIFO/fifo_apb_adc.v"
 RUN="${ACC_RUN:-$PWD/acc_run}"
-ONLY=""; LIST=0; LABEL=""; EXISTING=1; CLEAN=0
+ONLY=""; LIST=0; LABEL=""; EXISTING=1; CLEAN=0; NADC=""
 ADD=()
 JOBS="${JOBS:-2}"
 VERILATOR="${VERILATOR:-verilator}"
@@ -93,6 +97,7 @@ while [ $# -gt 0 ]; do
         --only) ONLY="$2"; shift ;;
         --label) LABEL="$2"; shift ;;
         --jobs) JOBS="$2"; shift ;;
+        --nadc) NADC="$2"; shift ;;
         --no-existing) EXISTING=0 ;;
         --clean) CLEAN=1 ;;
         --list) LIST=1 ;;
@@ -135,7 +140,7 @@ esac
 for f in "$FSM" "$RTC" "$WRAP" "$FIFO" ${ADD[@]+"${ADD[@]}"}; do
     [ -f "$f" ] || { echo "acceptance.sh: no file $f"; exit 2; }
 done
-[ -n "$LABEL" ] || LABEL="$CONFIG"
+[ -n "$LABEL" ] || LABEL="$CONFIG${NADC:+, $NADC converters}"
 
 # The tests of acc_tb.sv, in run order (names as in its case statement)
 ACC_TESTS=(regmap_reset regmap_rw strobes addr_alias poll_sequence alarm_change
@@ -304,6 +309,8 @@ skip_all() {   # skip_all <reason> <names...>
 
 PL_FLAGS=()
 [ -n "$RTC_IP" ] && PL_FLAGS=("-I$RTC_IP")
+NADC_FLAGS=()                      # for the builds of acc_tb only
+[ -n "$NADC" ] && NADC_FLAGS=("-GNADC=$NADC")
 PERIPH_OK=1
 if [ "$RTC_IP_STATE" = "needed but ARM_IP_LIBRARY_PATH does not hold it" ]; then PERIPH_OK=0; fi
 
@@ -312,7 +319,7 @@ sel=(); for t in "${ACC_TESTS[@]}"; do want "$t" && sel+=("$t"); done
 if [ ${#sel[@]} -gt 0 ]; then
     if [ $PERIPH_OK = 0 ]; then
         skip_all "needs the licensed RTC block" "${sel[@]/#/acc:}"
-    elif build acc16 acc_tb -GAW=16 ${PL_FLAGS[@]+"${PL_FLAGS[@]}"} -- "$HERE/acc_tb.sv" "${SENS[@]}" ${RTC_IP_FILES[@]+"${RTC_IP_FILES[@]}"}; then
+    elif build acc16 acc_tb -GAW=16 ${NADC_FLAGS[@]+"${NADC_FLAGS[@]}"} ${PL_FLAGS[@]+"${PL_FLAGS[@]}"} -- "$HERE/acc_tb.sv" "${SENS[@]}" ${RTC_IP_FILES[@]+"${RTC_IP_FILES[@]}"}; then
         for t in "${sel[@]}"; do run_acc "$RUN/obj_acc16/Vacc16" acc "$t"; done
     else
         for t in "${sel[@]}"; do report FAIL "acc:$t" ": build failed (above)"; done
@@ -323,7 +330,7 @@ sel=(); for t in "${AW12_TESTS[@]}"; do want "$t" && sel+=("$t"); done
 if [ ${#sel[@]} -gt 0 ]; then
     if [ $PERIPH_OK = 0 ]; then
         skip_all "needs the licensed RTC block" "${sel[@]/#/acc12:}"
-    elif build acc12 acc_tb -GAW=12 ${PL_FLAGS[@]+"${PL_FLAGS[@]}"} -- "$HERE/acc_tb.sv" "${SENS[@]}" ${RTC_IP_FILES[@]+"${RTC_IP_FILES[@]}"}; then
+    elif build acc12 acc_tb -GAW=12 ${NADC_FLAGS[@]+"${NADC_FLAGS[@]}"} ${PL_FLAGS[@]+"${PL_FLAGS[@]}"} -- "$HERE/acc_tb.sv" "${SENS[@]}" ${RTC_IP_FILES[@]+"${RTC_IP_FILES[@]}"}; then
         for t in "${sel[@]}"; do run_acc "$RUN/obj_acc12/Vacc12" acc12 "$t"; done
     else
         for t in "${sel[@]}"; do report FAIL "acc12:$t" ": build failed (above)"; done
