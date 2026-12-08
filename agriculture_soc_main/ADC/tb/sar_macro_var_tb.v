@@ -16,6 +16,12 @@
 //      give no decision without the lift (the plain cell, and the lift cell at
 //      00), a right one with the lift at 01 and 1x, and a right one without the
 //      lift at a long half period; with CM_LAW 0 the lift changes nothing.
+//   O  sar_macro_z, the cases of the cell's author: the enable 5 ns before or
+//      after sample at the rising and at the falling edge (a build's skew), in
+//      all four orders, for a normal and for a zero sampling; the sampling
+//      counts after them; the trim stepped during a held zero sampling (what
+//      the calibration with the zero does); an enable pulsing while sample is
+//      low.
 //   G  when the lift pins act: a change during a conversion is ignored until
 //      the next sampling; a change while sample is high or within 30 ns of
 //      its falling edge is counted, reported, and spoils that conversion (X).
@@ -27,7 +33,7 @@ module sar_macro_var_tb;
     reg  [7:0] ctlp = 8'h80, ctln = 8'h7f;
     reg  [4:0] ta = 5'd16, tb = 5'd16;
     reg  [1:0] lift = 2'b00;
-    integer    g_miss;
+    integer    g_miss, od, on0, oz0, oe0, om0, ob0;
     wire       qz, qzd, qh, ql;
     integer    np = 0, nf = 0;
 `ifdef USE_POWER_PINS
@@ -188,6 +194,47 @@ module sar_macro_var_tb;
         check(ul.n_lift_bad == 2 && ql === 1'b1, "G7 lift changed 40 ns after sample fell: in time, not counted, this conversion keeps lift 01");
         clk = 1'b0; #400;
         ul.u_core.cm_law = 0;
+        // ---------------------------------------------------------------- O
+        // every order of the edges: the enable 5 ns before (-) or after (+) sample at the rising
+        // and at the falling edge. od[0]: it rises after sample (else before); od[1]: it falls after
+        set_vos(-0.005); #100;
+        on0 = uz.n_norm; oz0 = uz.n_zero; oe0 = uz.n_neither; om0 = uz.n_mixed; ob0 = uz.n_both;
+        for (od = 0; od < 4; od = od + 1) begin : orders
+            set_in(1.05, 0.75);
+            if (od[0]) begin sample = 1'b1; #5; samplep = 1'b1; end else begin samplep = 1'b1; #5; sample = 1'b1; end
+            #50;
+            if (od[1]) begin sample = 1'b0; #5; samplep = 1'b0; end else begin samplep = 1'b0; #5; sample = 1'b0; end
+            #50; clk = 1'b1; #10;
+            check(qz === 1'b1, "O1 samplep 5 ns before/after sample at either end: a normal sampling of +0.3 V");
+            clk = 1'b0; #40;
+            set_in(1.05, 0.75);
+            if (od[0]) begin sample = 1'b1; #5; samplez = 1'b1; end else begin samplez = 1'b1; #5; sample = 1'b1; end
+            #50;
+            if (od[1]) begin sample = 1'b0; #5; samplez = 1'b0; end else begin samplez = 1'b0; #5; sample = 1'b0; end
+            #50; clk = 1'b1; #10;
+            check(qz === 1'b0, "O2 samplez 5 ns before/after sample at either end: a zero (the -5 mV offset decides), not the +0.3 V input");
+            check(qzd === 1'b1, "O2n the cell with the dead pin still has the +0.3 V of the sampling before");
+            clk = 1'b0; #40;
+        end
+        check(uz.n_norm == on0 + 4 && uz.n_zero == oz0 + 4 && uz.n_neither == oe0 && uz.n_mixed == om0 && uz.n_both == ob0,
+              "O3 eight good samplings counted: 4 normal, 4 zero, nothing else");
+        // the calibration with the zero: sample and samplez held high, the comparator clocked, the trim stepped
+        set_in(1.05, 0.75); sample = 1'b1; samplez = 1'b1; #50; clk = 1'b1; #10;
+        check(qz === 1'b0, "C1 held in the zero sampling: the -5 mV offset decides (vn side)");
+        clk = 1'b0; #40; ta = 5'd31; tb = 5'd0; #10; clk = 1'b1; #10;
+        check(qz === 1'b1, "C2 the trim stepped to the vp side: the decision follows it, the +0.3 V input does not show");
+        clk = 1'b0; #40; ta = 5'd0; tb = 5'd31; #10; clk = 1'b1; #10;
+        check(qz === 1'b0, "C3 the trim stepped to the vn side: the decision follows");
+        check(qh === 1'b1, "C3n the plain cell beside it sees the +0.3 V input through the same trim");
+        clk = 1'b0; #40; ta = 5'd16; tb = 5'd16; #10; sample = 1'b0; samplez = 1'b0; #50; clk = 1'b1; #10;
+        check(qz === 1'b0 && uz.n_zero == oz0 + 5, "C4 after it the plates hold the zero");
+        clk = 1'b0; #40;
+        // an enable outside a sampling changes nothing
+        set_in(0.75, 1.05); samplep = 1'b1; #50; samplep = 1'b0; #50; samplez = 1'b1; #50; samplez = 1'b0; #50; clk = 1'b1; #10;
+        check(qz === 1'b0 && uz.n_norm == on0 + 4 && uz.n_zero == oz0 + 5 && uz.n_neither == oe0,
+              "E1 samplep or samplez pulsing while sample is low: no sampling, nothing counted, the held zero stays");
+        clk = 1'b0; #40;
+        set_vos(0.0);
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end
