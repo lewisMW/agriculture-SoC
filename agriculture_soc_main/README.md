@@ -34,6 +34,32 @@ forward to today's function, in place, and both chips build them again.
 | `RTC/rtc_control.v` | `rtc_control` | the first team's RTC control (2025): its own seconds counter, match and interrupt; two marked one-line edits | the open SoC, under `RTC/rtc_control_v1core.v` |
 | `RTC/rtc_control_v1core.v` | `rtc_control_2` | 2026: the control unit the first team's RTC control was designed to be driven by (period, re-arm, resets, clock-domain discipline, APB passthrough); no licensed block | the open SoC |
 | `FIFO/fifo_apb_adc.v` | `fifo_apb_adc` | the first team's FIFO (2025), with later fixes | both chips |
+| `Wrapper/adc_apb_wrapper_2nd.v`, `ADC/sar_adc_2nd.v` | `adc_apb_wrapper_2nd`, `sar_adc_2nd` | 8 Dec 2026: copies of `Wrapper/adc_apb_wrapper_rev1.v` and `ADC/sar_adc.v` under other module names, written by `Wrapper/mk_2nd.py` (never edited by hand) | the present chip's second sensing peripheral, when it is built with one (below) |
+| `Wrapper/sens_apb_split.v` | `sens_apb_split` | 8 Dec 2026: the block that lets two peripherals share the subsystem's APB port | the same |
+
+## The second sensing peripheral
+
+The present chip can be built with a second sensing peripheral beside the first (`accelerator_subsystem`,
+parameter `ADC2ND`; the chip's switch `OF_HARDEN_ADC2ND`): two more converters, each on an input pair of its
+own, with its own registers, FIFO, state machine, RTC and ADC clock, at offset `0x1000` of the subsystem's
+address range, and with no converter enabled at reset. It is the first peripheral's logic line for line: its
+two modules are copies of the first's wrapper and ADC logic under other names, so that not one line of the
+first has to change. `Wrapper/mk_2nd.py` writes the copies and says in its header what differs (the module
+names, the macro of each converter, converter 1's own input pair, a parameter for the reset value of the
+enables) and why copies are needed (a macro's cell cannot follow a parameter without renaming the instance
+the constraints and the physical flow know).
+
+**Change `ADC/sar_adc.v` or `Wrapper/adc_apb_wrapper_rev1.v`, then run `python3 Wrapper/mk_2nd.py`** and commit
+the copies with the change. `make verify` fails while a copy is stale (step `second_src`).
+
+| Command | What it shows |
+|---|---|
+| `make -C Wrapper check2nd` | the copies in the tree are what `mk_2nd.py` writes from the sources |
+| `make -C Wrapper second` | both peripherals behind one APB port as the subsystem holds them, the first peripheral alone beside them (`Wrapper/sens_2nd_tb.sv`, 2ND-1..7): the second's reset values, that it does nothing until enabled, the address window, six converters on six inputs, the input pairs at the macros' pins, its own interrupt, its wait states reaching the bridge, and in every cycle of the run the first peripheral's state and bus answers equal to the first alone |
+| `make -C Wrapper second-neg` | the same bench on six changed designs (`Wrapper/second_neg.sh`): each must fail |
+| `make -C Wrapper multi2nd` | the multi-converter bench as it is, on the second peripheral's modules, with 1 and 2 converters: the same counts as `make -C Wrapper multi` |
+| `make -C Wrapper equiv2nd` | the first peripheral's wrapper and the second's side by side on the same inputs (the benches of `make -C Wrapper equiv`), with 1 and 2 converters: every output and 21 registers twice a cycle |
+| `make -C Wrapper lec2nd LEC=<Conformal lec>` | Conformal (`Wrapper/lec_2nd.sh`): the second's wrapper equivalent to the first's at its default parameters (its converters off at reset: the enable flops and nothing else differ); the second's ADC logic equivalent to the first's with both input pairs on the same nets, and with separate pairs different in converter 1's macro alone; with `SUB_GOLDEN` and `SUB_GENDEF` set, the subsystem without the second peripheral equivalent to the subsystem before it existed, and with it different only in what the bridge reads back and in the second's interrupt output (every input of the first peripheral unchanged) |
 | `Dummy/dummy_amux.v`, `dummy_pll.v` | as named | the first team's stand-ins | both chips (no gates) |
 
 The file names of the first team's files were kept although the modules in them
