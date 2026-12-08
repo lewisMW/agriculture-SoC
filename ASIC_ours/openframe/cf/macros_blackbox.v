@@ -157,3 +157,37 @@ module sar_macro_z_r (clk, ctln, ctlp, latch_out, sample, samplep, samplez, trim
   inout vref;
   inout vssa;
 endmodule
+
+// sar_macro_g: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_g (clk, ctln, ctlp, latch_out, lift, sample, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
+
+// sar_macro_g_r: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_g_r (clk, ctln, ctlp, latch_out, lift, sample, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
