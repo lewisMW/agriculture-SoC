@@ -48,6 +48,13 @@
 //          other up when its bit changes; released, it has the bit.
 //   AUX-7  a system reset in the middle of a zero sampling: both enables only
 //          fall; afterwards the macros are as out of reset.
+//   AUX-8  (only with +aux_cal, which make aux2nd-model gives: the bench's own
+//          cell has no zero while a calibration keeps sample high) a
+//          calibration IN PLACE, the sensor connected: with the zero bit set it
+//          cancels an offset put into the comparator's model (a zero reads
+//          mid-scale again, a normal conversion its own code, the trim not at
+//          an end stop); the same calibration with the bit clear, on the live
+//          input, runs the trim to an end stop.
 // Ends with "=== SENS-2ND-AUX: P PASSED, F FAILED ===". Changed designs that
 // must fail it: aux_neg.sh (make aux2nd-neg).
 // make aux2nd-model builds the same bench with the macros' OWN cells, on their
@@ -98,7 +105,8 @@ endmodule
 
 module sens_2nd_aux_tb;
     localparam logic [11:0]
-        A_STATUS = 12'h004, A_MEAS_LO = 12'h00C, A_PLL = 12'h100, A_TRIG = 12'h108, A_CLKDIV = 12'h110,
+        A_STATUS = 12'h004, A_MEAS_LO = 12'h00C, A_PLL = 12'h100, A_TRIG = 12'h108, A_CAL = 12'h10C, A_CLKDIV = 12'h110,
+        A_TRIMB = 12'h134,
         A_INST_EN = 12'h11C, A_INST_RST = 12'h124, A_FCLR = 12'h220, A_ALARM = 12'h224, A_RTCCTRL = 12'h228;
     localparam logic [2:0] F_IDLE = 3'd0, F_TMO = 3'd7;
     localparam int SLOW = 40;                   // adc_clkdiv of the slow phases: an ADC clock period of 80 PCLK
@@ -241,6 +249,16 @@ module sens_2nd_aux_tb;
         cyc(2);
     endtask
     function automatic bit mid(input logic [7:0] c); return c == 8'h7F || c == 8'h80; endfunction
+    // one calibration of converter 0 as the board note has it (C2): the level, one trigger, the sample, the level
+    // off, the ADC idle (it runs a second one after the trigger), one more conversion
+    task automatic calibrate0(output bit ok);
+        logic [31:0] w;
+        wr(A_CAL, 32'h1); wr(A_TRIG, 32'h1);
+        take(w, ok);
+        wr(A_CAL, 32'h0);
+        wait_adc_idle();
+        conv(w, ok);
+    endtask
 
     // ----------------------------------------------------------------- tests
     logic [31:0] r;
@@ -411,6 +429,38 @@ module sens_2nd_aux_tb;
         rd(A_PLL, r); check(r == 32'h0, "AUX-7 pll_control is 0 again");
         conv(r, ok);
         check(ok && r[7:0] == ref0 && r[15:8] == ref1, $sformatf("AUX-7 the first conversion after it is normal (0x%08h)", r));
+
+        // --------------------------------------------------------------- AUX-8
+        if ($test$plusargs("aux_cal")) begin
+            automatic logic [31:0] t0, t1, t2;
+            automatic logic [7:0]  zb;
+            $display("--- AUX-8 a calibration in place with the zero bit set cancels the converter's own offset ---");
+            wait_adc_idle();
+            rd(A_TRIMB, t0);
+            uut.u_adc.u_afe.u_core.vos = 0.021;         // 21 mV in converter 0's comparator: 1.5 LSB, inside the trim's range
+            wr(A_PLL, 32'h1); conv(r, ok); zb = r[7:0];
+            check(ok && zb > 8'h80 && !mid(zb), $sformatf("AUX-8 before: a zero reads the offset, not mid-scale (0x%02h)", zb));
+            calibrate0(ok);                             // the zero bit is set: the sensor's 0.907 V stay connected
+            rd(A_TRIMB, t1);
+            check(ok, "AUX-8 the calibration with the zero bit set ends");
+            conv(r, ok);
+            check(ok && mid(r[7:0]), $sformatf("AUX-8 after it a zero reads mid-scale (0x%02h)", r[7:0]));
+            check(t1[4:0] != t0[4:0] && t1[4:0] != 5'd0 && t1[4:0] != 5'd31,
+                  $sformatf("AUX-8 the trim moved and is not at an end stop (adc_trimb lane 0: %0d before, %0d after)", t0[4:0], t1[4:0]));
+            wr(A_PLL, 32'h0); conv(r, ok);
+            check(ok && r[7:0] == ref0 && r[15:8] == ref1,
+                  $sformatf("AUX-8 and a normal conversion reads its input's code again, the offset gone (0x%08h)", r));
+            // the same calibration with the zero bit clear: on the live input
+            calibrate0(ok);
+            rd(A_TRIMB, t2);
+            check(t2[4:0] == 5'd0 || t2[4:0] == 5'd31,
+                  $sformatf("AUX-8 control: calibrated on the live input (the bit clear) the trim runs to an end stop (%0d)", t2[4:0]));
+            $display("INFO AUX-8 adc_trimb lane 0: %0d at reset, %0d after the calibration with the zero, %0d after one on the live input",
+                     t0[4:0], t1[4:0], t2[4:0]);
+            // as found: no offset, and the trim of a true zero
+            uut.u_adc.u_afe.u_core.vos = 0.0;
+            wr(A_PLL, 32'h1); calibrate0(ok); wr(A_PLL, 32'h0); cyc(6 * 2 * SLOW);
+        end
 
         // ------------------------------------------------------------- summary
         cyc(20);
