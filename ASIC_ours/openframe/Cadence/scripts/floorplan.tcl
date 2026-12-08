@@ -215,30 +215,72 @@ for {set _i 0} {$_i < [llength $_mems]} {incr _i} {
 }
 puts "floorplan.tcl: [llength $_mems] memory blocks placed, no two overlapping"
 
-# The ADC macros, one per instance (config.tcl's adc_instances and adc_macros):
-# instance 0 is .../u_adc/u_afe, instance i > 0 .../u_adc/g_adc[i].u_afe.
-# adc_insts and adc_names list them by instance number; sar_afe_inst and
-# sar_afe_name stay instance 0's.
-set adc_insts {}
+# The ADC macros. They are found in the netlist by their cell (config.tcl's
+# adc_macro_set) and grouped by the sar_adc instance they belong to, which is the
+# macro's name less its last part: <sar_adc>u_afe is that sar_adc's converter 0,
+# <sar_adc>g_adc[i].u_afe its converter i (<sar_adc> ends in / where synthesis kept
+# the level, in _ where it flattened it). One sar_adc per sensing peripheral: the
+# first peripheral (.../sensor_wrapper/u_adc) has four converters; with six
+# converters (8 Dec) a second peripheral in the accelerator subsystem
+# (.../g_adc2nd.sensor2_wrapper/u_adc) has two more.
+# config.tcl's adc_periphs names the peripherals' wrapper instances in order with
+# their numbers of converters; the groups found here have to be those. The macros
+# are then numbered through, the first peripheral's first: adc_insts and adc_names
+# list them by that number k (k = 0 to 3 the first peripheral's converters 0 to 3,
+# as before; 4 and 5 the second's 0 and 1), adc_periph_of(k) and adc_conv_of(k) say
+# which peripheral and converter k is. sar_afe_inst and sar_afe_name stay k = 0's.
+array unset _adc_grp
 foreach _i [get_db insts -if ".base_cell.name == [join $adc_macro_set { || .base_cell.name == }]"] {
     set _n [get_db $_i .name]
-    if {[regexp {g_adc\[([0-9]+)\]\.u_afe$} $_n -> _k]} {
-    } elseif {[string match */u_afe $_n] || [string match *_u_afe $_n]} {
+    if {[regexp {^(.*)g_adc\[([0-9]+)\]\.u_afe$} $_n -> _pfx _k]} {
+        if {$_k == 0} { error "floorplan.tcl: ADC macro $_n: g_adc\[0\]" }
+    } elseif {[regexp {^(.*[/_])u_afe$} $_n -> _pfx]} {
         set _k 0
     } else {
-        error "floorplan.tcl: ADC macro $_n is not u_adc/u_afe or u_adc/g_adc\[i\].u_afe"
+        error "floorplan.tcl: ADC macro $_n is not <sar_adc>/u_afe or <sar_adc>/g_adc\[i\].u_afe"
     }
-    if {[info exists _adc_by($_k)]} { error "floorplan.tcl: two ADC macros of instance $_k" }
-    set _adc_by($_k) $_i
+    if {[info exists _adc_grp($_pfx,$_k)]} { error "floorplan.tcl: two ADC macros are converter $_k of $_pfx" }
+    set _adc_grp($_pfx,$_k) $_i
+    lappend _adc_grp(of,$_pfx) $_k
 }
-for {set _k 0} {$_k < $adc_instances} {incr _k} {
-    if {![info exists _adc_by($_k)]} { error "floorplan.tcl: no ADC macro of instance $_k ([array size _adc_by] found, config.tcl has $adc_instances)" }
-    set _cell [get_db $_adc_by($_k) .base_cell.name]
-    if {$_cell ne [lindex $adc_macros $_k]} { error "floorplan.tcl: instance $_k is a $_cell, config.tcl's adc_macros says [lindex $adc_macros $_k]" }
-    lappend adc_insts $_adc_by($_k)
+# each sar_adc found, by the wrapper instance its name ends with (the longest of
+# config.tcl's names that fits: <wrapper>/u_adc/ or, flattened, <wrapper>_u_adc/;
+# the second peripheral's is g_adc2nd.sensor2_wrapper, a generate block's instance)
+array unset _adc_pfx_of
+foreach _key [array names _adc_grp of,*] {
+    set _pfx [string range $_key 3 end]
+    set _best ""
+    foreach {_w _nw} $adc_periphs {
+        set _wre [regsub -all {[^A-Za-z0-9_]} $_w {\\&}]
+        if {[regexp "(^|\[/_.\])${_wre}\[/_\]u_adc\[/_\]\$" $_pfx] && [string length $_w] > [string length $_best]} { set _best $_w }
+    }
+    if {$_best eq ""} { error "floorplan.tcl: the ADC macros under $_pfx ([llength $_adc_grp($_key)]) belong to none of the sensing peripherals config.tcl's adc_periphs names ($adc_periphs)" }
+    if {[info exists _adc_pfx_of($_best)]} { error "floorplan.tcl: two sar_adc instances fit the wrapper name $_best: $_adc_pfx_of($_best) and $_pfx" }
+    set _adc_pfx_of($_best) $_pfx
 }
-if {[array size _adc_by] != $adc_instances} { error "floorplan.tcl: [array size _adc_by] ADC macros, config.tcl has $adc_instances" }
-array unset _adc_by
+set adc_insts {}
+array unset adc_periph_of
+array unset adc_conv_of
+set _p 0
+foreach {_w _nw} $adc_periphs {
+    if {![info exists _adc_pfx_of($_w)]} { error "floorplan.tcl: no ADC macro of the sensing peripheral $_w in the netlist (found: [array get _adc_pfx_of]); config.tcl's adc_2nd ($adc_2nd) and what the RTL built must agree" }
+    set _pfx $_adc_pfx_of($_w)
+    if {[llength $_adc_grp(of,$_pfx)] != $_nw} { error "floorplan.tcl: [llength $_adc_grp(of,$_pfx)] ADC macros under $_pfx, config.tcl's adc_periphs says $_nw" }
+    for {set _c 0} {$_c < $_nw} {incr _c} {
+        if {![info exists _adc_grp($_pfx,$_c)]} { error "floorplan.tcl: no ADC macro of converter $_c under $_pfx" }
+        set _k [llength $adc_insts]
+        set _cell [get_db $_adc_grp($_pfx,$_c) .base_cell.name]
+        if {$_cell ne [lindex $adc_macros $_k]} { error "floorplan.tcl: ADC macro $_k (peripheral $_w, converter $_c) is a $_cell, config.tcl's adc_macros says [lindex $adc_macros $_k]" }
+        lappend adc_insts $_adc_grp($_pfx,$_c)
+        set adc_periph_of($_k) $_p
+        set adc_conv_of($_k) $_c
+    }
+    incr _p
+}
+if {[llength $adc_insts] != [llength $adc_macros]} { error "floorplan.tcl: [llength $adc_insts] ADC macros, config.tcl has [llength $adc_macros]" }
+set adc_n_macros [llength $adc_insts]
+array unset _adc_grp
+array unset _adc_pfx_of
 set adc_names [get_db $adc_insts .name]
 set sar_afe_inst [lindex $adc_insts 0]
 set sar_afe_name [lindex $adc_names 0]
@@ -289,6 +331,27 @@ set ADC_X_SKIP {0 0 5 0}       ;# extra 40 um pitches left of instance k's right
 # The halo is 9.6 um, less than the ring: cells may be placed under the ring, where
 # the grid's met4 stripes are blocked and the rails have no via stack (for up to
 # 464 um in the rows directly above and below each macro).
+#
+# A second row (8 Dec, six converters). The row above has no room for a fifth macro
+# with its rings (437 um) and its input stems' band (24 um): beside the four it has
+# 416 um on the left (between the vssd2 risers of the left margin, to x 175.25, and
+# instance 3's stems, from x 593.25), 125 um between instances 3 and 2 and between 1
+# and 0, and 256 um between 2 and 1 (363 um less the vssd2 risers of bands 40/41 and
+# instance 1's stems); making room would move instances 1 to 3 and their routes. So
+# the second peripheral's macros stand BELOW one of the row (adc_above(k) = j, set
+# below from ADC_BELOW_OF: instance k under instance j), at the same x (the grid's
+# bands then stand to it as they do to j), its top ADC_ROW_DROP lower. ADC_ROW_DROP
+# is a whole number of the grid's met5
+# pitches (40 um) and leaves, between the upper macro's rings and the lower one's, a
+# free met5 band 20 um from both for the lower macro's input trunk (800 um: rings
+# y 2688.40-3400.92 under 3488.40-4200.92, band 84 at y 3438.43-3458.43;
+# adc_inputs.tcl finds the band and stops if there is none). power_plan.tcl joins the
+# lower macro's three rings to the upper one's by extending the rings' met4 sides
+# across the gap, which is why the two must have the same width; the grid's met4
+# stripes are kept out of the gap. Below instances 1 and 0 the core is free of memory
+# blocks from y 2331 up (checked below against whatever blocks are placed).
+set ADC_BELOW_OF {top 1 right 0}   ;# a second-row macro whose pads are on this edge stands under this instance
+set ADC_ROW_DROP 800.0
 set sar_afe_x 2701.12
 set ADC_TOP   4129.32
 set ADC_RING_EXT 71.6          ;# power_plan.tcl's three 20 um rings, 4.8 apart, 2 um off
@@ -297,25 +360,71 @@ proc adc_cell_size {inst} {
     lassign [lindex [get_db $inst .base_cell.bbox] 0] x1 y1 x2 y2
     return [list [expr {$x2 - $x1}] [expr {$y2 - $y1}]]
 }
-set _top $ADC_TOP
+# the macros on the core call their inputs vp/vn, the old sar_afe vinp/vinn
+proc adc_vin_pins {inst} {
+    if {[llength [get_db $inst .pins */vp]] == 1} { return {vp vn} }
+    return {vinp vinn}
+}
+# The second row: every macro that is not of the first peripheral. Which of the row's
+# macros it stands under goes by the edge its own input pads are on (ADC_BELOW_OF),
+# read from the netlist: its first input's net is a pad's analog_io port, whose pin
+# is met2 on the top edge or met3 on the right edge. So the macro fed from pads 10/11
+# (right edge) stands under instance 0, beside those pads, and the one fed from pads
+# 22/23 (top edge) under instance 1, whichever converter of the second peripheral
+# the RTL gives which pair.
+array unset adc_above
+lassign [lindex [get_db current_design .bbox] 0] _fx1 _fy1 _fx2 _fy2
+for {set _k 0} {$_k < $adc_n_macros} {incr _k} {
+    if {$adc_periph_of($_k) == 0} continue
+    set _inst [lindex $adc_insts $_k]
+    set _net [get_db [get_db $_inst .pins */[lindex [adc_vin_pins $_inst] 0]] .net.name]
+    set _port [get_db ports $_net]
+    if {[llength $_port] != 1} { error "floorplan.tcl: ADC macro $_k's input net $_net is not a port's own net" }
+    set _edge ""
+    foreach _ls [get_db $_port .physical_pins.layer_shapes] {
+        lassign [lindex [get_db $_ls .shapes.rect] 0] _qx1 _qy1 _qx2 _qy2
+        if {[get_db $_ls .layer.name] eq "met2" && $_qy1 >= $_fy2 - 1.0} { set _edge top }
+        if {[get_db $_ls .layer.name] eq "met3" && $_qx1 >= $_fx2 - 1.0} { set _edge right }
+    }
+    if {![dict exists $ADC_BELOW_OF $_edge]} { error "floorplan.tcl: ADC macro $_k's input $_net has no pin on the top or the right edge: no place for it in the second row" }
+    set _j [dict get $ADC_BELOW_OF $_edge]
+    foreach _q [array names adc_above] { if {$adc_above($_q) == $_j} { error "floorplan.tcl: ADC macros $_q and $_k would both stand under instance $_j (their pads are both on the $_edge edge)" } }
+    if {$_j >= $adc_n_macros || $adc_periph_of($_j) != 0} { error "floorplan.tcl: ADC_BELOW_OF puts macro $_k under instance $_j, which is not of the first peripheral" }
+    set adc_above($_k) $_j
+}
 set _x $sar_afe_x
-for {set _k 0} {$_k < $adc_instances} {incr _k} {
+set _adc_x {}
+for {set _k 0} {$_k < $adc_n_macros} {incr _k} {
     set _inst [lindex $adc_insts $_k]
     set _name [lindex $adc_names $_k]
     lassign [adc_cell_size $_inst] _w _h
-    if {$_k > 0} {
-        # right of the previous one's left ring, ADC_GAP, this one's ring, this one
-        set _want [expr {$_x - $ADC_RING_EXT - $ADC_GAP - $ADC_RING_EXT - $_w}]
-        set _x [expr {$sar_afe_x - 40.0 * ceil(($sar_afe_x - $_want) / 40.0 - 1e-6)}]
-        set _skip [expr {$_k < [llength $ADC_X_SKIP] ? [lindex $ADC_X_SKIP $_k] : 0}]
-        set _x [expr {$_x - 40.0 * $_skip}]
+    set _top $ADC_TOP
+    if {[info exists adc_above($_k)]} {
+        # under instance adc_above(k): its x, the top ADC_ROW_DROP lower
+        set _j $adc_above($_k)
+        set _kx [lindex $_adc_x $_j]
+        set _top [expr {$ADC_TOP - $ADC_ROW_DROP}]
+        if {abs($ADC_ROW_DROP / 40.0 - round($ADC_ROW_DROP / 40.0)) > 1e-6} { error "floorplan.tcl: ADC_ROW_DROP ($ADC_ROW_DROP) is not a whole number of 40 um pitches" }
+        lassign [adc_cell_size [lindex $adc_insts $_j]] _wj _hj
+        if {abs($_w - $_wj) > 0.001} { error "floorplan.tcl: ADC instance $_k ([get_db $_inst .base_cell.name], $_w um wide) stands under instance $_j ($_wj um wide): the two must have the same width (their rings' sides are joined)" }
+        if {$_top + $ADC_RING_EXT > $ADC_TOP - $_hj - $ADC_RING_EXT - 60.0} { error "floorplan.tcl: ADC instance $_k's rings (top [expr {$_top + $ADC_RING_EXT}]) leave less than 60 um to instance $_j's (bottom [expr {$ADC_TOP - $_hj - $ADC_RING_EXT}]): no room for its input trunk" }
+    } else {
+        if {$_k > 0} {
+            # right of the previous one's left ring, ADC_GAP, this one's ring, this one
+            set _want [expr {$_x - $ADC_RING_EXT - $ADC_GAP - $ADC_RING_EXT - $_w}]
+            set _x [expr {$sar_afe_x - 40.0 * ceil(($sar_afe_x - $_want) / 40.0 - 1e-6)}]
+            set _skip [expr {$_k < [llength $ADC_X_SKIP] ? [lindex $ADC_X_SKIP $_k] : 0}]
+            set _x [expr {$_x - 40.0 * $_skip}]
+        }
+        set _kx $_x
     }
+    lappend _adc_x $_kx
     set _y [expr {$_top - $_h}]
-    place_inst $_name [list $_x $_y] r0 -fixed
+    place_inst $_name [list $_kx $_y] r0 -fixed
     create_place_halo -insts $_name -halo_deltas {9.6 9.6 9.6 9.6}
     create_route_halo -insts $_name -space 4.8 -bottom_layer met1 -top_layer met4
     # the rings must stay inside the core and clear of the memory blocks' halos
-    set _rb [list [expr {$_x - $ADC_RING_EXT}] [expr {$_y - $ADC_RING_EXT}] [expr {$_x + $_w + $ADC_RING_EXT}] [expr {$_top + $ADC_RING_EXT}]]
+    set _rb [list [expr {$_kx - $ADC_RING_EXT}] [expr {$_y - $ADC_RING_EXT}] [expr {$_kx + $_w + $ADC_RING_EXT}] [expr {$_top + $ADC_RING_EXT}]]
     lassign $_rb _r1 _s1 _r2 _s2
     lassign $OF_CORE _c1 _d1 _c2 _d2
     if {$_r1 < $_c1 + 30.0 || $_r2 > $_c2 - 30.0 || $_s1 < $_d1 || $_s2 > $_d2 - 400.0} {
@@ -327,7 +436,7 @@ for {set _k 0} {$_k < $adc_instances} {incr _k} {
             error "floorplan.tcl: ADC instance $_k's rings ($_rb) overlap memory block [get_db $_m .name] ([list $_m1 $_n1 $_m2 $_n2])"
         }
     }
-    puts "floorplan.tcl: ADC instance $_k: [get_db $_inst .base_cell.name] $_name at [get_db $_inst .bbox], rings to $_rb"
+    puts "floorplan.tcl: ADC instance $_k: [get_db $_inst .base_cell.name] $_name at [get_db $_inst .bbox], rings to $_rb[expr {[info exists adc_above($_k)] ? ", under instance $adc_above($_k) (peripheral $adc_periph_of($_k), converter $adc_conv_of($_k))" : ""}]"
     # The ring's sides are met4, 2 um from the macro, and its top and bottom met5: a
     # signal pin of the macro gets out underneath, on met3 or lower (in the present LEF
     # all 32 are met3, on the left and right edges). One with shapes on met4 or met5
@@ -342,13 +451,11 @@ for {set _k 0} {$_k < $adc_instances} {incr _k} {
 }
 
 # the analog nets from the frame's analog_io pads to the macros: never buffered.
-# The macros on the core call their inputs vp/vn, the old sar_afe vinp/vinn.
-proc adc_vin_pins {inst} {
-    if {[llength [get_db $inst .pins */vp]] == 1} { return {vp vn} }
-    return {vinp vinn}
-}
+# (adc_vin_pins, above: the macros on the core call their inputs vp/vn, the old
+# sar_afe vinp/vinn)
 # (one net per input of each input pair, shared by that pair's instances: pads
-# 16/17 for instances 0-1, pads 12/13 for 2-3)
+# 16/17 for instances 0-1, pads 12/13 for 2-3; instances 4 and 5 have a pair each,
+# pads 22/23 and 10/11)
 set _done {}
 foreach _inst $adc_insts {
     foreach sar_afe_pin [adc_vin_pins $_inst] {

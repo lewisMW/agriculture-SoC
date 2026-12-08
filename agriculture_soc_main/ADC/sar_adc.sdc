@@ -15,7 +15,8 @@
 #   SAR_ADC_MACROS   the ADC hard macros' cell names (default: the chip flow's
 #                    adc_macros, ASIC_ours/openframe/Cadence/scripts/config.tcl, if
 #                    that is defined, else every macro on the core: sar_macro,
-#                    sar_macro_hv and their mirrored variants _r)
+#                    sar_macro_hv, the improved sar_macro_z and sar_macro_g, and the
+#                    mirrored sar_macro_r and sar_macro_hv_r)
 #   SAR_ADC_MASTER   name of the clock at sar_adc/clk   (default $EXTCLK, else clk)
 #   SAR_ADC_SOURCE   port that clock is defined on      (default CLK, the chip pin)
 #   SAR_ADC_PERIOD   its period in ns                   (default $EXTCLK_PERIOD, else 30)
@@ -45,6 +46,21 @@
 # shared. The file stops with an error if an object is missing, rather than
 # leaving the ADC unconstrained.
 #
+# Several sar_adc instances (8 Dec: the chip has a second sensing peripheral, with
+# a sar_adc of two converters, beside the first with four). The macros found are
+# grouped by the sar_adc they belong to (a macro's name less u_afe or
+# g_adc[i].u_afe) and each sar_adc is constrained as above with its own divider:
+#   - the sar_adc with the most converters comes first (then by name), and keeps
+#     the names a single sar_adc has: clock sar_clk, comparator clocks sar_clkc,
+#     sar_clkc_1, ... So with one sar_adc nothing here differs from before;
+#   - sar_adc number p > 0 has the divider clock sar_clk_p<p> on its own
+#     sar_clk_reg/Q; the comparator clocks are numbered through all macros
+#     (sar_clkc_<g>: the second sar_adc's converters 0 and 1 are sar_clkc_4 and
+#     sar_clkc_5 beside a first of four), each generated from its own divider.
+# For the chip constraints: sar_adc_n_inst is the number of macros and
+# sar_adc_ip(g) macro g's prefix, as before, through all sar_adc instances;
+# sar_adc_div_clocks lists the divider clocks' names.
+#
 # Nothing here constrains the analog pins vp/vn: they have no timing arcs.
 #-----------------------------------------------------------------------------
 
@@ -58,7 +74,7 @@ if {![info exists SAR_ADC_PERIOD]} {
 if {![info exists SAR_ADC_CLK_DIV]} { set SAR_ADC_CLK_DIV 1 }
 
 if {![info exists SAR_ADC_MACROS]} {
-    if {[info exists adc_macros]} { set SAR_ADC_MACROS [lsort -unique $adc_macros] } else { set SAR_ADC_MACROS {sar_macro sar_macro_hv sar_macro_r sar_macro_hv_r} }
+    if {[info exists adc_macros]} { set SAR_ADC_MACROS [lsort -unique $adc_macros] } else { set SAR_ADC_MACROS {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_r sar_macro_hv_r} }
 }
 # a name as a get_cells/get_pins pattern: the generate block's [i] taken literally.
 # (Pass one pattern per get_* call: Genus re-reads the elements of a list given to
@@ -80,40 +96,62 @@ foreach sar_adc_c $SAR_ADC_MACROS {
 if {[llength $sar_adc_m] == 0} {
     error "sar_adc.sdc: no instance of $SAR_ADC_MACROS found; set SAR_ADC_INST or SAR_ADC_MACROS"
 }
-# each one's prefix and index: instance 0's prefix ends in / (or is empty), the
-# others' in g_adc[i].
-set sar_adc_p {}
+# each one's sar_adc (the name less u_afe or g_adc[i].u_afe: it ends in / or _, or
+# is empty when sar_adc is the top) and its converter number there
 array unset sar_adc_ip
+array unset sar_adc_g
+array unset sar_adc_cnt
+set sar_adc_ps {}
 foreach sar_adc_x $sar_adc_m {
-    if {![string match *u_afe $sar_adc_x]} {
+    if {[regexp {^(.*)g_adc\[([0-9]+)\]\.u_afe$} $sar_adc_x -> sar_adc_xs sar_adc_i]} {
+        if {$sar_adc_i == 0} { error "sar_adc.sdc: $sar_adc_x: g_adc\[0\]" }
+    } elseif {[regexp {^(.*)u_afe$} $sar_adc_x -> sar_adc_xs]} {
+        set sar_adc_i 0
+    } else {
         error "sar_adc.sdc: the ADC macro $sar_adc_x is not <sar_adc>/u_afe or <sar_adc>/g_adc\[i\].u_afe"
     }
-    set sar_adc_xp [string range $sar_adc_x 0 end-5]
-    if {[regexp {g_adc\[([0-9]+)\]\.$} $sar_adc_xp -> sar_adc_i]} {
-        if {$sar_adc_i == 0} { error "sar_adc.sdc: $sar_adc_x: g_adc\[0\]" }
-    } else {
-        set sar_adc_i 0
-        if {$sar_adc_p ne "" || [info exists sar_adc_ip(0)]} { error "sar_adc.sdc: two instances 0: $sar_adc_p and $sar_adc_xp" }
-        set sar_adc_p $sar_adc_xp
+    if {[info exists sar_adc_g($sar_adc_xs,$sar_adc_i)]} { error "sar_adc.sdc: two instances $sar_adc_i under '$sar_adc_xs'" }
+    # (the macro's own prefix: its name less u_afe)
+    set sar_adc_g($sar_adc_xs,$sar_adc_i) [string range $sar_adc_x 0 end-5]
+    if {[lsearch -exact $sar_adc_ps $sar_adc_xs] < 0} { lappend sar_adc_ps $sar_adc_xs; set sar_adc_cnt($sar_adc_xs) 0 }
+    incr sar_adc_cnt($sar_adc_xs)
+}
+# the sar_adc instances in order: most converters first, then by name
+set sar_adc_o {}
+foreach sar_adc_xs $sar_adc_ps { lappend sar_adc_o [list $sar_adc_cnt($sar_adc_xs) $sar_adc_xs] }
+set sar_adc_ps {}
+foreach sar_adc_x [lsort -integer -decreasing -index 0 [lsort -dictionary -index 1 $sar_adc_o]] { lappend sar_adc_ps [lindex $sar_adc_x 1] }
+# numbered through: sar_adc_ip(g) macro g's prefix, sar_adc_per(g) its sar_adc's
+# number, sar_adc_sp(p) sar_adc p's prefix; sar_adc_p stays the first's
+set sar_adc_n_inst 0
+set sar_adc_n_per [llength $sar_adc_ps]
+array unset sar_adc_per
+array unset sar_adc_sp
+for {set sar_adc_k 0} {$sar_adc_k < $sar_adc_n_per} {incr sar_adc_k} {
+    set sar_adc_xs [lindex $sar_adc_ps $sar_adc_k]
+    set sar_adc_sp($sar_adc_k) $sar_adc_xs
+    if {![info exists sar_adc_g($sar_adc_xs,0)]} { error "sar_adc.sdc: no instance 0 (<sar_adc>/u_afe) under '$sar_adc_xs' among $sar_adc_m" }
+    for {set sar_adc_i 0} {[info exists sar_adc_g($sar_adc_xs,$sar_adc_i)]} {incr sar_adc_i} {
+        set sar_adc_ip($sar_adc_n_inst) $sar_adc_g($sar_adc_xs,$sar_adc_i)
+        set sar_adc_per($sar_adc_n_inst) $sar_adc_k
+        incr sar_adc_n_inst
     }
-    if {[info exists sar_adc_ip($sar_adc_i)]} { error "sar_adc.sdc: two instances $sar_adc_i" }
-    set sar_adc_ip($sar_adc_i) $sar_adc_xp
 }
-if {![info exists sar_adc_ip(0)]} { error "sar_adc.sdc: no instance 0 (<sar_adc>/u_afe) among $sar_adc_m" }
-set sar_adc_n_inst [llength [array names sar_adc_ip]]
-for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
-    if {![info exists sar_adc_ip($sar_adc_i)]} { error "sar_adc.sdc: instance $sar_adc_i missing (found [lsort -integer [array names sar_adc_ip]])" }
-}
+if {$sar_adc_n_inst != [llength $sar_adc_m]} { error "sar_adc.sdc: an instance is missing: [llength $sar_adc_m] macros found ($sar_adc_m), $sar_adc_n_inst numbered without a gap from each sar_adc's instance 0" }
+set sar_adc_p $sar_adc_sp(0)
 
 # ---- objects ---------------------------------------------------------------
-# the shared divider
-set sar_adc_q   [get_pins  -quiet [sar_adc_pat $sar_adc_p]sar_clk_reg/Q]
-if {[sizeof_collection $sar_adc_q] == 0} {
-    set sar_adc_q [get_pins -quiet [sar_adc_pat $sar_adc_p]sar_clk_reg/q]    ;# Genus, before mapping
+# each sar_adc's divider
+for {set sar_adc_k 0} {$sar_adc_k < $sar_adc_n_per} {incr sar_adc_k} {
+    set sar_adc_qp($sar_adc_k) [get_pins -quiet [sar_adc_pat $sar_adc_sp($sar_adc_k)]sar_clk_reg/Q]
+    if {[sizeof_collection $sar_adc_qp($sar_adc_k)] == 0} {
+        set sar_adc_qp($sar_adc_k) [get_pins -quiet [sar_adc_pat $sar_adc_sp($sar_adc_k)]sar_clk_reg/q]    ;# Genus, before mapping
+    }
+    if {[sizeof_collection $sar_adc_qp($sar_adc_k)] != 1} {
+        error "sar_adc.sdc: $sar_adc_sp($sar_adc_k)sar_clk_reg/Q found [sizeof_collection $sar_adc_qp($sar_adc_k)] times (sar_adc prefix '$sar_adc_sp($sar_adc_k)')"
+    }
 }
-if {[sizeof_collection $sar_adc_q] == 0} {
-    error "sar_adc.sdc: ${sar_adc_p}sar_clk_reg/Q not found (sar_adc prefix '${sar_adc_p}')"
-}
+set sar_adc_q $sar_adc_qp(0)
 # per instance: the macro, and its comparator clock pin and decision pin
 for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     set sar_adc_ipp [sar_adc_pat $sar_adc_ip($sar_adc_i)]
@@ -134,10 +172,16 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
 # a master period from the master-domain logic. sarlogic's sample output goes
 # back into the divider (a longer sampling phase): a sar_clk -> master path,
 # covered by the set_max_delay at the end of this file. One divider for every
-# instance.
+# instance of a sar_adc; each sar_adc has its own (sar_clk the first's, sar_clk_p<p>
+# sar_adc p's).
 set sar_adc_n [expr {2 * $SAR_ADC_CLK_DIV}]
-create_generated_clock -name sar_clk -source [get_ports $SAR_ADC_SOURCE] \
-    -edges [list 2 [expr {2 + $sar_adc_n}] [expr {2 + 2 * $sar_adc_n}]] $sar_adc_q
+set sar_adc_div_clocks {}
+for {set sar_adc_k 0} {$sar_adc_k < $sar_adc_n_per} {incr sar_adc_k} {
+    set sar_adc_ck [expr {$sar_adc_k == 0 ? "sar_clk" : "sar_clk_p$sar_adc_k"}]
+    create_generated_clock -name $sar_adc_ck -source [get_ports $SAR_ADC_SOURCE] \
+        -edges [list 2 [expr {2 + $sar_adc_n}] [expr {2 + 2 * $sar_adc_n}]] $sar_adc_qp($sar_adc_k)
+    lappend sar_adc_div_clocks $sar_adc_ck
+}
 
 for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     set sar_adc_ipp [sar_adc_pat $sar_adc_ip($sar_adc_i)]
@@ -157,7 +201,7 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
     # the enable net a clock net, which the hold repair may not touch ("Could not be
     # fixed because it is clock net"), and the 8 Dec build failed the gates'
     # clock-gating hold by up to 0.725 ns with no repair attempted.
-    create_generated_clock -name $sar_adc_ck -source $sar_adc_q -divide_by 1 -invert -combinational \
+    create_generated_clock -name $sar_adc_ck -source $sar_adc_qp($sar_adc_per($sar_adc_i)) -divide_by 1 -invert -combinational \
         [get_pins ${sar_adc_ipp}u_afe/clk]
 
     # ---- comparator -> sarlogic ------------------------------------------------
@@ -198,5 +242,6 @@ for {set sar_adc_i 0} {$sar_adc_i < $sar_adc_n_inst} {incr sar_adc_i} {
 # the first two; build 6 had them at 3.9 and 9.5 ns). The bounds replace the
 # clock relationship's own check, stay valid if sar_clk is ever made asynchronous
 # to the master, and keep P&R from stretching the paths.
-set_max_delay $SAR_ADC_PERIOD -from [get_clocks sar_clk] -fall_to [get_clocks $SAR_ADC_MASTER]
-set_max_delay [expr {$SAR_ADC_PERIOD / 2.0}] -from [get_clocks sar_clk] -rise_to [get_clocks $SAR_ADC_MASTER]
+# (from every sar_adc's divider clock)
+set_max_delay $SAR_ADC_PERIOD -from [get_clocks $sar_adc_div_clocks] -fall_to [get_clocks $SAR_ADC_MASTER]
+set_max_delay [expr {$SAR_ADC_PERIOD / 2.0}] -from [get_clocks $sar_adc_div_clocks] -rise_to [get_clocks $SAR_ADC_MASTER]
