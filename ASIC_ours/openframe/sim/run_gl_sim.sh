@@ -102,6 +102,7 @@
 #                 bit, as a host does (the testbench's FAST_LOAD parameter set
 #                 to 0: the other runs have FAST_SIM, which skips that upload).
 #                 The ROM must then start it                "flash: no image"
+#                 (the program's hex must be one byte a line: not SMALL_SW)
 #        rescue   the flash holds the image with one byte wrong, as for badsum,
 #                 and the ROM stops. The host (an ADP command file, host.cmd in
 #                 the run directory) waits until the ROM has stopped (it polls
@@ -587,6 +588,24 @@ if [ -n "${FLASH:-}" ]; then
     make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME="$TEST" SIM_TOP_DIR="$RUN" \
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
     FIMG="$OPENFRAME_GL_RUN/image.hex"
+    # A test of the project's own tree whose hex is not the committed file: a SMALL_SW=1 build rewrites it in
+    # place, and a later run without SMALL_SW then takes that program (the default build copies whatever is there)
+    if [ -z "${SMALL_SW:-}" ]; then
+        GITP="$(bash "$SD/../signoff/git_state.sh" git 2> /dev/null)"
+        for h in "$SOCLABS_PROJECT_DIR/nanosoc_tech/testcodes/$TEST/$TEST.hex" "$SD/../sw/testcodes/$TEST/$TEST.hex"; do
+            [ -n "$GITP" ] && [ -f "$h" ] && "$GITP" -C "$(dirname "$h")" status --porcelain -- "$(basename "$h")" 2> /dev/null | grep -q '^ M' \
+                && echo "    note: $TEST.hex in the tree is not the committed file (a SMALL_SW=1 build rewrites it): this run uses that program; git checkout restores it"
+        done
+    fi
+    # FLASH=upload: the testbench's own uploader (FAST_LOAD=0) reads the program's hex one byte a line and takes the
+    # file's length / 3 for the program's length. A hex with address lines or several bytes a line (objcopy's verilog
+    # form, which a SMALL_SW=1 build writes) stops its reader at the first line: the host then uploads a buffer that
+    # was never filled, the instruction memory holds unknown words, and the ROM, after "flash: no image", reads them
+    # and goes silent in simulation (8 Dec: the same program passes once given one byte a line). Refused, with why.
+    if [ "$FLASH" = upload ] && grep -q -E '^@|^[[:xdigit:]]+[[:space:]]+[[:xdigit:]]' "$OPENFRAME_GL_RUN/image.hex"; then
+        echo "FLASH=upload: $TEST's hex has address lines or several bytes a line (a SMALL_SW=1 build?), which the testbench's uploader cannot read: it would upload nothing. Use a program built without SMALL_SW (git checkout its hex if such a build rewrote it)."
+        exit 2
+    fi
     if [ -n "${FLASH_TINY:-}" ]; then
         # 12 bytes in place of the test program: a stack pointer at the top of the data
         # memory, the entry at 8 (Thumb) and a branch to itself

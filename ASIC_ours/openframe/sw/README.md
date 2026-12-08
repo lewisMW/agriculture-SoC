@@ -373,14 +373,15 @@ flash, and needs no memory block for it. With no second image such a chip stops 
 - Writing only the ordinary image (`flashprog.py ORDINARY`, or a programmer on J7 that writes the first 8 kbyte)
   leaves whatever program stands at 0x2000 in place, and it stays the ROM's fallback: should the ordinary image later
   be damaged or erased, the ROM runs that older flash program (`flash: in place`) where the ROM of 8 Dec would have
-  stopped. When the ordinary program changes, write the flash program again with it
-  (`flashprog.py ORDINARY --xip PROGRAM`), or erase the sector at 0x2000 (a programmer on J7) if the board is to
-  have none.
+  stopped. `flashprog.py ORDINARY` says so when such a program is there. When the ordinary program changes, write
+  the flash program again with it (`flashprog.py ORDINARY --xip PROGRAM`), or remove it with
+  `flashprog.py --erase-xip` (the sector of its header erased) if the board is to have none.
 - Writing the flash with FLASH_PROG holds the chip in reset, and the instruction memory keeps what it held. If the
   flash then holds only a flash program (no ordinary image), the ROM at the next RESET finds `flash: no image`,
   finds the OLD program still in the instruction memory, and starts that (`REMAP->IMEM0`), not the flash program.
   After writing a flash that has no ordinary image, power the board off and on (not only RESET): the memory then
-  holds nothing the ROM accepts, and it goes on to `flash: in place`.
+  holds nothing the ROM accepts, and it goes on to `flash: in place`. `flashprog.py --xip PROGRAM` alone ends by
+  saying so.
 
 **A flash that is still busy at the start** (the ROM built with `OF_BUSY=1`, which follows `OF_XIP`). A node
 that writes its own flash can be reset in the middle of a sector erase (up to 0.4 s): at the next start the flash
@@ -398,8 +399,8 @@ ROM wakes it (0xAB, then 40 us) before it reads anything, the hand-over included
 affected. A debug probe that switches the hand-over on by itself meets a flash that may still be asleep: the block
 sends its own wake-up, but its first read command follows inside the part's 3 us wake-up time and is not heard.
 So a probe's start must read one word through the block and throw it away before it reads the header (a read at
-another address starts a new command, long after the wake-up time); `../sim/run_xip_unit.sh` shows the block's side
-of this.
+another address starts a new command, long after the wake-up time): `of_start_xip` does (`../sim/run_xip_unit.sh`
+shows the block's side of this, `tclsh openocd_xip_selftest.tcl` the procedure's).
 
 **What a program run from the flash must not do:** drive the flash's port pins (P1[8] to P1[11], P1[13], P1[14]:
 the pads are the block's, so nothing happens, and reads of those pins show the block's traffic); switch the
@@ -442,7 +443,11 @@ through the real ports; runs of `../sim/run_board_sim.sh` unless said):**
 - Both programs in the flash on a healthy chip: the ordinary one starts as ever (`flash: loaded`, `REMAP->IMEM0`).
 - The existing boot scenarios of `../sim/run_gl_sim.sh` with the new ROM: see `../README.md`'s list; the stop path
   (bad sums, no image, the host's rescue) ends as before when the flash holds no second program.
-- The tools: `flashprog.py --selftest` (18 cases, five for `--xip`); both tools on the two loggers' real images.
+- The tools: `flashprog.py --selftest` (21 cases: five for `--xip`, two for the note on a program left at 0x2000,
+  one for `--erase-xip`; each of the last three fails on a mutant of the tool); both tools on the two loggers' real
+  images;
+  `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, four cases: with the
+  dummy first read left out, the sleeping-flash case fails).
 - **Not tested until there is a board or a build:** the real flash part (the block reads it at half the system clock,
   5 MHz on the board, plain 0x03 reads; the model's limits are the datasheet's as the ROM's review recorded them);
   the chip's gate-level netlist with the block (three runs are named for the gate-level set); OpenOCD and a probe.
