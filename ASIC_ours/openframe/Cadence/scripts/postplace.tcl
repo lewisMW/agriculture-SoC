@@ -1,3 +1,18 @@
+### ADC keep-out check: begin
+### The clocked cells near the ADC macros, measured after placement in every build
+### (floorplan.tcl's ADC_FF_KEEPOUT, um from a macro's edge to a cell's edge; 0: no
+### check; the work is floorplan.tcl's adc_keepout_check). For each macro: the nearest
+### clocked cell that is not the converters' own logic, how many of them stand within
+### 50 um, 100 um and the keep-out, and the same for the cells of flip-flop memory
+### arrays (..u_sram_g_*.u_ff..). The build stops when an ARRAY cell stands nearer
+### than the keep-out, whatever holds the arrays in place (nothing, a guide, a
+### region), and, with ADC_KEEPOUT_CLOCKED on, when ANY clocked cell but the
+### converters' own does.
+if {[info exists ADC_FF_KEEPOUT] && [info exists adc_insts] && $ADC_FF_KEEPOUT > 0} {
+    adc_keepout_check $adc_insts $ADC_FF_KEEPOUT [expr {[info exists ADC_KEEPOUT_CLOCKED] && $ADC_KEEPOUT_CLOCKED}]
+}
+### ADC keep-out check: end
+
 set_db add_tieoffs_max_fanout 10
 # Keep each tie cell by its loads. Without a limit one conb_1 drove pad control pins
 # 1.3 mm away (23 Sep chip), and that long tie net crossed a VDD via stack: a VDD-VSS
