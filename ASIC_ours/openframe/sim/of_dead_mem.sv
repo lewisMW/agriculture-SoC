@@ -136,7 +136,10 @@ module of_dead_mem;
     end
 `endif
   end
-`ifdef OF_RTL_SIM
+// (compiled only when run_board_sim.sh asks for the hand-over, OF_DEADMEM_XIP: a design
+// with the flash read block switched off has no g_xip, and every other run of this
+// module, the dead-memory controls among them, must still elaborate there)
+`ifdef OF_DEADMEM_XIP
 `define ODM_ACC `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator
   initial if ($test$plusargs("OF_XIP_HANDOVER")) begin
     @(posedge `ODM_ACC.HRESETn);
