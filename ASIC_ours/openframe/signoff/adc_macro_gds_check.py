@@ -117,11 +117,18 @@ def main():
             if gap < MIN_GAP:
                 say("  FAIL %s and %s are %.3f um apart (at least %.1f um)" % (boxes[i][0], boxes[j][0], gap, MIN_GAP)); fails += 1
     if len(boxes) > 1:
-        gaps = []
-        for i in range(len(boxes) - 1):
-            a, b = boxes[i][1], boxes[i + 1][1]
-            gaps.append("%.1f" % (max(b.left - a.right, 0) * dbu))
-        say("  horizontal gaps between neighbours (um): %s" % ", ".join(gaps))
+        # each macro's distance to its nearest neighbour (the macros may stand in more than one row)
+        near = []
+        for i in range(len(boxes)):
+            d = []
+            for j in range(len(boxes)):
+                if i != j:
+                    a, b = boxes[i][1], boxes[j][1]
+                    dx = max(b.left - a.right, a.left - b.right, 0) * dbu
+                    dy = max(b.bottom - a.top, a.bottom - b.top, 0) * dbu
+                    d.append((dx * dx + dy * dy) ** 0.5)
+            near.append("%.1f" % min(d))
+        say("  each macro's distance to its nearest neighbour (um): %s" % ", ".join(near))
     # 4. the count per kind against the configuration
     found = {}
     for n, _ in boxes:

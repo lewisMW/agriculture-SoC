@@ -9,8 +9,11 @@
 #   ./chain_verdict.sh <out> [--before-submission]
 #
 # Steps that must pass (the name is the one in <out>/status and of <out>/<name>.out):
-#   stream census lvs porttie lvsfull antenna macrogds antchip scan rom reset adcscan
-#   lec sta sigreff iranalog drcclass fillclass
+#   config stream census lvs porttie lvsfull antenna macrogds antchip scan rom reset
+#   adcscan lec sta sigreff iranalog drcclass fillclass
+# config is the head of every run_chain.sh (the build's own records agree); census must
+# have judged the memories against those records; antchip must have applied a memory
+# limit factor of at most 2 (a run with MEMORY_LIMIT_FACTOR=none does not pass here).
 # drc and fill themselves end with status 1 on every build (the standard-cell library's
 # own two rules): their verdicts are drcclass and fillclass. io (the pin timing table),
 # atpg and cfprj are reported and not required. --before-submission requires only the steps without which nothing
@@ -19,18 +22,19 @@
 # Prints one line per step and CHAIN: PASS, FAIL or INCOMPLETE; exit 0 only on PASS.
 # =====================================================================
 set -uo pipefail
-[ $# -ge 1 ] || { sed -n '2,18p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,23p' "$0"; exit 2; }
 O="${1%/}"; MODE="${2:-}"
 [ -f "$O/status" ] || { echo "no $O/status"; exit 2; }
 # step : pass mark (extended regular expression) in <out>/<step>.out
-MARKS='stream:^RESULT +PASS
-census:^CENSUS: PASS
+MARKS='config:^BUILD_CONFIG: PASS
+stream:^RESULT +PASS
+census:^memories expected, from the build.s records&&^CENSUS: PASS
 lvs:^Run Result +: MATCH&&^RESULT PASS
 porttie:^RESULT PASS
 lvsfull:^Run Result +: MATCH
 antenna:^ANTENNA_ADC: PASS
 macrogds:^ADC_MACRO_GDS: PASS
-antchip:^ANTENNA_CHIP_JUDGE: PASS
+antchip:^memory blocks: the limit factor (2\.00|[01]\.[0-9]+) applied&&^ANTENNA_CHIP_JUDGE: PASS
 scan:^SCAN_CHECK: PASS$
 rom:^ROMCHECK words=[0-9]+ mismatches=0 x=0$
 reset:^RESET_STRUCT PASS
@@ -71,7 +75,7 @@ done <<< "$MARKS"
 # the scan step's second verdict
 if grep -q "^STEP scan rc=0" "$O/status" && ! grep -q "^SCAN_MEMBERSHIP: PASS" "$O/scan.out" 2>/dev/null; then
     bad=$((bad+1)); echo "  scan: FAIL (no SCAN_MEMBERSHIP: PASS)"; fi
-for s in io drc fill atpg cfprj; do
+for s in io drc fill holdwhatif atpg atpgfull atpgadc cfprj; do
     line=$(grep -E "^STEP $s rc=" "$O/status" | tail -1)
     echo "  ($s: ${line:-not run}; not part of the verdict$( [ $s = drc ] && echo ': see drcclass'; [ $s = fill ] && echo ': see fillclass'))"
 done
