@@ -132,9 +132,10 @@ differs on J10.1-7 and in its UART buffers).
    stopped`, repeated every 0.12 s. One junk character at reset is normal (pad 6 floats while the chip is in reset).
 5. **First program.** Either a debug probe on SWD (3.3 V, pulls SWDIO up, 1 MHz or slower): attach after the
    `stopped` line, halt, load the image at address 0, request a system reset: the ROM prints
-   `flash: skipped, warm reset` and starts it. Or write the board's flash from its USB port through the chip
-   (FLASH_PROG high only while writing; README, "Writing the flash"): the USB chip's ACBUS0 must be high throughout
-   (the board's UART buffer shares the data line) and ACBUS1, the chip's reset, left alone. Fallback: hold RESET (J10.1 to ground) and program the flash with any
+   `flash: skipped, warm reset` and starts it. Or write the board's flash from its USB port through the chip with
+   `sw/flashprog.py` (J12.2 wired to J10.27 so that it drives FLASH_PROG; it keeps the USB chip's ACBUS0 high, the
+   board's UART buffer off, and leaves ACBUS1, the chip's reset, alone; `sw/README.md`, "Writing the board's
+   flash", has the recipe, the SWD commands and what is still untested). Fallback: hold RESET (J10.1 to ground) and program the flash with any
    3.3 V SPI programmer on J7. After writing, RESET: `flash: loaded`, then the program.
 6. **Firmware's first lines:** F1 to F5; drive the LED (pad 43) high, drive unused port pins low (not pads 1-4, which
    the USB chip drives, nor the flash's 39-42).

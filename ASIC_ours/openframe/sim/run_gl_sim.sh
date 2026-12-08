@@ -55,6 +55,8 @@
 #        boot     program in the flash only                "flash: loaded"
 #        prog     as boot, but the flash starts erased and is first written
 #                 through the chip with FLASH_PROG high    "flash: loaded"
+#                 (FLASH_TOOL=1: with the programming tool's own SPI transfers,
+#                 sw/flashprog.py --trace, in place of the bench's)
 #        skip     program in the flash and preloaded, and the host's skip word
 #                 in the data memory                       "flash: skipped, host"
 #        staleskip  as boot, with the host's skip word left in the data memory
@@ -345,6 +347,12 @@ if [ -n "${FLASH:-}" ]; then
          ${MAKE_ARGS:-} ${SWARGS[@]+"${SWARGS[@]}"} < /dev/null > "$RUN/make_sw_$TEST.log" 2>&1
     python3 "$SD/../sw/mkflashimg.py" "$OPENFRAME_GL_RUN/image.hex" --hex "$OPENFRAME_GL_RUN/flash.hex" \
         || { echo "no flash image (see $RUN/make_sw_$TEST.log)"; exit 2; }
+    if [ "$FLASH" = prog ] && [ -n "${FLASH_TOOL:-}" ]; then
+        # the programming tool's own transfers (against its flash model), replayed through the chip
+        python3 "$SD/../sw/flashprog.py" "$OPENFRAME_GL_RUN/image.hex" --trace "$OPENFRAME_GL_RUN/flash_trace.txt" \
+            || { echo "sw/flashprog.py --trace failed"; exit 2; }
+        DEFS="$DEFS +define+OF_FLASH_PROG_TRACE"
+    fi
     if [ "$FLASH" = rescue ]; then
         # what the host sends once the ROM has stopped: wait for REMAP to read 0,
         # the program (the flash image without its 16-byte header) as a binary
