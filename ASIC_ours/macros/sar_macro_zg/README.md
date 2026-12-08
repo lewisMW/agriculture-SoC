@@ -68,13 +68,13 @@ converter is idle: `zero` (1 bit) and `lift` (2 bits).
 
 ## Rules
 
-All of both parents'. The numbers are theirs unless a line says "measured
-here".
+All of both parents', and one that holds for every macro of the family (14).
+The numbers are the parents' unless a line says "measured here".
 
 | # | Rule | From | In this macro |
 |---|---|---|---|
 | 1 | `samplep` and `samplez` never high together; one of them high with every `sample`; `zero` changes only while the converter is idle | z | unchanged |
-| 2 | The FALLING edges of `sample`, `samplep`, `samplez` within 5 ns of each other at the pins; both enables on the same side of `sample`, best after it | z | unchanged in form. The lift is timed inside the macro from `sample` alone (its first driver moves 7.4 to 19.5 ns after the pin at the corners simulated here; the five switches are off within 0.4 to 1.3 ns of their own edges). The measurement with a lift set and the enables 5 ns either side is listed under "Proof" |
+| 2 | The FALLING edges of `sample`, `samplep`, `samplez` within 5 ns of each other at the pins; both enables on the same side of `sample`, best after it | z | **for this macro: both enables AFTER `sample`** (0 to 10 ns simulated with a lift, see "Proof"). The lift is timed inside the macro from `sample` alone (its first driver moves 6.5 to 19.5 ns after the pin at the corners simulated; the five switches are off within 0.3 to 1.3 ns of their own edges), and an enable that falls after the lift has started changes nothing: the array's own switch has isolated the plate. "Before" costs up to 1.3 mV of offset, as in `sar_macro_z`, and with a lift up to 0.7 mV between a zero and the conversions it corrects |
 | 3 | Sampling phase at least 0.8 µs with a low-impedance source (`adc_samplediv` ≥ 4 at 10 MHz); the reset value 8 (1.6 µs) with 15 kΩ in the source | z | see "Proof" for the measurement with a lift |
 | 4 | The zero needs on the `vn` pad what a conversion needs: 15 kΩ or less, or a capacitor at the pin | z | unchanged |
 | 5 | The zero is a conversion of `vn` against `vn`: `vn` must be where a conversion works | z | **widened by the lift**: with `lift` = 1x a zero works with `vn` AT GROUND (it must then be inside mode 1x's range, rule 8); with `lift` = 00 as `sar_macro_z` (about 0.7 V and up) |
@@ -82,11 +82,12 @@ here".
 | 7 | `lift` static while a conversion runs; change it only while the converter is idle | g | unchanged |
 | 8 | The lift's ranges (`vref` = `vdda`): 1x: each input 0 to `vdda`/2 − 0.4 V, common mode at most `vdda`/2 − 0.5 V; 01: `vp` 0 to 0.75·`vdda` − 0.4 V, `vn` from 0.3 V, common mode 0.3 V to 0.75·`vdda` − 0.5 V. Up to 0.3 V above: at most one code high when hot | g | unchanged. In a ZERO conversion it is `vn` that must be inside the range (`vp` is not connected: any voltage from 0 to `vdda`) |
 | 9 | **No lift for inputs far above its range: stress** on the comparator's 1.8 V input gates (the plates go above `vdda`) | g | unchanged. The three added switches are 5 V devices and add no such limit |
-| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is weaker here.** With a second open switch behind the first, the error `sar_macro_g` has at the normal clock when hot (0.14 to 0.25 LSB with one input at ground and the other 0.57 V away) is under 0.02 LSB here (measured here, schematic). The longer half periods are listed under "Proof" |
+| 10 | With a lift keep the normal ADC clock: `adc_clkdiv` 4, 8 at most (hold droop of the lifted plate through the open switch of an input at ground) | g | **kept as the rule; the cause is five to seven times weaker here** (measured here, schematic, ff 125 °C 1.95 V, `sar_macro_g`'s own points in the same run): at half periods of 0.4 / 1.6 / 3.2 µs `sar_macro_g` is up to 0.14 / 0.56 / 1.09 LSB off with 0 / 1 / 3 wrong codes of 22, this macro 0.04 / 0.08 / 0.16 LSB with no wrong code: a second open switch stands behind the first. **And take a ZERO at the normal clock:** with the pads 0.5 V or more apart and hot it drifts against the conversions it corrects by 0.5 to 0.8 mV at `adc_clkdiv` 4, 1.8 mV at 16, 3.6 mV (0.23 LSB) at 32 (cold: under 0.1 mV) |
 | 11 | "Both inputs at ground" in mode 1x needs `vref` ≥ 1.5 V | g | unchanged (not simulated here) |
 | 12 | Mode 01: the sensor on `vp`, the bias on `vn` (0.3 V or more) | g | unchanged; holds for a zero in mode 01 as well |
 | 13 | The calibration sequence (`sample` held high while the trim is stepped) cannot be run with the inputs near ground: the lift does nothing while `sample` is high | g | unchanged for the SEQUENCE: run it with `zero` = 1 and the `vn` pad at 0.8 V or more, or keep the reset trim. **New here:** a zero CONVERSION with the lift set works at ground and returns the converter's offset as a code (mid-scale plus the offset in LSB, the lift's own mismatch included): firmware subtracts it |
-| 14 | The chip's antenna check: `sample` reaches a thick-oxide gate (read the limit as 254 for the net into `sample`); the lift's 29 thin-oxide gates lie under no fill block (the filled-chip DRC of the first build is the check: window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm) | g | unchanged |
+| 14 | The digital pins' high level (the logic's supply) not below `vref`: the bit drivers are inverters on `vref` driven from the logic | every macro | holds, and this macro is the least sensitive of the family: ten of its sixteen control lines pass the lift's two gates (on `vdda`) first. Measured here at fs 125 °C, 1.8 V, with every digital pin's level 0.1 V / 0.18 V under `vref`: no code changes; code and residue move by at most 0.04 / 0.11 LSB; the bottom of the range reads −0.10 / −0.18 LSB against −0.06 with equal levels (`sar_macro_z` −0.29, `sar_macro_g` −0.21 at 0.18 V under, same run); lifted conversions within 0.03 / 0.09 LSB; a zero's plates do not move |
+| 15 | The chip's antenna check: `sample` reaches a thick-oxide gate (read the limit as 254 for the net into `sample`); the lift's 29 thin-oxide gates lie under no fill block (the filled-chip DRC of the first build is the check: window x 213.9 to 279.0 µm, y 143.6 to 425.7 µm) | g | unchanged |
 
 ## How it is laid out
 
@@ -167,10 +168,39 @@ gain: its hold droop at the normal clock goes.
 With `lift` = 00 the same conversion on `sar_macro_zg` and on `sar_macro_z`
 (tt 27 °C 1.8 V, same run) agrees to 0.0001 mV.
 
+ff −40 °C 1.95 V and tt 27 °C 1.8 V give the same picture (19 of 19 codes,
+zeros' plates within 0.27 mV, zero against shorted pads within 0.09 mV). Over
+the eight corners: 49 zeros, all code 127; 133 normal conversions, 131 exact
+(the two at sf above); against `sar_macro_g` one code differs (above).
+A conversion is counted right by its code against the code calculated from
+its inputs, a zero by its code and the two plates' voltages at the first
+decision; the residue is not the criterion.
+
+### The order of the three sampling edges, with a lift (schematic)
+
+Four instances of the macro in one run: `samplep` / `samplez` falling with
+`sample`, 5 ns after it, 10 ns after it, and 5 ns before it; 14 conversions
+each with `lift` = 1x and 00, four of them zeros each followed by its shorted
+twin; ff −40 °C 1.95 V (the lift's smallest margin: its first driver moves
+6.45 ns after the pin) and fs −40 °C 1.6 V.
+
+| Enables | Codes | Offset of the converter against "with `sample`" | A zero against its shorted twin |
+|---|---|---|---|
+| 5 ns after `sample` | all exact, none changed | +0.32 to +0.56 mV (ff), +0.20 to +0.36 mV (fs), the same for zeros and normal conversions | within 0.04 mV |
+| 10 ns after (the switch opens AFTER the lift has started) | the same | the same to 0.001 mV: a step, not a slope | within 0.04 mV |
+| 5 ns before | all exact, none changed | −0.28 to −1.27 mV (ff), −0.34 to −0.95 mV (fs), dependent on the input | within 0.05 mV at the first decision; one zero with a lift (ff, `vp` 0.575 V, `vn` at ground) 0.70 mV off in code and residue |
+
+### The digital pins' level under `vref` (schematic)
+
+`vdda` = `vref` = 1.8 V, fs 125 °C and ff 125 °C; three instances with every
+digital pin's high level at 1.8, 1.7 and 1.62 V, and `sar_macro_g`,
+`sar_macro_z` at 1.62 V, in one run; `lift` = 1x and 00; the figures are in
+rule 14. At ff 125 °C every change is within 0.03 LSB.
+
 Still to be added to this file when they are in (runs queued at the time of
-this commit): ff −40 °C 1.95 V and tt; the order of the three sampling edges
-with a lift; the hold at longer half periods; the sampling time with a lift;
-the corner table (the parents' 45 combinations); the extracted runs.
+this commit): the hold at sf 125 °C; the sampling time with a lift;
+the calibration sequence with the zero and a lift; the corner table (the
+parents' 45 combinations); the extracted runs.
 
 ## Files
 
