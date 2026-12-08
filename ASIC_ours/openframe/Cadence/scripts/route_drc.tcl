@@ -229,9 +229,10 @@ if {[dict get $trans ALL] > 0} {
 # input, gpio_in[1], into a hold buffer that pass had added: met2 4384 against 3998)
 # and failed below; build 6 closed the same way by chance (9, 1, 0). So, after the last
 # step that changes the routing (the optimisation passes and the block-net buffers
-# above), the nets over the rule are rerouted, twice at most: the filler and decap
-# cells within 10 um of each of their loads are taken out (the rows are full and a
-# diode needs a site), the nets' routes deleted and routed again in ECO mode with
+# above), the nets over the rule are rerouted, four times at most and while a pass
+# leaves fewer than it found: the filler and decap
+# cells within 10 um of each of their loads (30 um of a memory block's pin) are taken
+# out (the rows are full and a diode needs a site), the nets' routes deleted and routed again in ECO mode with
 # route_setup.tcl's antenna repair and diode insertion (saved in the database; set
 # again here if not), the gaps filled. A pass that leaves DRC violations has them
 # rerouted as after an optimisation pass. Then the wires are extracted and timed again
@@ -259,12 +260,16 @@ foreach {_a _v} {route_design_detail_fix_antenna true route_design_antenna_diode
 }
 set_db route_with_eco true
 set n_ant_repaired 0
-for {set _ap 1} {$_ap <= 2} {incr _ap} {
+set _aprev -1
+for {set _ap 1} {$_ap <= 4} {incr _ap} {
     file delete -force $REPORT_DIR/antenna_06_repair$_ap.rpt
     check_process_antenna -out_file $REPORT_DIR/antenna_06_repair$_ap.rpt
     lassign [ant_report $REPORT_DIR/antenna_06_repair$_ap.rpt] _an _anets
     puts "route_drc.tcl: antenna repair pass $_ap: $_an net(s) over the rule: $_anets"
     if {$_an == 0 || ![llength $_anets]} { break }
+    # a pass that left as many nets as it found ends the loop
+    if {$_aprev >= 0 && $_an >= $_aprev} { puts "route_drc.tcl: antenna repair: no progress ($_aprev -> $_an), stopping"; break }
+    set _aprev $_an
     # the nets by their exact names (a bus bit such as gpio_in[1] is a pattern to get_db)
     set _all [get_db nets]; set _allnames [get_db $_all .name]; set _ao {}; set _lost {}
     foreach _nn $_anets { set _i [lsearch -exact $_allnames $_nn]; if {$_i >= 0} { lappend _ao [lindex $_all $_i] } else { lappend _lost $_nn } }
@@ -282,7 +287,11 @@ for {set _ap 1} {$_ap <= 2} {incr _ap} {
             if {[catch {set _xy [get_db $_p .location]}] || $_xy eq ""} { continue }
             if {[llength $_xy] == 1} { set _xy [lindex $_xy 0] }
             lassign $_xy _x _y
-            foreach _o [get_obj_in_area -areas [list [expr {$_x - 10}] [expr {$_y - 10}] [expr {$_x + 10}] [expr {$_y + 10}]] -obj_type inst] {
+            # 10 um round a cell's pin; 30 um round a memory block's, whose rows begin
+            # only past its 9.6 um placement halo
+            set _w 10
+            if {![catch {get_db $_p .inst.base_cell.class} _cl] && $_cl eq "block"} { set _w 30 }
+            foreach _o [get_obj_in_area -areas [list [expr {$_x - $_w}] [expr {$_y - $_w}] [expr {$_x + $_w}] [expr {$_y + $_w}]] -obj_type inst] {
                 set _c [get_db $_o .base_cell.name]
                 if {[string match sky130_fd_sc_hd__fill_* $_c] || [string match sky130_fd_sc_hd__decap_* $_c] || [string match sky130_ef_sc_hd__decap_* $_c]} {
                     delete_inst -inst [get_db $_o .name]; incr _gone

@@ -200,16 +200,26 @@ set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef 
 #   sky130_fd_sc_hd__diode_2_antenna.lef  read after the PDK's cell LEF: the diode's
 #                                       antenna data without the gate area (Innovus
 #                                       keeps the rest of the cell from the PDK's LEF).
+#   dffram_antenna.lef                  read after the memory blocks' LEFs (OF_MEM
+#                                       prebuilt): each pin's partial metal and cut
+#                                       areas inside the block, measured from the
+#                                       blocks' GDS by dffram_antenna_lef.py; their
+#                                       LEFs have none, so the router could not see a
+#                                       block's own metal between its pin and its gate
+#                                       (8 Dec: two routes into DFFRAM128x32 data pins
+#                                       at 531 and 593 against 400 by the layout).
 # They reach Innovus through lef_file_list (below) in 2_pnr_setup.tcl's read_physical,
 # from placement on; synthesis and the MMMC do not read LEF. A saved database links
 # the LEFs it was built with (its libs/lef/), so it links these files of ours.
 # OF_ANTENNA_RULES pdk reads the PDK's files as they are.
 set of_antenna_rules magic
 if {[info exists ::env(OF_ANTENNA_RULES)]} { set of_antenna_rules $::env(OF_ANTENNA_RULES) }
+set ANTENNA_BLOCK_LEF {}
 switch -- $of_antenna_rules {
     magic {
         set _ant_dir [file normalize ../inputs/antenna]
         set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef]
+        if {$of_mem eq "prebuilt"} { set ANTENNA_BLOCK_LEF [list $_ant_dir/dffram_antenna.lef] }
     }
     pdk {}
     default { error "config.tcl: OF_ANTENNA_RULES is '$of_antenna_rules'; magic or pdk" }
@@ -221,7 +231,7 @@ foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
 set OPENFRAME_LEF [list [file normalize ../inputs/vccd1_connection.lef] [file normalize ../inputs/vssd1_connection.lef]]
 set ADC_LEF {}
 foreach _m $adc_macro_set { lappend ADC_LEF [adc_macro_file $_m .lef] }
-set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${OPENFRAME_LEF} {*}$ADC_LEF]
+set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${ANTENNA_BLOCK_LEF} {*}${OPENFRAME_LEF} {*}$ADC_LEF]
 
 set bottom_routing_layer 2   ;# met1
 set top_routing_layer    5   ;# met4; met5 is for the power grid only
