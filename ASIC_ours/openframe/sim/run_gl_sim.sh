@@ -263,8 +263,15 @@ DFFRAM_DIR="${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"
 # the directory of the hardening the flow is set to use (signoff/dffram512.sh dir, which
 # reads config.tcl: the repository's is DFFRAM_ROOT, the release's DFFRAM512_ROOT or
 # DFFRAM512x32-v1.0.1 beside DFFRAM_ROOT); in a tree without that script, DFFRAM512_ROOT.
-if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
-else D512="${DFFRAM512_ROOT:-}"; fi
+# DFFRAM512_KIND=repository|release says which hardening the NETLIST's layout has, when
+# that is not what this tree's config.tcl names (a bench tree newer than the build).
+case "${DFFRAM512_KIND:-}" in
+    repository) D512="$DFFRAM_DIR";;
+    release)    D512="${DFFRAM512_ROOT:-$(dirname "$DFFRAM_DIR")/DFFRAM512x32-v1.0.1}";;
+    "") if [ -x "$SD/../signoff/dffram512.sh" ]; then D512="$("$SD/../signoff/dffram512.sh" dir 2> /dev/null)"
+        else D512="${DFFRAM512_ROOT:-}"; fi;;
+    *) echo "DFFRAM512_KIND: repository or release"; exit 2;;
+esac
 if [ -n "${MEM_GATES:-}" ] && [ -n "$D512" ] && [ ! -d "$D512" ]; then
     # never the other hardening's netlist and delays in silence
     echo "MEM_GATES=1: the 512-word block's views are not at $D512 (config.tcl's of_dffram512 names that hardening): set DFFRAM512_ROOT, or fetch them (../fetch_dffram.sh --sim)"; exit 2
