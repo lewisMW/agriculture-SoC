@@ -128,6 +128,15 @@
 #      data memory's flip-flop part); XIP_BAD=1 (with XIP_TEST, or with
 #      FLASH=xip) then makes one bit of that program wrong in the flash: the
 #      ROM must not start it;
+#      FLASH_ASLEEP=1 (with FLASH set) starts the flash in its deep power-down, as
+#      a program that put it there leaves it at a reset without a power cycle;
+#      FLASH_TRES1_NS=<n> is then the time the part takes to wake after 0xAB
+#      (default 3,000 ns: the W25Q32JV's 3 us; the ROM waits 40 us at 10 MHz);
+#      FLASH_GONE=<0|1> no flash on the board (of_xip_board.sv): its data line
+#      reads the level given, whatever the chip asks;
+#      ROM_TIMES=1 (RTL) prints, in clock cycles from the end of reset, when the
+#      ROM first selects the flash, each of its looks, and when REMAP falls: for
+#      comparing two boot ROMs to the cycle;
 #      DEADMEM="<blocks>" holds the read data of memory blocks at 0 from time 0
 #      (of_dead_mem.sv; any of dmem imem_lo imem_hi expram dlo dhi, separated by
 #      spaces or commas): a chip whose blocks do not work, under the host
@@ -502,6 +511,10 @@ if [ -n "${DEADMEM:-}" ]; then
         esac
     done
 fi
+# FLASH_GONE, ROM_TIMES: of_xip_board as one more top-level module
+if [ -n "${FLASH_GONE:-}${ROM_TIMES:-}" ]; then
+    XDEAD="$XDEAD $SD/of_xip_board.sv -top of_xip_board${FLASH_GONE:+ +OF_FLASH_GONE=$FLASH_GONE}${ROM_TIMES:+ +OF_ROM_TIMES}"
+fi
 [ -n "${XIP_EXPECT:-}" ] && { [ -n "${XIP_TEST:-}" ] || { echo "XIP_EXPECT needs XIP_TEST"; exit 2; }; EXPECT="flash: in place"; }
 case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
 case "$MON" in *REMAP0*|*OF_SRQ*) [ -n "${RTL:-}" ] || { echo "PINRESET=remap0 and DBGRESET need RTL=1"; exit 2; };; esac
@@ -677,7 +690,10 @@ fi
 # cycles for a byte of the flash image (read, sum, read back), waits 200,000
 # between two looks at the flash and 1.25 million between two stop messages.
 CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
-[ "${FLASH:-}" = busy ] && DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+if [ "${FLASH:-}" = busy ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+elif [ -n "${FLASH_BUSY_NS:-}" ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=$FLASH_BUSY_NS"; fi    # (any scenario, when given)
+[ -n "${FLASH_ASLEEP:-}" ] && DEFS="$DEFS +define+OF_FLASH_ASLEEP"
+[ -n "${FLASH_TRES1_NS:-}" ] && DEFS="$DEFS +define+OF_FLASH_TRES1_NS=$FLASH_TRES1_NS"
 if [ -z "${TIMEOUT_NS:-}" ]; then
     TRY=0; [ -f "$OPENFRAME_GL_RUN/flash.hex" ] && TRY=$(( 420 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") ))
     case "${FLASH:-}" in
