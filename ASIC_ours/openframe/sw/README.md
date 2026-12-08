@@ -108,9 +108,11 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
     kept); until it is passed on, RTCLR reads the previous value;
   - each access to 0x200-0x21C takes about 4 wait states (at most 21 seen in simulation);
   - **never set the FIRST peripheral's `rtc_prescale` (0x6000022C) below 16** (a tick of at least 32 clock cycles;
-    it resets to 5,000,000): **at 0 or 1 a read of this RTC's time register (RTCDR, 0x60001200) does not return
-    until a reset**: the processor waits on the bus for ever, and this RTC's alarm stops. Between 2 and 15 this RTC
-    is outside its design rule (at 2 one alarm came a tick late in simulation). `../BOARD.md` T5;
+    it resets to 5,000,000): **on build 10, at 0 or 1 a read of this RTC's time register (RTCDR, 0x60001200) does
+    not return until a reset**: the processor waits on the bus for ever. A chip built from this tree completes
+    that read within about 50 clock cycles, but the time it returns is then not reliable. On both, this RTC's
+    alarm stops at 0 or 1, and between 2 and 15 this RTC is outside its design rule (at 2 one alarm came a tick
+    late in simulation). `../BOARD.md` T5;
 - its interrupt is the subsystem's second line: interrupt 12 at the processor (the first peripheral's is 11);
 - on a chip without it the whole window reads 0: `sensing_adc_2nd_present()` tells.
 
