@@ -112,6 +112,9 @@ set _g_off(met5) 58.03
 # name with brackets in it)
 set adc_ring_nets [list $vref_net vssd2 vccd2]
 set _adc_blockages {}
+set _adc_gap_blockages {}
+array unset _adc_blk
+if {![array exists adc_above]} { array set adc_above {} }
 for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     set _inst [lindex $adc_insts $_k]
     set _nm   [lindex $adc_names $_k]
@@ -203,13 +206,33 @@ for {set _k 0} {$_k < [llength $adc_insts]} {incr _k} {
     set _stem_end [expr {[lindex $_pdn_area 0] + $_g_off(met4) + 2 * $_g_width + $_g_space + 2.0 + 20.0}]
     set _stem_end [expr {$_stem_end + $_g_pitch * floor(([lindex $_rb 0] - 2.0 - $_stem_end) / $_g_pitch)}]
     set _bl_x1 [expr {min([lindex $_rb 0] - 4, $_stem_end + 1.0)}]
-    lappend _adc_blockages [list $_bl_x1 [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
+    set _adc_blk($_k) [list $_bl_x1 [expr {[lindex $_rb 1]-4}] [expr {[lindex $_rb 2]+4}] [expr {[lindex $_rb 3]+4}]]
+    lappend _adc_blockages $_adc_blk($_k)
+    # A macro that stands under another (floorplan.tcl's adc_above; six converters,
+    # 8 Dec): the rings' met4 sides are joined across the gap between the two macros'
+    # boxes (below), so the grid's met4 stripes are also kept out of the gap where
+    # those sides run: one strip on the left, from the boxes' left edge to 2 um inside
+    # the macro's left edge, and one on the right likewise. Between the two strips,
+    # over the macro's own width, the gap stays open: the stripes there are short
+    # pieces (the gap's height) that the grid's met5 stripes crossing the gap tie into
+    # the grid, and they carry the via stacks of the rows in the gap, which would
+    # otherwise have none over the boxes' whole width. met5 is not blocked in the gap:
+    # the grid's met5 stripes run through it, and the lower macro's input trunk
+    # between them.
+    if {[info exists adc_above($_k)]} {
+        lassign $_adc_blk($adc_above($_k)) _u1 _u2 _u3 _u4
+        lassign $_adc_blk($_k) _l1 _l2 _l3 _l4
+        if {$_u2 - $_l4 < 40.0} { error "power_plan.tcl: ADC macro $_k's box (top $_l4) is less than 40 um under macro $adc_above($_k)'s (bottom $_u2)" }
+        lappend _adc_gap_blockages [list [expr {min($_l1, $_u1)}] $_l4 [expr {$_ax1 + 2.0}] $_u2]
+        lappend _adc_gap_blockages [list [expr {$_ax2 - 2.0}] $_l4 [expr {max($_l3, $_u3)}] $_u2]
+    }
 }
 set power_stripes_blockage {}
 foreach _m [of_mem_insts] {
     lappend power_stripes_blockage {*}[get_db $_m .place_halo_bbox]
 }
 lappend power_stripes_blockage {*}$_adc_blockages
+if {[llength $_adc_gap_blockages]} { lappend power_stripes_blockage {*}$_adc_gap_blockages }
 puts "power_plan.tcl: met4 stripe blockage: $power_stripes_blockage"
 puts "power_plan.tcl: met5 stripe blockage: $_adc_blockages"
 set power_stripes_blockage_str [join [list $power_stripes_blockage]]
@@ -218,8 +241,8 @@ set power_stripes_blockage_m5_str [join [list $_adc_blockages]]
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _ax1 _ay1 _ax2 _ay2
 
 # a block-ring segment of a net round ADC macro k (default 0): side left/right -> the
-# vertical met4 segment with the smallest/largest x; side top -> the horizontal met5
-# segment with the largest y
+# vertical met4 segment with the smallest/largest x; side top/bottom -> the horizontal
+# met5 segment with the largest/smallest y
 proc blockring_seg {net side {k 0}} {
     global adc_ringbox
     lassign $adc_ringbox($k) b1 c1 b2 c2
@@ -231,6 +254,7 @@ proc blockring_seg {net side {k 0}} {
             left  { if {[get_db $w .layer.name] eq "met4" && ($best eq "" || $x1 < [lindex $best 0])} { set best [list $x1 $y1 $x2 $y2] } }
             right { if {[get_db $w .layer.name] eq "met4" && ($best eq "" || $x1 > [lindex $best 0])} { set best [list $x1 $y1 $x2 $y2] } }
             top   { if {[get_db $w .layer.name] eq "met5" && ($best eq "" || $y1 > [lindex $best 1])} { set best [list $x1 $y1 $x2 $y2] } }
+            bottom { if {[get_db $w .layer.name] eq "met5" && ($best eq "" || $y1 < [lindex $best 1])} { set best [list $x1 $y1 $x2 $y2] } }
         }
     }
     if {$best eq ""} { error "blockring_seg: no $side block-ring segment of $net round ADC macro $k" }
@@ -490,6 +514,7 @@ puts "power_plan.tcl: vccd2: across on met5 bands [concat 107 $_vccd2_across_ban
 lassign [lindex [get_db $sar_afe_inst .bbox] 0] _a0x1
 # instance 0's drop bands: _cd_k0, _sd_k0 (above)
 for {set _k 1} {$_k < [llength $adc_insts]} {incr _k} {
+    if {[info exists adc_above($_k)]} continue   ;# fed from the macro above it (below)
     lassign [lindex [get_db [lindex $adc_insts $_k] .bbox] 0] _kx1 _ky1 _kx2 _ky2
     set _dk [expr {($_a0x1 - $_kx1) / 40.0}]
     if {abs($_dk - round($_dk)) > 0.001} { error "power_plan.tcl: ADC macro $_k (x $_kx1) is not a whole number of grid pitches from instance 0 (x $_a0x1)" }
@@ -642,6 +667,7 @@ if {[llength $adc_insts] > 1} {
     set _stems {}
     foreach _f $_vfeed { lappend _stems [list 0 {*}$_f] }
     for {set _k 1} {$_k < [llength $adc_insts]} {incr _k} {
+        if {[info exists adc_above($_k)]} continue   ;# fed from the macro above it (below)
         lassign [lindex [get_db [lindex $adc_insts $_k] .bbox] 0] _kx1
         set _dk [expr {int(round(($_a0x1 - $_kx1) / 40.0))}]
         lassign [grid_band met4 [expr {$_vk - $_dk}]] _t1 _t2
@@ -664,6 +690,98 @@ if {[llength $adc_insts] > 1} {
         }
     }
     puts "power_plan.tcl: reference trunks met5 bands $ADC_VREF_TRUNK_BANDS, x $_tl-$_vfx2; stems (macro, x) [join $_stems {, }], up to y $_vtop"
+}
+
+# A macro that stands under another (floorplan.tcl's ADC_BELOW: instances 4 and 5
+# under 1 and 0; six converters, 8 Dec) takes its three supplies from the rings of
+# the macro above. The two have the same x and the same width (floorplan.tcl checks
+# it), so each ring's met4 sides stand exactly over the lower macro's ring of the
+# same net: both sides of each ring are drawn on down across the gap, 20 um of met4
+# onto 20 um of met4, no via. On the way a side crosses only the outer rings' top
+# and bottom sides, which are met5 and other nets (no via, as where the drops cross
+# them at the top row), and the gap, where the grid's met4 is blocked over the
+# sides' own strips (above).
+# By squares (technology LEF, met4 0.047 ohm): what the lower macro's supply has
+# more than the upper one's is the upper ring's own two sides in parallel (each
+# about 712 um of 20 um met4, 1.7 ohm; 0.85 ohm the pair) and the two links (0.1 to
+# 0.2 ohm the pair): about 1 ohm on each of the three nets; printed below.
+foreach _k [lsort -integer [array names adc_above]] {
+    set _j $adc_above($_k)
+    set _msg {}
+    foreach _n $adc_ring_nets {
+        set _rpar 0.0
+        foreach _side {left right} {
+            lassign [blockring_seg $_n $_side $_k] _l1 _m1 _l2 _m2
+            lassign [blockring_seg $_n $_side $_j] _u1 _v1 _u2 _v2
+            if {abs($_l1 - $_u1) > 0.001 || abs($_l2 - $_u2) > 0.001} {
+                error "power_plan.tcl: ADC macro $_k's $_n ring's $_side side (x $_l1-$_l2) is not under macro $_j's (x $_u1-$_u2); the two macros must have the same x and width"
+            }
+            if {$_v1 - $_m2 < 1.0} { error "power_plan.tcl: ADC macro $_k's $_n ring ($_side side to y $_m2) is not below macro $_j's (from y $_v1)" }
+            feed_wire $_n met4 $_l1 [expr {$_m2 - 1.0}] $_l2 [expr {$_v1 + 1.0}]
+            # by squares: the link, and the upper ring's side it hangs from
+            set _rpar [expr {$_rpar + 1.0 / (0.047 * (($_v1 - $_m2) + ($_v2 - $_v1)) / ($_l2 - $_l1))}]
+        }
+        lappend _msg [format "%s +%.2f ohm" $_n [expr {1.0 / $_rpar}]]
+    }
+    puts "power_plan.tcl: ADC macro $_k: its rings joined to macro $_j's above it, both met4 sides of each ring drawn on across the gap; by squares over macro $_j's own figure (that ring's two sides and the two links, in parallel): [join $_msg {, }]"
+}
+
+# The second row's own way to the vssd2 pad (six converters, 8 Dec). With six macros
+# returning through the risers that four had, the part of the vssd2 path they all
+# share weighs half as much again (rail analysis, every macro drawing: 14.5 ohm seen
+# by one macro against 8.5 with four). The middle risers (bands 40 and 41) pass the
+# second row on their way up from the pad's bridges, 300 um to its left: met5 straps
+# (ADC_VSSD2_LOW_BANDS, free met5 bands level with the rings' sides) run from them
+# to the left side of the vssd2 ring of the second-row macro nearest them, a via
+# array on each riser and on the ring's side, and on from that macro's ring to the
+# next second-row macro's, ring side to ring side. Through the rings' links (above)
+# the top row's macros have that way down as well.
+# met5 only, on purpose: it carries no signal. (Tried first, 8 Dec: two met4 risers
+# of the second row's own up the channel between the two expansion memories. Lower
+# still, 7.7 ohm against the straps' figure below, but the last full build routes
+# 12 mm of signal wire of 130 nets in each of those two bands.)
+# None of it is needed for a macro to be supplied (the piece check below passes
+# without), so a strap that does not fit is left out with a line here, not an error.
+set ADC_VSSD2_LOW_BANDS {67 70}    ;# met5 bands of the straps (y 2758.43-2778.43, 2878.43-2898.43); {}: none
+if {[array size adc_above] && [llength $ADC_VSSD2_LOW_BANDS]} {
+    # the second-row macros from the left
+    set _low {}
+    foreach _k [array names adc_above] { lappend _low [list [lindex $adc_ringbox($_k) 0] $_k] }
+    set _low [lsort -real -index 0 $_low]
+    set _k [lindex [lindex $_low 0] 1]
+    lassign [blockring_seg vssd2 left $_k] _u1 _v1 _u2 _v2
+    set _mx1 [lindex [lindex $_mids 0] 0]
+    foreach _b $ADC_VSSD2_LOW_BANDS {
+        lassign [grid_band met5 $_b] _t1 _t2
+        set _why ""
+        if {$_t1 < $_v1 + 20.0 || $_t2 > $_v2 - 20.0} { set _why "it is not level with ADC macro $_k's vssd2 ring's left side (y $_v1-$_v2)" }
+        if {$_u1 - $_xmid < 20.0} { set _why "ADC macro $_k's ring (from x $_u1) is not right of the middle risers (to x $_xmid)" }
+        for {set _q 0} {$_q < [llength $adc_insts]} {incr _q} {
+            if {$_q == $_k} continue
+            lassign $adc_ringbox($_q) _m1 _n1 _m2 _n2
+            if {$_mx1 < $_m2 + 2.0 && $_u2 > $_m1 - 2.0 && $_t1 < $_n2 + 2.0 && $_t2 > $_n1 - 2.0} { set _why "ADC macro $_q's rings are in its way" }
+        }
+        if {$_why ne ""} { puts "power_plan.tcl: vssd2: no strap from the middle risers to the second row in met5 band $_b (y $_t1-$_t2): $_why"; continue }
+        feed_wire vssd2 met5 $_mx1 $_t1 $_u2 $_t2
+        foreach _r $_mids { lassign $_r _r1 _r2; feed_via vssd2 met4 met5 $_r1 $_t1 $_r2 $_t2 }
+        feed_via vssd2 met4 met5 $_u1 $_t1 $_u2 $_t2
+        puts "power_plan.tcl: vssd2: a met5 strap from the middle risers ([join $_mids {, }]) to ADC macro $_k's ring's left side, x $_mx1-$_u2, y $_t1-$_t2"
+        # the other second-row macros: ring side to ring side, at the same height
+        for {set _i 1} {$_i < [llength $_low]} {incr _i} {
+            set _ka [lindex [lindex $_low [expr {$_i - 1}]] 1]
+            set _kc [lindex [lindex $_low $_i] 1]
+            lassign [blockring_seg vssd2 right $_ka] _p1 _q1 _p2 _q2
+            lassign [blockring_seg vssd2 left $_kc]  _w1 _z1 _w2 _z2
+            if {$_t1 < max($_q1, $_z1) + 20.0 || $_t2 > min($_q2, $_z2) - 20.0 || $_w1 - $_p2 < 20.0} {
+                puts "power_plan.tcl: vssd2: no strap between ADC macros $_ka and $_kc in met5 band $_b (y $_t1-$_t2): it is not level with both rings' sides (y $_q1-$_q2, $_z1-$_z2)"
+                continue
+            }
+            feed_wire vssd2 met5 $_p1 $_t1 $_w2 $_t2
+            feed_via vssd2 met4 met5 $_p1 $_t1 $_p2 $_t2
+            feed_via vssd2 met4 met5 $_w1 $_t1 $_w2 $_t2
+            puts "power_plan.tcl: vssd2: ADC macros $_ka and $_kc: their rings tied by a met5 strap, x $_p1-$_w2, y $_t1-$_t2"
+        }
+    }
 }
 
 # The grid (pattern and area: see above, before the ADC's ring)

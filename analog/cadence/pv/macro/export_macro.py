@@ -70,6 +70,7 @@ SUPPLIES = [("vdda", "power", "1.8 V: sampling switches and comparator"),
 # liberty files), by pin or bus name; a signal pin without an entry stops
 # the export too
 RELATED_POWER = {"vinp": "vdda", "vinn": "vdda", "sample": "vdda",   # the switches (sar_afe)
+                 "samplep": "vdda", "samplez": "vdda",                # the input-side switches (sar_macro_z)
                  "vp": "vdda", "vn": "vdda",                          # the switches (sar_macro*)
                  "latch_out": "vdda",                                 # the core's SR latch (sar_macro*)
                  "ctlp": "vref", "ctln": "vref",                     # the bit drivers

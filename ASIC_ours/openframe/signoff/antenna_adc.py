@@ -4,6 +4,7 @@
 #
 #   klayout -b -r antenna_adc.py -rd gds=<chip or macro GDS> -rd out=<report.txt>
 #           [-rd top=<cell>] [-rd margin=<um>] [-rd region=x1,y1,x2,y2] [-rd selftest=1]
+#           [-rd expect=<macro>:<n>,...|none]
 #
 # Why: no check of the shuttle's sees inside a macro. Innovus' check_process_antenna
 # judges a macro pin by the LEF's antenna areas, ChipFoundry's precheck has no
@@ -47,15 +48,25 @@
 # diode beyond the region was lost). region=x1,y1,x2,y2 (um, top-cell coordinates)
 # or region=all instead.
 #
+# The macros found under a chip's top cell must be those the configuration names, per
+# kind: ../Cadence/scripts/config.tcl's adc_macros (adc_macros.py), or -rd expect=... ;
+# expect=none, or a macro's own GDS as the top, states no expectation. A macro the check
+# did not find was not checked, so a difference fails.
+#
 # Self-test (selftest=1, also run before every check): an inverter-like gate of known
 # area with 1000 um of met1 on it must give the ratio worked out by hand, a 1.5 um one
 # must pass, and the same 1000 um with a source/drain diffusion joined must pass.
 # =====================================================================
+import os
 import re
 import sys
 import time
 
 import pya
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(globals().get("__file__", "antenna_adc.py"))))
+import adc_macros  # noqa: E402  (config.tcl's ADC macros, one place)
 
 T0 = time.time()
 GDS_IN = globals().get("gds")
@@ -64,17 +75,23 @@ TOPNAME = globals().get("top")
 MARGIN = float(globals().get("margin", 800.0))
 REGION = globals().get("region")
 SELFTEST_ONLY = globals().get("selftest") == "1"
+EXPECT = globals().get("expect")
 
 ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 SUPPLY_PINS = {"vdda", "vssa", "vref", "vdd", "vss"}
 # Known items: nets over their limit that are judged acceptable (by us, 8 Dec; see
-# ../TODO.md). Each matches one kind of net exactly: the circuit the whole net lives
-# in, the layers, its gate and diffusion area, and a ratio within the recorded band.
-# Anything else over its limit fails; so does a known net whose ratio leaves its band,
-# and so does a known item found a different number of times than `count` per macro
-# kind (internal nets are counted once per cell definition, so a chip with two
-# instances of each of the two kinds has 2 x 4 = 8; a macro fixed, or a matcher that
-# no longer finds the net, both show here).
+# ../TODO.md). Each matches one kind of net exactly: the macro kind and the circuit the
+# whole net lives in, the layers, its gate and diffusion area, and a ratio within the
+# recorded band. Anything else over its limit fails; so does a known net whose ratio
+# leaves its band, and so does a known item found a different number of times than the
+# count recorded for its macro kind (internal nets are counted once per cell definition,
+# so a chip with any number of instances of two kinds has 2 x 4 = 8; a macro fixed, or a
+# matcher that no longer finds the net, both show here).
+# An item is known PER MACRO KIND (`kinds`: the kind's cell name -> how often per layer).
+# A macro kind that is not in an item's table has no known item: every net of it over a
+# limit fails, until the kind is measured on its own GDS and entered here. The report
+# says, for every kind in the layout, what it expects of it.
+_XI9 = {"met2": 2, "met3": 2}                   # the two arrays of a macro
 KNOWN = [
     dict(what="the termination-capacitor driver XI9 of each cdac_8b array (its gate tied to "
               "a ground-plane fragment of met2 before met4 joins it to vssa)",
@@ -85,19 +102,18 @@ KNOWN = [
          # via1 cuts drawn in the macro's top cell, in the macro's top cell itself. Same
          # gate (0.1455 um2), same met2 plane (9,452 / 9,439 um2), same ratios: the met1
          # squares reach the gate only through met2, so they add nothing to any stage.
-         kind=re.compile(r"^sar_macro(_hv)?(_r)?$"),
-         circuit=re.compile(r"^sar_macro(_hv)?(_r)?(__sar)?$"),
+         kinds={"sar_macro": _XI9, "sar_macro_hv": _XI9, "sar_macro_r": _XI9, "sar_macro_hv_r": _XI9},
+         circuits=("", "__sar"),                 # <kind> or <kind>__sar
          ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
-         count={"met2": 2, "met3": 2},          # per macro kind: the two arrays
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
          gate=(0.140, 0.152), diff=((3.70, 4.05), (5.50, 6.05))),
 ]
 
 
-def known_item(circuit, stage, ratio, gate, diff):
-    """the KNOWN entry this over-limit net is, or None"""
+def known_item(kind, circuit, stage, ratio, gate, diff):
+    """the KNOWN entry this over-limit net of macro kind <kind> is, or None"""
     for k in KNOWN:
-        if (k["circuit"].match(circuit) and stage in k["ratio"]
+        if (kind in k["kinds"] and circuit in [kind + s for s in k["circuits"]] and stage in k["ratio"]
                 and k["ratio"][stage][0] <= ratio <= k["ratio"][stage][1]
                 and k["gate"][0] <= gate <= k["gate"][1] and any(lo <= diff <= hi for lo, hi in k["diff"])):
             return k
@@ -269,6 +285,28 @@ def main():
     macros.sort(key=lambda m: (-m[1].top, m[1].left))
     for k, (cn, bb, _) in enumerate(macros):
         say("  macro %d: %s at (%.3f, %.3f)-(%.3f, %.3f) um" % (k, cn, bb.left * dbu, bb.bottom * dbu, bb.right * dbu, bb.top * dbu))
+    # the macros expected: the configuration's, per kind
+    found_kinds = {}
+    for cn, _, _ in macros:
+        found_kinds[cn] = found_kinds.get(cn, 0) + 1
+    count_bad = 0
+    if EXPECT == "none" or (ADC.match(top.name) and "__" not in top.name):
+        count_txt = "no expectation of the macros (%s)" % ("expect=none" if EXPECT == "none" else "the top cell is a macro")
+    else:
+        want_kinds = adc_macros.parse_expect(EXPECT) if EXPECT else dict(adc_macros.kinds())
+        count_txt = "%d macro(s) expected, %s, from %s" % (
+            sum(want_kinds.values()), ", ".join("%s x%d" % kv for kv in sorted(want_kinds.items())),
+            "-rd expect" if EXPECT else adc_macros.source())
+        if found_kinds != want_kinds:
+            count_bad = 1
+            count_txt += ": FAIL, found " + ", ".join("%s x%d" % kv for kv in sorted(found_kinds.items()))
+        else:
+            count_txt += ": found the same"
+    say("  " + count_txt)
+    for cn in sorted(found_kinds):
+        ks = ["%s per macro kind" % ", ".join("%s %d" % kv for kv in sorted(k["kinds"][cn].items())) for k in KNOWN if cn in k["kinds"]]
+        say("  kind %s: %s" % (cn, ("known item(s) expected: " + "; ".join(ks)) if ks
+                               else "no known item recorded for this kind: every net of it over a limit fails"))
     if REGION == "all":
         box = None
     elif REGION:
@@ -414,7 +452,7 @@ def main():
         rows = sorted(internal[owner], reverse=True)
         tags = []
         for q, stage, name, r, lim, ga, da in rows:
-            k = known_item(name.split("/")[0], stage, r, ga, da) if q > 1 else None
+            k = known_item(owner, name.split("/")[0], stage, r, ga, da) if q > 1 else None
             if k is not None:
                 known_seen.setdefault(KNOWN.index(k), []).append((owner, stage, name, r))
             tags.append("" if q <= 1 else "  KNOWN" if k is not None else "  OVER")
@@ -430,23 +468,25 @@ def main():
             say("")
             say("KNOWN (not counted): %s -- %d net-layer pair(s), ratio bands %s; reason: %s" % (
                 k["what"], len(seen), ", ".join("%s %.1f-%.1f" % (s, lo, hi) for s, (lo, hi) in sorted(k["ratio"].items())), k["reason"]))
-        # how often: count[stage] per macro kind that should carry it
-        kinds = sorted(set(cn for cn, _, _ in macros if k["kind"].match(cn)))
-        want = sum(k["count"].values()) * len(kinds)
+        # how often: the count recorded for each macro kind of the layout that carries it
+        kinds = sorted(set(cn for cn, _, _ in macros if cn in k["kinds"]))
+        want = sum(sum(k["kinds"][cn].values()) for cn in kinds)
         bad = []
         for cn in kinds:
-            for s, n in sorted(k["count"].items()):
+            for s, n in sorted(k["kinds"][cn].items()):
                 got = sum(1 for o, st, _, _ in seen if o == cn and st == s)
                 if got != n:
                     bad.append("%s %s found %d, expected %d" % (cn, s, got, n))
         if kinds or seen:
-            say("KNOWN COUNT: %s (%d found, %d expected: %s per macro kind, kinds %s)%s" % (
+            say("KNOWN COUNT: %s (%d found, %d expected: %s)%s" % (
                 "FAIL" if bad else "PASS", len(seen), want,
-                ", ".join("%s %d" % kv for kv in sorted(k["count"].items())), ", ".join(kinds) or "none",
+                "; ".join("%s %s" % (cn, ", ".join("%s %d" % kv for kv in sorted(k["kinds"][cn].items()))) for cn in kinds) or "no kind of this layout carries it",
                 "; " + "; ".join(bad) if bad else ""))
         fails += len(bad) + (len(seen) != want and not bad)
     say("")
-    say("ANTENNA_ADC: %s (%d over the limit; %d macro(s); self-test %s; %.0f s)" % (
+    say("MACROS: %s" % count_txt)
+    fails += count_bad
+    say("ANTENNA_ADC: %s (%d over the limit or not as expected; %d macro(s); self-test %s; %.0f s)" % (
         "PASS" if fails == 0 and ok_self else "FAIL", fails, len(macros), "PASS" if ok_self else "FAIL", time.time() - T0))
     return 0 if fails == 0 and ok_self else 1
 
@@ -454,6 +494,14 @@ def main():
 rc = 1
 try:
     rc = main()
+except SystemExit as _e:
+    # KLayout ends with status 0 on sys.exit("text") (also adc_macros.py's): a message is a failure
+    if _e.code is None or isinstance(_e.code, int):
+        rc = _e.code or 0
+    else:
+        say(str(_e.code))
+        say("ANTENNA_ADC: FAIL (stopped: see the line above)")
+        rc = 1
 finally:
     if OUT:
         open(OUT, "w").write("\n".join(out_lines) + "\n")

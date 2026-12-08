@@ -41,7 +41,7 @@ set_case_analysis 0 [get_ports {gpio_in[14]}]          ;# FLASH_PROG
 # cells to cut any more, as there was beside the old macro sar_afe (u_latch, whose
 # u_nand_qn B -> Y arc was disabled here). That is still done if the netlist has
 # such a latch.
-if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_r sar_macro_hv_r sar_afe} }
+if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_r sar_macro_hv_r sar_afe} }
 set scan_adc_n 0
 foreach scan_adc_c $scan_adc_cells {
     foreach_in_collection scan_adc_m [get_cells -quiet -hierarchical -filter "ref_name == $scan_adc_c"] {
@@ -56,8 +56,8 @@ foreach scan_adc_c $scan_adc_cells {
         incr scan_adc_n
     }
 }
-if {[info exists adc_instances] && $scan_adc_n != $adc_instances} {
-    error "constraints_scan.sdc: $scan_adc_n ADC macros found, config.tcl has $adc_instances"
+if {[info exists adc_macros] && $scan_adc_n != [llength $adc_macros]} {
+    error "constraints_scan.sdc: $scan_adc_n ADC macros found, config.tcl has [llength $adc_macros]"
 }
 if {$scan_adc_n == 0} { error "constraints_scan.sdc: no ADC macro found ($scan_adc_cells)" }
 

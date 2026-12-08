@@ -15,6 +15,13 @@ each the worse of the slow and the fast corner.
 The frame's pads come on top of this: the clock's input buffer delays the edge, an
 input pin's buffer delays the data by about as much, an output pin's driver adds
 its delay into the load on the board.
+
+The flash read block's round trip (a chip that runs a program straight from the flash):
+the flash's clock leaves on gpio_out[40], its data is valid 7 ns after that clock falls
+and comes back on gpio_in[42], all within one clock period. When the table has both
+pins, one line gives  valid-by of gpio_out[40] + 7 ns + set-up of gpio_in[42]  against
+the board's period (BOARD_NS, default 100) and the timed 30 ns; over the board's period
+the exit status is 1 (FLASH_ROUND_TRIP: FAIL). The pads' own delays come on top.
 """
 import collections
 import os
@@ -96,7 +103,19 @@ def main():
         for (a, b), v in sorted(pt.items(), key=lambda r: num(r[0][1])):
             if len(v) == 2:
                 print(f"  {a + ' -> ' + b:<52}{v['late']:7.2f}           {v['early']:7.2f}")
+    # the flash read block's round trip
+    o40 = out.get(("gpio_out[40]", "clk"), {}).get("late")
+    i42 = inp.get(("gpio_in[42]", "clk"), {}).get("late")
+    if o40 is not None and i42 is not None:
+        board = float(os.environ.get("BOARD_NS", "100"))
+        rt = o40 + 7.0 + i42
+        ok = rt < board
+        print(f"\nFLASH_ROUND_TRIP: {'PASS' if ok else 'FAIL'}: gpio_out[40] valid by {o40:.2f} + flash 7.00 + gpio_in[42] set-up {i42:.2f} "
+              f"= {rt:.2f} ns, under the board's {board:g} ns period: {'yes' if ok else 'NO'}; under the timed 30 ns: "
+              f"{'yes' if rt < 30 else 'no'} (matters on a chip with the flash read block; the pads' delays come on top)")
+        return 0 if ok else 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

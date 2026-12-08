@@ -101,9 +101,11 @@ if {[sizeof_collection $clk1hz_q] != 1} {
     error "constraints.sdc: no Q pin on [get_object_name $clk1hz_c]"
 }
 create_generated_clock -name clk1hz -source $CLK_PORT -divide_by [expr {2 * $CLK1HZ_DIV}] $clk1hz_q
-# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; sar_adc.sdc)
+# (every ADC instance's comparator clock: sar_clkc, sar_clkc_1, ...; every sar_adc's
+# divider clock, sar_adc_div_clocks: sar_clk, and sar_clk_p1 of the second sensing
+# peripheral; sar_adc.sdc)
 set_clock_groups -asynchronous -name clk1hz_async -group [get_clocks clk1hz] \
-    -group [add_to_collection [get_clocks [list $EXTCLK sar_clk]] [get_clocks sar_clkc*]]
+    -group [add_to_collection [get_clocks [concat [list $EXTCLK] $sar_adc_div_clocks]] [get_clocks sar_clkc*]]
 
 # the uncertainty, on every clock: clk, swdclk and the generated sar_clk, sar_clkc
 # and clk1hz (which had none)
@@ -114,12 +116,15 @@ set_clock_uncertainty -hold  $HOLD_UNCERTAINTY  [all_clocks]
 set mem_ref "DFFRAM*"
 if {[info exists ::env(OF_MEM)] && [string match compiler_* $::env(OF_MEM)]} { set mem_ref "RAM*" }
 set mem_cells [get_cells -quiet -hierarchical -filter "ref_name =~ $mem_ref"]
-if {[sizeof_collection $mem_cells] < 4} {
-    error "constraints.sdc: expected the memory blocks ($mem_ref), found [sizeof_collection $mem_cells] of them"
+# (Any number of them, none included: ../../rtl/sl_sram_dffram.v builds each memory from
+# blocks or from flip-flops, by its OF_HARDEN_* switches. Five on build 7. Until 8 Dec
+# fewer than 4 stopped here; what the netlist has is now reported by floorplan.tcl, which
+# stops on a block it has no place for.)
+if {[sizeof_collection $mem_cells] > 0} {
+    set mem_clk_pins {}
+    foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
+    set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 }
-set mem_clk_pins {}
-foreach_in_collection mem_c $mem_cells { lappend mem_clk_pins [get_object_name $mem_c]/CLK }
-set_clock_uncertainty -hold $HOLD_UNCERTAINTY_MEMORY [get_pins $mem_clk_pins]
 
 # The ADC macro's 27 control inputs: sample, ctlp[7:0], ctln[7:0] (the DAC
 # switches) and trima[4:0], trimb[4:0] (the comparator trim; at the macros on the
@@ -143,11 +148,20 @@ for {set adc_i 0} {$adc_i < $sar_adc_n_inst} {incr adc_i} {
     set adc_pp [sar_adc_pat $sar_adc_ip($adc_i)]
     # (one pattern per get_pins: see sar_adc_pat in sar_adc.sdc)
     set adc_ctl_pins [get_pins ${adc_pp}u_afe/sample]
+    set adc_ctl_n 27
     foreach adc_bus {ctlp ctln trima trimb} {
         set adc_ctl_pins [add_to_collection $adc_ctl_pins [get_pins ${adc_pp}u_afe/${adc_bus}\[*\]]]
     }
-    if {[sizeof_collection $adc_ctl_pins] != 27} {
-        error "constraints.sdc: expected 27 control pins on $sar_adc_ip($adc_i)u_afe, found [sizeof_collection $adc_ctl_pins]"
+    # (the improved variants have more control pins, bounded with the others where a
+    # macro has them: sar_macro_z's samplep and samplez, which move with sample, for
+    # its zero on the input side; sar_macro_g's lift[1:0], static while a conversion
+    # runs)
+    foreach adc_ctl_x {samplep samplez lift\[*\]} {
+        set adc_ctl_z [get_pins -quiet ${adc_pp}u_afe/$adc_ctl_x]
+        if {[sizeof_collection $adc_ctl_z] > 0} { set adc_ctl_pins [add_to_collection $adc_ctl_pins $adc_ctl_z]; incr adc_ctl_n [sizeof_collection $adc_ctl_z] }
+    }
+    if {[sizeof_collection $adc_ctl_pins] != $adc_ctl_n} {
+        error "constraints.sdc: expected $adc_ctl_n control pins on $sar_adc_ip($adc_i)u_afe, found [sizeof_collection $adc_ctl_pins]"
     }
     set_max_delay $ADC_DAC_MAX_DELAY -to $adc_ctl_pins
 }

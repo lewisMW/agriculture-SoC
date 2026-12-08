@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""oeb_expect.py -- is the shuttle's output-enable report the one this chip must give?
+
+  oeb_expect.py <cvc.oeb.report> [--total N] [--pad N=KINDS[/KINDS...]] ...
+
+The precheck's OEB check (cf precheck: <project>/precheck_results/<run>/outputs/reports/
+cvc.oeb.report) passes with warnings, and the chip has warnings by design; so "PASS" there
+says little, and a pad whose configuration changed by accident shows only as one more
+warning in a list nobody reads. This script states the list and compares.
+
+Expected, from the configuration (adc_macros.py: config.tcl's adc_macros as the build
+resolved it):
+  - no error at all;
+  - the ANALOG pads (configuration USER_STD_ANALOG) are exactly: pad 15 (the reference),
+    the input pads of the converters configured (16/17 and 12/13; with six converters
+    also 22/23 and 10/11) and pad 22 (parked as an analog pad when no converter uses
+    it); each has exactly one warning, "missing analog connection" (the ADC macros are
+    black boxes to the check);
+  - the DIGITAL pads with warnings are exactly these, each with exactly these kinds
+    (dm = "unrecognized dm configuration [11?]", drv = "output always drives input",
+    low = "bidirectional oeb is always low"), as measured on the 8 Dec candidate:
+        0: dm drv   3: dm drv   5: dm   7: low   8: dm drv   39: dm drv
+    With six converters pads 10 and 11 are analog and the strap on pad 11 is tied, so
+    pad 5's output enable becomes a constant: "5: dm drv" is predicted (the pad study of
+    8 Dec) and "5: dm" is accepted too until a six-converter build has been measured;
+    the line says which was found.
+    --pad N=KINDS[/KINDS...] replaces the expectation of digital pad N (e.g. --pad
+    39=dm,drv/dm for a build whose flash pads behave differently; KINDS "none" = no
+    warning), for a feature whose pads this table does not know yet.
+  - --total N: the total number of warnings must be N (16 on the four-converter chip;
+    20 predicted with six).
+Prints the pads with warnings, what was expected of each, and OEB_EXPECT: PASS or FAIL;
+exit 0 only on PASS.
+"""
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import adc_macros  # noqa: E402
+
+KINDS = [("dm", "unrecognized dm configuration"), ("drv", "output always drives input"),
+         ("low", "bidirectional oeb is always low"), ("analog", "missing analog connection")]
+DIGITAL = {0: [("dm", "drv")], 3: [("dm", "drv")], 5: [("dm",)], 7: [("low",)], 8: [("dm", "drv")], 39: [("dm", "drv")]}
+REFERENCE_PAD, PARKED_ANALOG = 15, 22
+
+
+def kind_of(text):
+    for k, s in KINDS:
+        if s in text:
+            return k
+    return "OTHER(%s)" % text.strip()
+
+
+def main(argv):
+    total, files, digital = None, [], {p: list(v) for p, v in DIGITAL.items()}
+    it = iter(argv)
+    for a in it:
+        if a == "--total":
+            total = int(next(it))
+        elif a == "--pad":
+            p, v = next(it).split("=", 1)
+            digital[int(p)] = [tuple(sorted(x for x in alt.split(",") if x and x != "none")) for alt in v.split("/")]
+        else:
+            files.append(a)
+    if len(files) != 1:
+        sys.exit(__doc__)
+    try:
+        t = open(files[0], errors="replace").read()
+    except OSError as e:
+        print("OEB_EXPECT: FAIL (no report: %s)" % e)
+        return 1
+    pads = adc_macros.input_pads()
+    conv_pads = sorted({p for pr in pads for p in pr})
+    analog_want = sorted(set(conv_pads) | {REFERENCE_PAD, PARKED_ANALOG})
+    if len(pads) > 4:
+        digital[5] = [("dm", "drv"), ("dm",)]      # predicted first, then the measured four-converter value
+    print("oeb_expect.py: %s" % files[0])
+    print("expected (%d converter(s), %s): analog pads %s, one 'missing analog connection' each; digital pads %s; no error" % (
+        len(pads), adc_macros.source(), " ".join(map(str, analog_want)),
+        "  ".join("%d: %s" % (p, " or ".join(" ".join(a) or "none" for a in alts)) for p, alts in sorted(digital.items()))))
+    fails = []
+    # the table: pad -> configuration name
+    conf = {int(m.group(1)): m.group(2) for m in re.finditer(r"^\s*(\d+)\s*\|.*->\s*(\w+)", t, re.M)}
+    if len(conf) < 44:
+        fails.append("the report's table has %d pads, 44 expected" % len(conf))
+    analog_got = sorted(p for p, c in conf.items() if c == "USER_STD_ANALOG")
+    if analog_got != analog_want:
+        fails.append("analog pads are %s, expected %s" % (" ".join(map(str, analog_got)) or "none", " ".join(map(str, analog_want))))
+    found = {}
+    for m in re.finditer(r"^GPIO\s+(\d+):\s*(Warning|Error)\s*:\s*(.*)$", t, re.M):
+        p, sev, text = int(m.group(1)), m.group(2), m.group(3)
+        if sev == "Error":
+            fails.append("GPIO %d: Error: %s" % (p, text))
+        else:
+            found.setdefault(p, []).append(kind_of(text))
+    if re.search(r"\bError\b", t) and not any(f.startswith("GPIO") for f in fails):
+        fails.append("the report has an Error line")
+    nwarn = sum(len(v) for v in found.values())
+    for p in sorted(set(found) | set(digital) | set(analog_want)):
+        got = tuple(sorted(found.get(p, [])))
+        if p in analog_want:
+            want = [("analog",)]
+        else:
+            want = [tuple(sorted(a)) for a in digital.get(p, [()])]
+        ok = got in want
+        if not ok:
+            fails.append("GPIO %d: warnings %s, expected %s" % (p, " ".join(got) or "none", " or ".join(" ".join(w) or "none" for w in want)))
+        print("  GPIO %2d (%s): %s: %s%s" % (p, conf.get(p, "?"), " ".join(got) or "none", "as expected" if ok else "FAIL",
+              "" if not ok or len(want) == 1 else " (alternative %d of %d)" % (want.index(got) + 1, len(want))))
+    if total is not None and nwarn != total:
+        fails.append("%d warnings in all, %d expected (--total)" % (nwarn, total))
+    for f in fails:
+        print("FAIL: %s" % f)
+    print("OEB_EXPECT: %s (%d warning(s) on %d pad(s), %d failure(s))" % ("FAIL" if fails else "PASS", nwarn, len(found), len(fails)))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

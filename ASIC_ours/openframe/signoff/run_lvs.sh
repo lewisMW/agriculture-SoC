@@ -71,7 +71,12 @@ EOF
 # the memory blocks are black boxes (as the OpenRAM macro was): pins from their
 # LEFs, by OF_MEM as in ../Cadence/scripts/config.tcl
 case "${OF_MEM:-prebuilt}" in
-  prebuilt)   MEMLEF="$(ls "${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"/layout/lef/*.lef 2>/dev/null | paste -s -d:)" ;;
+  prebuilt)   # (the 512-word block's LEF from its own directory when the build has the
+              # released block: config.tcl's of_dffram512, dffram512.sh)
+              D512="$("$SD/dffram512.sh" dir)" || exit 2
+              [ -f "$D512/layout/lef/DFFRAM512x32.lef" ] || { echo "no $D512/layout/lef/DFFRAM512x32.lef (../fetch_dffram.sh; DFFRAM512_ROOT)"; exit 2; }
+              MEMLEF="$(ls "${DFFRAM_ROOT:-$SD/../ip/OL-DFFRAM}"/layout/lef/*.lef 2>/dev/null \
+                        | sed "s|^.*/DFFRAM512x32\.lef\$|$D512/layout/lef/DFFRAM512x32.lef|" | paste -s -d:)" ;;
   compiler_*) MEMROOT="${DFFRAM_COMPILER_ROOT:-$SD/../ip/DFFRAM_${OF_MEM#compiler_}}"
               MEMLEF="$MEMROOT/RAM1024/lef/RAM1024.lef:$MEMROOT/RAM512/lef/RAM512.lef" ;;
   *) echo "OF_MEM is '${OF_MEM}'"; exit 2 ;;
