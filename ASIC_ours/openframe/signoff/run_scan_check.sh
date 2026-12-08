@@ -13,9 +13,11 @@
 # must hold SCAN_CHAINS of them (default 4), so that an empty report cannot pass.
 # Before the simulation, scan_membership.py traces every chain through the routed
 # netlist and requires the same flops as synthesis put in it (and chain_ACCEL to be
-# the accelerator subsystem only), and every scan flop that is on no chain to be in the
-# mode-capture block (SCAN_OFFCHAIN, default u_nanosoc_chip_cfg/: its 16 self-looped
-# cells; a scan flop stitched nowhere else fails). The chains' lengths are synthesis's,
+# the accelerator subsystem only), and the scan flops that are on no chain to be exactly
+# those the build's own records give (build_config.py offchain: the mode-capture block's
+# 16 self-looped cells and, for each flip-flop memory kept off the chains, its address
+# register by name and width; SCAN_OFFCHAIN overrides, in scan_membership.py's --off-chain
+# form): a scan flop stitched nowhere else fails by name. The chains' lengths are synthesis's,
 # whatever they are (the flip-flop memories make them longer); the bench holds chains
 # up to its TMAX - 400 bits (../sim/tb_scan_gl.v) and says so if one is longer.
 # Output: <out_dir>/net (sim netlist), xrun.log, scan_check.txt. Exit 0 only if both pass.
@@ -79,10 +81,16 @@ echo "chains: $ARGS" | tee "$OUT/scan_check.txt"
 # 2b. which flops each chain holds in the routed netlist, against synthesis: place and
 #    route may move flops between chains (reorder_scan swaps within a partition);
 #    chain_ACCEL must stay the accelerator subsystem alone (SCAN_ONLY= to change)
+# (the build's records: OF_BUILD_OUTPUTS, which run_chain.sh sets, else the flow directory's outputs)
+OFFCHAIN="${SCAN_OFFCHAIN:-}"
+if [ -z "$OFFCHAIN" ]; then
+    OFFCHAIN="$(python3 "$SD/build_config.py" offchain ${OF_BUILD_OUTPUTS:+--outputs "$OF_BUILD_OUTPUTS"} $([ -z "${OF_BUILD_OUTPUTS:-}" ] && echo "--outputs ${OF_FLOW_DIR:-$SD/../Cadence}/outputs") 2>> "$OUT/scan_check.txt")" \
+        || { echo "run_scan_check.sh: the build's records could not be read for the off-chain scan cells: $OFFCHAIN" | tee -a "$OUT/scan_check.txt"; OFFCHAIN="NO_RECORDS_OF_THE_BUILD=0"; }
+fi
 python3 "$SD/scan_membership.py" "$OUT/net/openframe_project_wrapper.sim.v" "$REP" \
     --def "${SCAN_DEF:-$SD/../Cadence/outputs/openframe_project_wrapper.def}" \
     --only "${SCAN_ONLY:-chain_ACCEL=u_ss_accelerator}" \
-    --off-chain "${SCAN_OFFCHAIN:-u_nanosoc_chip_cfg/}" | tee -a "$OUT/scan_check.txt"
+    --off-chain "$OFFCHAIN" | tee -a "$OUT/scan_check.txt"
 MEMBERSHIP=${PIPESTATUS[0]}
 
 # the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
