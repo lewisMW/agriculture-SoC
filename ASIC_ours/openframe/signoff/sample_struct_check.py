@@ -24,6 +24,7 @@ SAMPLE_STRUCT: PASS, NONE or FAIL; exit 0 unless FAIL.
 import re
 import sys
 
+sys.dont_write_bytecode = True
 ZKIND = re.compile(r"^sar_macro_z\w*$")
 SC = "sky130_fd_sc_hd__"
 BUF = re.compile(r"^%s(buf|clkbuf|bufbuf|clkdlybuf4s\d+|dlygate4sd\d|dlymetal6s\ds|lpflow_clkbufkapwr)_\d+$" % SC)
