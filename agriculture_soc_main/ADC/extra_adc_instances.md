@@ -50,7 +50,7 @@ A firmware register enables each instance individually, so that a faulty instanc
 
 ### Per-instance calibration
 
-* `adc_cal` (RW, 0x10C) becomes one bit per instance: bit i set makes instance i's next conversion a calibration. With one instance this is bit 0, as before. Reset 0.
+* `adc_cal` (RW, 0x10C) becomes one bit per instance. Bit i is a level: while it is set, every conversion instance i starts is a calibration (a trigger runs two), so firmware clears it after the calibration. With one instance this is bit 0, as before. Reset 0.
 * Instances can be calibrated separately (e.g. after one is reset, below) while the others keep converting. A capture in which only some calibrate takes as long as a calibration (42 sar_clk); the converting instances' lanes hold their conversion results, the calibrating ones read 0 (as a calibration does today).
 
 ### Instance reset
@@ -62,7 +62,7 @@ There was no way to reset one converter without resetting the whole sensing peri
 * While held, the instance is not active: it is out of the barrier, valid and sample, and its lane reads 0. This is required, not a convenience: an instance in reset sits in sInit, neither sWait nor sDone, and would otherwise stall the barrier for all. It also makes the reset safe at any time; one put in reset during a capture reads 0 in that sample.
 * It is sarlogic's new **synchronous** reset input `srst`, not its asynchronous `rstn`: rstn stays the system reset alone, so the reset tree and the scan configuration are unchanged. srst acts at the next rising edge of sar_clk (the divider keeps running), within one ADC clock period of the register write.
 * On release the instance reaches sWait one sar_clk later and joins the others at their next common start (the barrier).
-* Its calibration trim is back at the reset value: calibrate it (its adc_cal bit) after the release.
+* Its calibration trim is back at the reset value: calibrate it (its adc_cal bit) after the release. While it is held, its trim read-back (0x130/0x134) reads 31/0, which is not a calibration end stop; after the release 15/16.
 * srst comes from a PCLK flop: the same timing relation to sar_clk as en and cal (half a PCLK period).
 
 ### Verification
@@ -101,6 +101,6 @@ sar_adc shall use the instance index to instantiate different versions of u_afe,
 
 ### Other things that change
 
-* **Analog load (note for the analog team):** sharing an input pair means each input samples 8.19 pF per instance of its pair (16.4 pF for the two instances of a pair, 4 instances on 2 pairs) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
+* **Analog load (note for the analog team):** sharing an input pair means each input samples 9.65 pF per instance of its pair (8.86 pF of capacitor array and 0.79 pF of extracted top-plate parasitic; 19.3 pF for the two instances of a pair, 4 instances on 2 pairs) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
 * **Backend (brief):** (with the macros of 8 Dec there is no u_latch; the rest holds) instance 0 keeps its names (u_logic, u_latch, u_afe), so NUM_ADC_INSTANCES = 1 changes no instance name. Instances 1..N-1 are g_adc[i].u_logic, g_adc[i].u_latch and g_adc[i].u_afe, so for them sar_adc.sdc, adc_inputs.tcl (one route per input pair: pads 16/17 for instances 0-1, pads 12/13 for 2-3), the power intent (connect_supply_net on each u_afe), check_macro_supplies.py, the LEC/ATPG scripts and the floorplan must follow. Each sarlogic and latch belongs next to its own macro; sar_clk and en fan out to all of them.
 * **Other places that assume one 8-bit sample:** the SENSING_CHECK and SENSING_DEBUG blocks in adc_apb_wrapper_rev2, sar_ams_shim (AMS flow), sensing_ip.h (lane layout, adc_cal per instance, the three new registers) and the sensing testbenches.

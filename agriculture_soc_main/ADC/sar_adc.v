@@ -79,8 +79,9 @@
 //               current conversion returns to, sWait; or it sits in reset), is
 //               left out of the barrier, valid and sample below, and its lane
 //               of result reads 0.
-//   cal[i]      instance i's next conversion is a calibration (42 sar_clk
-//               instead of 10).
+//   cal[i]      a level: while it is 1, every conversion instance i starts
+//               is a calibration (42 sar_clk instead of 10); sarlogic reads
+//               it at each start, so a trigger with en held runs two.
 //   result      instance i's result in bits 8*i+7:8*i.
 //   valid       all active instances have valid high from a conversion they
 //               sampled since they last became active (0 if none is active).
@@ -106,14 +107,16 @@
 // Trim read-back and override (test access). mac_trima/mac_trimb are the
 // codes on each macro's trima/trimb pins, instance i in [5i+4:5i], in the
 // macro's sense (so mac_trimb is sarlogic's trima, the code its calibration
-// found: 16 after reset, 0 or 31 when a calibration ran to an end stop). With
+// found: 16 after reset, 0 or 31 when a calibration ran to an end stop; while
+// inst_rst holds the instance, mac_trima reads 31 and mac_trimb 0). With
 // trim_ovr_en[i] set, instance i's macro takes trima_ovr/trimb_ovr instead of
 // sarlogic's codes, so a calibration that fails in silicon need not cost the
 // converter: firmware can set the trims itself. The override is a static
 // control from the clk domain, off the decision path (the trim pins carry no
 // timing arc in the macro's library): change it only while the converter is
 // idle. sarlogic still runs its own calibration when asked; with the override
-// on, its result is read back here but not used.
+// on, its result is neither used nor visible here (mac_trima/mac_trimb show the
+// override).
 //
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
@@ -143,8 +146,9 @@
 //     samples it on the next rising edge of sar_clk, half a sar_clk period
 //     after the decision.
 //   - valid and result change on sar_clk. The wrapper synchronises valid into
-//     the clk domain (3 flops) and captures result on its synchronised rising
-//     edge; result then holds until the next conversion completes.
+//     the clk domain (two flops; the state machine takes the second, and a
+//     third gives the rising edge on which result is captured); result then
+//     holds until the next conversion completes.
 //
 // Conversion timing (sarlogic, PR #130): sSample + 8 x sConv + sDone = 10
 // sar_clk periods back to back, 11 when started from idle; calibration takes
@@ -208,7 +212,7 @@ module sar_adc #(
     input  wire       clk,      // PCLK
     input  wire       rstn,     // active-low, asynchronous
     input  wire       en,       // start / hold conversions (wrapper_control_2 adc_en)
-    input  wire [NUM_ADC_INSTANCES-1:0] cal, // per instance: next conversion is a calibration
+    input  wire [NUM_ADC_INSTANCES-1:0] cal, // per instance, a level: conversions started while 1 calibrate
     input  wire [DIV_BITS-1:0] clk_div,     // clk cycles per sar_clk half period; 0 = CLK_DIV
     input  wire [DIV_BITS-1:0] sample_div,  // the same while sampling; 0 = as clk_div
     input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // instance enables (static, clk domain)
