@@ -73,7 +73,7 @@ macro-model:
 	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_model_tb -o $(OBJ)/sar_macro_model_pg_tb.vvp ./tb/sar_macro_model_tb.v ./sim/sar_macro_model.v
 	$(VVP) -n $(OBJ)/sar_macro_model_pg_tb.vvp +sar_macro_supply_nofatal | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_MODEL:/=== SAR_MACRO_MODEL[pg]:/'
 
-# The improved macros' models (sar_macro_z: on-chip zero; sar_macro_l: common-mode
+# The improved macros' models (sar_macro_z: on-chip zero; sar_macro_g: common-mode
 # lift) and the model's common-mode law, with their negative controls.
 macro-var:
 	@mkdir -p $(OBJ)

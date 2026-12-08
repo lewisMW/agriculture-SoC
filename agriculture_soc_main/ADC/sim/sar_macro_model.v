@@ -80,7 +80,7 @@
 //     Parameter ZERO_DEAD = 1 (or +sar_macro_zero_dead): samplez is ignored, as
 //     if the pin were stuck at 0 -- the negative control of a bench that uses the
 //     zero (nothing is then sampled and the code is the stale one).
-//   sar_macro_l (and sar_macro_l_r): sar_macro_hv + a common-mode lift, pins
+//   sar_macro_g (and sar_macro_g_r): sar_macro_hv + a common-mode lift, pins
 //     lift[1:0]. Once sample has fallen both top plates are lifted by VREF/4
 //     (lift = 01) or VREF/2 (1x); 00 is sar_macro_hv exactly. The differential
 //     voltage and the codes do not change; the comparator's common mode does.
@@ -158,7 +158,7 @@ module sar_macro #(
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
     // the variants' controls: written only by sar_macro_z* (zs: its samplez pin)
-    // and sar_macro_l* (lift_c: its lift pins); 0 in every other cell
+    // and sar_macro_g* (lift_c: its lift pins); 0 in every other cell
     reg       zs = 1'b0;
     reg [1:0] lift_c = 2'b00;
     reg       zs_q, zs_bad, report_ideal;
@@ -235,7 +235,7 @@ module sar_macro #(
         end
     endfunction
 
-    // the lift of both top plates once the switches are open (sar_macro_l)
+    // the lift of both top plates once the switches are open (sar_macro_g)
     function real vlift;
         input [1:0] l;
         vlift = l[1] ? vref_v / 2.0 : l[0] ? vref_v / 4.0 : 0.0;
@@ -438,7 +438,7 @@ endmodule
 // ---------------------------------------------------------------------------
 // The improved macros of the hardening round (converters 4 and 5): the core
 // model with its extra control (see the header). sar_macro_z: the on-chip zero.
-// sar_macro_l: the common-mode lift. Each with its mirrored cell.
+// sar_macro_g: the common-mode lift. Each with its mirrored cell.
 // ---------------------------------------------------------------------------
 module sar_macro_z #(
     parameter integer ZERO_DEAD = 0        // 1: samplez ignored (the pin stuck at 0)
@@ -500,7 +500,7 @@ module sar_macro_z_r #(
     always @(samplez) u_core.zs = zdead ? 1'b0 : samplez;
 endmodule
 
-module sar_macro_l (
+module sar_macro_g (
 `ifdef USE_POWER_PINS
     inout  wire       vdda,
     inout  wire       vref,
@@ -526,7 +526,7 @@ module sar_macro_l (
     always @(lift) u_core.lift_c = lift;
 endmodule
 
-module sar_macro_l_r (
+module sar_macro_g_r (
 `ifdef USE_POWER_PINS
     inout  wire       vdda,
     inout  wire       vref,

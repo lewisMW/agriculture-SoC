@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // -----------------------------------------------------------------------------
 // sar_macro_var_tb.v -- the improved macros' models (ADC/sim/sar_macro_model.v):
-// sar_macro_z (on-chip zero, pin samplez) and sar_macro_l (common-mode lift,
+// sar_macro_z (on-chip zero, pin samplez) and sar_macro_g (common-mode lift,
 // pins lift[1:0]) beside a plain sar_macro_hv, and the model's common-mode law
 // (CM_LAW), with the negative controls that show each check can fail:
 //   Z  the zero: a decision while samplez is high, and the plates it leaves
@@ -34,7 +34,7 @@ module sar_macro_var_tb;
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzd));
     sar_macro_hv uh  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qh));
-    sar_macro_l  ul  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .lift(lift), .clk(clk),
+    sar_macro_g  ul  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .lift(lift), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(ql));
 
     task set_in(input real p, input real n);
