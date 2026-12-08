@@ -681,7 +681,8 @@ fi
 # cycles for a byte of the flash image (read, sum, read back), waits 200,000
 # between two looks at the flash and 1.25 million between two stop messages.
 CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
-[ "${FLASH:-}" = busy ] && DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+if [ "${FLASH:-}" = busy ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=${FLASH_BUSY_NS:-$(( 250000 * CYC_NS ))}"
+elif [ -n "${FLASH_BUSY_NS:-}" ]; then DEFS="$DEFS +define+OF_FLASH_BUSY_NS=$FLASH_BUSY_NS"; fi    # (any scenario, when given)
 [ -n "${FLASH_ASLEEP:-}" ] && DEFS="$DEFS +define+OF_FLASH_ASLEEP"
 [ -n "${FLASH_TRES1_NS:-}" ] && DEFS="$DEFS +define+OF_FLASH_TRES1_NS=$FLASH_TRES1_NS"
 if [ -z "${TIMEOUT_NS:-}" ]; then
