@@ -118,6 +118,10 @@ KNOWN = [
                 "sar_macro_zs": _XI9, "sar_macro_zs_r": _XI9, "sar_macro_zbs": _XI9, "sar_macro_zbs_r": _XI9,
                 # (zg: sar_macro_z's zero on sar_macro_g's core; the item is in the macro's top cell, as theirs)
                 "sar_macro_zg": _XI9, "sar_macro_zg_r": _XI9},
+                # NOT sar_macro_zg2 / _zg2_r: its array copy has a p-tap on the plate's net, which cures this
+                # item (measured on each cell alone: no XI9 row over the limit; the bare ctln<4:1> pins only, which
+                # the chip's drivers close as on every macro). Listed, the check would expect four items it
+                # cannot find; unlisted, an XI9 row of it would fail (no known item for the kind).
          circuits=("", "__sar"),                 # <kind> or <kind>__sar
          ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one

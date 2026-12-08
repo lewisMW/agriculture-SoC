@@ -1,4 +1,5 @@
 {
+ "_sar_macro_zg2": "no record, on purpose: the whole-chip deck on sar_macro_zg2 and on sar_macro_zg2_r, each alone (9 Dec), gives no met2 or met3 2200+400A item (its array copy's p-tap cures the XI9 item that sar_macro_zg records here), only the four bare ctln<4:1> pins (met3 400 no diffusion, 946.7), which the chip's drivers close as on every macro; a block without a record must show no item",
  "met2 2200+400A|sar_macro_g": [
   35970.83,
   35970.83,

@@ -4,15 +4,20 @@
 // peripheral's improved macros do in a chip run at RTL. run_adc2nd.sh
 // loads it when the build has such a macro (it reads the cells from
 // ADC/sar_adc_2nd.v) and judges the lines. For converter i (0 or 1):
-//   OF_ADC2ND_Z<i> converter i's macro has the zero (sar_macro_z, _zb or
-//                  _zg). One line per sampling that went through samplez
+//   OF_ADC2ND_Z<i> converter i's macro has the zero (sar_macro_z, _zb, _zg or
+//                  _zg2). One line per sampling that went through samplez
 //                  (the zero). An ERROR line for a sampling with both
 //                  enables in turn or with neither, and if samplep and
 //                  samplez are ever high together.
-//   OF_ADC2ND_G<i> converter i's macro has the lift (sar_macro_g or _zg).
+//   OF_ADC2ND_G<i> converter i's macro has the lift (sar_macro_g, _zg or _zg2).
 //                  One line per change of lift[1:0]. An ERROR line if it
 //                  changes while converter i is not waiting.
 //   (sar_macro_zg on a converter: both, on the same instance.)
+//   OF_ADC2ND_TRIMS  both converters: one line each time the codes on the
+//                  macro's trima / trimb pins at a sampling differ from those
+//                  at the converter's previous sampling ("trims a/b"), for the
+//                  firmware's dither (run_adc2nd.sh judges the sequence by the
+//                  macro's comparator).
 // Negative controls (the run must then FAIL):
 //   OF_ADC2ND_NEG_ZERO   converter 0's macro given samplep with every
 //                        sampling and samplez never (the zero bit without effect)
@@ -81,6 +86,22 @@ module of_adc2nd_aux_mon;
     $display("[ADC2ND] NEGATIVE CONTROL: the lift pins of converter 1's macro held at 00");
   end
 `endif
+`endif
+`ifdef OF_ADC2ND_TRIMS
+  wire [4:0] ta0 = `A2ND.u_afe.trima, tb0 = `A2ND.u_afe.trimb;
+  wire [4:0] ta1 = `A2ND.\g_adc[1] .u_afe.trima, tb1 = `A2ND.\g_adc[1] .u_afe.trimb;
+  reg  [9:0] tl0 = 10'bx, tl1 = 10'bx;
+  integer    nt0 = 0, nt1 = 0;
+  always @(negedge `A2ND.u_afe.sample) if ($time > 0) begin
+    nt0 = nt0 + 1;
+    if ({ta0, tb0} !== tl0) $display("[ADC2ND] converter 0: trims %0d/%0d from sampling %0d at %0t", ta0, tb0, nt0, $time);
+    tl0 = {ta0, tb0};
+  end
+  always @(negedge `A2ND.\g_adc[1] .u_afe.sample) if ($time > 0) begin
+    nt1 = nt1 + 1;
+    if ({ta1, tb1} !== tl1) $display("[ADC2ND] converter 1: trims %0d/%0d from sampling %0d at %0t", ta1, tb1, nt1, $time);
+    tl1 = {ta1, tb1};
+  end
 `endif
 `ifdef OF_ADC2ND_G0
   wire [1:0] lf0 = `A2ND.u_afe.lift;

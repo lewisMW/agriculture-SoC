@@ -49,8 +49,9 @@
 //                        +/-34 mV; 0: linear, VTRIM_LSB (5 mV) a code on each
 //                        side, +/-155 mV (the default until 8 Dec)
 //   +sar_macro_vtrim_unit=<v>  VTRIM_UNIT
-//   (TRIM_LAW 2, the binary trim of sar_macro_zg2: code c is c units of
-//   VTRIM_UNIT2 on its side, 32 levels; +sar_macro_vtrim_unit2=<v>)
+//   (TRIM_LAW 2 is the law of comparator_bin, the comparator of sar_macro_zg2,
+//   which those cells set for themselves: +sar_macro_trim_law does not change
+//   it; +sar_macro_bin_law=<n> does, for a control: see sar_macro_zg2 below)
 //   +sar_macro_verbose   print every decision
 //   +sar_macro_report    print each conversion's code: the first eight
 //                        decisions after sample falls, MSB first (sarlogic
@@ -63,7 +64,8 @@
 // sees the inputs themselves). A clean rising edge of clk starts a decision,
 // taken TDEC later if clk has had no edge since:
 //     vp side wins  <=>  vtop_p + VOS + vt(trima) > vtop_n + vt(trimb)
-// with vt(c) = c*VTRIM_LSB (TRIM_LAW 0) or ceil(c/2)*VTRIM_UNIT (TRIM_LAW 1),
+// with vt(c) = c*VTRIM_LSB (TRIM_LAW 0) or ceil(c/2)*VTRIM_UNIT (TRIM_LAW 1)
+// (TRIM_LAW 2: see sar_macro_zg2 below),
 // and latch_out follows it TLATCH after that; a clk pulse shorter than TDEC
 // gives no decision and latch_out keeps its value. A clk edge to or from X/Z
 // makes latch_out X until the next decision.
@@ -119,13 +121,41 @@
 //     both plates at vn + the lift). LIFT_DEAD / +sar_macro_lift_dead: the lift
 //     pins ignored (stuck at 00), a bench's control; ZERO_DEAD as sar_macro_z's.
 //   sar_macro_zg2 (and sar_macro_zg2_r): the revision of sar_macro_zg with the same
-//     pins and the same rules; in the model the one difference is the comparator
-//     trim: BINARY weights 16-8-4-2-1 (TRIM_LAW 2: code c moves its side by c x
-//     VTRIM_UNIT2, 32 levels) where sar_macro_zg has 8-4-2-1-1 (17 levels). Its unit
-//     is NOT KNOWN yet (the trim cell is being designed): VTRIM_UNIT2 defaults to
-//     1.05 mV, half of today's unit, which keeps today's full range (an assumption;
-//     +sar_macro_vtrim_unit2 to change it). The stronger top-bit drivers are not
-//     modelled (they change settling, which the model does not have).
+//     pins and the same rules; in the model the one difference is its comparator,
+//     comparator_bin (ASIC_ours/macros/sar_macro_zg2/README.md; the law in
+//     analog/cadence/pv/README.md, section "comparator_bin"): TRIM_LAW 2, 32 levels.
+//     A side's shift is the sum over its code's set bits of the extracted effective
+//     weights 9.09, 4.49, 2.21, 1, 0.69 (bits 4..0) times a unit, and the comparator
+//     has an offset of its own at the trims' balance (on the vp side); both grow
+//     with the common mode of the comparator's inputs at the decision (cm: the two
+//     plates' mean, lift included; the inputs' while sample is high, as in a
+//     calibration). WHERE THE FIGURES COME FROM: the trim cell's own extracted table,
+//     i.e. comparator_bin alone, extracted, at the typical corner (tt 27 C 1.8 V),
+//     its threshold bisected at each of the logic's 32 complementary codes at two
+//     common modes, 0.9 and 1.2 V (analog/cadence/pv/README.md, "comparator_bin";
+//     ends +34.1 / -38.3 mV at 0.9 V, +66.0 / -73.7 mV at 1.2 V). The unit and the
+//     offset are the least-squares fit of the law (the weights fixed) to those
+//     thresholds: VTRIM2_U09 2.048 mV and VTRIM2_VOS09 +2.03 mV at 0.9 V, VTRIM2_U12
+//     3.957 mV and VTRIM2_VOS12 +3.68 mV at 1.2 V (largest error against the measured
+//     thresholds 0.44 / 0.87 mV). BETWEEN the two common modes the model
+//     INTERPOLATES linearly in cm; BEYOND them it HOLDS the nearer end value (nothing
+//     is measured below 0.9 V or above 1.2 V; a straight line would reach a zero unit
+//     at about 0.6 V). (The unit is quoted elsewhere as about 2.2 / 4.2 mV, from the
+//     bit steps; with those and no offset the logic's calibration against a 28.1 mV
+//     offset at 1.2 V ends on 21, where the measured thresholds and the macro's own
+//     closed-loop runs end on 22; the fit ends on 22.) The own offset is a property of
+//     the typical extracted cell, a parameter of its own beside the bench's injected
+//     VOS: set VTRIM2_VOS09 / _VOS12 to 0 for a comparator without it. A LIFTED
+//     conversion's comparator common mode is neither 0.9 nor 1.2 V (inputs near ground
+//     plus VREF/2: about 0.9 V); the macro's builder and its reviewer measured that
+//     after a calibration at 1.2 V the lifted conversions read ONE CODE HIGH (the trim
+//     corrects less at the lower common mode): this law gives the same sign and size
+//     (ADC/tb/sar_adc_2nd_cal_tb.sv, ZC4: 0x81 for 0x80; with the figures held at
+//     their 1.2 V values, its control, 0x80). Per instance: parameters of the core, or
+//     +sar_macro_vtrim2_u09= / _u12= / _vos09= / _vos12= for all.
+//     +sar_macro_bin_law=<n> gives these cells TRIM_LAW n instead (the negative
+//     control: 1 is sar_macro_zg's law). The helper drivers are not modelled (they
+//     change settling, which the model does not have).
 // The comparator and the common mode (CM_LAW, +sar_macro_cm_law=1; default 0 =
 // off, as the model was until this round): the core's comparator takes longer to
 // decide the lower the common mode of its inputs (study adc-cm: 13 ns at 0.70 V,
@@ -156,7 +186,10 @@ module sar_macro #(
     parameter real    VTRIM_LSB = 5.0e-3,
     parameter integer TRIM_LAW  = 1,       // 1 the core's (VTRIM_UNIT), 0 linear (VTRIM_LSB)
     parameter real    VTRIM_UNIT = 2.1e-3,  // the extracted final macros: about 2.1 mV a unit
-    parameter real    VTRIM_UNIT2 = 1.05e-3, // TRIM_LAW 2 (sar_macro_zg2's binary trim): a unit, ASSUMED (see the header)
+    parameter real    VTRIM2_U09   = 2.048e-3, // TRIM_LAW 2 (comparator_bin): the unit at a common mode of 0.9 V
+    parameter real    VTRIM2_U12   = 3.957e-3, //   and at 1.2 V (fitted to the extracted thresholds; see sar_macro_zg2)
+    parameter real    VTRIM2_VOS09 = 2.03e-3,  //   its own offset at the trims' balance, vp side, at 0.9 V
+    parameter real    VTRIM2_VOS12 = 3.68e-3,  //   and at 1.2 V
     parameter real    RAMP_LO   = -1.8,
     parameter real    RAMP_HI   = 1.8,
     parameter real    RAMP_T    = 1.0e-3,
@@ -197,7 +230,8 @@ module sar_macro #(
     reg [7:0] conv_code;         // decisions of the conversion under way
     integer   conv_bits, n_conv;
     integer   mode, n_samples, n_decisions, n_sup_err, gen, trim_law;
-    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit, vtrim_unit2;
+    real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit;
+    real      vt2_u09, vt2_u12, vt2_vos09, vt2_vos12, cm_trim;   // TRIM_LAW 2; cm_trim: the common mode it is taken at
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
@@ -220,7 +254,8 @@ module sar_macro #(
 
     initial begin
         mode = MODE; vref_v = VREF; vcm = VCM; vamp = VAMP; fin_hz = FIN_HZ;
-        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT; vtrim_unit2 = VTRIM_UNIT2;
+        vdc = VDC; vos = VOS; vtrim_lsb = VTRIM_LSB; trim_law = TRIM_LAW; vtrim_unit = VTRIM_UNIT;
+        vt2_u09 = VTRIM2_U09; vt2_u12 = VTRIM2_U12; vt2_vos09 = VTRIM2_VOS09; vt2_vos12 = VTRIM2_VOS12; cm_trim = VCM;
         ramp_lo = RAMP_LO; ramp_hi = RAMP_HI; ramp_t = RAMP_T; ramp_t0 = 0.0; cpar = CPAR;
         vext_p = VCM; vext_n = VCM; vsp = VCM; vsn = VCM; vtp = VCM; vtn = VCM;
         // the latch has no reset: it starts unknown, as in silicon, until the
@@ -242,9 +277,14 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_ramp_hi=%f", ramp_hi)) ;
         if ($value$plusargs("sar_macro_ramp_t=%f",  ramp_t))  ;
         if ($value$plusargs("sar_macro_cpar=%f",    cpar))    ;
-        if ($value$plusargs("sar_macro_trim_law=%d", trim_law))   ;
+        // a comparator_bin cell (TRIM_LAW 2) keeps its law under +sar_macro_trim_law; +sar_macro_bin_law sets it
+        if (TRIM_LAW == 2) begin if ($value$plusargs("sar_macro_bin_law=%d", trim_law)) ; end
+        else if ($value$plusargs("sar_macro_trim_law=%d", trim_law)) ;
         if ($value$plusargs("sar_macro_vtrim_unit=%f", vtrim_unit)) ;
-        if ($value$plusargs("sar_macro_vtrim_unit2=%f", vtrim_unit2)) ;
+        if ($value$plusargs("sar_macro_vtrim2_u09=%f", vt2_u09)) ;
+        if ($value$plusargs("sar_macro_vtrim2_u12=%f", vt2_u12)) ;
+        if ($value$plusargs("sar_macro_vtrim2_vos09=%f", vt2_vos09)) ;
+        if ($value$plusargs("sar_macro_vtrim2_vos12=%f", vt2_vos12)) ;
         sp_seen = 1'b0; sz_seen = 1'b0; p_bad = 1'b0; z_err_none = 1'b0; z_err_both = 1'b0;
         n_cm_miss = 0; n_zero = 0; ideal_code = 0;
         n_znorm = 0; n_zneither = 0; n_zmixed = 0; n_zboth = 0;
@@ -257,10 +297,34 @@ module sar_macro #(
                  mode, vcm, vamp, fin_hz, vdc, vos, trim_law);
     end
 
-    // the threshold shift a trim code gives its side
+    // TRIM_LAW 2 (comparator_bin): a figure measured at common modes 0.9 and 1.2 V, at cm_trim
+    // (linear between the two, the nearer one outside them)
+    function real at_cm;
+        input real f09, f12;
+        real x;
+        begin
+            x = (cm_trim - 0.9) / 0.3;
+            if (x < 0.0) x = 0.0;
+            if (x > 1.0) x = 1.0;
+            at_cm = f09 + (f12 - f09) * x;
+        end
+    endfunction
+    // its effective weights, bits 4..0: 9.09, 4.49, 2.21, 1, 0.69 units
+    function real bin_units;
+        input [4:0] c;
+        bin_units = (c[4] ? 9.09 : 0.0) + (c[3] ? 4.49 : 0.0) + (c[2] ? 2.21 : 0.0) + (c[1] ? 1.0 : 0.0) + (c[0] ? 0.69 : 0.0);
+    endfunction
+
+    // the threshold shift a trim code gives its side (TRIM_LAW 2: at the common mode cm_trim)
     function real vt;
         input [4:0] c;
-        vt = (trim_law == 2) ? c * vtrim_unit2 : (trim_law == 1) ? ((c + 1) / 2) * vtrim_unit : c * vtrim_lsb;
+        vt = (trim_law == 2) ? bin_units(c) * at_cm(vt2_u09, vt2_u12)
+           : (trim_law == 1) ? ((c + 1) / 2) * vtrim_unit : c * vtrim_lsb;
+    endfunction
+    // the comparator's own offset at the trims' balance, vp side (TRIM_LAW 2 only; at cm_trim)
+    function real vos_own;
+        input integer law;
+        vos_own = (law == 2) ? at_cm(vt2_vos09, vt2_vos12) : 0.0;
     endfunction
 
     function real vdiff_at;            // vp - vn at time t (s)
@@ -437,9 +501,10 @@ module sar_macro #(
                 vtn = vtop(vsn, csn, ctln) + vlift(lift_q);
             end
             n_decisions = n_decisions + 1;
+            cm_trim = 0.5 * (vtp + vtn);   // the common mode TRIM_LAW 2 is taken at
             q_new = ((zvar && ((sample === 1'b1 && sp_c === 1'b1 && sz_c === 1'b1) || (sample !== 1'b1 && p_bad)))
                      || (g_bad && sample !== 1'b1))
-                    ? 1'bx : (vtp + vos + vt(trima) > vtn + vt(trimb));
+                    ? 1'bx : (vtp + vos + vos_own(trim_law) + vt(trima) > vtn + vt(trimb));
             q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
             if (sample === 1'b0 && conv_bits < 8) begin
                 conv_code = {conv_code[6:0], q_new};
@@ -861,7 +926,9 @@ module sar_macro_zg_r #(
                 n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
 endmodule
 
-// sar_macro_zg2 / sar_macro_zg2_r: sar_macro_zg's text with the binary trim (TRIM_LAW 2; see the header)
+// sar_macro_zg2 / sar_macro_zg2_r: sar_macro_zg's text on comparator_bin's trim law (TRIM_LAW 2; see the header).
+// A later kind with the same pins and logic is these two modules again under its name, with the TRIM_LAW of
+// ITS comparator (2 if it is comparator_bin; a new law if not).
 module sar_macro_zg2 #(
     parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
     parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control

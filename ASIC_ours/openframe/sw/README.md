@@ -52,7 +52,8 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   board; revision A wires J10.1-J10.7 differently: find pad 35 on the board in hand)**, and port 0 bit 11 has no pad
   (it reads 0; writes reach no pin). Build 10 and the builds before this tree have one reference pin, pad 15, for all
   six converters, and FLASH_PROG on pad 14. `../BOARD.md` section 2 and rules A3, T6;
-- **on a chip from this tree both converters are `sar_macro_zg`**: the zero AND the lift on one macro, three control
+- **on a chip from this tree both converters are `sar_macro_zg2`** (`sar_macro_zg`'s revision, the same pins and
+  rules; its comparator is `comparator_bin`, whose trim the dither steps by code: below): the zero AND the lift on one macro, three control
   bits a converter in register 0x100 (`SENSING_ADC_R_AUX`, reset 0 = the plain converter): bit 0
   `SENSING_ADC_AUX_ZERO0` and bits [3:2] `SENSING_ADC_AUX_LIFT0(n)` for converter 0, bits [9:8]
   `SENSING_ADC_AUX_LIFT1(n)` and bit 10 `SENSING_ADC_AUX_ZERO1` for converter 1 (`SENSING_ADC_AUX_ZERO(c)`,
@@ -71,7 +72,7 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
     WITH the same lift and subtract its code (`sensing_adc_offset_q8()` on a dithered mean taken with
     `SENSING_ADC_AUX_ZERO(c) | SENSING_ADC_AUX_LIFT(c, n)` set); take that zero at the normal clock
     (`adc_clkdiv` 4);
-- converter 0's zero (`sar_macro_z` on the earlier build; `sar_macro_zg` here, with converter 1's zero the same
+- converter 0's zero (`sar_macro_z` on the earlier build; `sar_macro_zg2` here, with converter 1's zero the same
   through `SENSING_ADC_AUX_ZERO1`): `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
   conversions convert the vn input against itself, so lane 0 of the word is the converter's own offset about
   mid-scale (127.5) whatever the sensor does: read it to know the offset, or run the calibration with the bit set
@@ -88,7 +89,7 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   stay closed 80 us at 125 C (350 us at 85 C): a conversion's sampling is 2 x `adc_samplediv` clock cycles (51 us
   at most at 10 MHz; under about 6 MHz with the register near 255 it would pass 80 us), a calibration's is
   82 x `adc_samplediv` (65.6 us at reset);
-- converter 1's lift (`sar_macro_g` on the earlier build; `sar_macro_zg` here, with converter 0's lift the same
+- converter 1's lift (`sar_macro_g` on the earlier build; `sar_macro_zg2` here, with converter 0's lift the same
   through `SENSING_ADC_AUX_LIFT0(n)`), for a sensor whose outputs sit near ground: `SENSING_ADC_AUX_LIFT1(n)` in
   register 0x100 lifts both top plates after the sampling, by a quarter of vref (n = 1) or by half of it (n = 2
   or 3), so that the comparator can decide with inputs down to ground; 0, the reset value, is the plain
@@ -149,7 +150,12 @@ pending at the processor, each peripheral sampling on its own RTC's alarm (the s
 its own time apart), and conversions with the improved macros' control bits set, which the runner judges by
 the macros of the build (a zero must read mid-scale, through `samplez`: converter 0's with bit 0, and on
 `sar_macro_zg` converter 1's with bit 10, printed as `zl2`; the lift pins must go to 11 and back on converter 1,
-and on `sar_macro_zg` to 10 and back on converter 0, while the converter waits). `NEG=1` runs it on the chip
+and on `sar_macro_zg` to 10 and back on converter 0, while the converter waits), and the dither of `sensing_adc.h`
+on both of its lanes (`dither2`; h = 2 about the reset code): the trims each macro got at its samplings must be, on
+`comparator_bin` (`sar_macro_zg2`; the runner reads the comparator from the macro's CDL), the code stepped by one
+with the two pins complementary (15/16 17/14 16/15 15/16 14/17 13/18, trima/trimb), on the team's comparator
+units (two codes a step); a program built for the other comparator (`SW_DEFS=SENSING_ADC_BIN_LANES_2ND=0`) fails
+it. `NEG=1` runs it on the chip
 without the second peripheral, where it must fail; `AUXNEG=zero` (`zero1`) gives converter 0's (1's) macro
 `samplep` whatever the bit says and `AUXNEG=lift` (`lift0`) holds converter 1's (0's) lift pins at 00: each must
 fail too. In an RTL run the frame model also stands in for the power plan's reference connections: a converter
@@ -194,7 +200,16 @@ the 17-point dithered mean moves +0.23 code on every lane (7 points: +0.14); the
 restored; converter 3's calibration ends at its end stop and its offset is measured digitally as 45.3 mV; +1.000 V
 then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
 are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 650 / 630 / 600 mV and refuses 500 mV.
-`NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must. Not tested: silicon,
+`NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must.
+**On `comparator_bin`** (the comparator of `sar_macro_zg2`, the second peripheral's two converters on a chip from
+this tree) the trim has no units: 32 levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), steps 1.3 to 3.1 mV
+and a range of +34.1 / -38.3 mV at a common mode of 0.9 V, about twice at 1.2 V. On such a lane `_dither_mean`
+steps the CODE and keeps the pins complementary (trima = 31 - k, trimb = k, k = the calibrated code (or the reset
+code 16 with `SENSING_ADC_CENTRE_BAL`) + j, j = -h .. +h): one level a step, so h = 8 spans about +-19 mV at 0.9 V
+(+-34 mV with units). Which lanes: `sensing_adc_bin_lanes(base)`, from `SENSING_ADC_BIN_LANES_1ST` (0) and
+`SENSING_ADC_BIN_LANES_2ND` (0x3 for this tree's chip; a program for a chip built with other macros defines them
+before including the header). The reset code 16 and "0 or 31 = at the end of the range" stay. Tested by
+`../sim/run_adc2nd.sh` (above). Not tested: silicon,
 where the trim unit's size and uniformity are open (`../BOARD.md` section 5).
 
 ## Writing the board's flash, and the debug-probe fallback

@@ -22,6 +22,12 @@
  * (about 3.1 mV worst static error), h = 8 gives 17 (about 1.9 mV), against 8.5 mV for one conversion.
  * Centre: the calibrated codes (SENSING_ADC_CENTRE_CAL), or the balance, 8 units a side
  * (SENSING_ADC_CENTRE_BAL, the study's advice for 17 points, with the offset measured digitally).
+ * A converter on comparator_bin (the comparator of sar_macro_zg2: 32 trim levels, binary weights; which lanes
+ * have it: sensing_adc_bin_lanes() below) has no units: there the dither steps the CODE and keeps the two pins'
+ * codes complementary, trima = 31 - k and trimb = k with k = k0 + j, j = -h .. +h (2h + 1 conversions, one level a
+ * step: 1.3 to 3.1 mV at a common mode of 0.9 V, mean 2.3; about twice at 1.2 V). Centre k0: the calibrated code
+ * (the trimb pin's, SENSING_ADC_CENTRE_CAL) or the reset code 16 (SENSING_ADC_CENTRE_BAL; on comparator_bin it
+ * is within a level of the balance). h = 8 then spans about +-19 mV at 0.9 V (+-34 mV with units).
  *
  * Every function takes the peripheral's base address (SENSING_IP_REGS_BASE, 0x60000000, in the project's sensing
  * header). Costs, and the test that runs it: ./README.md ("sensing_adc.h").
@@ -96,7 +102,8 @@
 
 /* The second peripheral's register 0x100. Which converter has which macro is the build's choice
  * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
- * THE CHIP OF THIS TREE has sar_macro_zg on BOTH converters (the zero AND the lift on one macro), three bits
+ * THE CHIP OF THIS TREE has sar_macro_zg2 on BOTH converters (sar_macro_zg's revision: the zero AND the lift on
+ * one macro, the same pins and rules; its comparator is comparator_bin, see sensing_adc_bin_lanes()), three bits
  * a converter, reset 0 = the plain converter:
  *     bit 0       SENSING_ADC_AUX_ZERO0     converter 0's zero      (the same bit as on the z / g build)
  *     bits [3:2]  SENSING_ADC_AUX_LIFT0(n)  converter 0's lift
@@ -106,7 +113,8 @@
  *   the build with sar_macro_z on converter 0 and sar_macro_g on converter 1 (ZERO0 and LIFT1 only) does the
  *   same on this chip: bits 2, 3 and 10 were plain storage there. The rules below for "converter 0 as
  *   sar_macro_z" hold for EACH converter's zero here, those for "converter 1 as sar_macro_g" for each one's
- *   lift (ASIC_ours/macros/sar_macro_zg/README.md, its rules 1-15), and with both on one converter:
+ *   lift (ASIC_ours/macros/sar_macro_zg/README.md, its rules 1-15; sar_macro_zg2's README for what it changes),
+ *   and with both on one converter:
  *       - A ZERO WITH A LIFT: with the zero bit and the lift set together a conversion converts the vn pad
  *         against itself at the lifted level: with lift HALF it works with vn AT GROUND (vn must then be inside
  *         HALF's range), which neither macro alone can do. Its code is mid-scale plus the converter's offset AT
@@ -163,6 +171,22 @@
 #define SENSING_ADC_LIFT_QUARTER 1u            /* both top plates up by 64/256 of VREF */
 #define SENSING_ADC_LIFT_HALF    2u            /* by 127/256 of VREF (3 acts as 2) */
 #define SENSING_ADC_LIFT_CLKDIV  4u            /* adc_clkdiv to keep while a converter has a lift set (8 at most) */
+
+/* Which converters have comparator_bin (bit i for converter i), the comparator of sar_macro_zg2: its trim has 32
+ * levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), so the dither steps its code, not units (see the top).
+ * Which macro a converter has is the build's choice (mk_2nd.py's KINDS for the second peripheral). THE CHIP OF
+ * THIS TREE: sar_macro_zg2 on both converters of the second peripheral; the first peripheral's four keep the
+ * team's comparator (17 levels, units). A program for a chip built otherwise defines these before including. */
+#ifndef SENSING_ADC_BIN_LANES_1ST
+#define SENSING_ADC_BIN_LANES_1ST 0x0u
+#endif
+#ifndef SENSING_ADC_BIN_LANES_2ND
+#define SENSING_ADC_BIN_LANES_2ND 0x3u
+#endif
+static inline uint32_t sensing_adc_bin_lanes(uintptr_t base)
+{
+    return base == (uintptr_t)SENSING_ADC_2ND_BASE ? SENSING_ADC_BIN_LANES_2ND : SENSING_ADC_BIN_LANES_1ST;
+}
 
 /* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
 static inline int sensing_adc_2nd_present(void)
@@ -225,10 +249,11 @@ static inline uint32_t sensing_adc_code(int32_t units)    /* the pin code for 0.
 }
 
 /* Dithered average (BOARD.md U5) of the converters in mask: 2h + 1 conversions, the trims of each converter in
- * mask stepped by u = -2h .. +2h units (step 2) about the centre; mean_q8[i] gets lane i's mean code x 256
- * (lanes not in mask: 0). The override registers are put back exactly as they were. Returns the number of
- * conversions in which a trim had to be clipped at 0 or 16 units (0: the dither was symmetric), or -1 on a
- * time-out. Call after sensing_adc_quiet(). h at most 8. */
+ * mask stepped by u = -2h .. +2h units (step 2) about the centre (a lane of sensing_adc_bin_lanes(): its code k
+ * stepped by j = -h .. +h, trima = 31 - k, trimb = k); mean_q8[i] gets lane i's mean code x 256 (lanes not in
+ * mask: 0). The override registers are put back exactly as they were. Returns the number of conversions in which
+ * a trim had to be clipped at 0 or 16 units (code 0 or 31 on comparator_bin; 0: the dither was symmetric), or -1
+ * on a time-out. Call after sensing_adc_quiet(). h at most 8. */
 static int sensing_adc_dither_mean(uintptr_t base, uint32_t mask, uint32_t h, int centre, int32_t mean_q8[4])
 {
     uint32_t sa = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET);
@@ -236,27 +261,39 @@ static int sensing_adc_dither_mean(uintptr_t base, uint32_t mask, uint32_t h, in
     uint32_t se = SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
     uint32_t ra = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);   /* the codes the macros have now */
     uint32_t rb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
-    uint32_t sum[4] = {0u, 0u, 0u, 0u}, n = 2u * h + 1u, k, i, sample;
+    uint32_t sum[4] = {0u, 0u, 0u, 0u}, n = 2u * h + 1u, k, i, sample, bin = sensing_adc_bin_lanes(base);
     int32_t a0[4], b0[4], u;
     int clipped = 0, bad = 0;
 
     for (i = 0; i < 4u; i++) {
+        if (bin & (1u << i)) {   /* comparator_bin: a0 is the code k0 (the trimb pin's), b0 unused */
+            a0[i] = centre == SENSING_ADC_CENTRE_BAL ? (int32_t)SENSING_ADC_TRIM_RESET : (int32_t)SENSING_ADC_TRIM_LANE(rb, i);
+            b0[i] = 0;
+            continue;
+        }
         a0[i] = centre == SENSING_ADC_CENTRE_BAL ? 8 : (int32_t)sensing_adc_units(SENSING_ADC_TRIM_LANE(ra, i));
         b0[i] = centre == SENSING_ADC_CENTRE_BAL ? 8 : (int32_t)sensing_adc_units(SENSING_ADC_TRIM_LANE(rb, i));
     }
     for (k = 0; k < n && !bad; k++) {
-        uint32_t va = sa, vb = sb;
+        uint32_t va = sa, vb = sb, ca, cb;
         int clip = 0;
         u = 2 * (int32_t)k - 2 * (int32_t)h;
         for (i = 0; i < 4u; i++) {
             int32_t a = a0[i] + u / 2, b = b0[i] - u / 2;
             if (!(mask & (1u << i))) continue;
-            if (a < 0) { a = 0; clip = 1; }
-            if (a > 16) { a = 16; clip = 1; }
-            if (b < 0) { b = 0; clip = 1; }
-            if (b > 16) { b = 16; clip = 1; }
-            va = (va & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(sensing_adc_code(a), i);
-            vb = (vb & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(sensing_adc_code(b), i);
+            if (bin & (1u << i)) {   /* the code k0 + u/2, complementary on the two pins */
+                if (a < 0) { a = 0; clip = 1; }
+                if (a > 31) { a = 31; clip = 1; }
+                ca = 31u - (uint32_t)a; cb = (uint32_t)a;
+            } else {
+                if (a < 0) { a = 0; clip = 1; }
+                if (a > 16) { a = 16; clip = 1; }
+                if (b < 0) { b = 0; clip = 1; }
+                if (b > 16) { b = 16; clip = 1; }
+                ca = sensing_adc_code(a); cb = sensing_adc_code(b);
+            }
+            va = (va & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(ca, i);
+            vb = (vb & ~SENSING_ADC_TRIM_TO_LANE(SENSING_ADC_TRIM_MASK, i)) | SENSING_ADC_TRIM_TO_LANE(cb, i);
         }
         clipped += clip;
         SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET) = va;
