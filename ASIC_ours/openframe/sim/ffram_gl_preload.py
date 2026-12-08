@@ -18,6 +18,9 @@ Usage: ffram_gl_preload.py <out.vh> <netlist.v> <name>=<prefix>:<regex>:<words> 
 For each argument the file gets two tasks, to be included in that scope:
     of_dep_<name>(a, d)    deposit the 32-bit word d at word address a
     of_peek_<name>(a, d)   read word a back from the flops
+and two wires, from the memory's registered address (its flops ...a_q_reg[i]):
+    of_ffclk_<name>        the clock at those flops
+    of_aq_<name>           the registered address: the word the memory's output shows
 With --append the tasks are added to an existing file (after
 dffram_gl_preload.py has written the blocks' tasks).
 Exits 1, naming what is missing, if a memory's flops are not all there.
@@ -29,6 +32,7 @@ import sys
 # plain or an escaped identifier (which ends at the first blank)
 INST = re.compile(r"^\s*(sky130_fd_sc_hd__\w+)\s+(\\\S+|\w+)\s*\(", re.M)
 BIT = re.compile(r"RAM_reg\[(\d+)\]\[(\d+)\]$")
+AQ = re.compile(r"a_q_reg\[(\d+)\]$")
 
 
 def main():
@@ -41,11 +45,15 @@ def main():
     with open(netlist) as f:
         text = f.read()
     flops = {}                                  # instance name without the backslash -> (word, bit)
+    aqs = {}                                    # ... -> bit of the registered address
     for cell, name in INST.findall(text):
         plain = name[1:] if name.startswith("\\") else name
         m = BIT.search(plain)
         if m:
             flops[plain] = (int(m.group(1)), int(m.group(2)), name.startswith("\\"))
+        m = AQ.search(plain)
+        if m:
+            aqs[plain] = (int(m.group(1)), name.startswith("\\"))
     out = ["// written by ffram_gl_preload.py: backdoor to the flip-flop memories' flops in %s" % netlist]
     for arg in args[2:]:
         name, rest = arg.split("=", 1)
@@ -72,6 +80,14 @@ def main():
             ref = ("\\" + inst + " ") if esc else inst
             return "%s%s.buf_Q" % (prefix + "." if prefix else "", ref)
 
+        aq = sorted((b, inst, esc) for inst, (b, esc) in aqs.items() if pick.search(inst))
+        if aq and [b for b, _, _ in aq] == list(range(len(aq))):
+            def pin(inst, esc, p):
+                return "%s%s.%s" % (prefix + "." if prefix else "", ("\\" + inst + " ") if esc else inst, p)
+            out.append("wire of_ffclk_%s = %s;" % (name, pin(aq[0][1], aq[0][2], "CLK")))
+            out.append("wire [%d:0] of_aq_%s = {%s};" % (len(aq) - 1, name, ", ".join(pin(i, e, "Q") for _, i, e in reversed(aq))))
+        else:
+            sys.stderr.write("%s: the registered address (a_q_reg) was not found whole for /%s/: no of_ffclk_/of_aq_ wires\n" % (name, rx))
         out.append("task of_dep_%s(input integer a, input [31:0] d);" % name)
         out.append("  case (a)")
         for w in range(words):

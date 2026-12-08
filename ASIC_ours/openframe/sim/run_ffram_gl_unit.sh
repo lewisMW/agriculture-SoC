@@ -21,8 +21,13 @@ mkdir -p "$1"; RUN="$(cd "$1" && pwd)"; NET="$(cd "$(dirname "$2")" && pwd)/$(ba
 MOD="$(grep -E '^module ' "$NET" | tail -1 | sed -E 's/^module +([^ (]+).*/\1/')"
 PDKV="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 W="$RUN/$(basename "$NET" .v)${NEG:+_neg$NEG}"; mkdir -p "$W"; cd "$W" || exit 2
-python3 "$SD/ffram_gl_preload.py" preload.vh "$NET" "u=dut:.:$(( 1 << (AW - 2) ))" || exit 2
 DEFS=(FUNCTIONAL "UNIT_DELAY=#1" "DUTMOD=$MOD" "AW=$AW")
+if [ "$AW" = 12 ]; then
+    python3 "$SD/ffram_gl_preload.py" preload.vh "$NET" 'u_lo=dut:u_ff_lo:512' 'u_hi=dut:u_ff_hi:512' || exit 2
+    DEFS+=(TWO_HALVES)
+else
+    python3 "$SD/ffram_gl_preload.py" preload.vh "$NET" "u=dut:.:$(( 1 << (AW - 2) ))" || exit 2
+fi
 [ "$AW" = 9 ] && DEFS+=(IDLE0)
 grep -q -E '^ *input +SE *;|input +SE\b' "$NET" && DEFS+=(DUT_SE)
 if [ "${SIMULATOR:-xrun}" = iverilog ]; then

@@ -135,10 +135,24 @@ register map from there). Nothing of the first peripheral changes.
   answer to the bridge there. The first peripheral is connected to the bridge as before: it has no register in
   that window and takes no notice of an access to the second.
 * **The RTC tick** of both is the first peripheral's (one divider in the subsystem); the second's
-  `rtc_prescale` register is a plain register with no effect. Its interrupt is the subsystem's `EXP_IRQ[1]`.
-* **An improved macro** for one of its converters goes in by its cell name in the script's table; its extra
-  control inputs are to come from the second peripheral's own `pll_control` register (0x100, which drives
-  only a behavioural stand-in today): bits [1:0] for converter 0's macro, bits [9:8] for converter 1's.
+  `rtc_prescale` register is a plain register with no effect. Its RTC control is the first team's
+  (`agriculture_soc_main/README.md`, "Its RTC is the first team's"). Its interrupt is the subsystem's
+  `EXP_IRQ[1]`.
+* **An improved macro** for one of its converters goes in by its cell name in the script's table. Its extra
+  control inputs come from the second peripheral's own `pll_control` register (0x100, which otherwise drives
+  only a behavioural stand-in): bits [1:0] for converter 0's macro, bits [9:8] for converter 1's. `sar_macro_z`
+  (the zero on the input side) takes bit 0 of its pair: `samplep` follows `sample` while it is 0, `samplez`
+  while it is 1, and `sample` itself is not gated; `sar_macro_g` (the common-mode lift) takes both as
+  `lift[1:0]`. The register bits are not wired to the macro. A macro must not see its control move during a
+  conversion (for `sar_macro_z` the two enables must never be high together, not for a gate delay), and a
+  program cannot know when a polled conversion runs. So each converter takes its bits into flops of its own
+  on the ADC clock, the clock of its SAR state machine, and only on an edge where it waits and does not
+  start; while a converter has not yet taken a changed bit, no conversion of the peripheral starts (one ADC
+  clock period from an idle ADC, two after a conversion; the ADC runs a second conversion after each
+  trigger, and the bit is taken when that has ended). A conversion triggered after the bits were written
+  therefore always runs with them, and none sees them change. `samplep` and `samplez` are `sample` and one
+  flop each through one gate: the three are launched by the same edge of the same clock. Bench:
+  `make -C Wrapper aux2nd` and `aux2nd-neg`.
 * **Verification** (`make -C Wrapper check2nd second second-neg multi2nd equiv2nd lec2nd`, listed in
   `agriculture_soc_main/README.md`): the copies are proven against the originals by Conformal and by running
   the two wrappers side by side; the pair, behind the bus split, by `Wrapper/sens_2nd_tb.sv`, in which the
