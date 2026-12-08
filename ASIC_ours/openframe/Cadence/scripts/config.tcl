@@ -340,30 +340,89 @@ switch -- $adc_vref_pin {
 # adc_vref2 is THE SWITCH of it: 1 = so; 0 = all six on pad 15's net, as built until
 # then (with 0 the flow does what it did, line for line). OF_ADC_VREF2 (environment,
 # 0 or 1) sets it for a build. It acts only with the second peripheral (adc_2nd), and
-# only on a tree whose wrapper makes pad 14 an analog pad with it: in
-# ../../rtl/openframe_project_wrapper.v the branch `ifdef OF_HARDEN_ADC2ND (up to its
-# `else or `endif) has the line `OF_GPIO(14, 3'd0, ...) (pad 14 in mode 0: input buffer
-# off, as pads 15-17), or the file has the word OF_ADC_VREF2_PAD14. Without that the
-# pad is the FLASH_PROG strap (an input with a pull-down: a reference on it would read
-# high and hold the chip in reset), and the tree is built with all six on pad 15, with a
-# line in the log.
+# only on a tree whose wrapper makes pad 14 an analog pad with it (of_wrapper_pad14_analog
+# below: the wrapper's own pad line for pad 14 under OF_HARDEN_ADC2ND, comments ignored;
+# signoff/adc_macros.py reads it the same way). Without that the pad is the FLASH_PROG
+# strap (an input with a pull-down: a reference on it would read high and hold the chip
+# in reset), and the tree is built with all six on pad 15, with a line in the log. After
+# synthesis signoff/strap_pad_check.py checks the same in the netlist (run_flow.sh stops
+# on it): pad 14's input has no load and its configuration is the analog one.
+#
+# of_wrapper_pad14_analog <wrapper.v>: {1 <why>} if the wrapper configures pad 14 as an
+# analog pad whenever OF_HARDEN_ADC2ND is defined, else {0 <why>}. Comments are taken out
+# first (// to the end of the line, /* ... */). The lines that hold with the define are
+# those outside any `ifdef/`ifndef, in an `ifdef OF_HARDEN_ADC2ND branch, or in the `else
+# of an `ifndef OF_HARDEN_ADC2ND (and nested so); a line in the other branch does not
+# count, and a pad-14 line under any other condition (or an `elsif) makes the answer no.
+# Among the lines that hold there must be exactly one that names pad 14 (a macro whose
+# first argument is 14, or any gpio_*[14]), and it must be `OF_GPIO(14, 3'd0, <out>, ,
+# <oeb>): mode 0 (analog: input buffer off, no driver) with NOTHING on its input. There is
+# no other way to a yes: until 9 Dec the word OF_ADC_VREF2_PAD14 anywhere in the file also
+# gave one, and a comment could hold it.
+proc of_strip_comments {text} {
+    set out {}; set inb 0
+    foreach l [split $text \n] {
+        set o ""
+        while {$l ne ""} {
+            if {$inb} {
+                set e [string first "*/" $l]
+                if {$e < 0} { set l ""; break }
+                set l [string range $l [expr {$e + 2}] end]; set inb 0; continue
+            }
+            set a [string first "//" $l]; set b [string first "/*" $l]
+            if {$a < 0 && $b < 0} { append o $l; break }
+            if {$b < 0 || ($a >= 0 && $a < $b)} { append o [string range $l 0 [expr {$a - 1}]]; break }
+            append o [string range $l 0 [expr {$b - 1}]] " "
+            set l [string range $l [expr {$b + 2}] end]; set inb 1
+        }
+        lappend out $o
+    }
+    return $out
+}
+proc of_wrapper_pad14_analog {path} {
+    if {![file exists $path]} { return [list 0 "no $path"] }
+    set f [open $path r]; set text [read $f]; close $f
+    set stack {}; set n 0; set hold {}; set unsure {}
+    foreach l [of_strip_comments $text] {
+        incr n
+        if {[regexp {^\s*`(ifdef|ifndef)\s+(\w+)} $l -> kind name]} { lappend stack [list $kind $name then]; continue }
+        if {[regexp {^\s*`elsif\M} $l]} { if {[llength $stack]} { lset stack end 1 "(elsif)" }; continue }
+        if {[regexp {^\s*`else\M} $l]} { if {[llength $stack]} { lset stack end 2 else }; continue }
+        if {[regexp {^\s*`endif\M} $l]} { set stack [lrange $stack 0 end-1]; continue }
+        if {![regexp {`\w+\s*\(\s*14\s*,|\mgpio_\w+\s*\[\s*14\s*\]} $l]} { continue }
+        # a line that names pad 14: does it hold when OF_HARDEN_ADC2ND is defined?
+        set st hold
+        foreach fr $stack {
+            lassign $fr kind name br
+            if {$name eq "OF_HARDEN_ADC2ND"} {
+                if {($kind eq "ifdef") != ($br eq "then")} { set st off; break }
+            } else { set st unsure }
+        }
+        if {$st eq "hold"}   { lappend hold [list $n [string trim $l]] }
+        if {$st eq "unsure"} { lappend unsure [list $n [string trim $l]] }
+    }
+    if {[llength $unsure]} { return [list 0 "pad 14 is named under a condition other than OF_HARDEN_ADC2ND (line [lindex $unsure 0 0]: [lindex $unsure 0 1])"] }
+    if {[llength $hold] != 1} {
+        set lns {}; foreach h $hold { lappend lns [lindex $h 0] }
+        return [list 0 "[llength $hold] lines name pad 14 with OF_HARDEN_ADC2ND defined ([join $lns {, }]); exactly one expected"]
+    }
+    lassign [lindex $hold 0] ln line
+    if {![regexp {^`OF_GPIO\(\s*14\s*,\s*3'd0\s*,[^,]*,\s*,[^,]*\)$} $line]} {
+        return [list 0 "pad 14's line with OF_HARDEN_ADC2ND (line $ln: $line) is not `OF_GPIO(14, 3'd0, <out>, , <oeb>): not mode 0 with nothing on its input"]
+    }
+    return [list 1 "line $ln: $line"]
+}
 set adc_vref2 1
 if {[info exists ::env(OF_ADC_VREF2)]} { set adc_vref2 $::env(OF_ADC_VREF2) }
 if {$adc_vref2 ne "0" && $adc_vref2 ne "1"} { error "config.tcl: adc_vref2 is '$adc_vref2'; 0 or 1" }
 if {!$adc_2nd} { set adc_vref2 0 }
 if {$adc_vref2} {
-    set _f [open ../../rtl/openframe_project_wrapper.v r]; set _w [read $_f]; close $_f
-    set _p14 [expr {[string first OF_ADC_VREF2_PAD14 $_w] >= 0}]
-    # (line by line: inside an `ifdef OF_HARDEN_ADC2ND branch until the next directive)
-    set _in 0
-    foreach _l [split $_w \n] {
-        if {[regexp {^\s*`ifdef\s+OF_HARDEN_ADC2ND\s*($|//)} $_l]} { set _in 1; continue }
-        if {[regexp {^\s*`(else|endif|ifdef|ifndef|elsif)} $_l]} { set _in 0; continue }
-        if {$_in && [regexp {^\s*`OF_GPIO\(\s*14\s*,\s*3'd0\s*,} $_l]} { set _p14 1 }
-    }
+    lassign [of_wrapper_pad14_analog ../../rtl/openframe_project_wrapper.v] _p14 _why
     if {!$_p14} {
-        puts "config.tcl: adc_vref2 is 1, but this tree's wrapper does not make pad 14 an analog pad with the second peripheral (no `OF_GPIO(14, 3'd0, ...) in its `ifdef OF_HARDEN_ADC2ND branch, no OF_ADC_VREF2_PAD14 in ../../rtl/openframe_project_wrapper.v): all [llength $adc_macros] ADC macros on $vref_net"
+        puts "config.tcl: adc_vref2 is 1, but this tree's wrapper does not make pad 14 an analog pad with the second peripheral ($_why; ../../rtl/openframe_project_wrapper.v): all [llength $adc_macros] ADC macros on $vref_net"
         set adc_vref2 0
+    } else {
+        puts "config.tcl: pad 14 is an analog pad with the second peripheral (the wrapper's $_why)"
     }
 }
 # adc_vref_nets: the net of each converter's vref, converter 0 first (the first

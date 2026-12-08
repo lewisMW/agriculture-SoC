@@ -216,6 +216,14 @@ begin_stage 1_synth "$LOGS/01_synth.log"
 genus -f "$F/1_synthesis.tcl" >> "$LOGS/01_synth.log" 2>&1
 grep -q "Normal exit" "$LOGS/01_synth.log" || fail 1_synth "$LOGS/01_synth.log"
 [ -s "$OUT/${BLOCK}_gate_power.v" ] || { echo "1_synth wrote no netlist"; fail 1_synth "$LOGS/01_synth.log"; }
+# The strap FLASH_PROG and the second reference's pad in the netlist just written, against
+# the build's records (of_mem_config.vh, of_adc_vref.txt): the strap's pad an input with its
+# pull-down, reaching the wrapper's strap logic only; with OF_HARDEN_ADC2ND pad 14 analog
+# with no load on its input (config.tcl put the reference there from the wrapper's RTL;
+# this is what synthesis built). The sign-off chain's reset step runs it again on the
+# routed netlist.
+python3 "$SD/../../signoff/strap_pad_check.py" "$OUT/${BLOCK}_gate.v" --outputs "$OUT" >> "$LOGS/01_synth.log" 2>&1 \
+    || { grep -a "^STRAP_PAD" "$LOGS/01_synth.log" | tail -8; fail 1_synth "$LOGS/01_synth.log"; }
 write_stamp "$OUT/stamp_1_synth.txt" 1_synth
 echo "=== 1_synth done $(date +%H:%M:%S) ==="
 [ "${1:-}" = synth ] && { echo "=== stopping after synthesis (arg: synth) ==="; exit 0; }

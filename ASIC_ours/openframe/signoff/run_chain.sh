@@ -20,7 +20,7 @@
 #   scan     run_scan_check.sh                                     4 min / 3 GB    SCAN_MEMBERSHIP PASS, SCAN_CHECK PASS
 #   ffscan   ffscan_struct_check.py on scan's netlist (run by scan, in a tree that has the script)   seconds   FFSCAN_STRUCT: PASS (the flip-flop memories on or off the scan chains as the build's records say: off: no memory clock gate has a test enable, no storage flop is on a chain; on: every gate's test enable comes from the chip's one scan enable, every storage flop is on a chain behind its gate)
 #   rom      run_romcheck.sh: the synthesised boot ROM, word by word  1 min / 1 GB  ROMCHECK words=<n> mismatches=0 x=0 (Icarus on PATH)
-#   reset    reset_struct_check.py on scan's netlist               1 min / 1 GB    RESET_STRUCT PASS (the reset and test-mode capture path's structure)
+#   reset    strap_pad_check.py, reset_struct_check.py on scan's netlist  1 min / 1 GB  STRAP_PAD: PASS (the strap and pad 14 as the build's records say), RESET_STRUCT PASS (the reset and test-mode capture path's structure, the build's strap the one strap)
 #   adcscan  run_adc_scan_test.sh on scan's netlist                3 min / 2 GB    ADC_SCAN: PASS (one run of the bench per sensing peripheral)
 #   lec      run_lec.sh both                                       10 min / 6 GB   lec1 and lec2 PASS (read the unmapped counts)
 #   sta      run_sta.sh                                            8 min / 5 GB    every view, the comparator gates (one per converter), the ADC clock dividers (one per sensing peripheral), slow-cold set-up at the board's 100 ns
@@ -193,7 +193,11 @@ for s in $STEPS; do case $s in
                echo "ffscan: this tree has no signoff/ffscan_struct_check.py (it comes with the switch OF_HARDEN_FF_SCAN): nothing run" | tee -a "$O/status"
            fi ;;
   rom)     run rom signoff/run_romcheck.sh $OUTS/openframe_project_wrapper_gate.v $OUTS/bootrom/of_bootrom.bin $O/rom ;;
-  reset)   run reset python3 signoff/reset_struct_check.py $O/scan/net/openframe_project_wrapper.sim.v ;;
+  # (the strap FLASH_PROG and the second reference's pad against the build's records, strap_pad_check.py, and the
+  # reset path's structure with the build's strap as the one strap: both on scan's netlist; the step fails if either does)
+  reset)   run reset bash -c 'python3 signoff/strap_pad_check.py "$1" --outputs "$2"; a=$?
+               python3 signoff/reset_struct_check.py "$1" --strap "$(python3 signoff/strap_pad_check.py --print-strap --outputs "$2")"; b=$?
+               [ $a -eq 0 ] && [ $b -eq 0 ]' _ $O/scan/net/openframe_project_wrapper.sim.v "$OUTS" ;;
   adcscan) NET_DIR=$O/scan/net run adcscan $(lk xcelium) signoff/run_adc_scan_test.sh $O/adcscan $DB ;;
   lec)     TOOL_LOCK_INNOVUS="$(lk innovus)" TOOL_LOCK_CONFORMAL="$(lk conformal)" run lec signoff/run_lec.sh $O/lec both $DB ;;
   sta)     run sta $(lk innovus) signoff/run_sta.sh $O/sta $DB ;;
