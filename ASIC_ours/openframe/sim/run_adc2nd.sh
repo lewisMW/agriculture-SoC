@@ -3,7 +3,8 @@
 # run_adc2nd.sh -- the second sensing peripheral on the chip's RTL:
 # ../sw/testcodes/of_adc2nd_test reads both peripherals (reset values, separate
 # registers, six samples from each on its own trigger, both interrupt lines at
-# the processor, each peripheral sampling on its own RTC's alarm).
+# the processor, each peripheral sampling on its own RTC's alarm, conversions
+# with the improved macros' control bits set).
 #
 # Usage: ./run_adc2nd.sh <run_dir>
 # The chip is built with the second peripheral for this run (OF_ADC2ND=1 for
@@ -23,20 +24,73 @@
 # window then reads 0, the first checks fail and the program waits for a
 # peripheral that is not there: the run must FAIL (exits 0 only if it does;
 # it ends on the time-out, about three minutes).
+# The improved macros. The runner reads the cell of each of the second
+# peripheral's converters from ADC/sar_adc_2nd.v and judges what the program
+# printed with their control bits set (of_adc2nd_aux_mon.sv watches the pins):
+#   converter 0 = sar_macro_z: "zero2" must read mid-scale in lane 0 (0x7F or
+#     0x80), that sampling must have gone through samplez, and samplep and
+#     samplez must never have been high together;
+#   converter 1 = sar_macro_g: lift must have gone to 11 and back to 00, each
+#     time while converter 1 waited.
+# AUXNEG=zero or AUXNEG=lift: negative controls, the selection or the lift
+# flops held: the run must FAIL (exits 0 only if it does).
 # Exits as run_gl_sim.sh does (0 = TEST PASSED). The sample words in the log
 # ("sample 0x...", "sample2 0x...") are for adc_lane_check.py.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 1 ] || { sed -n '2,29p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,40p' "$0"; exit 2; }
 export RTL=1 SMALL_SW=1 BOARD=1
 export MAKE_ARGS="PROJ_SW_DIR=$(cd "$SD/../sw/testcodes" && pwd) ${MAKE_ARGS:-}"
 export TIMEOUT_NS="${TIMEOUT_NS:-40000000}"
+# the cell of each converter of the second peripheral (the mirrored cell <cell>_r counts as <cell>)
+A2V="$SD/../../../agriculture_soc_main/ADC/sar_adc_2nd.v"
+K0="$(sed -n 's/^    \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
+K1="$(sed -n 's/^            \(sar_macro[a-z_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')"
+[ -n "$K0" ] && [ -n "$K1" ] || { echo "run_adc2nd.sh: the macros of $A2V were not found by their u_afe lines"; exit 2; }
 if [ -n "${NEG:-}" ]; then export OF_ADC2ND=0
-else export OF_ADC2ND=1 XRUN_OPTS="${XRUN_OPTS:-} +define+OF_HARDEN_ADC2ND"; fi
+else
+    export OF_ADC2ND=1 XRUN_OPTS="${XRUN_OPTS:-} +define+OF_HARDEN_ADC2ND"
+    MON=
+    [ "$K0" = sar_macro_z ] && MON="$MON +define+OF_ADC2ND_Z0"
+    [ "$K1" = sar_macro_g ] && MON="$MON +define+OF_ADC2ND_G1"
+    case "${AUXNEG:-}" in
+        "")   ;;
+        zero) [ "$K0" = sar_macro_z ] || { echo "AUXNEG=zero: converter 0 is $K0, not sar_macro_z"; exit 2; }; MON="$MON +define+OF_ADC2ND_NEG_ZERO" ;;
+        lift) [ "$K1" = sar_macro_g ] || { echo "AUXNEG=lift: converter 1 is $K1, not sar_macro_g"; exit 2; }; MON="$MON +define+OF_ADC2ND_NEG_LIFT" ;;
+        *)    echo "AUXNEG is '$AUXNEG'; zero or lift"; exit 2 ;;
+    esac
+    [ -n "$MON" ] && export XRUN_OPTS="$XRUN_OPTS $SD/of_adc2nd_aux_mon.sv -top of_adc2nd_aux_mon$MON"
+fi
 "$SD/run_gl_sim.sh" - "$1" of_adc2nd_test
 rc=$?
 if [ -n "${NEG:-}" ]; then
     [ $rc -ne 0 ] && { echo "NEGATIVE CONTROL: failed, as it must"; exit 0; }
     echo "NEGATIVE CONTROL: passed on a chip without the second peripheral: the test cannot fail"; exit 1
+fi
+# the improved macros' control bits, by the macros of this build
+if [ $rc -eq 0 ]; then
+    RL="$1/of_adc2nd_test/logs/run_of_adc2nd_test.log"
+    word() { sed -n "s/^$1 0x\([0-9A-Fa-f]\{8\}\).*/\1/p" "$RL" | tail -1 | tr a-f A-F; }
+    WZ="$(word zero2)"; WL="$(word lift2)"; WP="$(word plain2)"
+    echo "    the second peripheral's macros: converter 0 $K0, converter 1 $K1; zero2 0x$WZ, lift2 0x$WL, plain2 0x$WP"
+    if [ -z "$WZ" ] || [ -z "$WL" ] || [ -z "$WP" ]; then echo "    ERROR: the program did not print zero2, lift2 and plain2"; rc=1; fi
+    if grep -a -q '^\[ADC2ND\] ERROR' "$RL"; then echo "    ERROR: $(grep -a -m1 '^\[ADC2ND\] ERROR' "$RL")"; rc=1; fi
+    if [ "$K0" = sar_macro_z ]; then
+        case "${WZ:6:2}" in
+            7F|80) echo "    converter 0 (sar_macro_z): the zero reads mid-scale (0x${WZ:6:2})" ;;
+            *)     echo "    ERROR: converter 0 (sar_macro_z): the zero reads 0x${WZ:6:2}, not mid-scale"; rc=1 ;;
+        esac
+        grep -a -q '^\[ADC2ND\] converter 0: sampling [0-9]* through samplez' "$RL" \
+            || { echo "    ERROR: converter 0 (sar_macro_z): no sampling went through samplez"; rc=1; }
+    fi
+    if [ "$K1" = sar_macro_g ]; then
+        if grep -a '^\[ADC2ND\] converter 1: lift ' "$RL" | sed -n '/lift 11/,$p' | grep -q 'lift 00'; then
+            echo "    converter 1 (sar_macro_g): lift went to 11 and back to 00, each time while it waited"
+        else echo "    ERROR: converter 1 (sar_macro_g): lift did not go to 11 and back to 00"; rc=1; fi
+    fi
+fi
+if [ -n "${AUXNEG:-}" ]; then
+    [ $rc -ne 0 ] && { echo "NEGATIVE CONTROL ($AUXNEG held): failed, as it must"; exit 0; }
+    echo "NEGATIVE CONTROL ($AUXNEG held): passed: the check cannot fail"; exit 1
 fi
 exit $rc
