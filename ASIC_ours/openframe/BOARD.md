@@ -7,7 +7,9 @@ with the condition it was measured or derived at, and the bring-up sequence that
 
 **Changed on 8 Dec 2026 (afternoon)**, after three studies of the converters' accuracy and input range
 (called below "the common-mode study", "the accuracy study" and "the pad-sharing study"): rules A2, A5, T2, C1, U1,
-U2 and F1 changed; A7, A8 and U5 are new; section 3 has new circuits. Changed and new rows are marked so.
+U2 and F1 changed; A7, A8 and U5 are new; section 3 has new circuits. From the off-chip study (the layout inside
+ChipFoundry's own frame with the PDK's pad models): T1 and S3 changed, and section 5 lists what is left to the bench.
+Changed and new rows are marked so.
 
 **Nothing here has been measured on silicon.** Every number comes from simulation of the macros' transistor-level
 netlists (Spectre, the PDK's models), from the gate-level netlist of the layout, or from the PDK's own data, as
@@ -52,7 +54,7 @@ settings is running at the time of writing; its table goes here when it ends):
 |---|---|---|---|
 | S1 | `vccd2` (the converters' supply) from the **same 1.8 V regulator** as `vccd` and `vccd1`, with 1-10 uF plus 100 nF at its pin. On the development board: the link J11.21-J11.22, **never J11.20-J11.21** (J11.20 is the LED's pad, driven at 3.3 V). | development board schematic (revision 5B); macro views | Nothing else feeds `vccd2`; each macro carries about 245 pF of thin-oxide MOS decoupling on it, so 3.3 V on `vccd2` can short the converters' supply for good. |
 | S2 | **Fit the `vccd2` link and the reference wire with the board unpowered.** | ngspice: +1V8 stepped into the card's 100 nF through about 20 nH | A live fit rings to about 3 V at the macros (no pad clamp modelled); with a normal 20 us power-up ramp the overshoot is 3 mV. |
-| S3 | 1.8 V (`vccd`, `vccd1`, `vccd2`) up **within 15 ms** after 3.3 V (`vddio`), and **never before** 3.3 V while the reference or a sensor is fed from the 1.8 V. On a board of your own, or wherever this cannot be guaranteed: a **reset supervisor** on RESET watching both rails. After a late 1.8 V rail, any 1.8 V dip, or a link changed with power on: press RESET. | the frame's power-on reset (ChipFoundry's frame sources): it watches only 3.3 V and releases after about 15 ms; pad 15's diode to VDDIO | A 1.8 V rail that comes up after the power-on reset has released gets no reset at all (random mode and processor state). 1.8 V ahead of 3.3 V forward-biases the pad diode from the reference into the unpowered VDDIO (about 11 mA through 100 ohm). |
+| S3 (changed) | **Required, not advised:** a **reset supervisor** on RESET that watches the 1.8 V rail (and 3.3 V), **or a press of RESET after every power-up** (on the development board: SW1 once the supplies are up). 1.8 V (`vccd`, `vccd1`, `vccd2`) **never before** 3.3 V (`vddio`) while the reference or a sensor is fed from the 1.8 V. After any 1.8 V dip, or a link changed with power on: press RESET. | the frame's power-on reset (ChipFoundry's frame sources): it watches only 3.3 V and releases after about 15 ms; pad 15's diode to VDDIO. **Run C of the off-chip study:** the layout's netlist inside ChipFoundry's own frame with its power-on reset, its reset pad and the PDK's pad models, the 1.8 V rails 2 us after the 3.3 V (after the power-on reset had released): no reset reached our logic and the chip stayed silent until RESET was pressed; after the press it booted normally | A 1.8 V rail that comes up after the power-on reset has released gets no reset at all (random mode and processor state). 1.8 V ahead of 3.3 V forward-biases the pad diode from the reference into the unpowered VDDIO (about 11 mA through 100 ohm). |
 | S4 | **TEST (pad 18) and SE (pad 19) wired to ground** on every board that is not on a tester (a removable 0 ohm link is fine). | RTL and gate-level runs of the configuration block | TEST high for a few clock edges about 6 us after a reset release selects a test mode, which only another RESET, FLASH_PROG or a power cycle clears (the watchdog does not). In scan mode the chip still boots and prints, but the RTC counts at the system clock and the ADC readings are meaningless. |
 | S5 | RESET and FLASH_PROG (pad 14) from a clean source: a supervisor or a debounced switch, never a bouncing wire. FLASH_PROG open or to ground except while programming. | gate-level reading of the configuration block's reset synchroniser | A runt pulse can leave the debug port off until the next clean reset; FLASH_PROG has no glitch filter and resets the chip. |
 | S6 | `vdda1` and `vdda2` may stay unlinked. | ngspice, the PDK's pad analog multiplexer: 0.03-0.11 nA from the pad with `vdda1` at 3.3 V, 0 V or floating | They bias only the pads' unused analog buses. |
@@ -61,7 +63,7 @@ settings is running at the time of writing; its table goes here when it ends):
 
 | Rule | What | Measured at | Why |
 |---|---|---|---|
-| T1 | Clock on pad 38: a 3.3 V CMOS square wave, 10 MHz as designed (the boot ROM's 38,400 baud, the RTC's reset prescaler and the ADC's reset dividers assume it). Timing holds to about a 57 ns period at the worst corner. | static timing of the layout, all corners | The pad's input threshold is 70 % of 3.3 V: a 1.8 V clock does not toggle it. At another frequency the serial port runs at f/260 baud and firmware must set `rtc_prescale` to f/2. |
+| T1 (changed) | Clock on pad 38: a 3.3 V CMOS square wave, 10 MHz as designed (the boot ROM's 38,400 baud, the RTC's reset prescaler and the ADC's reset dividers assume it). Timing holds to about a 57 ns period at the worst corner. | static timing of the layout, all corners; the PDK's library of the frame's pad (tt 25 C 3.3 V, ss 100 C 3.0 V) and the frame bench (the layout's netlist inside ChipFoundry's own frame with the PDK's pad models), the off-chip study | **The pads' input thresholds are 25 % and 75 % of the pad supply** (VIL 0.825 V, VIH 2.475 V at 3.3 V): a 1.8 V clock or signal does not toggle them. Outputs: 2.97 V high, 0.33 V low; into 15.6 pF a pad's delay is 5 to 8 ns and its edges 2 to 3.7 ns. The boot ROM clocks the flash at about 0.3 MHz, so the flash pins have more than 100 times the part's timing (measured at the flash in the frame bench: SCK high at least 2.8 us, low at least 600 ns, chip-select set-up 4.2 us). At another frequency the serial port runs at f/260 baud and firmware must set `rtc_prescale` to f/2. |
 | T2 (changed) | Half a period of the ADC clock **at least 400 ns**: `adc_clkdiv` (0x110) **at least 4** at 10 MHz (the reset value is 4). For a sensor whose common mode goes below 0.67 V: **16 to 32** (floors in A5; a conversion then takes about 30 to 64 us instead of 9 us). **Never above 32 on a warm board** with the thick-oxide converters: their held sample droops over a long conversion. | Spectre, four cores on the routed reference network, ss 100 C, pad resistor 215-300 ohm: 0.012-0.100 LSB at 400 ns, 0.11-0.48 LSB at 300 ns. Hold over a conversion, `sar_macro_hv`: 1.3 LSB at `adc_clkdiv` 255 (520 us) at ff 85 C, 6.2 LSB at ff 125 C; about 0.16 LSB at 32, ff 85 C (`sar_macro`: 0.12 and 0.47 LSB at 255) (the common-mode study) | The reference recovers through the pad's series resistor between decisions; a longer half period gives the comparator time at a low common mode; the held sample leaks away over a long conversion on hot silicon. |
 | T3 | Sampling phase **at least 400 ns**: it is 2 x `adc_samplediv` (0x114) clock cycles, so `adc_samplediv` at least 2 at 10 MHz (at least 4 when `adc_clkdiv` is 1). The reset value 8 gives 1.6 us. | Spectre, both macros on one pair, stiff source: at 200 ns the 1.8 V switch errs by up to 5.9 LSB (ss 100 C) | The 1.8 V switch settles more slowly than the thick-oxide one, so a short phase shows on converters 0 and 2 only. |
 | T4 | Change `adc_clkdiv`, `adc_samplediv`, `adc_inst_en` and the trim override (0x138-0x140) only with polling paused (`rtc_ctrl` 0x228 bit 0 = 0) and the ADC idle (status 0x004 bits [3:2] = 0). | RTL simulation of the peripheral | A converter enabled while a capture waits can deliver its old result in its lane. |
@@ -153,7 +155,7 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
 2. **Power (USB) and measure.** J11.26 3.3 V; J11.22 and J11.21 1.8 V; J10.26 the reference (at most `vccd2`); the
    VINN pins at their bias. Nothing on the analog pins above 1.8 V.
 3. **Clock and reset.** J11.19: 10 MHz, 0-3.3 V. J10.1 high. TEST and SE stay low through power-up and a press of
-   RESET.
+   RESET. Press RESET after every power-up unless a supervisor does it (S3, changed).
 4. **Sign of life.** GPIO 7 (J11.8), the host link's clock, toggles within about 40 us of reset with no host attached: the
    boot ROM is running. The serial port
    (38,400 8N1) shows `nanosoc OpenFrame boot`, then, with a blank flash, `flash: no image, memory: no program,
@@ -194,6 +196,32 @@ Every circuit below has 100 nF from each ADC input pin to ground (A2) and a zero
 
 ## 5. Open until there is silicon
 
+**What is left to the bench, most likely to stop a first board first** (changed; the off-chip study's order):
+
+1. **Power order and the reset** (S3): a 1.8 V rail that rises after the power-on reset has released, or a 1.8 V dip,
+   gives no reset; in simulation the chip then sits silent, on silicon its state is unknown. A supervisor, or RESET
+   after every power-up.
+2. **Getting the first program in.** `sw/flashprog.py` has run only against our models of the USB chip and the flash
+   (ACBUS0, the board's UART buffers, the real part's identity and timing are untested); SWD has not been simulated on
+   this layout. The separate programmer on J7 with the chip held in reset is the path with the fewest assumptions (the
+   chip leaves the flash's pins undriven in reset).
+3. **Board wiring and straps:** the `vccd2` link (S1, S2), the reference wiring (A3), TEST and SE to ground (S4), and
+   nothing bridging the mode strap J11.4 to the analog input next to it.
+4. **Firmware driving GPIO 1, 2 or 4.** GPIO 1-4 are the board's USB chip's own lines (its SPI lines while FLASH_PROG
+   is high): with its port open as a serial port the USB chip drives GPIO 1 (RTS#) and GPIO 4 (TXD), and the buffer U2
+   drives GPIO 2 with a copy of UART2's transmit line. A program that makes one of them an output fights that driver
+   (current through both drivers, the serial port or the flash path corrupted): leave GPIO 1-4 inputs. The boot ROM
+   and the logger do (board-mode runs check it).
+5. **The analog pads:** input range, source impedance and the reference are simulated at transistor level with the
+   pad's resistor, never with the pad's ESD network in a transient (section 1, A1-A8).
+6. **Ringing on 2 to 4 ns edges** (the flash clock, the host-link clock, UART2's transmit line) on board traces: the
+   timing margins are over 100 times, so only a double edge from ringing could matter. Look with a scope at bring-up.
+7. **UART receive tolerance:** never measured (the chip's transmit was shown at +-3 % baud; the real mismatch is
+   0.16 %).
+8. **ESD, latch-up and leakage** with one rail off, the power-on reset's real 15 ms and its behaviour on slow ramps:
+   no model shows them.
+
+Also open:
 The pad's series resistance (150 to about 290 ohm), the comparator's offset spread and the trim range, the real
 power-on-reset delay and supply ramps on the board, the source-resistance limits (simulated on the schematic;
 extraction adds about 10 % and slows the 1.8 V switch), how often real dies reach the fast corner where the 1.8 V
