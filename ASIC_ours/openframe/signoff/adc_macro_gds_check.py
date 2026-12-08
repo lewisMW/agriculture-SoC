@@ -2,7 +2,7 @@
 # adc_macro_gds_check.py -- the ADC macros as they are placed in a merged chip GDS:
 #
 #   klayout -b -r adc_macro_gds_check.py -rd gds=<chip GDS> [-rd top=<cell>] [-rd out=<report>]
-#           [-rd min_gap=<um>]
+#           [-rd min_gap=<um>] [-rd expect=<macro>:<n>,...|none]
 #
 # For every ADC macro cell (sar_macro..., sar_afe...; not a <macro>__<cell> subcell):
 #   1. fill blocks: GDS 65/98 to 72/98 (diffusion, poly, li1, met1 to met5) each present
@@ -16,12 +16,22 @@
 #   3. placements: every placement's box, and the gap between any two macros at least
 #      min_gap um (default 1): two macros must not abut, or their facing edge pins touch
 #      (the two-macro LVS rule, analog/cadence/pv/README.md).
-# Exit status 0 only if all three hold for every macro (ADC_MACRO_GDS: PASS).
+#   4. the count: the placements per macro kind are exactly those expected: by default
+#      what ../Cadence/scripts/config.tcl's adc_macros names (adc_macros.py: one macro per
+#      converter), or -rd expect=<macro>:<n>,... ; -rd expect=none (or a GDS whose top cell
+#      is itself a macro) states no expectation. A macro missing from the layout, one too
+#      many, or a kind the configuration does not name fails.
+# Exit status 0 only if all four hold for every macro (ADC_MACRO_GDS: PASS).
 # =====================================================================
+import os
 import re
 import sys
 
 import pya
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(globals().get("__file__", "adc_macro_gds_check.py"))))
+import adc_macros  # noqa: E402  (config.tcl's ADC macros, one place)
 
 ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 BLOCKS = [(65, 98, "diff"), (66, 98, "poly"), (67, 98, "li1"), (68, 98, "met1"), (69, 98, "met2"),
@@ -31,6 +41,7 @@ GDS_IN = globals().get("gds")
 OUT = globals().get("out")
 TOPNAME = globals().get("top")
 MIN_GAP = float(globals().get("min_gap", 1.0))
+EXPECT = globals().get("expect")
 lines = []
 
 
@@ -111,14 +122,38 @@ def main():
             a, b = boxes[i][1], boxes[i + 1][1]
             gaps.append("%.1f" % (max(b.left - a.right, 0) * dbu))
         say("  horizontal gaps between neighbours (um): %s" % ", ".join(gaps))
-    say("ADC_MACRO_GDS: %s (%d failure(s); %d macro cell(s), %d placement(s))" % (
-        "PASS" if fails == 0 else "FAIL", fails, len(cells), len(boxes)))
+    # 4. the count per kind against the configuration
+    found = {}
+    for n, _ in boxes:
+        found[n] = found.get(n, 0) + 1
+    ftxt = ", ".join("%s x%d" % kv for kv in sorted(found.items())) or "none"
+    if EXPECT == "none" or (ADC.match(top.name) and "__" not in top.name):
+        say("count: no expectation (%s); found %s" % ("expect=none" if EXPECT == "none" else "the top cell is a macro", ftxt))
+        etxt = "no expectation"
+    else:
+        want = adc_macros.parse_expect(EXPECT) if EXPECT else dict(adc_macros.kinds())
+        etxt = "%d expected: %s, from %s" % (sum(want.values()), ", ".join("%s x%d" % kv for kv in sorted(want.items())),
+                                             "-rd expect" if EXPECT else adc_macros.source())
+        if found != want:
+            say("  FAIL count: found %s; %s" % (ftxt, etxt)); fails += 1
+        else:
+            say("count: %s; found the same" % etxt)
+    say("ADC_MACRO_GDS: %s (%d failure(s); %d macro cell(s), %d placement(s); %s)" % (
+        "PASS" if fails == 0 else "FAIL", fails, len(cells), len(boxes), etxt))
     return 0 if fails == 0 else 1
 
 
 rc = 1
 try:
     rc = main()
+except SystemExit as _e:
+    # KLayout ends with status 0 on sys.exit("text") (also adc_macros.py's): a message is a failure
+    if _e.code is None or isinstance(_e.code, int):
+        rc = _e.code or 0
+    else:
+        say(str(_e.code))
+        say("ADC_MACRO_GDS: FAIL (stopped: see the line above)")
+        rc = 1
 finally:
     if OUT:
         open(OUT, "w").write("\n".join(lines) + "\n")

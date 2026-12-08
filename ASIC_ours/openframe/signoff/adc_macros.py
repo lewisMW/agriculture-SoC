@@ -3,10 +3,30 @@
 names them, for the sign-off scripts (one place, so that no script assumes one
 macro, one instance or one set of pin names).
 
-config.tcl's `set adc_macros {...}` names the macro of each ADC instance, instance 0
-first (instance 0 is u_adc/u_afe, instance i > 0 u_adc/g_adc[i].u_afe). A macro's
-views are found by name under ASIC_ours/macros/*/ (as config.tcl's adc_macro_file
-does): <macro>.lef, .gds, .cdl, .v, <macro>__<corner>.lib.
+config.tcl's `set adc_macros {...}` names the macro of each ADC instance (converter),
+converter 0 first. A macro's views are found by name under ASIC_ours/macros/*/ (as
+config.tcl's adc_macro_file does): <macro>.lef, .gds, .cdl, .v, <macro>__<corner>.lib.
+
+Which converters a build has (instances(), resolved as config.tcl resolves it):
+  1. ADC_MACROS (environment), a space-separated list, if set: for a database built from
+     another configuration;
+  2. else the build's own record, ../Cadence/outputs/of_mem_config.vh, when it is there
+     (config.tcl writes it in every flow stage): `OF_ADC_INSTANCES converters, the first
+     that many names of config.tcl's adc_macros, converters 4 and 5 by `OF_ADC_MACRO_4/5
+     when the record has them. So a build made with OF_ADC_INSTANCES in the environment
+     is checked against what it was built as, not against the file's default;
+  3. else config.tcl alone: the adc_macros list cut to `set adc_instances` (OF_ADC_INSTANCES
+     in the environment overrides), converters 4 and 5 replaced by OF_ADC_MACRO_4/5
+     (environment) or by config.tcl's adc_macros_improved names whose views exist (.lef,
+     .gds and the four .lib files), as config.tcl does.
+
+Where a converter is in the netlist: under a sensing peripheral's sar_adc instance,
+<peripheral>u_adc/u_afe (its converter 0) and <peripheral>u_adc/g_adc[i].u_afe (i > 0;
+"u_adc_" for "u_adc/" where synthesis flattened that level). A chip may hold more than
+one peripheral instance (the second one's two converters are the chip's converters 4
+and 5): peripherals() groups macro instance names by peripheral and numbers the chip's
+converters, the first peripheral's first (the first peripheral is the one with the
+shortest instance path, then by name).
 
 Two generations of macro are known by their pins:
   sar_afe*    analog inputs vinp/vinn; the comparator's two outputs outp/outn,
@@ -23,8 +43,13 @@ Used as a module (import adc_macros) and from the shell:
                               colon-separated (e.g. .lef, .cdl, .gds, .v)
   adc_macros.py pins <macro>  inputs=<vp vn> output=<latch_out> (from its LEF)
   adc_macros.py vref          pad 15's port the reference is on (config.tcl adc_vref_pin)
-ADC_MACROS (environment), a space-separated list, overrides config.tcl's (for a
-database built from another configuration).
+  adc_macros.py count         the number of ADC instances (converters)
+  adc_macros.py pads          per converter, converter 0 first: <plus pad>,<minus pad> (the
+                              analog_io pads its inputs must be on: INPUT_PADS below, the
+                              board's contract; ADC_INPUT_PADS (environment) overrides)
+  adc_macros.py expect        <macro>:<instances>,... (what a layout or netlist of this
+                              configuration must hold; the checks' -rd expect= value)
+  adc_macros.py source        where the list came from (1, 2 or 3 above)
 """
 import glob
 import os
@@ -44,15 +69,89 @@ def _config_text():
     return open(CONFIG).read()
 
 
-def instances():
-    """[macro of instance 0, of instance 1, ...]"""
+IMPROVED_VIEWS = (".lef", ".gds", "__tt_025C_1v80.lib", "__tt_100C_1v80.lib", "__ss_100C_1v60.lib", "__ff_100C_1v95.lib")
+VH = os.path.join(HERE, "..", "Cadence", "outputs", "of_mem_config.vh")
+_resolved = None
+
+
+def _resolve():
+    """([macro of converter 0, ...], where from)"""
+    global _resolved
+    if _resolved is not None:
+        return _resolved
     env = os.environ.get("ADC_MACROS", "").split()
     if env:
-        return env
-    m = re.search(r"^set adc_macros\s+\{([^}]*)\}", _config_text(), re.M)
+        _resolved = (env, "ADC_MACROS (environment)")
+        return _resolved
+    cfg = _config_text()
+    m = re.search(r"^set adc_macros\s+\{([^}]*)\}", cfg, re.M)
     if not m:
         sys.exit("adc_macros.py: no 'set adc_macros {...}' in %s" % CONFIG)
-    return m.group(1).split()
+    names = m.group(1).split()
+    vh = open(VH).read() if os.path.exists(VH) else ""
+    mv = re.search(r"^`define\s+OF_ADC_INSTANCES\s+(\d+)", vh, re.M)
+    if mv:
+        n, src = int(mv.group(1)), "the build's of_mem_config.vh and config.tcl's adc_macros"
+        for i in (4, 5):
+            mi = re.search(r"^`define\s+OF_ADC_MACRO_%d\s+(\w+)" % i, vh, re.M)
+            if mi and i < len(names):
+                names[i] = mi.group(1)
+    else:
+        mn = re.search(r"^set adc_instances\s+(\d+)", cfg, re.M)
+        n = int(os.environ.get("OF_ADC_INSTANCES") or (mn.group(1) if mn else len(names)))
+        src = "config.tcl's adc_macros" + (", OF_ADC_INSTANCES (environment)" if os.environ.get("OF_ADC_INSTANCES") else "")
+        mi = re.search(r"^set adc_macros_improved\s+\{([^}]*)\}", cfg, re.M)
+        improved = mi.group(1).split() if mi else []
+        for k, i in enumerate((4, 5)):
+            if i >= len(names):
+                continue
+            e = os.environ.get("OF_ADC_MACRO_%d" % i)
+            if e:
+                names[i] = e
+            elif k < len(improved) and improved[k] and all(
+                    len(glob.glob(os.path.join(MACROS_ROOT, "*", improved[k] + s))) == 1 for s in IMPROVED_VIEWS):
+                names[i] = improved[k]
+    if n > len(names):
+        sys.exit("adc_macros.py: %d converters configured, config.tcl's adc_macros names %d" % (n, len(names)))
+    _resolved = (names[:n], src)
+    return _resolved
+
+
+def instances():
+    """[macro of converter 0, of converter 1, ...] of this build"""
+    return list(_resolve()[0])
+
+
+def peripherals(names):
+    """Group ADC macro instance names (flat-netlist or database names, with or without a
+    leading backslash) by the sensing peripheral they are under. Returns
+    [(peripheral prefix, [instance name of its converter 0, 1, ...])], the first peripheral
+    first (shortest prefix, then by name); the chip's converters are numbered through that
+    list. Exits if a name is not <prefix>u_afe or <prefix>g_adc[i].u_afe, or if a
+    peripheral's converters are not 0..n-1."""
+    groups = {}
+    for name in names:
+        s = name.lstrip("\\").strip()
+        m = re.match(r"^(.*?)(?:g_adc\[(\d+)\]\.)?u_afe$", s)
+        if not m:
+            sys.exit("adc_macros.py: the ADC macro instance %s is not <sar_adc>u_afe or <sar_adc>g_adc[i].u_afe" % s)
+        k = int(m.group(2) or 0)
+        g = groups.setdefault(m.group(1), {})
+        if k in g:
+            sys.exit("adc_macros.py: two ADC macros are converter %d of %s" % (k, m.group(1)))
+        g[k] = name
+    out = []
+    for pre in sorted(groups, key=lambda p: (len(p), p)):
+        g = groups[pre]
+        if sorted(g) != list(range(len(g))):
+            sys.exit("adc_macros.py: the converters of %s are %s, not 0..%d" % (pre, sorted(g), len(g) - 1))
+        out.append((pre, [g[k] for k in range(len(g))]))
+    return out
+
+
+def source():
+    """where instances() came from, for the checks' messages"""
+    return _resolve()[1]
 
 
 def kinds():
@@ -60,6 +159,40 @@ def kinds():
     out = {}
     for m in instances():
         out[m] = out.get(m, 0) + 1
+    return out
+
+
+# The analog input pads, per converter (plus, minus): the board's contract (../BOARD.md and
+# the pad map at the head of ../rtl/openframe_project_wrapper.v). Converters 0 and 1 share
+# pads 16/17, converters 2 and 3 pads 12/13 (the 2 x 2 arrangement); converters 4 and 5,
+# when the chip has them, have a pad pair each. A layout whose macro inputs are on other
+# pads than these is not the chip the board is drawn for, whatever LVS says (LVS compares
+# the layout with the netlist of the same database).
+INPUT_PADS = [(16, 17), (16, 17), (12, 13), (12, 13), (22, 23), (10, 11)]
+
+
+def input_pads():
+    """[(plus pad, minus pad) of converter 0, 1, ...] for this configuration"""
+    n = len(instances())
+    env = os.environ.get("ADC_INPUT_PADS", "").split()
+    pads = [tuple(int(x) for x in e.split(",")) for e in env] if env else INPUT_PADS[:n]
+    if len(pads) != n or any(len(p) != 2 for p in pads):
+        sys.exit("adc_macros.py: input pads for %d converter(s), %d configured (ADC_INPUT_PADS: <plus>,<minus> per converter)" % (len(pads), n))
+    return pads
+
+
+def expect_text():
+    """'<macro>:<n>,...' in order of first use: the checks' statement of what they expect"""
+    return ",".join("%s:%d" % kv for kv in kinds().items())
+
+
+def parse_expect(text):
+    """{macro: n} from '<macro>:<n>,...' (the form expect_text() writes)"""
+    out = {}
+    for part in text.replace(" ", ",").split(","):
+        if part:
+            m, n = part.rsplit(":", 1)
+            out[m] = out.get(m, 0) + int(n)
     return out
 
 
@@ -122,6 +255,14 @@ def main(argv):
         print("inputs=%s output=%s" % (" ".join(p["inputs"]), " ".join(p["outputs"])))
     elif cmd == "vref":
         print(vref_net())
+    elif cmd == "pads":
+        print(" ".join("%d,%d" % p for p in input_pads()))
+    elif cmd == "source":
+        print(source())
+    elif cmd == "count":
+        print(len(instances()))
+    elif cmd == "expect":
+        print(expect_text())
     else:
         sys.exit(__doc__)
     return 0

@@ -17,19 +17,36 @@
 # design intends (two grounds, joined only through the substrate's resistance).
 #
 # This copy is for LVS only: the marker is an identification layer, not a mask, and
-# the GDS that is submitted does not get it. At least one macro must be found.
+# the GDS that is submitted does not get it. The macros found must be those the
+# configuration names (../Cadence/scripts/config.tcl's adc_macros, per kind; or
+# -rd expect=<macro>:<n>,... ; -rd expect=none for no expectation): a macro left
+# without the marker would compare with the chip's other ground on its substrate.
+import os
 import re
+import sys
 import pya
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(globals().get("__file__", "lvs_isolate_macros.py"))))
+import adc_macros  # noqa: E402
 
 ADC = re.compile(r"^(sar_afe|sar_macro)\w*$")
 ly = pya.Layout()
 ly.read(gds)
 top = ly.cell(globals()["top"]) if "top" in globals() else ly.top_cell()
+def die(msg):
+    # (KLayout ends with status 0 on SystemExit("text"): print, then a number)
+    print(msg)
+    sys.stdout.flush()
+    sys.exit(1)
+
+
 if top is None:
-    raise SystemExit("lvs_isolate_macros.py: no top cell")
+    die("lvs_isolate_macros.py: no top cell")
 li = ly.layer(81, 53)
 n = 0
 boxes = []
+kinds = {}
 it = top.begin_instances_rec()
 while not it.at_end():
     c = ly.cell(it.inst_cell().cell_index())
@@ -38,11 +55,24 @@ while not it.at_end():
         top.shapes(li).insert(b)
         boxes.append("%s (%.3f, %.3f)-(%.3f, %.3f)" % (c.name, b.left * ly.dbu, b.bottom * ly.dbu, b.right * ly.dbu, b.top * ly.dbu))
         n += 1
+        kinds[c.name] = kinds.get(c.name, 0) + 1
     it.next()
 if n == 0:
-    raise SystemExit("lvs_isolate_macros.py: no ADC macro (sar_macro*, sar_afe*) under %s" % top.name)
+    die("lvs_isolate_macros.py: no ADC macro (sar_macro*, sar_afe*) under %s" % top.name)
+_e = globals().get("expect")
+if _e != "none":
+    try:
+        want = adc_macros.parse_expect(_e) if _e else dict(adc_macros.kinds())
+    except SystemExit as _x:
+        die("lvs_isolate_macros.py: FAIL, no expectation: %s" % _x.code)
+    if kinds != want:
+        die("lvs_isolate_macros.py: FAIL, macros under %s: %s; expected %s (%s)" % (
+            top.name, ", ".join("%s x%d" % kv for kv in sorted(kinds.items())),
+            ", ".join("%s x%d" % kv for kv in sorted(want.items())), "-rd expect" if _e else adc_macros.source()))
 opt = pya.SaveLayoutOptions()
 opt.format = "GDS2"
 opt.gds2_write_timestamps = False
 ly.write(out, opt)
-print("lvs_isolate_macros.py: areaid.st (81/53) over %d ADC macro(s): %s; written %s" % (n, "; ".join(boxes), out))
+print("lvs_isolate_macros.py: areaid.st (81/53) over %d ADC macro(s) (%s): %s; written %s" % (
+    n, "no expectation asked" if _e == "none" else ", ".join("%s x%d" % kv for kv in sorted(kinds.items())) + ", as expected",
+    "; ".join(boxes), out))
