@@ -13,10 +13,12 @@
 		"DFFRAM512x32",
 		"DFFRAM256x32",
 		"DFFRAM128x32",
-		"sar_afe"
+		"sar_macro",
+		"sar_macro_hv"
 	],
 	"EXTRACT_CREATE_SUBCUT": [
-		""
+		"sar_macro",
+		"sar_macro_hv"
 	],
 	"LVS_FLATTEN": [
 		"*vccd1_connection*",

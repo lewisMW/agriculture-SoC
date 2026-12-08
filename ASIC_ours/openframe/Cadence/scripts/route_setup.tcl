@@ -1,13 +1,55 @@
 source ../scripts/dont_use.tcl
 
+### Sign-off margins (../../signoff/timing_margins.tcl): derates, pessimism
+### removal, and the extraction effort for the optimisation after routing.
+source ../../signoff/timing_margins.tcl
+of_timing_margins route
+
+### Every clock propagated, the generated ones included. Clock-tree synthesis
+### leaves sar_clk and clk1hz ideal (the 19 Nov sign-off database still had them
+### so: the tool reports "converted from ideal to propagated mode", TCLCMD-1126,
+### when it is told), and an ideal clock is timed as if it had no tree. The
+### route stage optimises, and the sign-off stage signs off, with all of them
+### propagated.
+set_interactive_constraint_modes [get_db constraint_modes .name]
+set_propagated_clock [all_clocks]
+
+### what clock-tree synthesis did at the memory blocks' clock pins (cts_setup.tcl)
+if {[catch {report_pin_insertion_delays -out_file $REPORT_DIR/pin_insertion_delays_04.rpt} _e]} {
+    puts "route_setup.tcl: report_pin_insertion_delays: $_e"
+}
+
 ### Hold margin. Hold was optimised to exactly zero, and the routing that follows
 ### the last optimisation pass moved the worst path a few ps either way: four runs
-### ended at -7, -5, -3 and +4 ps. 50 ps of target slack keeps the result positive.
-set_db opt_hold_target_slack 0.05
+### ended at -7, -5, -3 and +4 ps. 50 ps of target slack kept the result positive,
+### and the builds of 5-7 Dec signed off at +0.044 to +0.051 ns in the cold view
+### (ff -40 C), +0.058 in scan capture at the cold corner and +0.065 at ff 100 C,
+### all within 0.02 ns of the target. The margin for variation is the 0.1 ns
+### of hold uncertainty in constraints.sdc and the derates above, which every hold
+### number already includes; on top of that the optimiser now aims at 0.10 ns
+### (8 Dec, as cts_setup.tcl for the hold repair after clock-tree synthesis): the
+### extraction here is the technology LEF's capacitance table at low effort, not
+### the PDK's Quantus deck (../../signoff/timing_margins.tcl), and a race at the
+### fast-cold corner is the failure a board cannot work around. The cost is hold
+### buffers on the short paths that sit between 0.05 and 0.10 ns.
+set_db opt_hold_target_slack 0.10
 ### Setup margin, for the same reason: three builds ended at +18, +3 and -11 ps
 ### on the half-cycle path into a memory block's address pins (the blocks take the
 ### address on the falling edge too).
 set_db opt_setup_target_slack 0.1
+
+### Design-rule margin: the optimiser repairs max_transition with a 25 % margin
+### (it aims at 1.125 ns where the libraries' limit is 1.5 ns; the sign-off check
+### in route_drc.tcl still uses the libraries' 1.5 ns). Why: the optimiser repairs
+### design rules in the primary view only (the slow corner), and the memory
+### blocks' data outputs, which the blocks drive themselves over long nets, rise
+### slower in the typical view than in the slow one (the blocks' typical library
+### against their slow one). Builds that passed at the slow corner ended with pins
+### over the limit in the typical views (four in the open variant, six in the
+### 6 Dec build of this design), which the sign-off stage cannot repair, its rows
+### being full of fillers. The setting is kept in the database, so the later
+### stages use it too.
+set_db opt_drv_margin 0.25
 
 ### check_drc: the frame's pins reach 2 um beyond the die edge by design (template
 ### DEF), which check_drc reports as ~880 "Out Of Die" shorts

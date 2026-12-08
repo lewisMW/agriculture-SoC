@@ -5,8 +5,9 @@
 //
 // Behavioural Verilog model of the sar_afe hard macro (two bootstrapped
 // sampling switches, two 8-bit CDACs with their bit-driver inverters, and the
-// clocked comparator), for plain-digital RTL simulation of sar_adc. Same port
-// list as ASIC_ours/macros/sar_afe/sar_afe.v (the macro's port list).
+// clocked comparator), for plain-digital RTL and gate-level simulation of
+// sar_adc. Same port list as ASIC_ours/macros/sar_afe/sar_afe.v (the macro's
+// port list; ASIC_ours/openframe/signoff/check_macro_supplies.py compares the two).
 //
 // Not compiled in the AMS flow (SAR_AMS): there sar_afe is the Verilog-AMS
 // view or the SPICE netlist bound by the amsd file.
@@ -31,6 +32,29 @@
 //   +sar_afe_cpar=<x>     top-plate parasitic / CDAC capacitance  (0)
 //   +sar_afe_verbose      print every comparator decision
 //
+// Supplies. The macro's supply pins are vdda (1.8 V: switches and comparator),
+// vssa (its only ground, and its substrate) and vref (the CDAC reference); it
+// has no vdd or vss. With USE_POWER_PINS (gate-level simulation of a powered
+// netlist) the model has those three pins and READS them: it works only while
+// vdda is 1, vssa is 0 and vref is 1. Otherwise (a pin left open, on the wrong
+// rail, on a tie cell that is not powered, a reference nobody drives)
+//   - outp and outn are X for as long as that lasts, and
+//   - the first comparator clock in that state prints a line starting
+//     "sar_afe_model: ERROR" with the three values and ends the simulation, so
+//     the test's pass line never appears. This is deliberate: the SAR logic
+//     turns an X decision into a 0 bit in RTL, and the firmware tests do not
+//     look at sample values, so an unpowered converter would otherwise pass.
+// On silicon an unpowered comparator holds both outputs low, the latch reads
+// that as 1 on every bit and every code is 0xFF; the model gives X instead,
+// as the standard-cell models do without their supplies.
+// Without USE_POWER_PINS (plain RTL simulation) there are no supply nets and
+// the three are taken as good. A test can take one away in either case:
+//   +sar_afe_no_vdda  +sar_afe_no_vssa  +sar_afe_no_vref
+//                         that supply is absent (or write sup_off hierarchically:
+//                         bit 0 vdda, bit 1 vssa, bit 2 vref)
+//   +sar_afe_supply_nofatal
+//                         report, keep the outputs at X, do not end the simulation
+//
 // CDAC (charge redistribution). Each side has binary caps 1..128 Cu plus a
 // 1 Cu dummy (256 Cu in all), top plates at the comparator inputs. While
 // sample is high the top plate tracks its input and bottom plate k sits at
@@ -50,7 +74,12 @@
 // latch: both HIGH while clk is low (TRST after the falling edge); on the
 // rising edge ONE output falls after TDEC: outn when the vinp side wins
 // (bit = 1), outp otherwise. These are the .lib's clk -> outp/outn arcs
-// (decision 1.0 ns, reset 0.3 ns).
+// (decision 1.0 ns, reset 0.3 ns). A clock pulse shorter than TDEC gives no
+// decision (its falling edge cancels it), so the outputs are never both low
+// and never low after a reset; a clk edge to or from X/Z makes them X until
+// clk is next low. Without this, an X on clk in a gate-level scan shift
+// (0 -> X -> 1: two rising edges and no reset) left both outputs low, and
+// their release together set the zero-delay NAND latch oscillating.
 // -----------------------------------------------------------------------------
 `ifndef SAR_AMS
 module sar_afe #(
@@ -70,9 +99,8 @@ module sar_afe #(
     parameter real    TRST      = 0.3      // ns, clk fall -> both outputs high
 )(
 `ifdef USE_POWER_PINS
-    inout  wire       vdd,
-    inout  wire       vss,
-    inout  wire       vdda,
+    inout  wire       vdda,     // read: see "Supplies"
+    inout  wire       vssa,
     inout  wire       vref,
 `endif
     input  wire       vinp,     // ignored (see "Input")
@@ -83,9 +111,24 @@ module sar_afe #(
     input  wire [7:0] ctln,
     input  wire [4:0] trima,
     input  wire [4:0] trimb,
-    output reg        outp,
-    output reg        outn
+    output wire       outp,
+    output wire       outn
 );
+
+    // ---- supplies (see the header) --------------------------------------------
+    reg [2:0] sup_off;           // a test's switch: bit 0 vdda, 1 vssa, 2 vref absent
+    reg       sup_nofatal;
+    integer   n_sup_err;         // comparator clocks seen without the supplies
+`ifdef USE_POWER_PINS
+    wire      sup_pins_ok = (vdda === 1'b1) && (vssa === 1'b0) && (vref === 1'b1);
+`else
+    wire      sup_pins_ok = 1'b1;
+`endif
+    wire      sup_ok = sup_pins_ok && (sup_off == 3'b000);
+
+    reg       outp_r, outn_r;    // the comparator's outputs when it is powered
+    assign outp = sup_ok ? outp_r : 1'bx;
+    assign outn = sup_ok ? outn_r : 1'bx;
 
     // ---- configuration (see the header) -------------------------------------
     integer mode;
@@ -112,6 +155,11 @@ module sar_afe #(
         csp = 8'h80;   csn = 8'h7f;    dec = 1'b0;
         n_samples = 0; n_decisions = 0; sample_q = 1'b0;
         verbose = $test$plusargs("sar_afe_verbose");
+        sup_off[0]  = $test$plusargs("sar_afe_no_vdda");
+        sup_off[1]  = $test$plusargs("sar_afe_no_vssa");
+        sup_off[2]  = $test$plusargs("sar_afe_no_vref");
+        sup_nofatal = $test$plusargs("sar_afe_supply_nofatal");
+        n_sup_err   = 0;
         if ($value$plusargs("sar_afe_mode=%d",    mode))    ;
         if ($value$plusargs("sar_afe_vcm=%f",     vcm))     ;
         if ($value$plusargs("sar_afe_vamp=%f",    vamp))    ;
@@ -122,7 +170,7 @@ module sar_afe #(
         if ($value$plusargs("sar_afe_ramp_t=%f",  ramp_t))  ;
         if ($value$plusargs("sar_afe_vos=%f",     vos))     ;
         if ($value$plusargs("sar_afe_cpar=%f",    cpar))    ;
-        outp = 1'b1;   outn = 1'b1;
+        outp_r = 1'b1; outn_r = 1'b1;
         $display("sar_afe_model: behavioural sar_afe (%m): mode=%0d vcm=%.3f vamp=%.3f fin=%.1f Hz vdc=%.4f vos=%.4f vref=%.3f cpar=%.3f",
                  mode, vcm, vamp, fin_hz, vdc, vos, vref_v, cpar);
     end
@@ -187,27 +235,80 @@ module sar_afe #(
     end
 
     // ---- comparator ----------------------------------------------------------
-    always @(posedge clk) begin
-        if (sample === 1'b1) begin         // switches closed: compare the inputs
-            vtp = vin_p($realtime * 1.0e-9);
-            vtn = vin_n($realtime * 1.0e-9);
-        end else begin
-            vtp = vtop(vsp, csp, ctlp);
-            vtn = vtop(vsn, csn, ctln);
+    // Clocked without its supplies: say so once, and stop (see "Supplies").
+    always @(posedge clk) if (!sup_ok) begin
+        n_sup_err = n_sup_err + 1;
+        if (n_sup_err == 1) begin
+`ifdef USE_POWER_PINS
+            $display("sar_afe_model: ERROR at %0t (%m): comparator clocked without its supplies: vdda=%b vssa=%b vref=%b (need 1 0 1), sup_off=%b. outp/outn are X.",
+                     $time, vdda, vssa, vref, sup_off);
+`else
+            $display("sar_afe_model: ERROR at %0t (%m): comparator clocked without its supplies: sup_off=%b (bit 0 vdda, 1 vssa, 2 vref). outp/outn are X.",
+                     $time, sup_off);
+`endif
+            if (!sup_nofatal) begin
+                $display("sar_afe_model: ending the simulation (+sar_afe_supply_nofatal to go on with X outputs)");
+                $finish;
+            end
         end
-        dec = (vtp + vos - trima * vtrim_lsb) > (vtn - trimb * vtrim_lsb);
-        n_decisions = n_decisions + 1;
-        if (verbose)
-            $display("sar_afe_model %0t: ctlp=%02h trima=%02h vtp=%.4f vtn=%.4f -> %0d",
-                     $time, ctlp, trima, vtp, vtn, dec);
-        if (dec) outn <= #(tdec) 1'b0;
-        else     outp <= #(tdec) 1'b0;
     end
 
-    always @(negedge clk) begin            // reset: both outputs high
-        outp <= #(trst) 1'b1;
-        outn <= #(trst) 1'b1;
+    // The comparator as the macro has it: a clean rising edge of clk (0 to 1)
+    // starts a decision, and ONE output falls TDEC later if clk is still high
+    // then: a falling edge before that cancels it (a pulse shorter than the
+    // decision time gives no decision), so an output can never fall after a
+    // reset, and the two outputs are never low together. clk low resets: both
+    // outputs high TRST after clk went low. An edge to or from X/Z is no known
+    // edge: the outputs are X until clk is next low. (Clean clock pulses of at
+    // least TDEC behave exactly as before.)
+    integer gen     = 0;      // clk events so far: a decision is due only if none came since its edge
+    integer n_rst   = 0;      // resets started so far
+    integer dec_tok = -1;     // the event number of a decision now due (set TDEC after its edge)
+    integer rst_tok = -1;     // set TRST after clk went low
+    reg     clk_prev = 1'b0;      // the model starts in reset (outputs high), as with clk low
+
+    always @(clk) begin
+        gen = gen + 1;
+        if (clk === 1'b1 && clk_prev === 1'b0) begin    // rising edge: decide
+            if (sample === 1'b1) begin     // switches closed: compare the inputs
+                vtp = vin_p($realtime * 1.0e-9);
+                vtn = vin_n($realtime * 1.0e-9);
+            end else begin
+                vtp = vtop(vsp, csp, ctlp);
+                vtn = vtop(vsn, csn, ctln);
+            end
+            dec = (vtp + vos - trima * vtrim_lsb) > (vtn - trimb * vtrim_lsb);
+            n_decisions = n_decisions + 1;
+            if (verbose)
+                $display("sar_afe_model %0t: ctlp=%02h trima=%02h vtp=%.4f vtn=%.4f -> %0d",
+                         $time, ctlp, trima, vtp, vtn, dec);
+            dec_tok <= #(tdec) gen;
+        end else if (clk === 1'b0) begin                 // low (from 1 or X): reset
+            n_rst = n_rst + 1;
+            rst_tok <= #(trst) n_rst;
+        end else begin                                   // to or from X/Z: unknown
+            outp_r = 1'bx;
+            outn_r = 1'bx;
+        end
+        clk_prev = clk;
     end
+
+    always @(rst_tok)                      // reset: both outputs high (not while clk is X)
+        if (clk === 1'b0 || clk === 1'b1) begin
+            outp_r = 1'b1;
+            outn_r = 1'b1;
+        end
+
+    always @(dec_tok)                      // the decision, if clk has not moved since its edge
+        if (dec_tok == gen) begin
+            if (outp_r === 1'b1 && outn_r === 1'b1) begin
+                if (dec) outn_r = 1'b0;
+                else     outp_r = 1'b0;
+            end else begin                 // not reset before it (TDEC < TRST): unknown
+                outp_r = 1'bx;
+                outn_r = 1'bx;
+            end
+        end
 
 endmodule
 `endif // SAR_AMS

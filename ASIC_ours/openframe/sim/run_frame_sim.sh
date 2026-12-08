@@ -1,0 +1,135 @@
+#!/bin/bash
+# =====================================================================
+# run_frame_sim.sh -- the chip inside ChipFoundry's own frame (tb_frame.v).
+#
+# Usage: ./run_frame_sim.sh <netlist_dir> <run_dir> [A] [C] [B] [D]
+#   <netlist_dir>  output of write_sim_netlist.tcl (openframe_project_wrapper.sim.v)
+#   <run_dir>      simulation output, one directory per run (outside the repo)
+#   runs (default: A C):
+#     A  power-up, no button: the boot ROM's banner, "flash: loaded",
+#        "REMAP->IMEM0" and the logger's lines (of_logger_sim from the flash), in
+#        all three UART decoders (38,400 baud and -3 % / +3 %), 0 framing errors,
+#        no pad unknown after the power-on reset, the flash pins' minima above
+#        100 ns
+#     C  the 1.8 V rails 2 us after the 3.3 V, after the frame's power-on reset:
+#        UART2 silent (no character) until RESET is pressed at 5 ms, then the
+#        ROM's banner; no pad unknown
+#     B  RESET pressed 20 us at 150 ms, mid-program (informative: prints only)
+#     D  as A with every floating pin at a weak 0 (informative: prints only)
+# Env:
+#   OF_FRAME_RTL  ChipFoundry's frame RTL: the directory holding defines.v,
+#                 pads.v, caravel_openframe.v, chip_io_openframe.v, simple_por.v,
+#                 xres_buf.v, constant_block.v, user_id_programming.v. It is not
+#                 in this repository; take it from their precheck image, e.g.
+#                   docker run --rm chipfoundry/mpw_precheck:latest \
+#                       tar -C /opt/caravel -cf - verilog/rtl | tar -xf - -C <dir>
+#                 (then OF_FRAME_RTL=<dir>/verilog/rtl)
+#   OPENFRAME_PDK the open PDK (default /opt/pdk/sky130A): its libs.ref cell
+#                 and pad models (sky130_fd_sc_hd, sky130_fd_sc_hvl, sky130_fd_io)
+#   KEEP=1        keep each run's xcelium.d
+# Exit 0 only when every run given passes (B and D always pass if they ran).
+# What the bench covers and does not: tb_frame.v's header.
+# =====================================================================
+SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ $# -ge 2 ] || { sed -n '2,31p' "$0"; exit 2; }
+TOP=openframe_project_wrapper
+NET="$(cd "$1" && pwd)" || exit 2
+[ -f "$NET/$TOP.sim.v" ] || { echo "no $TOP.sim.v in $NET"; exit 2; }
+mkdir -p "$2"; RUN="$(cd "$2" && pwd)"; shift 2
+RUNS=("$@"); [ ${#RUNS[@]} -gt 0 ] || RUNS=(A C)
+F="${OF_FRAME_RTL:?set OF_FRAME_RTL to ChipFoundry\'s frame RTL (see the header)}"
+for f in defines.v pads.v caravel_openframe.v chip_io_openframe.v simple_por.v xres_buf.v constant_block.v user_id_programming.v; do
+    [ -f "$F/$f" ] || { echo "no $F/$f (OF_FRAME_RTL)"; exit 2; }
+done
+P="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref"
+[ -f "$P/sky130_fd_io/verilog/sky130_fd_io.v" ] || { echo "no PDK pad models under $P"; exit 2; }
+
+source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+command -v xrun > /dev/null || { echo "xrun not on PATH"; exit 2; }
+AGRI="$SD/../../../agriculture_soc_main"
+
+# the logger program (of_logger_sim) built for the chip's memories, and its flash image
+SWARGS=(TOOL_CHAIN=gcc "GNU_CC_FLAGS=-g -mthumb -mcpu=cortex-m0 -Os --specs=nano.specs -ffunction-sections -fdata-sections -Wl,--gc-sections $SD/../sw/small_puts.c" "LINKER_SCRIPT=$SD/../sw/openframe.ld")
+mkdir -p "$RUN/sw/of_logger_sim"
+make -C "$SOCLABS_PROJECT_DIR/nanosoc_tech" testcode TESTNAME=of_logger_sim SIM_TOP_DIR="$RUN/sw" \
+     PROJ_SW_DIR="$(cd "$SD/../sw/testcodes" && pwd)" "${SWARGS[@]}" < /dev/null > "$RUN/make_sw.log" 2>&1
+if grep -a -q -E "will not fit in region|region .* overflowed by" "$RUN/make_sw.log"; then
+    echo "ERROR: the logger does not fit the chip's memories"; exit 1; fi
+python3 "$SD/../sw/mkflashimg.py" "$RUN/sw/of_logger_sim/image.hex" --hex "$RUN/flash_logger.hex" \
+    || { echo "no flash image (see $RUN/make_sw.log)"; exit 2; }
+
+# the data memory's instance in this netlist (its first word is set at time 0)
+DMEM="$(grep -o -E '^ *DFFRAM256x32 +\\[^ ]*region_dmem_0[^ ]* ' "$NET/$TOP.sim.v" | head -1 | awk '{print $2}')"
+{ echo "\`default_nettype wire"
+  [ -n "$DMEM" ] && printf '`define FRAME_DMEM u_frame.user_project.%s \n' "$DMEM"; } > "$RUN/frame_defs.v"
+# spiflash_model.v includes the paths file of run_gl_sim.sh (for a monitor not used here)
+echo "// written by run_frame_sim.sh: empty (spiflash_model.v includes it)" > "$RUN/openframe_gl_paths.vh"
+
+one () {   # tag, xrun defines
+    local tag=$1; shift
+    local R="$RUN/$tag"; mkdir -p "$R"; cp -f "$RUN/flash_logger.hex" "$R/"
+    ( cd "$R" && xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
+        -define 'FLASH_FILE="flash_logger.hex"' -incdir "$F" -incdir "$RUN" \
+        "$F/defines.v" "$F/pads.v" \
+        "$P/sky130_fd_sc_hd/verilog/primitives.v" "$P/sky130_fd_sc_hd/verilog/sky130_fd_sc_hd.v" \
+        "$P/sky130_fd_sc_hvl/verilog/primitives.v" "$P/sky130_fd_sc_hvl/verilog/sky130_fd_sc_hvl.v" \
+        "$P/sky130_fd_io/verilog/sky130_fd_io.v" "$P/sky130_fd_io/verilog/sky130_ef_io.v" \
+        "$F/user_id_programming.v" "$F/chip_io_openframe.v" "$F/constant_block.v" "$F/xres_buf.v" \
+        "$F/caravel_openframe.v" "$F/simple_por.v" \
+        "$RUN/frame_defs.v" "$NET/$TOP.sim.v" "$SD/dffram_pg_models.v" "$AGRI/ADC/sim/sar_macro_model.v" \
+        "$SD/spiflash_model.v" "$SD/tb_frame.v" -top tb_frame "$@" -l "$R/xrun.log" < /dev/null > /dev/null 2>&1 )
+    local rc=$?
+    [ -n "${KEEP:-}" ] || find "$R" -maxdepth 1 -name xcelium.d -type d -exec rm -rf {} + 2>/dev/null
+    grep -a -E "^\[TB\]|\*E,|\*F,|sar_macro_model: ERROR" "$R/xrun.log" > "$R/tb.txt"
+    echo "--- run $tag (xrun exit $rc)"; sed 's/^/    /' "$R/tb.txt" | cut -c1-200 | head -40
+    return $rc
+}
+has () { grep -a -q -E "$2" "$1"; }
+RC=0
+for r in "${RUNS[@]}"; do
+    case "$r" in
+    A)  one A -define LINES=9 -define TIMEOUT_NS=230000000; T="$RUN/A/tb.txt"; ok=1
+        for l in "nanosoc OpenFrame boot" "flash: loaded" "REMAP->IMEM0"; do
+            for d in UART2 "U2-3%" "U2\+3%"; do has "$T" "^\[TB\] $d at [0-9]+: $l" || { echo "    A: no \"$l\" from $d"; ok=0; }; done
+        done
+        for d in UART2 "U2-3%" "U2\+3%"; do
+            n=$(grep -a -c -E "^\[TB\] $d at [0-9]+: (t=|of_logger|converters)" "$T")
+            [ "$n" -ge 5 ] || { echo "    A: $d has $n of the logger's lines (5 needed)"; ok=0; }
+        done
+        has "$T" "framing error at" && { echo "    A: framing errors"; ok=0; }
+        has "$T" "^\[TB\] end at .* 0 framing errors; -3%: [0-9]+ chars [0-9]+ lines 0 framing; \+3%: [0-9]+ chars [0-9]+ lines 0 framing$" \
+            || { echo "    A: framing errors (or no summary)"; ok=0; }
+        has "$T" "pads that went X after the POR: 0;" || { echo "    A: a pad went X after the power-on reset"; ok=0; }
+        has "$T" "pads X at the end: 0$" || { echo "    A: a pad is X at the end"; ok=0; }
+        python3 - "$T" <<'PYEOF' || ok=0
+import re, sys
+s = open(sys.argv[1]).read()
+m = re.search(r'flash pins: (\d+) SCK rising edges.*?min SCK high ([\d.e+]+) ns, low ([\d.e+]+) ns; CS# setup ([\d.e+]+) ns, hold ([\d.e+]+) ns, high between commands ([\d.e+]+) ns; IO0 setup ([\d.e+]+) ns, hold ([\d.e+]+) ns', s)
+if not m or int(m.group(1)) == 0:
+    print("    A: no flash-pin timing"); sys.exit(1)
+v = [float(x) for x in m.groups()[1:]]
+if min(v) < 100.0:
+    print("    A: a flash-pin minimum under 100 ns: %s" % v); sys.exit(1)
+PYEOF
+        has "$T" "\*E,|\*F,|TIMEOUT" && { echo "    A: an error or the timeout"; ok=0; }
+        [ $ok = 1 ] && echo "    A: PASS" || { echo "    A: FAIL"; RC=1; };;
+    C)  one C -define LINES=2 -define TIMEOUT_NS=60000000 -define VCCD_LATE_NS=2000 -define RESET_PRESS_NS=5000000
+        T="$RUN/C/tb.txt"; ok=1
+        tp=$(sed -n -E 's/^\[TB\] RESET pressed at ([0-9]+).*/\1/p' "$T" | head -1)
+        t1=$(sed -n -E 's/^\[TB\] UART2 at ([0-9]+): .*/\1/p' "$T" | head -1)
+        [ -n "$tp" ] || { echo "    C: RESET was not pressed"; ok=0; }
+        has "$T" "UART2 characters before it: 0$" || { echo "    C: UART2 sent characters before the press"; ok=0; }
+        [ -n "$t1" ] && [ -n "$tp" ] && [ "$t1" -gt "$tp" ] || { echo "    C: UART2 printed a line before the press ($t1, press $tp)"; ok=0; }
+        has "$T" "^\[TB\] UART2 at [0-9]+: nanosoc OpenFrame boot" || { echo "    C: no banner after the press"; ok=0; }
+        has "$T" "pads that went X after the POR: 0;" || { echo "    C: a pad went X"; ok=0; }
+        has "$T" "pads X at the end: 0$" || { echo "    C: a pad is X at the end"; ok=0; }
+        has "$T" "\*E,|\*F," && { echo "    C: an error"; ok=0; }
+        has "$T" "framing error at" && { echo "    C: framing errors"; ok=0; }
+        [ $ok = 1 ] && echo "    C: PASS" || { echo "    C: FAIL"; RC=1; };;
+    B)  one B -define LINES=12 -define TIMEOUT_NS=260000000 -define RESET_PRESS_NS=150000000 || RC=1;;
+    D)  one D -define FLOAT=0 -define LINES=9 -define TIMEOUT_NS=230000000 || RC=1;;
+    *)  echo "unknown run $r (A, B, C or D)"; RC=2;;
+    esac
+done
+[ $RC = 0 ] && echo "FRAME: PASSED (${RUNS[*]})" || echo "FRAME: FAILED"
+exit $RC

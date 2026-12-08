@@ -1,0 +1,7 @@
+# third-party sources fetched by fetch_hazard3.sh
+ip/
+# build products of the boot ROM (the image and the ROM module that are checked
+# in are sw/bootrom/bootrom.hex and rtl/opensoc_bootrom.v)
+sw/bootrom/build/
+# simulation run directories
+sim/run/

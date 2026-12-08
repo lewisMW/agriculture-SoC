@@ -35,7 +35,15 @@ if not (GDS and RDB):
     print("usage: klayout -b -r classify_drc.py -rd gds=.. -rd top=.. -rd rdb=.. [-rd counts=..] [-rd out=..]")
     sys.exit(2)
 T0 = time.time()
-DENS = re.compile(r"\.(local|global)\.|dens|\.fill\.")
+# Density windows only: the geometric fill rules (*.fill.*: fill on drawn metal is a
+# short, fill in a fill block, fill spacing) are REAL like any other rule.
+DENS = re.compile(r"\.(local|global)\.|dens")
+# The older fill-block layers: Pegasus reports each as <layer>.oldfill.2, "not
+# supported", wherever a layout draws them; the ADC macros carry both sets (8 Dec).
+# Known only when every result lies inside an ADC macro's outline; otherwise REAL
+# (review round 4, physev-3).
+OLDFILL = re.compile(r"\.oldfill\.2$")
+ADC_IP = re.compile(r"^(sar_macro|sar_afe)\w*$")
 
 # ---- results database (Calibre-style ASCII written by Pegasus) ---------
 lines = open(RDB, errors="replace").read().splitlines()
@@ -161,6 +169,17 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
                    % (r, flat, "" if cur >= tot else " (%d listed)" % cur, on_ip, len(boxes)))
         summary.append(("D", r, flat, None))
         continue
+    if OLDFILL.search(r):
+        boxes = []
+        for pts in res:
+            b = pya.Box()
+            for x, y in pts: b += pya.Point(int(x * scale), int(y * scale))
+            boxes.append(b)
+        adc = [ib for ib, n, k in ips if ADC_IP.match(n)]
+        if boxes and cur >= tot and all(any(ib.contains(b.p1) and ib.contains(b.p2) for ib in adc) for b in boxes):
+            out.append("%-26s %8d  the older fill-block layers' notice, every result inside an ADC macro" % (r, flat))
+            summary.append(("K", r, flat, None))
+            continue
     layers = rule_layers(r)
     toplev = pya.Region()
     for l, d in layers: toplev += top_region(l, d)
@@ -231,8 +250,13 @@ with open(os.path.join(OUTD, "violations.txt"), "w") as fh:
     nb = sum(1 for s in real if s[3]["top-level"] + s[3]["std-cell"] + s[3]["ip+top"])
     ni = sum(1 for s in real if not (s[3]["top-level"] + s[3]["std-cell"] + s[3]["ip+top"]))
     fh.write("  => %d REAL rules with results outside IP layout (top-level/std-cell/ip+top), %d REAL rules only inside IP layout\n" % (nb, ni))
-    fh.write("DENSITY/FILL (chip fill resolves):\n")
+    fh.write("DENSITY (chip fill resolves):\n")
     for _, r, tot, _ in dens:
         fh.write("  %-26s %8d\n" % (r, tot))
+    known = [s for s in summary if s[0] == "K"]
+    if known:
+        fh.write("KNOWN notices (the ADC macros' older fill-block layers, every result inside a macro):\n")
+        for _, r, tot, _ in known:
+            fh.write("  %-26s %8d\n" % (r, tot))
 print("classify: %d rules, done in %.0f s" % (len(totals), time.time() - T0))
 sys.exit(1 if real_bad else 0)

@@ -9,7 +9,8 @@
 # Usage: ./run_scan_check.sh <out_dir> [<routed_db_dir>]
 #   <routed_db_dir> defaults to ../Cadence/scripts/openframe_project_wrapper_signoff
 # The chains expected (pins, clock edge, length) come from synthesis's report,
-# ../Cadence/outputs/openframe_project_wrapper_scan_chains_44pin.rep (SCAN_REPORT=).
+# ../Cadence/outputs/openframe_project_wrapper_scan_chains_44pin.rep (SCAN_REPORT=); it
+# must hold SCAN_CHAINS of them (default 4), so that an empty report cannot pass.
 # Before the simulation, scan_membership.py traces every chain through the routed
 # netlist and requires the same flops as synthesis put in it (and chain_ACCEL to be
 # the accelerator subsystem only).
@@ -24,7 +25,8 @@ DFT="$SD/../Cadence/scripts/dft_setup.tcl"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 DB="$(cd "$DB" && pwd)" || { echo "no database $DB"; exit 2; }
 [ -f "$REP" ] || { echo "no scan-chain report $REP"; exit 2; }
-source "$SD/../Cadence/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it)
+source "${OF_FLOW_DIR:-$SD/../Cadence}/scripts/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 SC="${OPENFRAME_PDK:-/opt/pdk/sky130A}/libs.ref/sky130_fd_sc_hd/verilog"
 
 # 1. flat netlist with power pins from the routed database
@@ -36,11 +38,15 @@ fi
 
 # 2. the chains synthesis built, as plusargs
 ARGS="$(python3 - "$REP" "$DFT" <<'EOF'
-import re, sys
+import os, re, sys
 rep, dft = open(sys.argv[1]).read(), open(sys.argv[2]).read()
 pin = lambda s: int(re.search(r'gpio_(?:in|out)\[(\d+)\]', s).group(1))
 var = lambda v: pin(re.search(r'^set\s+%s\s+(\S+)' % v, dft, re.M).group(1))
 chains = re.split(r'^Chain \d+: ', rep, flags=re.M)[1:]
+# as many chains as the design has (SCAN_CHAINS, default 4): none, or fewer, must not pass
+want = int(os.environ.get('SCAN_CHAINS', '4'))
+if len(chains) != want:
+    sys.exit('%d chain(s) in the scan report, %d expected (SCAN_CHAINS)' % (len(chains), want))
 args, clk = [], 0
 for i, c in enumerate(chains):
     si = pin(re.search(r'scan_in:\s+(\S+)', c).group(1))
@@ -74,11 +80,22 @@ python3 "$SD/scan_membership.py" "$OUT/net/openframe_project_wrapper.sim.v" "$RE
     --only "${SCAN_ONLY:-chain_ACCEL=u_ss_accelerator}" | tee -a "$OUT/scan_check.txt"
 MEMBERSHIP=${PIPESTATUS[0]}
 
+# the behavioural model of the ADC macros the netlist instantiates: sar_macro_model.v
+# for sar_macro* (sar_macro, sar_macro_hv and their _r variants), sar_afe_model.v for
+# the earlier sar_afe
+adc_models () {
+    local m=""
+    grep -q -E '^\s*sar_macro[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_macro_model.v"
+    grep -q -E '^\s*sar_afe[A-Za-z0-9_]*\s' "$1" && m="$m $ACCELERATOR_DIR/ADC/sim/sar_afe_model.v"
+    [ -n "$m" ] || { echo "no ADC macro (sar_macro*, sar_afe*) in $1" >&2; return 1; }
+    echo "$m"
+}
+MODELS="$(adc_models "$OUT/net/openframe_project_wrapper.sim.v")" || exit 2
 # 3. simulate: unit-delay power-aware cell models, as run_gl_sim.sh
 cd "$OUT"
 xrun -64bit -q -timescale 1ns/1ps -define USE_POWER_PINS -define FUNCTIONAL -define UNIT_DELAY=#1 \
      -top tb_scan_gl "$SD/../sim/tb_scan_gl.v" "$OUT/net/openframe_project_wrapper.sim.v" \
      "$SC/primitives.v" "$SC/sky130_fd_sc_hd.v" "$SD/../sim/dffram_pg_models.v" \
-     "$ACCELERATOR_DIR/ADC/sim/sar_afe_model.v" $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1
+     $MODELS $ARGS -l "$OUT/xrun.log" > /dev/null 2>&1
 grep "^SCAN_CHECK" "$OUT/xrun.log" | tee -a "$OUT/scan_check.txt"
 grep -q "^SCAN_CHECK: PASS$" "$OUT/xrun.log" && [ "$MEMBERSHIP" -eq 0 ]

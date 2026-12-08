@@ -53,8 +53,8 @@ module sensing_tb_top;
         .PSTRB    (4'hF),
         .IRQ      (),
         .RTC_PRESCALE(),
-        .ADC_VINP (1'b0),
-        .ADC_VINN (1'b0)
+        .ADC_VINP (2'b00),
+        .ADC_VINN (2'b00)
     );
 
     // FIFO-push snoop for the end-to-end scoreboard

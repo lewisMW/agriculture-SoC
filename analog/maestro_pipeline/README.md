@@ -54,7 +54,7 @@ testbench or the library is changed.
 4. **Tell the script where your results are.** Open `export_results.sh` and set the two
    paths near the top (or set them as environment variables before running):
 
-   | Setting | What it is | Default (Jaime's setup) |
+   | Setting | What it is | Default (the author's setup) |
    |---|---|---|
    | `SIMROOT` | Where Maestro writes the simulation data: `<simulation dir>/<lib>/<cell>/maestro/results/maestro`. It contains `ExplorerRun.0/1/<test>/psf/` | `~/simulation/sar_adc/tb_sar_adc/maestro/results/maestro` |
    | `RDBROOT` | The maestro view's own results folder in the library: `<lib path>/<cell>/maestro/results/maestro`. It contains `ExplorerRun.0.rdb` | `~/agriculture-SoC-hee-v2/analog/cadence/sar_adc/tb_sar_adc/maestro/results/maestro` |
@@ -184,6 +184,12 @@ Example (frequency sweep of `M_cycles`, trimmed):
 |---|---|---|---|---|---|---|---|---|
 | 1 | 31 | 3027.34 | 1.8 | 49.81 | 7.98 | 66.31 | 0.039 | 1.7997 |
 | 2 | 59 | 5761.72 | 1.8 | 49.78 | 7.98 | 66.70 | 0.039 | 1.7994 |
+
+These example figures are not the chip's. A SINAD of 49.8 dB and an ENOB of 7.98 are
+the ideal 8-bit limit (49.9 dB). The export does not record which views ran, and the
+sine bench's configuration as committed on main by #154
+(`analog/cadence/sar_adc/tb_sar_adc/config/expand.cfg`) binds the ADC core `sar_adc.sar` to its Verilog-A view, which has no offset and no
+noise. They show that the pipeline works, not what the converter achieves.
 
 All CSVs have a header row, comma-separated, SI units (s, Hz, V, dB).
 `samples.csv` and `fft.csv` use the variables `t0`, `t1`, `tstep` and `Nfft`, so they

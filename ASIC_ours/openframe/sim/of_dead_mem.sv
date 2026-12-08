@@ -1,0 +1,52 @@
+// =====================================================================
+// of_dead_mem.sv -- memory blocks that do not work, and a start without the boot
+// ROM, for sim/run_board_sim.sh ROMLESS=1 (a second top module beside the SoC
+// Labs testbench; it reaches into the design by name).
+//
+// Plusargs:
+//   +OF_KILL_DMEM, +OF_KILL_IMEM_HI, +OF_KILL_IMEM_LO, +OF_KILL_EXPRAM (both)
+//        that block's read data (Do0) is forced to +OF_DEADVAL=<hex> (default 0)
+//        from time 0: a block that does not work;
+//   +OF_ROMLESS
+//        the remap control is held at 0 from time 0, so that the processor
+//        takes its stack pointer and first instruction from the image in the
+//        instruction memory (preloaded by the frame model) and never runs the
+//        boot ROM: the state a debug probe leaves when it starts a program
+//        without the ROM (halt, load the image at 0, write 0 to REMAP at
+//        0x4001F000, set SP and PC from the image's first two words, resume).
+//        The SWD path itself is not simulated.
+// =====================================================================
+`timescale 1ns/1ps
+`ifndef OF_DMEM
+`include "openframe_gl_paths.vh"
+`endif
+
+module of_dead_mem;
+`define ODM_CHIP nanosoc_tb.u_nanosoc_chip_pads
+  reg [31:0] deadval;
+  initial begin
+    deadval = 32'h0;
+    if ($value$plusargs("OF_DEADVAL=%h", deadval)) ;
+    if ($test$plusargs("OF_KILL_DMEM")) begin
+      force `ODM_CHIP.`OF_DMEM .Do0 = deadval;
+      $display("[DEADMEM] the data memory reads %08h", deadval);
+    end
+    if ($test$plusargs("OF_KILL_IMEM_LO")) begin
+      force `ODM_CHIP.`OF_IMEM_LO .Do0 = deadval;
+      $display("[DEADMEM] the instruction memory's lower block reads %08h", deadval);
+    end
+    if ($test$plusargs("OF_KILL_IMEM_HI")) begin
+      force `ODM_CHIP.`OF_IMEM_HI .Do0 = deadval;
+      $display("[DEADMEM] the instruction memory's upper block reads %08h", deadval);
+    end
+    if ($test$plusargs("OF_KILL_EXPRAM")) begin
+      force `ODM_CHIP.`OF_EXPRAM_L .Do0 = deadval;
+      force `ODM_CHIP.`OF_EXPRAM_H .Do0 = deadval;
+      $display("[DEADMEM] both expansion RAMs read %08h", deadval);
+    end
+    if ($test$plusargs("OF_ROMLESS")) begin
+      force `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.SYSIO_REMAP_CTRL = 1'b0;
+      $display("[DEADMEM] start without the boot ROM: remap held at 0, the image's own vectors");
+    end
+  end
+endmodule

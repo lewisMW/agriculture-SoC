@@ -77,9 +77,53 @@ foreach _m $dffram_macros {
     lappend DFFRAM_LIBS_SLOW [dffram_lib $_m slow]
     lappend DFFRAM_LIBS_FAST [dffram_lib $_m fast]
 }
-# the region sizes for the RTL (written only when they change)
-set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region\n"
+# ADC instances (agriculture_soc_main/ADC/extra_adc_instances.md): the sensing
+# peripheral's NUM_ADC_INSTANCES, 1 to 4, all sampling as one unit. Instance 0 is
+# u_adc/u_afe (and u_logic), instance i > 0 u_adc/g_adc[i].u_afe and so on.
+# adc_macros names the hard macro of each instance, instance 0 first. They are the
+# ADC on the analog team's core (ASIC_ours/macros/sar_macro/README.md): comparator,
+# its SR latch and output driver are inside the macro, so there is no comparator
+# latch of standard cells beside it any more. Instance i takes input pair i/2 (pads
+# 16/17 for instances 0-1, pads 12/13 for 2-3); even instances are sar_macro (the
+# 1.8 V sampling switch), odd ones sar_macro_hv (the thick-oxide switch), so each
+# pair feeds one of each and the two switches can be compared on one signal. This
+# list has to name, per instance, the cell the netlist has there (the RTL's choice
+# in agriculture_soc_main/ADC/sar_adc.v); floorplan.tcl stops if they differ. A
+# macro is found by name under ../../../macros/*/ (adc_macro_file): <macro>.lef,
+# .gds, .cdl and <macro>__<corner>.lib. Its pins are assumed to be the core's
+# (vp/vn on its left edge, its digital pins on its right edge, latch_out out,
+# supplies vdda/vssa/vref); the mirrored variants (sar_macro_r, sar_macro_hv_r: the
+# inputs on the right edge) are not used here. The scripts also still take the old
+# macro sar_afe (vinp/vinn), for layouts made with it (the open variant now uses the
+# same macros as this flow).
+# The floorplan puts the instances in a row, instance 0 at the top right and the
+# others to its left (floorplan.tcl).
+# Written to the RTL as `OF_ADC_INSTANCES (of_mem_config.vh, below).
+set adc_instances 4
+set adc_macros {sar_macro sar_macro_hv sar_macro sar_macro_hv}
+if {$adc_instances < 1 || $adc_instances > 4} { error "config.tcl: adc_instances is $adc_instances; 1 to 4" }
+if {[llength $adc_macros] != $adc_instances} { error "config.tcl: adc_macros names [llength $adc_macros] macros for $adc_instances instances" }
+proc adc_macro_file {macro suffix} {
+    set f [glob -nocomplain [file normalize ../../../macros]/*/$macro$suffix]
+    if {[llength $f] != 1} { error "config.tcl: [llength $f] files $macro$suffix under ASIC_ours/macros (one expected)" }
+    return [lindex $f 0]
+}
+set adc_macro_set [lsort -unique $adc_macros]
+# With more than one instance a module may be instantiated several times (on the
+# old macro: the comparator latch sar_comp_latch, kept by dont_touch), and Innovus'
+# reorder_scan refuses a netlist that is not unique (IMPSP-9027; the 6 Dec build
+# stopped in placement). Kept for whatever Genus leaves shared.
+# Innovus makes its own copy of each such module when the design is read: set here,
+# before 2_pnr_setup.tcl's init_design (Innovus only, and only while no design is
+# loaded; Genus reads this file too).
+if {[llength [info commands place_design]] && [llength [info commands init_design]] && [get_db current_design] eq ""} {
+    set_db init_design_uniquify true
+}
+
+# the region sizes and the ADC instances for the RTL (written only when they change)
+set _vh "// written by config.tcl for OF_MEM=$of_mem: address width in bytes of each memory region,\n// and the number of ADC instances (adc_instances)\n"
 foreach _n {OF_IMEM_AW OF_DMEM_AW OF_EXPRAM_L_AW OF_EXPRAM_H_AW} _v $of_mem_aw { append _vh "`define $_n $_v\n" }
+append _vh "`define OF_ADC_INSTANCES $adc_instances\n"
 file mkdir ../outputs
 set _old ""
 if {[file exists ../outputs/of_mem_config.vh]} { set _f [open ../outputs/of_mem_config.vh r]; set _old [read $_f]; close $_f }
@@ -87,9 +131,15 @@ if {$_old ne $_vh} { set _f [open ../outputs/of_mem_config.vh w]; puts -nonewlin
 
 set sar_afe_dir [file normalize ../../../macros/sar_afe]
 lappend lib_search_path_list $sar_afe_dir [file normalize ../inputs]
-set SAR_AFE_LIB sar_afe__tt_025C_1v80.lib
+# the ADC macros' libraries, one file per macro in adc_macros (synthesis: tt 25 C)
+set SAR_AFE_LIBS {}
+foreach _m $adc_macro_set {
+    set _l [adc_macro_file $_m __tt_025C_1v80.lib]
+    lappend SAR_AFE_LIBS [file tail $_l]
+    if {[lsearch -exact $lib_search_path_list [file dirname $_l]] < 0} { lappend lib_search_path_list [file dirname $_l] }
+}
 
-set syn_lib_list [list $BASE_LIB {*}$DFFRAM_LIBS $SAR_AFE_LIB]
+set syn_lib_list [list $BASE_LIB {*}$DFFRAM_LIBS {*}$SAR_AFE_LIBS]
 
 set block_name openframe_project_wrapper
 set LOG_DIR ../logs
@@ -103,21 +153,93 @@ set constraints_file ../inputs/constraints.sdc
 set DFT 1
 
 # the frame's supplies as named in the wrapper template. The ADC reference comes in
-# on pad 15: that port's own net, analog_io[15], is made a power net here and the
-# macro's vref pin is put on it in power_plan.tcl (the UPF's ADC_VREF net stays
-# empty in the layout; a port cannot be moved onto another supply net in a way that
-# survives write_db/read_db, but a power pin can be moved onto the port's net).
-set vref_net    {analog_io[15]}
-set power_nets  [list vccd1 vdda1 ADC_VREF $vref_net]
-set ground_nets {vssd1 vssa1}
+# on pad 15, on one of the pad's two analog pins (adc_vref_pin, below): that port's
+# own net is made a power net here and the macro's vref pin is put on it in
+# power_plan.tcl (the UPF's ADC_VREF net stays empty in the layout; a port cannot be
+# moved onto another supply net in a way that survives write_db/read_db, but a power
+# pin can be moved onto the port's net).
+#   noesd  analog_noesd_io[15], straight to the pad: no series resistance, and no
+#          ESD protection on a pin that is wired by hand on the board
+#   esd    analog_io[15], through the 150 ohm the frame puts between the pad and this
+#          pin (ESD protection). The macros' reference currents are microamps on
+#          average; at each decision the charge comes from the macros' own decoupling
+#          (about 52 pF of vref per macro) and the board's capacitor at the pin.
+#          Spectre with four macros converting together on one pad, 300 ns half
+#          period: reference error at every decision <= 0.015 LSB with this pin at
+#          the pad resistor's nominal 150 ohm, about 0.5 LSB if it were 300 ohm (its
+#          real value and tolerance are a question for the shuttle); the on-chip
+#          route matters far less: its limit per macro is 15 ohm (decided 8 Dec;
+#          until then 10), and power_plan.tcl's route measures 4.3 to 5.8 ohm
+#          (build 3).
+# Chosen 8 Dec: esd (until then noesd).
+# The choice is a tracked input of the build (signoff/check_macro_supplies.py reads it
+# from here too); the bench models drive both pins.
+set adc_vref_pin esd
+switch -- $adc_vref_pin {
+    noesd   { set vref_net {analog_noesd_io[15]} }
+    esd     { set vref_net {analog_io[15]} }
+    default { error "config.tcl: adc_vref_pin is \"$adc_vref_pin\"; noesd or esd" }
+}
+set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
+set ground_nets {vssd1 vssd2}
 
 set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
+# The process-antenna rules the router works to and the sign-off stage checks
+# (8 Dec). They are this flow's own, stricter than the open PDK's tools: the first
+# build on the new ADC macros passed Innovus' antenna repair and check with the PDK's
+# two LEFs and had chip routes into the macros over the limit (a control pin's route
+# at 3030 against 2552 by ours and 2952 by Magic's and the PDK's, on met4; another at
+# 407 against 400 on met2):
+#   - the cell LEF gives sky130_fd_sc_hd__diode_2's pin a GATE area (0.4347 um2)
+#     besides its diffusion, so every diode the router inserts counts as gate and
+#     divides the net's ratio (the met4 route above: 0.1455 um2 of real gate counted
+#     as 0.5802, ratio 719 in Innovus' eyes);
+#   - with diffusion A on the net, the technology LEF allows 2600 + 400 A, as Magic
+#     does; ours is 2200 + 400 A, 400 stricter, with the side area at Magic's metal
+#     thicknesses, which are higher than the LEF's.
+# Innovus' antenna factor cannot cover that (it takes 0.96 to 1.0 only). With
+# OF_ANTENNA_RULES magic (the default) the flow therefore reads two files of its own,
+# ../inputs/antenna/ (each with a header saying what differs from the PDK's file):
+#   sky130_fd_sc_hd__nom_antenna.tlef   in place of the PDK's technology LEF: the five
+#                                       routing layers' side-area limits set to ours
+#                                       times (LEF thickness / Magic thickness), and
+#                                       via1 at 3 + 18 A (Magic's; the LEF has 6 + 36 A);
+#   sky130_fd_sc_hd__diode_2_antenna.lef  read after the PDK's cell LEF: the diode's
+#                                       antenna data without the gate area (Innovus
+#                                       keeps the rest of the cell from the PDK's LEF).
+#   dffram_antenna.lef                  read after the memory blocks' LEFs (OF_MEM
+#                                       prebuilt): each pin's partial metal and cut
+#                                       areas inside the block, measured from the
+#                                       blocks' GDS by dffram_antenna_lef.py; their
+#                                       LEFs have none, so the router could not see a
+#                                       block's own metal between its pin and its gate
+#                                       (8 Dec: two routes into DFFRAM128x32 data pins
+#                                       at 531 and 593 against 400 by the layout).
+# They reach Innovus through lef_file_list (below) in 2_pnr_setup.tcl's read_physical,
+# from placement on; synthesis and the MMMC do not read LEF. A saved database links
+# the LEFs it was built with (its libs/lef/), so it links these files of ours.
+# OF_ANTENNA_RULES pdk reads the PDK's files as they are. (The value "magic" is the
+# name these rules got first; they are ours, as above.)
+set of_antenna_rules magic
+if {[info exists ::env(OF_ANTENNA_RULES)]} { set of_antenna_rules $::env(OF_ANTENNA_RULES) }
+set ANTENNA_BLOCK_LEF {}
+switch -- $of_antenna_rules {
+    magic {
+        set _ant_dir [file normalize ../inputs/antenna]
+        set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef]
+        if {$of_mem eq "prebuilt"} { set ANTENNA_BLOCK_LEF [list $_ant_dir/dffram_antenna.lef] }
+    }
+    pdk {}
+    default { error "config.tcl: OF_ANTENNA_RULES is '$of_antenna_rules'; magic or pdk" }
+}
 set DFFRAM_LEF {}
 foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
 # the frame's two power-connection blocks (met3 obstructions in LEF; their GDS
 # joins the frame's vccd1/vssd1 pins to the core ring at fixed positions)
 set OPENFRAME_LEF [list [file normalize ../inputs/vccd1_connection.lef] [file normalize ../inputs/vssd1_connection.lef]]
-set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${OPENFRAME_LEF} $sar_afe_dir/sar_afe.lef]
+set ADC_LEF {}
+foreach _m $adc_macro_set { lappend ADC_LEF [adc_macro_file $_m .lef] }
+set lef_file_list [list {*}${BASE_LEF} {*}${DFFRAM_LEF} {*}${ANTENNA_BLOCK_LEF} {*}${OPENFRAME_LEF} {*}$ADC_LEF]
 
 set bottom_routing_layer 2   ;# met1
 set top_routing_layer    5   ;# met4; met5 is for the power grid only

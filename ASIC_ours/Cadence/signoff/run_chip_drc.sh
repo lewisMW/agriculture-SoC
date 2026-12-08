@@ -80,6 +80,31 @@ results_db -drc "$TOP.drc_errors.ascii" -ascii;
 max_results -drc $MAXRES;
 EOF
 
+# ---- deck: fill-block layers apart from the res layers --------------------
+# The deck gives met1..met5 fill_block (GDS 68..72/98) the layer numbers of
+# met1..met5 res (1291..1295, Include/layer_def.drc.pvl), so every fill-block
+# shape is a resistor marker as well and m1.res .. m5.res flag it. The ADC
+# macro has such shapes (they keep metal fill off the capacitor array), which
+# would show as 60 "real" results on the chip. As analog/cadence/pv/run_drc.sh
+# does for the macro: when the deck has that collision, run with a copy of its
+# directory (links, in the run directory) whose layer_def gives the five
+# fill-block layers numbers of their own, 1301..1305. Nothing else changes.
+LDEF="$PEGASUS_DRC/Include/layer_def.drc.pvl"
+if [ "$(awk '$1=="layer_def" && ($2=="met1_res" || $2=="m1_fillblock") {print $3}' "$LDEF" | sort -u | wc -l)" = 1 ]; then
+  grep -r -q -w -E "130[1-5]" "$PEGASUS_DRC/Include" "$DECK" && die "layer numbers 1301..1305 are in use in the DRC deck"
+  mkdir -p deck/Include
+  ln -s "$PEGASUS_DRC"/Include/* deck/Include/
+  ln -s "$DECK" deck/
+  rm deck/Include/layer_def.drc.pvl
+  sed -E '/^layer_def[[:space:]]+m[1-5]_fillblock|fill_block,(68|69|70|71|72):98/ s/129([1-5])/130\1/' "$LDEF" \
+    > deck/Include/layer_def.drc.pvl
+  [ "$(diff "$LDEF" deck/Include/layer_def.drc.pvl | grep -c '^>')" = 10 ] \
+    || die "could not separate the fill-block layers from the res layers in $LDEF"
+  export PEGASUS_DRC="$PWD/deck"
+  DECK="$PEGASUS_DRC/$(basename "$DECK")"
+  echo "    deck: met1..met5 fill_block separated from met1..met5 res (layer numbers 1301..1305)"
+fi
+
 # ---- memory log (our Pegasus processes only) ----------------------------
 ( while :; do
     rss=$(ps -u "$(id -u)" -o rss=,args= | awk 'tolower($0) ~ /peg[a]sus/{s+=$1} END{printf "%.1f", s/1048576}')
@@ -110,7 +135,7 @@ awk '/^RULECHECK/ { n=$0; sub(/.*Total Result */,"",n); gsub(/[()]/," ",n); spli
     "$TOP.drc.sum" | sort > counts.txt
 # density/fill = windowed CDR/CDRW checks (*.local.*, *.global.*) and the
 # *.fill.* rules on fill shapes. Other CDR.* rules are geometry rules: REAL.
-DENS='\.(local|global)\.|dens|\.fill\.'
+DENS='\.(local|global)\.|dens'   # density windows; *.fill.* and *.oldfill.* go to classify_drc.py
 grep -E "$DENS" counts.txt > density.txt || true
 grep -v -E "$DENS" counts.txt > real.txt || true
 echo "    rules with results: $(wc -l < counts.txt)  (REAL $(wc -l < real.txt), DENSITY/FILL $(wc -l < density.txt))"

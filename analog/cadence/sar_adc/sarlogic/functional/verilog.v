@@ -8,6 +8,11 @@ module sarlogic (
 	input en,
 	input comp,
 	input cal,
+	// Synchronous reset, active high: on a rising edge of clk with srst high
+	// everything goes to its reset value, as with rstn (the calibration trim
+	// too). For the firmware's reset of one ADC instance (sar_adc inst_rst);
+	// rstn stays the system's asynchronous reset. Tie low if unused.
+	input srst,
 	output valid,
 	output [7:0] result,
 	output sample,
@@ -15,7 +20,13 @@ module sarlogic (
 	output [7:0] ctln,
 	output [4:0] trima,
 	output [4:0] trimb,
-	output reg clkc);
+	output clkc,
+	// Where a conversion can start, for the barrier between several ADC
+	// instances in sar_adc (agriculture_soc_main/ADC/extra_adc_instances.md).
+	// en is read only in these two states.
+	output in_wait,   // in sWait: idle, valid and result held
+	output in_done);  // in sDone: the edge leaving it raises valid, and starts
+	                  // the next conversion if en is high (back-to-back)
 
 	reg calibrate;
 	reg [2:0] state;
@@ -60,15 +71,15 @@ module sarlogic (
         res_valid <= 0;
     end
 
-	always @(clk) begin
-		clkc <= (~clk & en_co_clk);
-	end
+	// Comparator clock: the low half of clk, gated. A continuous assignment,
+	// so that it also follows en_co_clk when rstn clears it between clock edges
+	// (an always @(clk) block does not, and synthesis builds this gate anyway).
+	// en_co_clk changes just after clk rises, while ~clk is low: no glitch.
+	assign clkc = (~clk & en_co_clk);
 
-	// The reset must be asynchronous. In sar_adc, clk is sar_clk, which comes
-	// from a divider that rstn holds still, so no clock edge arrives while
-	// rstn is low and a synchronous reset would never take effect.
-	always @(posedge clk or negedge rstn) begin
-		if (!rstn) begin
+	// Reset values, shared by the asynchronous rstn and the synchronous srst
+	task reset_regs;
+		begin
 			state <= sInit;
 			mask <= 0;
 			trim_mask <= 0;
@@ -81,6 +92,18 @@ module sarlogic (
 			trim_val <= 0;
 			calibrate <= 0;
 			res_valid <= 0;
+		end
+	endtask
+
+	// The system reset must be asynchronous. In sar_adc, clk is sar_clk, which
+	// comes from a divider that rstn holds still, so no clock edge arrives while
+	// rstn is low and a synchronous reset would never take effect. srst is
+	// different: the divider runs while it is high, so it acts at the next edge.
+	always @(posedge clk or negedge rstn) begin
+		if (!rstn) begin
+			reset_regs;
+		end else if (srst) begin
+			reset_regs;
 		end else begin
 			case (state)
 				// Initial state of fsm.
@@ -119,13 +142,18 @@ module sarlogic (
 						state <= sDone;
 						en_co_clk <= 0;
 					end
+					if (mask == 0) reset_regs; // no bit left (a corrupted state): back to sInit, as srst
 				end
 
 				// Calibrate comparator adding a voltage offset
 				// depending on trm value
 				sCal : begin
 					if(cal_itt == 7) begin // after 7 iterations
-						if (cal_count > 7) begin // if comp out is too low, add offset
+						// Keep the trial bit when comp was 1 in most of the 7 samples
+						// (cal_count ends below 7). comp = 1 means the vinp side still
+						// wins; raising trima (trimb is its complement) lowers that side
+						// in the sar_afe comparator, so the bit is still needed.
+						if (cal_count < 7) begin
 							trim_val <= trim_val | trim_mask;
 						end
 						trim_mask <= trim_mask >> 1;
@@ -140,12 +168,13 @@ module sarlogic (
 						cal_count <= 7;
 					end else begin
 						if (comp) begin
-							cal_count <= cal_count - 1; // no offset needed
+							cal_count <= cal_count - 1; // vinp side won: a vote to keep the bit
 						end else begin
-							cal_count <= cal_count + 1; // offset might be needed
+							cal_count <= cal_count + 1; // vinn side won: a vote to drop it
 						end
 						cal_itt <= cal_itt + 1; // adding iterations
 					end
+					if (trim_mask == 0) reset_regs; // no trim bit left (a corrupted state): back to sInit, as srst
 				end
 
 				// Finished either calibrating or converting
@@ -158,6 +187,9 @@ module sarlogic (
 					if (en) start_conv;
 					else state <= sWait;
 				end
+
+				// State values 6 and 7 are no state (a corrupted state): back to sInit, as srst
+				default : reset_regs;
 			endcase
 		end
 	end
@@ -166,6 +198,8 @@ module sarlogic (
 	assign trima = (trim_val | trim_mask); // adding an extra 1 in n-1 after each itt.
 	assign trimb = ~(trim_val | trim_mask); // complement of trim
 	assign sample = (state==sSample) || (state==sCal); // sample trigger (remain on during cal)
+	assign in_wait = (state == sWait);
+	assign in_done = (state == sDone);
 	assign valid = (1 && res_valid); // result is valid and ready to be read
 	assign ctlp = dig_result | mask; // ctl signals for non inverter dac. extra 1 in n-1
 	assign ctln = ~(dig_result | mask); // ctl signals for inverter dac

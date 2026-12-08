@@ -1,6 +1,10 @@
 # -----------------------------------------------------------------------------
-# Wrapper/Makefile - sensing peripheral (adc_apb_wrapper_rev2) integration
+# Wrapper/Makefile - sensing peripheral (module adc_apb_wrapper_rev2) integration
 # benches: RTC controller + sampling FSM + SAR ADC + FIFO behind one APB slave.
+# Every target builds what the present chip builds: Wrapper/adc_apb_wrapper_rev1.v
+# and FSM/wrapper_control.v (the first team's files carried forward), today's
+# RTC control. SENS_CFG=ref2026 builds the 2026 modules instead; FSM_RTL,
+# WRAP_RTL, RTC_RTL pick one module (../verif/sens_rtl.mk).
 #
 #   make          adc_apb_wrapper_rev2_tb   directed
 #   make rand     adc_apb_wrapper_rand_tb   constrained-random APB traffic
@@ -14,10 +18,25 @@
 #   make params   WRP-7: directed + gap with ADDR_WIDTH=12, DEFAULT_ALARM_OFFSET=1
 #   make adcdiv   ADC-6: closure bench at ADC_CLK_DIV = 1, 2, 8, 255 (slowest)
 #   make rob      ROB-1: illegal-state recovery (no coverage models bound)
+#   make multi    MA-1..6: several ADC instances (sens_multi_adc_tb) at
+#                 NUM_ADC_INSTANCES = 1..4 (+SVA)
 #   make xsafe    ROB-2: directed bench with randomised initial values, 5 seeds
+#   make trim     sens_trim_tb: trim read-back (0x130, 0x134) and override
+#                 (0x138, 0x13C, 0x140) at NUM_ADC_INSTANCES = 4 (+SVA)
 #
-#   STUB_RTC=1    PL031 stand-in (no ARM IP; NOT sign-off)
-# Explicit file lists - never glob (rev0/rev1 and other benches live here).
+#   make lec      Conformal RTL-to-RTL equivalence of adc_apb_wrapper_rev1.v
+#                 against adc_apb_wrapper_rev2.v (submodules black-boxed),
+#                 ADDR_WIDTH 12 and 16, NUM_ADC_INSTANCES 1, 2 and 4
+#                 (LEC_NUMS; needs Conformal)
+#   make equiv    the two wrappers side by side on the same inputs, every output
+#                 and 21 internal registers compared twice a cycle: the directed
+#                 and the random bench run through both (equiv/), and a long
+#                 random run (equiv/equiv_long_tb.sv; EQ_SEEDS, EQ_OPS), also
+#                 with 2 and 4 ADC instances (EQ_SEEDS16)
+#
+#   (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
+# Explicit file lists - never glob (rev0 and both files of module
+# adc_apb_wrapper_rev2 and other benches live here).
 # One core / BUILD_ROOT: see ../verif/block_tb.mk.
 # -----------------------------------------------------------------------------
 include ../verif/block_tb.mk
@@ -28,13 +47,16 @@ GAP_FILES  = ./sens_gap_tb.sv $(SENS_DUT) $(SVA_FILE)
 CLO_FILES  = ./sens_closure_tb.sv $(SENS_DUT) $(SVA_FILE)
 SOAK_FILES = ./sens_soak_tb.sv $(SENS_DUT) $(SVA_FILE)
 ROB_FILES  = ./sens_rob_tb.sv $(SENS_DUT)
+MULTI_FILES = ./sens_multi_adc_tb.sv $(SENS_DUT) $(SVA_FILE)
+TRIM_FILES = ./sens_trim_tb.sv $(SENS_DUT) $(SVA_FILE)
 
 SEEDS     ?= 10
 SEED_LIST  = $(shell seq 1 $(SEEDS))
 ADC_DIVS  ?= 1 2 8 255
+ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
-.PHONY: all rand sva gap clo soak params adcdiv rob xsafe clean
+.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -70,8 +92,15 @@ params:
 adcdiv:
 	$(foreach d,$(ADC_DIVS),$(call tb_run,wrap_clo_div$(d),sens_closure_tb,$(CLO_FILES),$(RTC_INC) --assert -GADC_CLK_DIV=$(d),+adc_only)$(newline))
 
+# Several ADC instances: one build per NUM_ADC_INSTANCES.
+multi:
+	$(foreach n,$(ADC_NUMS),$(call tb_run,wrap_multi_n$(n),sens_multi_adc_tb,$(MULTI_FILES),$(RTC_INC) --assert -GN=$(n),)$(newline))
+
 rob:
 	$(call tb_run,wrap_rob,sens_rob_tb,$(ROB_FILES),$(RTC_INC),)
+
+trim:
+	$(call tb_run,wrap_trim,sens_trim_tb,$(TRIM_FILES),$(RTC_INC) --assert,)
 
 # ROB-2: no dependence on uninitialised state.
 xsafe:
@@ -85,5 +114,93 @@ xsafe:
 	        | sed "s/=== WRAPPER:/=== WRAPPER-XSAFE[seed$$s]:/"; \
 	done
 
+# ---- the two wrappers against each other ------------------------------------
+# adc_apb_wrapper_rev2.v (uut) and adc_apb_wrapper_rev1.v (uut_x; a copy with
+# the module renamed adc_apb_wrapper_rev1_dut) in one simulation, same inputs.
+EQ_DIR    = $(OBJ)/wrap_equiv
+EQ_SENS   = ./adc_apb_wrapper_rev2.v $(filter-out $(WRAP_RTL),$(SENS_DUT))
+EQ_SEEDS   ?= 1 2
+EQ_SEEDS16 ?= 3
+EQ_OPS     ?= 20000
+LEC        ?= lec
+LEC_NUMS   ?= 1 2 4
+
+# like tb_run, but the build log is not printed (it may quote licensed sources)
+define eq_run
+	@mkdir -p $(EQ_DIR)
+	( $(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(4) -I$(CURDIR)/equiv --Mdir $(EQ_DIR)/obj_$(1) \
+	    --top $(2) -o V$(1) $(3) ) > build_$(1).log 2>&1 || { echo "BUILD FAILED: $(1), see build_$(1).log"; false; }
+endef
+
+equiv-prep:
+	@mkdir -p $(EQ_DIR)
+	sed 's/^module adc_apb_wrapper_rev2 #(/module adc_apb_wrapper_rev1_dut #(/' ./adc_apb_wrapper_rev1.v > $(EQ_DIR)/rev1_dut.v
+	@grep -q '^module adc_apb_wrapper_rev1_dut ' $(EQ_DIR)/rev1_dut.v
+	python3 equiv/mk_dual.py ./adc_apb_wrapper_rev2_tb.v $(EQ_DIR)/eq_dir_tb.v
+	python3 equiv/mk_dual.py ./adc_apb_wrapper_rand_tb.v $(EQ_DIR)/eq_rand_tb.v
+
+# Pass: each bench's own checks pass and "EQUIV: <n> comparisons, 0 mismatches".
+equiv: equiv-prep
+	$(call eq_run,eq_dir,adc_apb_wrapper_rev2_tb,$(EQ_DIR)/eq_dir_tb.v $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC))
+	$(call eq_run,eq_dir16,adc_apb_wrapper_rev2_tb,$(EQ_DIR)/eq_dir_tb.v $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16 -GDEFAULT_ALARM_OFFSET=1)
+	$(call eq_run,eq_rand,adc_apb_wrapper_rand_tb,$(EQ_DIR)/eq_rand_tb.v $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC))
+	$(call eq_run,eq_long,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC))
+	$(call eq_run,eq_long16,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16)
+	$(call eq_run,eq_long16n2,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16 -GN=2)
+	$(call eq_run,eq_long16n4,equiv_long_tb,equiv/equiv_long_tb.sv $(EQ_DIR)/rev1_dut.v $(EQ_SENS),$(RTC_INC) -GADDR_WIDTH=16 -GN=4)
+	@np=0; nf=0; \
+	 for r in eq_dir eq_dir16 eq_rand $(foreach s,$(EQ_SEEDS),eq_long:$(s)) $(foreach s,$(EQ_SEEDS16),eq_long16:$(s) eq_long16n2:$(s) eq_long16n4:$(s)); do \
+	    b=$${r%%:*}; s=$${r#*:}; a=""; [ "$$s" = "$$r" ] || a="+seed=$$s +ops=$(EQ_OPS)"; \
+	    $(EQ_DIR)/obj_$$b/V$$b $$a > run_wrap_$${b}_$$s.log 2>&1; \
+	    e="$$(grep -E '^EQUIV: ' run_wrap_$${b}_$$s.log | tail -1)"; o="$$(grep -E '^=== ' run_wrap_$${b}_$$s.log | tail -1)"; \
+	    echo "$$r: $$o $$e"; \
+	    if echo "$$e" | grep -q ' 0 mismatches' && ! echo "$$o" | grep -qE ' [1-9][0-9]* FAILED' && \
+	       ! grep -qE '^(EQUIV MISMATCH|FAIL)' run_wrap_$${b}_$$s.log; then np=$$((np+1)); \
+	    else nf=$$((nf+1)); grep -m5 -E '^(EQUIV MISMATCH|FAIL)' run_wrap_$${b}_$$s.log; fi; \
+	 done; echo "=== WRAP-EQUIV: $$np PASSED, $$nf FAILED ==="; [ $$nf = 0 ]
+
+# Conformal RTL-to-RTL: golden adc_apb_wrapper_rev2.v, revised adc_apb_wrapper_rev1.v,
+# both submodule sets black boxes (the same modules in both), so the wrapper
+# logic itself is compared: every output, every flop, every black-box input.
+# The flop and the two instances whose names differ are paired by renaming
+# rules. ADDR_WIDTH 12 (the module's default, the open SoC) and 16 (the nanosoc
+# chip), each with NUM_ADC_INSTANCES from LEC_NUMS: a top made from
+# equiv/lec_top16.v sets both. LEC names the Conformal executable.
+LEC_CFGS = $(foreach n,$(LEC_NUMS),$(foreach aw,12 16,n$(n)_aw$(aw)))
+lec:
+	@mkdir -p $(EQ_DIR)/lec
+	@for c in $(LEC_CFGS); do \
+	    n=$${c#n}; n=$${n%%_*}; aw=$${c##*_aw}; \
+	    sed -e "s/\[15:0\] PADDR/[$$((aw-1)):0] PADDR/" -e "s/^module lec_top16 /module lec_top /" \
+	        -e "s/#(.ADDR_WIDTH(16), .DATA_WIDTH(32))/#(.ADDR_WIDTH($$aw), .DATA_WIDTH(32), .NUM_ADC_INSTANCES($$n))/" \
+	        equiv/lec_top16.v > $(EQ_DIR)/lec/lec_top_$$c.v; \
+	    grep -q "NUM_ADC_INSTANCES($$n)" $(EQ_DIR)/lec/lec_top_$$c.v || { echo "lec: no top for $$c"; exit 1; }; \
+	    { echo "set log file lec_$$c.log -replace"; \
+	      echo "set undefined cell black_box -noascend -both"; \
+	      echo "add notranslate modules fifo_apb_adc sar_adc wrapper_control_2 rtc_control_2 dummy_amux dummy_pll -both"; \
+	      echo "read design -verilog2k -golden lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev2.v"; \
+	      echo "read design -verilog2k -revised lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev1.v"; \
+	      echo "set root module lec_top -both"; \
+	      echo 'add renaming rule r_trig "manual_trig" "adc_trig" -golden'; \
+	      echo 'add renaming rule r_amux "u_amux" "amux_inst" -golden'; \
+	      echo 'add renaming rule r_pll "/u_pll" "/pll" -golden'; \
+	      echo "set mapping method -unreach"; echo "set system mode lec"; echo "report unmapped points"; \
+	      echo "add compared points -all"; echo "compare"; echo "report compare data -summary"; \
+	      echo "report statistics"; echo "exit -force"; } > $(EQ_DIR)/lec/lec_$$c.do; \
+	    : > $(EQ_DIR)/lec/lec_$$c.log; \
+	    ( cd $(EQ_DIR)/lec && $(LEC) -XL -nogui -dofile lec_$$c.do > lec_$$c.out 2>&1 ); \
+	    if [ -s $(EQ_DIR)/lec/lec_$$c.log ]; then \
+	        cp $(EQ_DIR)/lec/lec_$$c.log lec_wrapper_$$c.log; \
+	    else \
+	        echo "$$c: Conformal wrote no log for this run (licence? see $(EQ_DIR)/lec/lec_$$c.out)"; \
+	        : > lec_wrapper_$$c.log; \
+	    fi; \
+	    sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$c.log | grep -E '^[A-Z]' | sed "s/^/$$c: /"; \
+	done; \
+	np=0; nf=0; for c in $(LEC_CFGS); do \
+	    s="$$(sed -n '/^Compared points/,/^=====/p' lec_wrapper_$$c.log | grep -E '^[A-Z]' | grep -v '^Compared points')"; \
+	    if [ -n "$$s" ] && ! echo "$$s" | grep -qv '^Equivalent '; then np=$$((np+1)); else nf=$$((nf+1)); fi; \
+	done; echo "=== WRAP-LEC: $$np PASSED, $$nf FAILED ==="; [ $$nf = 0 ]
+
 clean:
-	rm -rf $(OBJ)/obj_wrap* obj_dir build_*.log waveform.vcd *.vcd
+	rm -rf $(OBJ)/obj_wrap* $(EQ_DIR) obj_dir build_*.log run_wrap_*.log lec_wrapper_*.log waveform.vcd *.vcd

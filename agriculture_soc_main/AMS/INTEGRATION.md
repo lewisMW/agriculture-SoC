@@ -1,10 +1,143 @@
 # Executive Summary
 
-**20 Oct 2026: the macro is rebuilt on Hee's final `cdac_8b`, with its own
+**8 Dec 2026, fix round: the mixed-signal benches check every conversion.**
+
+- **Per-conversion check (AMSMON, `sar_ams_shim.vams`).** For each converter
+  the shim takes its pair's differential input at the instant the converter's
+  sample signal falls, the ideal code 128 + 128 x vd / VREF, and at valid
+  prints `AMSMON ... CONV code ... err` (`CAL` for calibration samples, not
+  checked) and `AMSMON FAIL` when |code + 0.5 - ideal| > `AMS_TOL_LSB` (1.0).
+  The pair bench fails on any (A4), the firmware suite gives each test a
+  verdict (Spectre without errors, the firmware's pass line, no SENSING_CHECK
+  FAIL, no AMSMON FAIL), needs the negative control NOT CLEAN and exits non-zero
+  ("SUITE_DONE: n not clean"). Measured: pair bench with calibration at a
+  300 ns half period 53/0, every conversion -0.34..+0.60 LSB; a 20 mV
+  comparator offset in one converter fails A4 (10 of 24); the suite: negative
+  control caught, six tests clean, 182 conversions, 0 AMSMON FAIL. The counts
+  match `AMSMON` anywhere in a line: xmsim's progress dots can come first.
+- **Netlists with the decoupling.** `spice/sar_macro.sch.scs` and
+  `spice/sar_macro_hv.sch.scs` netlisted again from the frozen library: the
+  macros' eight DCAP devices (nfet_01v8, vdda to vssa) are in; nothing else
+  changed.
+- **The suite's second pair** runs at 0.7 x the first pair's frequency
+  (`FIN1_HZ` by defparam), inside the same step bound.
+- **The wrapper bench** (`run_wrapper_ams.sh`) runs at the chip's ADC timing
+  (dividers 40 and 80 by defparam: 400/800 ns at its 100 MHz PCLK) and fails
+  unless AMSMON checked at least one conversion and none failed: WRAPPER 11/0,
+  4 conversions within -0.21..+0.17 LSB (at the old 40 ns half period one
+  conversion failed the check).
+- **The plain-digital model** (`ADC/sim/sar_macro_model.v`) now defaults to the
+  core's trim law, 2.1 mV a trim unit and ceil(code/2) units a side (+/-34 mV
+  at the stop; `+sar_macro_trim_law=0` gives the old linear 5 mV a code), and
+  its latch starts unknown, as the silicon's, until the first decision.
+
+**8 Dec 2026: the converters are built on the macros of the analog team's core,
+`sar_macro` (1.8 V sampling switch) and `sar_macro_hv` (thick-oxide switch),
+with the comparator's latch inside them; `sar_afe`, the NAND latch and its
+nand2 cells are no longer in the chip. Everything below this entry is about
+`sar_afe`.**
+
+- **Binding:** the new macros have no Verilog-AMS view. Each is bound whole to
+  its schematic netlist, `spice/sar_macro.sch.scs` and `spice/sar_macro_hv.sch.scs`
+  (`analog/cadence/pv/netlist_spectre.sh`; for `sar_macro_hv` the view list
+  starts with `schematic_hv`). The two macros contain cells of the same name with
+  different contents (`bootstrap_sw`, `cdac_8b`, ...), so `prefix_subckts.py`
+  renames every cell below a macro `<macro>__<cell>`, as the exported GDS and
+  CDL do, and adds the mirrored cells (`sar_macro_r`, `sar_macro_hv_r`) as
+  aliases. `amsd_sky130_macro_lv_sch.scs` binds `sar_macro` alone (one
+  converter: the nanosoc simulation and the wrapper bench);
+  `amsd_sky130_macro_sch.scs` binds both (two or more converters). xmelab
+  refuses a binding for a cell the design does not instantiate, hence two
+  files; a build with a mirrored cell adds its two lines.
+- **Shim:** `sar_ams_shim.vams` drives two input pairs (instance i converts pair
+  i/2) with different sines (`VAMP_V`/`FIN_HZ`, `VAMP1_V`/`FIN1_HZ`), passes the
+  trim override and read-back ports through, and lets a bench hold both pairs at
+  the common mode (`in_zero`) for a calibration.
+- **Four converters at transistor level** (`run_macro_pair_ams.sh`,
+  `tb_macro_pair_ams.v`; sar_macro and sar_macro_hv on each pair, `sar_adc.v`
+  as synthesised): every code within 3 LSB of the ideal code of its pair's input
+  at its sampling instant, the two converters of a pair within 2 LSB of each
+  other, pair 1 following its own input. Without calibration 44/0; with a
+  calibration of all four on equal inputs first (`+cal`) 50/0, every trim at
+  15, every code equal to the ideal or 1 LSB off. With the trims connected
+  straight at the macros (a copy of `sar_adc.v`) the calibration runs to 31 and
+  the codes read 6 to 7 LSB high: 28 checks fail.
+- **Wrapper bench** (`run_wrapper_ams.sh`, one converter on `sar_macro`'s
+  netlist): WRAPPER 11/0.
+- **Firmware suite:** `run_macro_suite.sh sch` replaces `run_afe_suite.sh`
+  (marked superseded): the self-checking firmware tests with the macro bound to
+  its netlist, a pin check of both netlists before anything runs, and `NEG=1`
+  for a negative control that inverts `latch_out` inside each macro.
+- **ADC timing in the firmware suite.** The nanosoc bench clocks the
+  peripheral at 100 MHz (the trace's bus events are 10 ns apart, and a
+  conversion takes 990 ns at the dividers' reset values 4 and 8 and 9640 ns at
+  40 and 80, about 2 x sample divider + 20 x clock divider periods of 10 ns,
+  to within one period), ten times the
+  chip's 10 MHz, and none of the six tests writes the divider registers
+  (0x110, 0x114). At the reset values the macro therefore ran with a 40 ns
+  sar_clk half period, against the 300 ns it is specified for and the 400 ns
+  the chip has. `run_macro_suite.sh` now sets the wrapper's reset values from
+  the command line (`-defparam ...sensor_wrapper.ADC_CLK_DIV=40`,
+  `ADC_SAMPLE_DIV=80`, no source edited): the ADC sees exactly the chip's
+  timing at its reset values, 400 ns half period and 800 ns while sampling.
+  All six tests pass at that timing, plain digital and AMS.
+- **Input frequency in the firmware suite.** SENSING_CHECK fails a step of
+  more than 48 LSB between consecutive samples. The shim's sine (+/-0.4 V a
+  side, +/-56.9 codes) can move by up to 113.8 x sin(pi f dt) codes between
+  samples dt apart, and the tests' longest gaps between samples are 108.8 us
+  (fifo_drain), 284.8 us (sensing_driver, a pause after the first 20 samples)
+  and 1187 us (adc_autonomous, a pause in autonomous sampling); pslverr's is
+  17.6 us. At 5 kHz the model itself fails fifo_drain and sensing_driver (11
+  each). The suite now gives each test the highest round frequency at which
+  that bound stays under 40 LSB: fifo_drain 1 kHz (37.9), sensing_driver
+  350 Hz (35.0), adc_autonomous 90 Hz (37.8); the others keep 5 kHz. It sets
+  them through the shim's FIN_HZ parameter from the command line; the
+  shim's default stays 5 kHz.
+- **Measured (8 Dec, one converter, sar_macro's schematic, at the chip's ADC
+  timing):** the negative control's code goes to the rail (SENSING_CHECK
+  FAIL; the firmware still says it passed). All six tests pass with Spectre
+  at 0 errors and SENSING_CHECK clean. Against the model (`cmp_codes.py`, the
+  same timing and input) every code is the model's or 1 LSB above it: 16/16
+  in fifo_drain, 37/37 in sensing_driver, 21/21 in adc_autonomous (fit:
+  offset +0.04..+0.38 LSB, gain -0.20..+0.57 %, 0.3 LSB rms after the fit).
+- **The 0x3F codes.** At the bench's 40 ns half period fifo_drain read 0x3F
+  twice where the model gives 75 and 70 (-12 and -7 LSB; AMS minus model
+  -12..+1 LSB over its 16 samples), the trough signature seen on the old macro.
+  At the chip's timing, with the same 5 kHz input, which reaches the troughs
+  (codes down to 0x47): fifo_drain and sensing_driver are 53/53 within 0..+1
+  LSB of the model, no 0x3F. So the 0x3F codes come from clocking the
+  converter about ten times faster than the chip; they are not a property of
+  the macro at its specified timing. (SENSING_CHECK at 5 kHz: 11 and 11, the
+  model's own counts.)
+- At the specified minimum, a 300 ns half period, in the four-converter pair bench
+  (`tb_macro_pair_ams.v`, `-defparam tb_macro_pair_ams.CLK_DIV=10`, with
+  calibration) every code of the four converters is the ideal or 1 LSB above
+  it, 52/0. There is no extracted netlist of the new macros in `spice/`
+  and no behavioural configuration.
+- **Plain-digital model:** `ADC/sim/sar_macro_model.v` (all four cells) in
+  place of `ADC/sim/sar_afe_model.v`. `cmp_codes.py` pairs its codes with an
+  AMS run's as before.
+
+**28 Nov 2026: the macro's supply pins become `vdda`, `vssa` and `vref`; it
+has no `vdd` and no `vss`. The files here are changed for that, and so are the
+committed schematic netlist and the Verilog-AMS view. Every result below this
+entry is still that of the macro with `vdd`/`vss`; the mixed-signal runs on the
+new macro are in `ASIC_ours/openframe/README.md` ("Result" under "Red-team
+review, fixes and rebuild").**
+
+- **The change:** the comparator moves onto `vdda` (with the bootstrapped switches), and the macro's ground and substrate become a pin of its own, `vssa`. `vref` is as before. On the chip `vdda` is the frame's `vccd2`, `vssa` its `vssd2` and `vref` the net of pad 15; the standard cells, the comparator latch among them, stay on `vccd1`/`vssd1`.
+- **`sar_adc.v`:** the `u_afe` instance connects `vdda`, `vssa`, `vref` (under `SAR_AMS` or `USE_POWER_PINS`). In synthesis and plain RTL the module has no supply ports at all: the macro's pins are connected by the power intent and the power plan, not through the hierarchy.
+- **`sar_ams_shim`:** drives those three. Per rail the arrangement is unchanged: an ideal source, `RSUP` (1 Ω) in series, `CDEC` (10 pF) to ground. There are now two rails and not three: the `vdd` branch is gone, so the comparator's supply current flows through `vdda`'s `RSUP` and `CDEC`, which the switches share. `vssa` is the simulation's ground. Parameter `VDD_V` is gone.
+- **Regenerated:** `AMS/spice/sar_afe.sch.scs` (committed, ports `vdda`, `vref`, `vssa` since bd63df3) and the `sar_afe` Verilog-AMS view in `analog/cadence/sar_adc/sar_afe/verilogams` (dated 28 Nov). `AMS/spice/sar_afe.pex.scs` is not committed: make it with `analog/cadence/pv/run_pex.sh sar_adc sar_afe --gnd vssa --filter-source "C (CP)"`. `run_afe_suite.sh` reads the supply pins of the view it is about to simulate and stops before anything runs unless they are `vdda`, `vssa`, `vref` with no `vdd` or `vss`.
+- **Run on the new macro (28 Nov, whole chip, recorded in the OpenFrame README):** at the board's reset setting, codes within 0..+1 LSB of ideal with the schematic netlist and -1..+1 LSB (gain +1.36 %) with the extracted one; calibration with +20, 0 and -20 mV across the inputs converges onto 0x80, schematic and extracted; the input common mode (schematic: correct from 0.55 V at the typical corner and from 0.7 V slow and cold, up to 1.55 V). The bench's 100 ns clock in those runs came from a local edit of the testbench's clock generator that is not committed (`ASIC_ours/openframe/TODO.md`).
+- **Not repeated on the new netlists (no run is recorded):** the six-test suite in all three configurations with the negative control, and the per-sample comparison with the ideal model at `ADC_CLK_DIV` 12.
+- **Plain-digital model (`ADC/sim/sar_afe_model.v`):** with supply pins (`USE_POWER_PINS`, gate-level simulation) it now reads them. Without `vdda` = 1, `vssa` = 0 and `vref` = 1 its outputs are X, and the first comparator clock prints `sar_afe_model: ERROR` and ends the simulation. `+sar_afe_no_vdda`, `+sar_afe_no_vssa` and `+sar_afe_no_vref` take a supply away in any simulation, to show that a test notices.
+
+**20 Oct 2026: the macro is rebuilt on the CDAC owner's final `cdac_8b`, with its own
 `vref`. Accuracy is unchanged: within 1 LSB as a schematic and 2 LSB
 extracted at the chip's ADC clock.**
 
-- **Cells:** Hee's `cdac_8b` now carries the bootstrapped switch and passes LVS against its own schematic. Its bit drivers run from a separate `vref` (the CDAC reference, to be heavily decoupled) and the switch from `vdda`. `carray_8b` has `vtop` on its right edge and its whole `vssa` plane as the pin. The inverter keeps PR 2's poly fix.
+- **Cells:** the team's `cdac_8b` now carries the bootstrapped switch and passes LVS against its own schematic. Its bit drivers run from a separate `vref` (the CDAC reference, to be heavily decoupled) and the switch from `vdda`. `carray_8b` has `vtop` on its right edge and its whole `vssa` plane as the pin. The inverter keeps PR 2's poly fix.
 - **Floorplan:** N at the bottom and P above it, mirrored, so both cells' input and top-plate corners face a 12 µm gap; the macro no longer places switches of its own. 260 × 429.32 µm. See `ASIC_ours/macros/sar_afe/README.md`.
 - **`vref`:** a macro pin of its own, with straps and buses. `sar_adc`, `ADC/sim/sar_afe_model.v`, the `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it with its own decoupling (`CDEC_REF`, 10 pF like the other rails for now). The behavioural `cdac_8b` still has one supply, which the macro's Verilog-AMS view takes from `vref`.
 - **LVS:** MATCH for all three cells, with `cdac_8b` as an ordinary subcell (no more `--exclude-hcell`). **DRC:** no real violations.
@@ -22,16 +155,16 @@ on the team's own cells.** *(Superseded by the 20 Oct entry above for the
 cells, the floorplan and the supplies.)*
 
 - **Floorplan** (the team's sketch):
-  - Hee's two `cdac_8b` are stacked on the left, used exactly as Hee drew them.
-  - Jaime's two bootstrap switches and Erick's comparator sit in a column to their right.
+  - The two `cdac_8b` are stacked on the left, used exactly as their owner drew them.
+  - The two bootstrap switches and the comparator sit in a column to their right.
   - The analog inputs enter from the left edge, and every digital pin is on the right edge, facing the SAR logic.
   - `sar_afe_r` (mirrored) and `sar_afe_b` (rotated, inputs at the bottom) are the same layout. See `ASIC_ours/macros/sar_afe/README.md`.
 - **Cells:**
-  - Hee's PR #130: `cdac_8b`, `carray_8b` with a real `vssa` pin, the `inverter` with its licon.8 fix, and the 10-cycle `sarlogic`.
-  - Jaime's switch, with its schematic back on `inv_lvt`.
-  - Erick's comparator and trim, with the n-well fix.
-- **New supply pin `vdda`:** the CDAC reference (Hee's bit-driver inverters) and the switches, as Hee's `cdac_8b` schematic has it. The `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it.
-- **LVS:** MATCH for all three cells. Hee's `cdac_8b` is compared flattened: its schematic contains the switch, its layout doesn't.
+  - PR #130 (the CDAC owner's): `cdac_8b`, `carray_8b` with a real `vssa` pin, the `inverter` with its licon.8 fix, and the 10-cycle `sarlogic`.
+  - The switch owner's switch, with its schematic back on `inv_lvt`.
+  - The comparator owner's comparator and trim, with the n-well fix.
+- **New supply pin `vdda`:** the CDAC reference (the bit-driver inverters) and the switches, as the team's `cdac_8b` schematic has it. The `sar_afe` Verilog-AMS view and both netlists carry it, and the shim supplies it.
+- **LVS:** MATCH for all three cells. The team's `cdac_8b` is compared flattened: its schematic contains the switch, its layout doesn't.
 - **DRC:** only `cdac_8b`'s own two rules remain.
 - **Extraction:** 98 FETs, 656 MIM caps, 13.9k C, 10.4k R.
 
@@ -45,7 +178,7 @@ ADC clock the macro matches an ideal model to 1 LSB as a schematic and 2 LSB
 extracted.**
 
 - **Same RTL as the chip:**
-  - `sar_ams_shim` now instantiates `agriculture_soc_main/ADC/sar_adc.v`, the synthesisable ADC that replaces `dummy_adc` in `adc_apb_wrapper_rev2`. It contains the clock divider, Hee's 10-cycle `sarlogic` (PR #130), the NAND comparator latch (two sky130 nand2) and `sar_afe`.
+  - `sar_ams_shim` now instantiates `agriculture_soc_main/ADC/sar_adc.v`, the synthesisable ADC that replaces `dummy_adc` in `adc_apb_wrapper_rev2`. It contains the clock divider, the analog team's 10-cycle `sarlogic` (PR #130), the NAND comparator latch (two sky130 nand2) and `sar_afe`.
   - The shim only provides the supplies (now with `vdda`) and the sine. The behavioural `sar` and `sr_latch` are no longer used.
   - Plain-digital simulation uses `ADC/sim/sar_afe_model.v` instead of `dummy_adc`. It is an ideal charge-redistribution model driven by the same 5 kHz sine.
 - **A reference code for every sample:**
@@ -80,7 +213,7 @@ extracted.**
 **13 Oct 2026: the macro is rebuilt on the team's latest cells and handed to
 the digital flow.**
 
-- **Cells:** `sar_afe` now uses Erick's own LVS-clean comparator and trim (`Erick_dev`, 9 Oct) and Hee's cap array, MIM cap and inverter layouts (PR #130, 12 Oct).
+- **Cells:** `sar_afe` now uses the comparator owner's own LVS-clean comparator and trim (`Erick_dev`, 9 Oct) and the CDAC owner's cap array, MIM cap and inverter layouts (PR #130, 12 Oct).
 - **MOM caps:** the trim's MOM unit cap is compared as a black box in LVS. The netlists therefore carry 36 `sarcta__C0` units (1.25 fF each) where the 6 Oct netlists had 10 ideal trim caps.
 - **LVS:** MATCH 34/34 at every level.
 - **DRC:** only two leaf-cell items remain, both with their owners: comparator n-well spacing and inverter licon.8.
@@ -132,8 +265,8 @@ What changed under the AMS flow on 6 Oct:
 - main merged in. The inverter's views now use (out, in, vdd, vss), so the
   leaf-level `amsd_sky130_all.scs` + `spice/sky130_cells.scs` no longer bind
   correctly. They are marked superseded and kept for history only.
-- Erick's Comparator/Trim moved into `sar_adc` as `comparator_core`/`trim`.
-  The 6 Oct runs used a local LVS repair of the 28 Sep cells. Erick's own
+- The comparator owner's Comparator/Trim moved into `sar_adc` as `comparator_core`/`trim`.
+  The 6 Oct runs used a local LVS repair of the 28 Sep cells. The owner's own
   fix of 9 Oct replaced that repair, which was never merged (see 13 Oct).
 - `sar_adc/comparator` has a schematic and layout that wrap the core under
   the behavioural pin names. Two crosses are now *in the design*, not in AMS
@@ -142,7 +275,7 @@ What changed under the AMS flow on 6 Oct:
 
 **3 Sep 2026 — rerouted to the consolidated `sar_adc` library.** The AMS flow
 (`sar_ams.flist`, `analog_views/`, `run_wrapper_ams.sh`) now reads every
-behavioural cell from `analog/cadence/sar_adc` (Hee's clean-up), with the
+behavioural cell from `analog/cadence/sar_adc` (the CDAC owner's clean-up), with the
 integration fixes ported into that library's views (commit "sar_adc: port the
 AMS-integration fixes", cherry-pickable onto `analog-sky130-clean-up`). Renames
 to know: `cap_array_8b` → `carray_8b`, `capacitor_adc` → `mim_cap_adc`. The
@@ -160,7 +293,7 @@ The per-branch notes below predate this and refer to the old
 
 Branch fix-ups:
 
-## analog-sky130-dev (Hee) — cap_array_8b, cdac_8b, inverter (54e94e6)
+## analog-sky130-dev — cap_array_8b, cdac_8b, inverter (54e94e6)
 
 - cap_array_8b MSB is one cap short. Layout has 127 unit caps on vbottom<7> (CC7.18 missing); schematic says m=128. Causes ~−1 LSB DNL at code 128. Fix one side so they agree.
 - Don't rename inverter pins (GND IN OUT VDD) — the behavioural view has been renamed to match.
@@ -231,7 +364,7 @@ for c in 54e94e6 0d8dd22 5845df0; do
   git archive $c analog | tar -x -C $d
 done
 
-# 2. Erick's Comparator binds Trim to a phantom "SoC" library — give it its own
+# 2. The team's Comparator binds Trim to a phantom "SoC" library — give it its own
 #    directory (Cadence refuses two lib names on one path)
 L=/tmp/5845df0/analog/cadence/sky130/SoC/sky130_analog_lib
 rm -rf /tmp/soclib && mkdir -p /tmp/soclib
@@ -346,7 +479,7 @@ Two Cadence facts that constrain the naming, both learned the hard way:
 
 ---
 
-## 1. Branch `analog-sky130-dev` (Hee) — cap_array_8b, cdac_8b, inverter
+## 1. Branch `analog-sky130-dev` — cap_array_8b, cdac_8b, inverter
 
 ### Bugs
 

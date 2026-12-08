@@ -1,9 +1,10 @@
 # -----------------------------------------------------------------------------
 # verif/uvm/wrapper/Makefile — UVM bench for the whole sensing peripheral
-# (adc_apb_wrapper_rev2: RTC controller + FSM + ADC + FIFO) over APB.
+# (module adc_apb_wrapper_rev2: RTC controller + FSM + ADC + FIFO) over APB.
+# Builds what the present chip builds (SENS_CFG=ref2026 for the 2026 modules;
+# ../../sens_rtl.mk).
 #
 #   make                          build + run sensing_full_test (ARM IP needed)
-#   make STUB_RTC=1               use the PL031 stand-in (no ARM IP; smoke only)
 #   make TEST=sensing_smoke_test  pick a test
 #   make SEED=1234                different random seed
 #   make run / make report        re-run / coverage holes
@@ -23,26 +24,27 @@ SEED  ?= 1
 VERB  ?= UVM_LOW
 
 ifeq ($(STUB_RTC),1)
-  RTC_FILES = ../../stubs/pl031_stub.v
-  RTC_INC   =
+  $(error STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 else
   ifeq ($(wildcard $(RTC_IP)),)
-    $(error ARM PL031 not found at '$(RTC_IP)'. Set ARM_IP_LIBRARY_PATH, or use STUB_RTC=1 for a no-ARM smoke run)
+    $(error ARM PL031 not found at '$(RTC_IP)'. Set ARM_IP_LIBRARY_PATH)
   endif
   RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v")
   RTC_INC   = -I$(RTC_IP)
 endif
 
+include ../../sens_rtl.mk
+
 FILES = $(VL_UVM) \
         ../apb/apb_if.sv sample_if.sv ../apb/apb_uvm_pkg.sv sensing_uvm_pkg.sv sensing_tb_top.sv \
-        $(ROOT)/Wrapper/adc_apb_wrapper_rev2.v \
-        $(ROOT)/FSM/wrapper_control_2.v \
+        $(WRAP_RTL) \
+        $(FSM_RTL) \
         $(ROOT)/FIFO/fifo_apb_adc.v \
-        $(ROOT)/ADC/sar_adc.v $(ROOT)/ADC/sar_comp_latch.v \
+        $(ROOT)/ADC/sar_adc.v \
         $(ROOT)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v \
-        $(ROOT)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(ROOT)/ADC/sim/sar_afe_model.v \
+        $(ROOT)/ADC/sim/sar_macro_model.v \
         $(ROOT)/Dummy/dummy_amux.v $(ROOT)/Dummy/dummy_pll.v \
-        $(ROOT)/RTC/rtc_control_2.v $(RTC_FILES) \
+        $(RTC_RTL) \
         ../../cov/fifo_cov.sv ../../cov/fsm_cov.sv ../../cov/rtc_cov.sv ../../cov/wrapper_cov.sv \
         ../../sensing_assertions.sv
 
@@ -58,7 +60,7 @@ all: build run report
 
 build:
 	@echo "===== BUILD $(TOP) (single core; first UVM build is slow) ====="
-	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(VL_COV_UVM) --assert --Mdir $(UVM_OBJ) -DSIMULATION $(RTC_INC) --top $(TOP) -o V$(TOP) \
+	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(VL_COV_UVM) --assert --Mdir $(UVM_OBJ) -DSIMULATION $(FSM_DEFS) $(RTC_INC) --top $(TOP) -o V$(TOP) \
 	    $(FILES) > build.log 2>&1 || { grep -E "^%Error" build.log | head -30; tail -5 build.log; false; }
 	@grep -c "^%Warning" build.log | xargs echo "warnings (see build.log):"
 

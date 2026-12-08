@@ -21,9 +21,35 @@ set P1_3 gpio_out[9]
 set_db dft_scan_style muxed_scan
 set_db design:openframe_project_wrapper .dft_min_number_of_scan_chains 4
 set_db hinst:openframe_project_wrapper/u_nanosoc_chip_cfg .dft_dont_scan true
+# The reset-hold shift register in the wrapper (nrst_hold) MAKES the chip's reset: its
+# last stage is pad_nrst_i of u_nanosoc_chip_cfg, which clears that block's reset
+# synchroniser and with it cfg_scan. It stays out of scan, like the configuration block:
+#  - in a chain its last stage would carry shift data: every 0 passing through would
+#    reset the chip and drop it out of scan mode in the middle of a shift;
+#  - its asynchronous clear (nrst_raw, a gate on the reset pins) is "not controllable"
+#    to the rule check, and the fix for that puts the test-mode signal into the clear's
+#    path. The test-mode signal is cfg_scan, which this very reset clears: a chip that
+#    powered up with cfg_scan and the register's last stages at 1 could then not be
+#    reset at all, by the power-on reset or the reset pin.
+# Not scanned, it works in test mode as it always does: with NRST held high it fills
+# with ones (64 clocks after NRST rises) and stays there.
+# All of them, exactly: NRST_HOLD is 64 (../../rtl/openframe_project_wrapper.v). A match
+# by name that found some and missed others would leave the rest to scan (until 8 Dec
+# only "none found" stopped the run).
+set hold_flops [get_db insts -if {.name == nrst_hold_reg* && .is_flop}]
+if {[llength $hold_flops] != 64} { error "dft_setup.tcl: [llength $hold_flops] nrst_hold flops found at the top of the wrapper, not the 64 of NRST_HOLD" }
+puts "dft_setup.tcl: [llength $hold_flops] nrst_hold flops kept out of scan"
+set_db $hold_flops .dft_dont_scan true
 define_test_signal -name TEST  -active high -shared_input -hookup_pin u_nanosoc_chip/test_i -function test_mode -index 0 $TEST
 # a test clock's hookup must be a driver: u_gpio_cfg_38/io_in drives pad_clk_i (u_nanosoc_chip/clk_i is a load)
 define_test_clock -name CLK -hookup_pin u_gpio_cfg_38/io_in $CLK
+# The debug port's clock, SWDCK (gpio 20), clocks the debug logic's flops, which make
+# up chain_TOP_1 (107 flops on build 6; constraints_scan.sdc times it as scan_swdclk).
+# Defined here as CLK is; until 8 Dec Genus inferred it from the flops it reaches, as
+# a test clock domain named after the port ("gpio_in[20]"): the same port and chain,
+# now under its own name.
+set SWDCK gpio_in[20]
+define_test_clock -name SWDCK $SWDCK
 # NRST is held high (test_mode), not async_set_reset: pulsing it clears cfg_scan in
 # u_nanosoc_chip_cfg and drops the chip out of scan mode (DFT-320 on SE). Reset tree is not ATPG-covered.
 define_test_signal -name NRST  -active high -hookup_pin u_nanosoc_chip/nrst_i -function test_mode -index 1 $NRST
@@ -54,3 +80,18 @@ set scandef_options {-partition accel -chains chain_ACCEL}
 define_scan_chain -name chain_TOP_1 -sdi $P0_1 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[1] -sdo $P1_1 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[1] -shared_output -shared_input
 define_scan_chain -name chain_TOP_2 -sdi $P0_2 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[2] -sdo $P1_2 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[2] -shared_output -shared_input
 define_scan_chain -name chain_TOP_3 -sdi $P0_3 -hookup_pin_sdi u_nanosoc_chip_cfg/soc_scan_in[3] -sdo $P1_3 -hookup_pin_sdo u_nanosoc_chip_cfg/soc_scan_out[3] -shared_output -shared_input
+
+# The ADC's own level (sar_adc: the converters, their sarlogic and the clock divider)
+# stays a module of its own in the netlist (8 Dec). The sign-off scripts find the ADC
+# by it: ATPG's ADC part, the scan map (adc_scan_map.py) and the constraints take the
+# instances under it by their names (u_afe, u_logic, g_adc[i].u_afe, sar_clk_reg),
+# which stay the same only while that level is kept. Genus' automatic ungrouping
+# flattened it in one build of the merged tree (8 Dec, build 2: no "module sar_adc"
+# in its netlist) and kept it in the one before. (Sourced here because this is the
+# flow's step between elaboration and syn_generic; it is not a DFT setting.)
+set _sar_adc_h [get_db hinsts -if {.module.name == sar_adc*}]
+if {[llength $_sar_adc_h] == 0} { error "dft_setup.tcl: no instance of module sar_adc* to keep" }
+foreach _h $_sar_adc_h {
+    set_db $_h .ungroup_ok false
+    puts "dft_setup.tcl: [get_db $_h .name] (module [get_db $_h .module.name]) kept as a level: ungroup_ok [get_db $_h .ungroup_ok]"
+}

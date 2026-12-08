@@ -21,8 +21,9 @@ set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ $# -ge 1 ] || { sed -n '2,19p' "$0"; exit 2; }
 OUT="$1"; WHAT="${2:-both}"; DB="${3:-$SD/../Cadence/scripts/openframe_project_wrapper_signoff}"
-S="$(cd "$SD/../Cadence/scripts" && pwd)"; O="$(cd "$SD/../Cadence/outputs" && pwd)"
-DOF="$S/lec.dofile"; TOP=openframe_project_wrapper; CFG=u_nanosoc_chip_cfg/cfg_scan_reg
+# OF_FLOW_DIR (environment): the Cadence directory of the design to check, if not this one's (the open design's sign-off wrappers set it); OF_LEC_CFG its scan-select flop
+S="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/scripts" && pwd)"; O="$(cd "${OF_FLOW_DIR:-$SD/../Cadence}/outputs" && pwd)"
+DOF="$S/lec.dofile"; TOP=openframe_project_wrapper; CFG=${OF_LEC_CFG:-u_nanosoc_chip_cfg/cfg_scan_reg}
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 2; }
 [ -f "$DOF" ] || { echo "no $DOF (synthesis writes it)"; exit 2; }
@@ -30,7 +31,8 @@ source "$S/setup_env.sh" > /dev/null || { echo "environment setup failed"; exit 
 rc=0
 
 result () {  # <name> <log>: PASS only if the dofile ran to its end, every flat compare
-    # passed and the hierarchical one (Genus' RTL stage) has compare points, all equivalent
+    # passed, the hierarchical one (Genus' RTL stage) has compare points, all equivalent,
+    # and no key point is left not mapped
     local n=$1 log=$2 r h ok=1
     r=$(grep -aE "^[0-9]+\. Compare Results:\s+\S+" "$log" | sed -E 's/.*Compare Results:\s+//' | tr '\n' ' ')
     h=$(grep -aE "^No of (compare|diff|abort|unknown) points\s*=" "$log" | sed -E 's/^No of (\w+) points\s*=\s*/\1=/' | tr '\n' ' ')
@@ -43,14 +45,38 @@ result () {  # <name> <log>: PASS only if the dofile ran to its end, every flat 
         [[ " $h" =~ " compare="([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] || ok=0
         for k in diff abort unknown; do [[ " $h" =~ " $k=0 " ]] || ok=0; done
     fi
-    echo "$n: $([ $ok = 1 ] && echo PASS || echo FAIL): flat compare ${r:-none }hierarchical ${h:-none} (log $log)" | tee -a "$OUT/lec_summary.txt"
+    # unmapped key points, by side and class, from the last unmapped summary of the log
+    # (the final compare): listed; a Not-mapped key point of the REVISED (gate-level) side
+    # fails, as the netlist then has state the reference has not. On the golden side
+    # Not-mapped flops are ones synthesis removed (constant or unobservable): listed only.
+    local um; um=$(python3 - "$log" <<'PY'
+import re, sys
+txt = open(sys.argv[1], errors="replace").read()
+# the last unmapped summary the dofile asked for, up to the next command
+parts = re.split(r"^// Command: report[ _]unmapped[ _]points? -summary\s*$", txt, flags=re.M)
+sect = parts[-1].split("\n// Command:")[0] if len(parts) > 1 else ""
+out, bad, side = [], 0, None
+for l in sect.splitlines():
+    l = l.rstrip()
+    if l in ("Golden:", "Revised:"):
+        side = l[:-1].lower()
+        continue
+    m = re.match(r"^(Unreachable|Not-mapped|Extra)\s+.*?(\d+)\s*$", l)
+    if m and side:
+        out.append("%s %s %s" % (side, m.group(1), m.group(2)))
+        bad += side == "revised" and m.group(1) == "Not-mapped" and int(m.group(2)) > 0
+print(", ".join(out) or "none", "REVISED-NOT-MAPPED" if bad else "")
+PY
+)
+    [[ "$um" == *REVISED-NOT-MAPPED* ]] && ok=0
+    echo "$n: $([ $ok = 1 ] && echo PASS || echo FAIL): flat compare ${r:-none }hierarchical ${h:-none} unmapped ${um:-none }(log $log)" | tee -a "$OUT/lec_summary.txt"
     grep -aE "^\s*(Equivalent|Non-equivalent|Aborted|Not-compared)\s+[0-9]+\s+[0-9]" "$log" | sed "s/^/$n:   /" | tee -a "$OUT/lec_summary.txt"
     [ $ok = 1 ]
 }
 
 # ---- lec1: RTL -> synthesis netlist, from Genus' dofile ------------------------
 if [ "$WHAT" = lec1 ] || [ "$WHAT" = both ]; then
-    D="$OUT/lec1"; rm -rf "$D"; mkdir -p "$D"
+    D="$OUT/lec1"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D"   # an earlier run moved aside, not removed
     python3 - "$DOF" "$D/rtl2gate.do" "$S" "$O" "$D" "$CFG" <<'EOF'
 import os, re, sys
 src, dst, s, o, d, cfg = sys.argv[1:]
@@ -84,7 +110,7 @@ fi
 
 # ---- lec2: synthesis netlist -> signoff netlist ---------------------------------
 if [ "$WHAT" = lec2 ] || [ "$WHAT" = both ]; then
-    D="$OUT/lec2"; rm -rf "$D"; mkdir -p "$D/work"
+    D="$OUT/lec2"; [ -e "$D" ] && mv "$D" "$D.prev-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$D/work"   # an earlier run moved aside, not removed
     [ -d "$DB" ] || { echo "no routed database $DB"; exit 2; }
     # the routed netlist, logic only (no supply pins, no physical-only cells)
     ( cd "$D/work" && innovus -stylus -no_gui -batch -execute \
@@ -97,8 +123,10 @@ import re, sys
 t = open(sys.argv[1]).read()
 t = re.sub(r",?\s*\.(VPWR|VGND|VPB|VNB)\(\s*[^()]*?\s*\)", "", t)
 def afe(m):
-    return re.sub(r",?\s*\.(vdd|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0))
-t = re.sub(r"(?ms)^\s*sar_afe\s+\S+\s*\(.*?\);", afe, t)
+    return re.sub(r",?\s*\.(vdd|vssa|vss|vdda|vref)\(\s*[^()]*?\s*\)", "", m.group(0))
+# the ADC macros, either generation (sar_afe*, sar_macro*: sar_macro, sar_macro_hv
+# and their _r variants), however many instances
+t = re.sub(r"(?ms)^\s*(?:sar_afe|sar_macro)\w*\s+\S+\s*\(.*?\);", afe, t)
 t = re.sub(r"\(\s*,", "(", t)
 open(sys.argv[2], "w").write(t)
 EOF

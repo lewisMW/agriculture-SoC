@@ -68,7 +68,7 @@ module sens_gap_tb #(
         .PSEL(PSEL), .PADDR(PADDR), .PENABLE(PENABLE), .PWRITE(PWRITE),
         .PWDATA(PWDATA), .PRDATA(PRDATA), .PREADY(PREADY), .PSLVERR(PSLVERR),
         .APBACTIVE(1'b1), .PPROT(PPROT), .PSTRB(PSTRB), .IRQ(IRQ),
-        .ADC_VINP(1'b0), .ADC_VINN(1'b0)
+        .ADC_VINP(2'b00), .ADC_VINN(2'b00)
     );
 
     always #5 PCLK = ~PCLK;
@@ -461,7 +461,7 @@ module sens_gap_tb #(
 
     // ---- T3: reserved offsets, misaligned, aliases above 4 KB (F5) --------
     task automatic t3_decode();
-        logic [15:0] resv [7];
+        logic [15:0] resv [8];
         bit ok2;
         $display("\n--- T3 reserved / misaligned / aliased offsets ---");
         set_poll(1'b0);
@@ -471,7 +471,7 @@ module sens_gap_tb #(
         manual_sample(ok2);
         snapshot(s0);
         n0 = sb.size();
-        resv = '{16'h000, 16'h010, 16'h0FC, 16'h11C, 16'h1FC, 16'h230, 16'hFFC};
+        resv = '{16'h000, 16'h010, 16'h0FC, 16'h128, 16'h144, 16'h1FC, 16'h230, 16'hFFC};   // 0x128: first after the ADC instance registers, 0x144: after the trim registers
         foreach (resv[j]) begin
             rd(resv[j], d);
             check(d == 32'h0, $sformatf("T3 reserved 0x%03h reads 0", resv[j]));

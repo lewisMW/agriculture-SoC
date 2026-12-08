@@ -37,8 +37,8 @@ $(OPENFRAME_DIR)/rtl/CF_gpio_config.v
 +incdir+$(OPENFRAME_DIR)/rtl
 $(OPENFRAME_DIR)/sim/openframe_project_wrapper_rtl.sv
 
-// standard cells (the comparator latch instantiates two), memory and ADC models
+// standard cells, memory and ADC models (sar_macro_model.v: the macros on the core)
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/primitives.v
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/sky130_fd_sc_hd.v
 $(OPENFRAME_GL_RUN)/openframe_mem_model.v
-$(ACCELERATOR_DIR)/ADC/sim/sar_afe_model.v
+$(ACCELERATOR_DIR)/ADC/sim/sar_macro_model.v

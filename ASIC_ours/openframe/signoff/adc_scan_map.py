@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""adc_scan_map.py -- the Verilog include for ../sim/tb_adc_scan.v: where the flops
+the bench uses sit in the routed scan chains, and read-only probes of every scan flop.
+
+Usage: adc_scan_map.py <chain order> <synthesis scan-chain report> <sim netlist> <out.vh>
+
+<chain order> is scan_membership.py --order's output for the same netlist (chain,
+position from the head, flop, polarity). The report gives each chain's scan pins and
+the test clock pins. Writes:
+  - NCH, and per chain (in the report's order) its scan-in and scan-out pin and length;
+  - CLKPINS, the gpio_in pins the test clock drives;
+  - probes q<i>[k] = the Q of chain i's flop at position k (0 = nearest the scan input),
+    used to keep a chain's other flops as they are when the bench loads a new state, and
+    to check every load and unload; nothing is set through them;
+  - the positions in chain_ACCEL of the sensing wrapper's flops the bench sets or reads
+    (P_* localparams; arrays for buses), and each ADC instance's macro and the net
+    carrying its comparator decision, as macros for the comparator mock.
+The ADC macros, either generation (adc_macros.py):
+  - sar_macro* (sar_macro, sar_macro_hv and their _r variants; the latch is inside):
+    ADC_COMP_<i> is the net on macro i's latch_out pin (sarlogic's comp, 1 when vp
+    > vn), ADC_AFE_<i> the macro instance, ADC_MACRO_<i> its cell name as a string.
+    There is no ADC_COMPN_<i>: no second latch output exists.
+  - sar_afe (outputs outp/outn, latched outside by sar_comp_latch's two NAND cells):
+    ADC_COMP_<i> and ADC_COMPN_<i> are the NAND cells' outputs, as before.
+With several ADC instances (NUM_ADC_INSTANCES, ADC/extra_adc_instances.md): NADC is
+their number (ADC macros found); the macros above name instance i's (0 to 3; an
+instance that does not exist gets instance 0's, unused);
+P_CAL is the per-instance cal bus; P_TRIM_ALL / P_RESQ_ALL hold every instance's trim
+(5 bits) and result (8 bits) at [5*i + b] / [8*i + b]; a FIFO entry is FIFO_W = 8 * NADC
+bits, entry e bit b at P_FIFO[FIFO_W*e + b]. P_TRIM, P_RESQ, P_SARSTATE stay instance 0's.
+Every chain must have polarity 0 throughout (no inverting link); the bench assumes it.
+"""
+import re
+import sys
+
+ACC = "chain_ACCEL"
+WRAP = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_sensor_wrapper_"
+# each: the names the flop has had (the first one present counts): the trigger flop is
+# manual_trig in the 2026 wrapper and adc_trig in the first wrapper carried forward
+SINGLE = {"P_MANUAL_TRIG": ("manual_trig_reg", "adc_trig_reg"), "P_POLL_EN": ("poll_enable_reg_reg",)}
+BUSES = {   # name -> (flop pattern with {b} for the bit, width, required); the pattern
+            # may be a tuple of (pattern, width) alternatives, the first present counting
+    "P_TRIM":      ("u_adc/u_logic_trim_val_reg[{b}]", 5, True),
+    "P_RESQ":      ("u_adc/u_logic_result_q_reg[{b}]", 8, True),
+    "P_SARSTATE":  ("u_adc/u_logic_state_reg[{b}]", 3, True),
+    # the first state machine carried forward (FSM/wrapper_control.v) keeps its state in
+    # current_state[4:0] (codes 0..8; synthesis removes bit 4 as constant); its "state" is a
+    # translate_off mirror for the benches, not a flop. IDLE is 0 in both machines.
+    # (the 2026 machine, FSM/wrapper_control_2.v, kept its 3-bit state in state_reg: still
+    # found, for the layouts built on it)
+    "P_CTRLSTATE": ((("u_ctrl/current_state_reg[{b}]", 4), ("u_ctrl/state_reg[{b}]", 3)), None, True),
+    "P_FIFOCOUNT": ("u_fifo_count_reg[{b}]", 5, True),
+    "P_WRPTR":     ("u_fifo_wr_ptr_reg[{b}]", 4, True),
+    "P_RDPTR":     ("u_fifo_rd_ptr_reg[{b}]", 4, True),
+    "P_CLKDIV":    ("adc_clkdiv_reg_reg[{b}]", 8, False),
+    "P_SDIV":      ("adc_samplediv_reg_reg[{b}]", 8, False),
+    "P_IRQEN":     ("irq_enable_reg_reg[{b}]", 2, False),
+}
+
+
+def main():
+    if len(sys.argv) != 5:
+        sys.exit(__doc__)
+    order, rep, net, out = sys.argv[1:]
+    chains = {}
+    for line in open(order):
+        c, pos, flop, par = line.split()
+        if par != "0":
+            sys.exit("adc_scan_map: %s position %s (%s) has polarity 1; the bench assumes none" % (c, pos, flop))
+        chains.setdefault(c, []).append(flop)
+    txt = open(rep).read()
+    pin = lambda s: int(re.search(r"gpio_(?:in|out)\[(\d+)\]", s).group(1))
+    rep_chains, clk = [], 0
+    for c in re.split(r"(?m)^Chain \d+: ", txt)[1:]:
+        name = c.split()[0]
+        si = pin(re.search(r"scan_in:\s+(\S+)", c).group(1))
+        so = pin(re.search(r"scan_out:\s+(\S+)", c).group(1))
+        for p in re.findall(r"<(gpio_in\[\d+\]) \((?:rise|fall)\)>", c):
+            clk |= 1 << pin(p)
+        rep_chains.append((name, si, so))
+    for name, _, _ in rep_chains:
+        if name not in chains:
+            sys.exit("adc_scan_map: chain %s of the report was not traced in the netlist" % name)
+    acc = chains[ACC]
+    where = {f: k for k, f in enumerate(acc)}
+
+    def find(suffix, required=True):
+        names = suffix if isinstance(suffix, (tuple, list)) else (suffix,)
+        for s in names:
+            # synthesis keeps the sar_adc level (.../u_adc/u_logic_...) or flattens it
+            # (.../u_adc_u_logic_...): one build of 8 Dec did each
+            for s2 in (s, s.replace("u_adc/", "u_adc_")):
+                k = where.get(WRAP + s2)
+                if k is not None:
+                    return k
+        if required:
+            sys.exit("adc_scan_map: no %s%s in %s" % (WRAP, " or ".join(names), ACC))
+        return None
+
+    nl = open(net, errors="replace").read()
+    # every instance's ADC macro (instance 0 .../u_adc/u_afe, instance i
+    # .../u_adc/g_adc[i].u_afe) and the net(s) of its comparator decision
+    def inst_of(name):
+        m = re.search(r"g_adc\[(\d+)\]\.[^/]*$", name)
+        return int(m.group(1)) if m else 0
+    comp, compn, afe, cell = {}, {}, {}, {}
+    for m in re.finditer(r"^\s*((?:sar_afe|sar_macro)\w*)\s+(\\\S+|[A-Za-z_][\w\[\].]*)\s*\((.*?)\);", nl, re.M | re.S):
+        i = inst_of(m.group(2))
+        afe[i], cell[i] = m.group(2), m.group(1)
+        lo = re.search(r"\.latch_out\s*\(\s*(\\\S+|[A-Za-z_][\w\[\]]*)\s*\)", m.group(3))
+        if lo:
+            comp[i] = lo.group(1)
+    gens = {"sar_afe" if c.startswith("sar_afe") else "sar_macro" for c in cell.values()}
+    if len(gens) > 1:
+        sys.exit("adc_scan_map: ADC macros of both generations in %s: %s" % (net, sorted(cell.items())))
+    old_gen = gens == {"sar_afe"}
+    if old_gen:
+        # sar_afe: the decision is latched outside the macro, by sar_comp_latch's NAND
+        # cells: instance 0 .../u_adc/comp, instance i .../u_adc/g_adc[i].comp
+        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp)\s*\)", nl):
+            comp[inst_of(m.group(1))] = m.group(1)
+        for m in re.finditer(r"\.Y\((\\\S*_u_adc/(?:g_adc\[\d+\]\.)?comp_n)\s*\)", nl):
+            compn[inst_of(m.group(1))] = m.group(1)
+    nadc = len(afe)
+    if (nadc == 0 or sorted(afe) != list(range(nadc)) or sorted(comp) != sorted(afe)
+            or (old_gen and sorted(compn) != sorted(afe))):
+        sys.exit("adc_scan_map: the ADC macros and their decision nets not found consistently in %s "
+                 "(macros %s, decision %s, comp_n %s)" % (net, sorted(cell.items()), sorted(comp), sorted(compn)))
+
+    o = ["// written by signoff/adc_scan_map.py from %s and %s" % (order, rep)]
+    o.append("localparam integer NCH = %d;" % len(rep_chains))
+    o.append("localparam integer ACC = %d;   // %s" % ([n for n, _, _ in rep_chains].index(ACC), ACC))
+    o.append("localparam integer LMAX = %d;" % max(len(chains[n]) for n, _, _ in rep_chains))
+    o.append("localparam [43:0] CLKPINS = 44'h%x;" % clk)
+    o.append("integer si_pin [0:NCH-1], so_pin [0:NCH-1], len [0:NCH-1];")
+    o.append("initial begin")
+    for i, (n, si, so) in enumerate(rep_chains):
+        o.append("  si_pin[%d] = %d; so_pin[%d] = %d; len[%d] = %d;   // %s" % (i, si, i, so, i, len(chains[n]), n))
+    o.append("end")
+    for i, (n, _, _) in enumerate(rep_chains):
+        L = len(chains[n])
+        o.append("wire [%d:0] q%d;   // %s" % (L - 1, i, n))
+        for k, f in enumerate(chains[n]):
+            o.append("assign q%d[%d] = dut.\\%s .Q;" % (i, k, f))
+    for p, suf in SINGLE.items():
+        o.append("localparam integer %s = %d;" % (p, find(suf)))
+    for p, (pat, w, req) in BUSES.items():
+        if isinstance(pat, tuple):
+            pat, w = next(((pt, wd) for pt, wd in pat if find(pt.format(b=0), False) is not None), pat[0])
+        ks = [find(pat.format(b=b), req) for b in range(w)]
+        if None in ks:
+            o.append("localparam integer %s_W = 0;   // not found" % p)
+            o.append("integer %s [0:0];" % p)
+            continue
+        o.append("localparam integer %s_W = %d;" % (p, w))
+        o.append("integer %s [0:%d];" % (p, w - 1))
+        o.append("initial begin %s end" % " ".join("%s[%d] = %d;" % (p, b, k) for b, k in enumerate(ks)))
+    o.append("localparam integer NADC = %d;   // ADC instances" % nadc)
+    # cal: one flop per instance (a bus), or a single flop in a netlist of one instance
+    cal = [find("cal_reg_reg[%d]" % i, False) for i in range(nadc)]
+    if None in cal:
+        cal = [find("cal_reg_reg")] if nadc == 1 else sys.exit("adc_scan_map: no cal_reg_reg[i] for every instance")
+    o.append("integer P_CAL [0:%d];   // instance i's cal bit" % (nadc - 1))
+    o.append("initial begin %s end" % " ".join("P_CAL[%d] = %d;" % (i, k) for i, k in enumerate(cal)))
+    # every instance's trim and result
+    def pre(i):
+        return "u_adc/u_logic_" if i == 0 else "u_adc/g_adc[%d].u_logic_" % i
+    trims = [find(pre(i) + "trim_val_reg[%d]" % b) for i in range(nadc) for b in range(5)]
+    resq = [find(pre(i) + "result_q_reg[%d]" % b) for i in range(nadc) for b in range(8)]
+    stt = [find(pre(i) + "state_reg[%d]" % b) for i in range(nadc) for b in range(3)]
+    o.append("integer P_STATE_ALL [0:%d];   // instance i's sarlogic state, bit b at [3*i + b]" % (3 * nadc - 1))
+    o.append("initial begin %s end" % " ".join("P_STATE_ALL[%d] = %d;" % (j, k) for j, k in enumerate(stt)))
+    o.append("integer P_TRIM_ALL [0:%d];   // instance i, bit b at [5*i + b]" % (5 * nadc - 1))
+    o.append("integer P_RESQ_ALL [0:%d];   // instance i, bit b at [8*i + b]" % (8 * nadc - 1))
+    o.append("initial begin")
+    o.append("  " + " ".join("P_TRIM_ALL[%d] = %d;" % (j, k) for j, k in enumerate(trims)))
+    o.append("  " + " ".join("P_RESQ_ALL[%d] = %d;" % (j, k) for j, k in enumerate(resq)))
+    o.append("end")
+    fw = 8 * nadc
+    fifo = [find("u_fifo_fifo_mem_reg[%d][%d]" % (e, b)) for e in range(16) for b in range(fw)]
+    o.append("localparam integer FIFO_W = %d;   // bits per FIFO entry: 8 per instance" % fw)
+    o.append("integer P_FIFO [0:%d];   // entry e, bit b at [FIFO_W*e + b]" % (16 * fw - 1))
+    o.append("initial begin")
+    for j in range(0, 16 * fw, 8):
+        o.append("  " + " ".join("P_FIFO[%d] = %d;" % (j + b, fifo[j + b]) for b in range(8)))
+    o.append("end")
+    for i in range(4):
+        k = i if i < nadc else 0
+        o.append("`define ADC_COMP_%d  dut.%s " % (i, comp[k]))
+        if old_gen:
+            o.append("`define ADC_COMPN_%d dut.%s " % (i, compn[k]))
+        o.append("`define ADC_AFE_%d   dut.%s " % (i, afe[k]))
+        o.append("`define ADC_MACRO_%d \"%s\"" % (i, cell[k]))
+    open(out, "w").write("\n".join(o) + "\n")
+    print("adc_scan_map: %d chains, %s %d flops, %d ADC instance(s) (%s); written %s"
+          % (len(rep_chains), ACC, len(acc), nadc, " ".join(cell[i] for i in range(nadc)), out))
+
+
+if __name__ == "__main__":
+    main()

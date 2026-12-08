@@ -161,6 +161,7 @@ module nanosoc_ss_systemctrl #(
 //    wire uart1_txen;       // Uart 1 transmit data enable
 
     wire uart2_rxd;        // Uart 2 receive data
+    wire uart2_rxd_port;   // the pin mux's: port 1's own output bit 4, or 1
     wire uart2_txd;        // Uart 2 transmit data
     wire uart2_txen;       // Uart 2 transmit data enable
     wire timer0_extin;     // Timer 0 external input
@@ -208,13 +209,13 @@ module nanosoc_ss_systemctrl #(
         .uart1_rxd        (    ),
         .uart1_txd        (1'b1),
         .uart1_txen       (1'b1),
-        .uart2_rxd        (uart2_rxd),
+        .uart2_rxd        (uart2_rxd_port), // used while the mode strap is low, below
         .uart2_txd        (uart2_txd),
         .uart2_txen       (uart2_txen),
 
         // Timer
-        .timer0_extin     (timer0_extin),
-        .timer1_extin     (timer1_extin),
+        .timer0_extin     (    ), // from the pad inputs, below
+        .timer1_extin     (    ), // from the pad inputs, below
 
         // IO Ports
         .p0_in            ( ), // was (p0_in) now from pad inputs),
@@ -249,6 +250,19 @@ module nanosoc_ss_systemctrl #(
         // .SWCLKTCK         ( ), //SWCLKTCK),
         // .TDO              ( )     // Not needed if serial-wire debug is used
     );
+
+    // UART2's receive data and the timers' external inputs come from the pad
+    // inputs, like the GPIO's. The pin mux takes them from its own p1_in, which
+    // since the pads moved out of it is only what the port itself drives (1
+    // where it does not drive; left open above), so they never saw the pads.
+    // P1[4] is UART2 RXD only while the mode strap P1[7] is high. With the
+    // strap low (HOSTIO4) the pad is a host-link data line and P1_IN[4] is not
+    // the pad: the receiver then keeps what it has always had, the pin mux's
+    // value, which is 1 unless a program drives port 1's output bit 4
+    // (uart_tests.c raises UART2's receive interrupt that way).
+    assign uart2_rxd    = P1_IN[7] ? P1_IN[4] : uart2_rxd_port;
+    assign timer0_extin = P1_IN[8];
+    assign timer1_extin = P1_IN[9];
     
     // -------------------------------
     // SYSIO Region Instantiation

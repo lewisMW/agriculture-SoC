@@ -15,13 +15,14 @@
 // Everything except the SAR ADC
 -f $(SOCLABS_PROJECT_DIR)/flist/project/accelerator_digital.flist
 
-// SAR ADC: the synthesisable wrapper, its comparator latch and the SAR logic.
-// The analog macro sar_afe itself comes from ASIC_ours/macros/sar_afe
-// (.lib/.lef) in synthesis and P&R; its sar_afe.v port list must not be read.
+// SAR ADC: the synthesisable wrapper and the SAR logic. The analog macros
+// sar_macro and sar_macro_hv (the comparator's latch is inside them) come from
+// ASIC_ours/macros/sar_macro* (.lib/.lef) in synthesis and P&R; their .v port
+// lists must not be read. (ADC/sar_comp_latch.v, the latch the old macro
+// sar_afe needed, stays in the repository, out of this list.)
 // Analog stand-ins (behavioural; empty bodies outside SIMULATION)
 $(ACCELERATOR_DIR)/Dummy/dummy_amux.v
 $(ACCELERATOR_DIR)/Dummy/dummy_pll.v
 
 $(ACCELERATOR_DIR)/ADC/sar_adc.v
-$(ACCELERATOR_DIR)/ADC/sar_comp_latch.v
 $(ACCELERATOR_DIR)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v

@@ -1,0 +1,22 @@
+# Scan flops whose captured value ATPG must not measure (run_atpg.sh: Modus
+# create_logic_tests -ignoremeasures). One glob per line, matched against the
+# instance names Modus lists in report_test_structures (flat: \u_.../name,
+# hierarchical: u_....name); every line must match at least one scan flop, or the
+# part fails. A measure ignored here costs the faults only that flop observes.
+#
+# The RTC's tick synchroniser, first stage (rtc_control_2.v: clk1hz_s1 <= CLK1HZ).
+# Its D is the clk1hz clock net itself (clk1hz_reg's Q through clk1hz's clock tree).
+# In scan capture clk1hz_reg and this flop are both on the test clock, and with
+# clk1hz_reg toggling every cycle the new value reaches D ~2 ns after the shared edge,
+# while this flop's clock arrives ~3 ns after it: a hold race that no STA view times
+# (functionally clk1hz is asynchronous to it; the scan views time the shift only).
+# Modus (zero delay) captures the old value, the SDF simulation, and so the tester,
+# the new one: 247 of 247 full-chip and 37 of 37 ADC-part miscompares on 20261206f
+# were this flop (position 164 of chain 1).
+#
+# 7 Dec, later: fixed in the layout instead. The scan-capture views of
+# openframe_project_wrapper.mmmc (scan_capture_mode, constraints_scan_capture.sdc)
+# are active while the design is optimised, so this path's hold is repaired, and
+# run_atpg.sh simulates every pattern set at the fast-cold corner too, where such a
+# race would show. The glob that ignored it is gone; it was:
+#   *sensor_wrapper_u_rtc_clk1hz_s1_reg

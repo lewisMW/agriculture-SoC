@@ -1,0 +1,55 @@
+// AMS control file, TWO OR MORE CONVERTERS: bind the ADC macros on the analog
+// team's core, sar_macro (1.8 V sampling switch, even instances) and
+// sar_macro_hv (thick-oxide switch, odd instances), to their sky130 SCHEMATIC
+// (transistor level, no parasitics) netlists. With one converter use
+// amsd_sky130_macro_lv_sch.scs (xmelab refuses a config for a cell the
+// design does not instantiate). Everything analog, the comparator's latch included, is inside the
+// macros; sarlogic and the clock divider stay digital.
+//
+// The netlists are generated, never hand-edited:
+//   analog/cadence/pv/netlist_spectre.sh sar_adc sar_macro    <out> spectre schematic veriloga
+//   analog/cadence/pv/netlist_spectre.sh sar_adc sar_macro_hv <out> spectre schematic_hv schematic veriloga
+//   AMS/prefix_subckts.py <out> AMS/spice/sar_macro.sch.scs    sar_macro    sar_macro_r
+//   AMS/prefix_subckts.py <out> AMS/spice/sar_macro_hv.sch.scs sar_macro_hv sar_macro_hv_r
+// The prefix (<macro>__<cell>, as in the exported GDS and CDL) keeps the two
+// macros' cells apart: both have a bootstrap_sw, cdac_8b, ... with different
+// contents. The macros have no Verilog-AMS view: the digital design's
+// instances bind to the subckts directly.
+//
+// Must be passed to xrun as a SOURCE FILE, not via -analogcontrol, with the
+// transistor-level analysis settings:
+//
+//   make ... SAR_AMS_INCLUDE=yes \
+//            XRUN_EXTRA_SRC=$(ACCELERATOR_DIR)/AMS/amsd_sky130_macro_sch.scs \
+//            AMS_ACF=$(ACCELERATOR_DIR)/AMS/acf_sky130.scs
+//
+// VERIFY in the Spectre "Circuit inventory": bsim4 and the MIM caps appear.
+// A passing test alone proves nothing - grep SENSING_CHECK.
+
+simulator lang=spectre
+
+// ---- sky130 models ---------------------------------------------------------
+simulator lang=spice
+.include "$SKY130/models/corners/tt.spice"
+.include "$SKY130/models/r+c/res_typical__cap_typical.spice"
+.include "$SKY130/models/r+c/res_typical__cap_typical__lin.spice"
+simulator lang=spectre
+
+// ---- device-level macros (generated, SPECTRE syntax) -----------------------
+include "$ACCELERATOR_DIR/AMS/spice/sar_macro.sch.scs"
+include "$ACCELERATOR_DIR/AMS/spice/sar_macro_hv.sch.scs"
+
+amsd {
+    // Ports bind by name (bus bits ctlp[7] <-> ctlp<7>), not by order. The
+    // supplies, as sar_adc.v connects them and sar_ams_shim.vams drives them:
+    // vdda (switches, comparator, latch), vssa (ground, substrate), vref (CDAC
+    // reference); the decision on latch_out.
+    // xmelab refuses a config for a cell the design does not instantiate:
+    // when a mirrored cell is used (SAR_ADC_MIRROR_<i>), add its two lines,
+    //   portmap subckt=sar_macro_r porttype=name  /  config cell=sar_macro_r use=spice
+    // (the netlists already define sar_macro_r and sar_macro_hv_r).
+    portmap subckt=sar_macro      porttype=name
+    config  cell=sar_macro        use=spice
+    portmap subckt=sar_macro_hv   porttype=name
+    config  cell=sar_macro_hv     use=spice
+}
