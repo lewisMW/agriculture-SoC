@@ -431,6 +431,26 @@ extracted view, so devices come out with the model names the sky130 model files
 define (`nfet_01v8`, `cap_mim_m3_1 l= w=`). Parasitics are plain
 `capacitor`/`resistor`.
 
+**Transistor sizes in the extracted view (8 Dec 2026).** Quantus measures each
+MOS's `l` and `w` on the layout, but the Spectre netlist prints the finger
+width from the property `fw`, and `fw`, `as`, `ad`, `ps` and `pd` are copied
+from the schematic instance of the same name (`extview.trp`). For that copy
+Quantus opens each cell's view called `schematic`, whatever view the LVS
+netlist was made from. `bootstrap_sw` has two views: `schematic` (thin oxide,
+the sampling transistor 1 um wide) and `schematic_hv` (the one the macro's LVS
+uses, 2 fingers of 2.5 um). Every extracted netlist of a macro with the
+thick-oxide switch therefore carried its sampling transistors at 2 x 1 um,
+while the layout, the CDL and the LVS had 2 x 2.5 um: 2.5 times too much
+on-resistance, 2.5 times too little charge injection and off-leakage.
+`run_pex.sh` now runs `pex_props.il` between Quantus and the netlister: every
+MOS of the extracted view is walked to its schematic instance through the
+views the LVS netlister recorded (`ihnl/blockdirmap` of the LVS run), the five
+properties are copied from there, and the run fails unless every MOS is then
+netlisted at the finger width extracted from the layout. On `sar_macro_hv`
+it changes 4 instances (2 switches x 2 fingers) of 632, on `sar_macro_z` 10
+of 662; nothing else in the netlists moves. Extracted netlists made before
+this date have the narrow switch.
+
 ## The macro on vdda, vssa and vref (28 Nov 2026)
 
 **The supply change.** The macro's pins are `vdda` (1.8 V: switches and
