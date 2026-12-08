@@ -72,7 +72,12 @@ echo "black boxes: ADC macros $ADC_USED; memory blocks $MEM_USED"
 for c in vccd1_connection vssd1_connection; do
     printf 'module %s ();\nendmodule\n' "$c" > "$PRJ/verilog/gl/$c.v"
 done
-cp -f "$SD/../rtl/$TOP.v" "$SD/../rtl/CF_gpio_config.v" "$PRJ/verilog/rtl/"
+# the wrapper's RTL of the BUILD: from the build's own tree when the chain checks another
+# build's database with this tree's scripts (OF_FLOW_DIR, its Cadence directory)
+RTL="$SD/../rtl"; [ -n "${OF_FLOW_DIR:-}" ] && RTL="$OF_FLOW_DIR/../rtl"
+[ -f "$RTL/$TOP.v" ] || { echo "make_cf_project.sh: no $RTL/$TOP.v"; exit 1; }
+echo "RTL of the wrapper from $(cd "$RTL" && pwd)"
+cp -f "$RTL/$TOP.v" "$RTL/CF_gpio_config.v" "$PRJ/verilog/rtl/"
 cp -f "$CF/cvc.power.$TOP" "$PRJ/lvs/$TOP/"
 # lvs_config.json with EXTRACT_ABSTRACT naming exactly the macro cells this netlist
 # instantiates (the DFFRAM blocks and the ADC macros, whichever kinds and variants
