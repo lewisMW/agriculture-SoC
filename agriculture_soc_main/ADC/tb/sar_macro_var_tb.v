@@ -16,6 +16,9 @@
 //      give no decision without the lift (the plain cell, and the lift cell at
 //      00), a right one with the lift at 01 and 1x, and a right one without the
 //      lift at a long half period; with CM_LAW 0 the lift changes nothing.
+//   G  when the lift pins act: a change during a conversion is ignored until
+//      the next sampling; a change while sample is high or within 30 ns of
+//      its falling edge is counted, reported, and spoils that conversion (X).
 // make -C ADC macro-var (Icarus). Ends with
 //   "=== SAR_MACRO_VAR: <p> PASSED, <f> FAILED ===".
 // -----------------------------------------------------------------------------
@@ -24,6 +27,7 @@ module sar_macro_var_tb;
     reg  [7:0] ctlp = 8'h80, ctln = 8'h7f;
     reg  [4:0] ta = 5'd16, tb = 5'd16;
     reg  [1:0] lift = 2'b00;
+    integer    g_miss;
     wire       qz, qzd, qh, ql;
     integer    np = 0, nf = 0;
 `ifdef USE_POWER_PINS
@@ -56,7 +60,7 @@ module sar_macro_var_tb;
     task take_zero;                        // a zero: sample and samplez together
         begin sample = 1'b1; samplez = 1'b1; #50; sample = 1'b0; samplez = 1'b0; #50; end
     endtask
-    task check(input ok, input [8*96-1:0] what);
+    task check(input ok, input [8*128-1:0] what);
         begin
             if (ok) np = np + 1;
             else begin nf = nf + 1; $display("FAIL %0s (at %0t: qz=%b qzd=%b qh=%b ql=%b)", what, $time, qz, qzd, qh, ql); end
@@ -114,6 +118,14 @@ module sar_macro_var_tb;
               "Z9 the cell's own count of its samplings: 3 normal, 2 zero, 1 with neither pin, 1 with both");
         check(uzd.n_norm == 4 && uzd.n_zero == 0 && uzd.n_neither == 3 && uzd.n_mixed == 0 && uzd.n_both == 0,
               "Z9n the cell with the dead pin: no zero; the two zeros count as samplings with neither pin, the one with both as normal");
+        // the zero and the common-mode law: while a zero is sampled the comparator sees the vn pad on both sides
+        uz.u_core.cm_law = 1; uh.u_core.cm_law = 1;
+        set_in(0.10, 0.90); g_miss = uh.u_core.n_cm_miss;       // vn at 0.90 V, vp near ground: their mean is 0.50 V
+        sample = 1'b1; samplez = 1'b1; #50; clk = 1'b1; #400; clk = 1'b0; #40;
+        check(uz.u_core.n_cm_miss == 0, "Z10 a decision while a zero is sampled goes by vn's common mode (0.90 V): made in time");
+        check(uh.u_core.n_cm_miss == g_miss + 1, "Z10n the plain cell on the same pads sees their mean (0.50 V): no decision in 400 ns");
+        sample = 1'b0; samplez = 1'b0; #50;
+        uz.u_core.cm_law = 0; uh.u_core.cm_law = 0; uh.u_core.n_cm_miss = 0;
         // ---------------------------------------------------------------- L
         set_vos(0.0);
         uh.u_core.cm_law = 1; ul.u_core.cm_law = 1;
@@ -142,6 +154,40 @@ module sar_macro_var_tb;
         clk = 1'b0; #40; lift = 2'b11; take_sample; clk = 1'b1; #10;
         check(qh === 1'b0 && ql === 1'b0, "L5 CM_LAW 0: the lift changes no decision");
         clk = 1'b0; #40;
+        // ---------------------------------------------------------------- G
+        // when the lift pins act: at the sampling (sample high and 30 ns after its fall), not later
+        check(ul.n_lift_bad == 0, "G0 so far lift moved only while the converter waited: nothing counted");
+        ul.u_core.cm_law = 1;
+        lift = 2'b00; set_in(0.30, 0.20); take_sample;          // +0.1 V at 0.25 V, taken with lift 00
+        lift = 2'b10; #10;                                      // 50 ns after sample fell: too late for this conversion
+        g_miss = ul.u_core.n_cm_miss; clk = 1'b1; #400; clk = 1'b0; #400;
+        check(ul.u_core.n_cm_miss == g_miss + 1 && ul.n_lift_bad == 0,
+              "G1 lift raised during the conversion: ignored (no decision at 0.25 V, as with lift 00), and no error");
+        take_sample; clk = 1'b1; #400;
+        check(ql === 1'b1 && ul.u_core.n_cm_miss == g_miss + 1, "G2 the next sampling takes it: decides, and right");
+        clk = 1'b0; #400;
+        lift = 2'b00; #10; g_miss = ul.u_core.n_cm_miss; clk = 1'b1; #400; clk = 1'b0; #400;
+        check(ul.u_core.n_cm_miss == g_miss && ul.n_lift_bad == 0,
+              "G3 lift dropped during the conversion: ignored too (it still decides with the lift it took)");
+        // the rule broken: a change while sample is high
+        sample = 1'b1; samplep = 1'b1; #25; lift = 2'b10; #25; sample = 1'b0; samplep = 1'b0; #50;
+        clk = 1'b1; #400;
+        check(ul.n_lift_bad == 1 && ql === 1'bx, "G4n lift changed while sample was high: counted, that conversion decides X");
+        check(qh !== 1'bx, "G4 the plain cell beside it is not touched");
+        clk = 1'b0; #400;
+        take_sample; clk = 1'b1; #400;
+        check(ql === 1'b1 && ul.n_lift_bad == 1, "G5 the next sampling is clean: decides again, with the lift");
+        clk = 1'b0; #400;
+        // ... and a change 10 ns after sample fell; one 40 ns after it is in time
+        sample = 1'b1; samplep = 1'b1; #50; sample = 1'b0; samplep = 1'b0; #10; lift = 2'b01; #40;
+        clk = 1'b1; #400;
+        check(ul.n_lift_bad == 2 && ql === 1'bx, "G6n lift changed 10 ns after sample fell: counted, X");
+        clk = 1'b0; #400;
+        sample = 1'b1; samplep = 1'b1; #50; sample = 1'b0; samplep = 1'b0; #40; lift = 2'b00; #10;
+        clk = 1'b1; #400;
+        check(ul.n_lift_bad == 2 && ql === 1'b1, "G7 lift changed 40 ns after sample fell: in time, not counted, this conversion keeps lift 01");
+        clk = 1'b0; #400;
+        ul.u_core.cm_law = 0;
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end

@@ -100,6 +100,15 @@
 //     lift[1:0]. Once sample has fallen both top plates are lifted by VREF/4
 //     (lift = 01) or VREF/2 (1x); 00 is sar_macro_hv exactly. The differential
 //     voltage and the codes do not change; the comparator's common mode does.
+//     WHEN the pins act, as in the macro (its reviewer, from the delivered
+//     netlist): only while sample is high and for LIFT_HOLD (30 ns) after it
+//     falls. The lift of a conversion is the pins' value then; a change later,
+//     during the bit trials or while the converter waits, moves nothing and
+//     first acts at the next sampling. The logic must therefore move lift only
+//     while the converter waits. A change while sample is high or within
+//     LIFT_HOLD of its falling edge breaks that rule: the model prints
+//     "sar_macro_model: ERROR" (once), counts it (the cell's n_lift_bad) and
+//     decides X for that conversion (in silicon: one wrong code at most).
 // The comparator and the common mode (CM_LAW, +sar_macro_cm_law=1; default 0 =
 // off, as the model was until this round): the core's comparator takes longer to
 // decide the lower the common mode of its inputs (study adc-cm: 13 ns at 0.70 V,
@@ -141,7 +150,8 @@ module sar_macro #(
     parameter integer CM_LAW    = 0,       // 1: the decision time depends on the common mode
     parameter real    CM_T70    = 13.0,    // ns, the extra decision time at a common mode of 0.70 V
     parameter real    CM_EFOLD  = 0.047,   // V of common mode per factor e of decision time
-    parameter real    VZ_RES    = 0.0      // V, sar_macro_z: what its zero leaves on vp - vn
+    parameter real    VZ_RES    = 0.0,     // V, sar_macro_z: what its zero leaves on vp - vn
+    parameter real    LIFT_HOLD = 30.0     // ns, sar_macro_g: after sample falls its lift pins still act this long
 )(
 `ifdef USE_POWER_PINS
     inout  wire       vdda,
@@ -175,14 +185,18 @@ module sar_macro #(
     reg [7:0] csp, csn;
     // the variants' controls: written only by sar_macro_z* (zvar: the cell is one;
     // sp_c, sz_c: its samplep and samplez pins; zdead: its ZERO_DEAD)
-    // and sar_macro_g* (lift_c: its lift pins); 0 in every other cell
+    // and sar_macro_g* (gvar: the cell is one; lift_c: its lift pins; lift_q: the lift
+    // the macro has taken, the pins as they stood at the last sampling); 0 in every other cell
     reg       zvar = 1'b0, sp_c = 1'b0, sz_c = 1'b0, zdead = 1'b0;
     reg       sp_seen, sz_seen, p_bad, z_err_none, z_err_both;
-    reg [1:0] lift_c = 2'b00;
+    reg [1:0] lift_c = 2'b00, lift_q = 2'b00, lift_prev = 2'b00;
+    reg       gvar = 1'b0, g_fell = 1'b0, g_bad = 1'b0, g_err = 1'b0, g_sq = 1'b0;
+    integer   n_glift_bad;
+    real      lift_hold, g_trise, g_tfall;
     reg       report_ideal;
     integer   cm_law, n_cm_miss, n_zero, ideal_code;
     integer   n_znorm, n_zneither, n_zmixed, n_zboth;   // sar_macro_z's samplings by kind, for a bench
-    real      cm_t70, cm_efold, vz_res, cm_now, t_dec;
+    real      cm_t70, cm_efold, vz_res, cm_now, t_dec, vn_now;
 
     assign latch_out = (sup_ok && !sup_bad) ? q : 1'bx;
 
@@ -215,6 +229,7 @@ module sar_macro #(
         sp_seen = 1'b0; sz_seen = 1'b0; p_bad = 1'b0; z_err_none = 1'b0; z_err_both = 1'b0;
         n_cm_miss = 0; n_zero = 0; ideal_code = 0;
         n_znorm = 0; n_zneither = 0; n_zmixed = 0; n_zboth = 0;
+        n_glift_bad = 0; lift_hold = LIFT_HOLD; g_trise = 0.0; g_tfall = 0.0;
         cm_law = CM_LAW; cm_t70 = CM_T70; cm_efold = CM_EFOLD; vz_res = VZ_RES;
         report_ideal = $test$plusargs("sar_macro_report_ideal");
         if ($value$plusargs("sar_macro_cm_law=%d", cm_law)) ;
@@ -284,6 +299,32 @@ module sar_macro #(
     end
     always @(sp_c or sz_c) if (sp_c === 1'b1 && sz_c === 1'b1) n_zboth = n_zboth + 1;   // at the same instant
 
+    // sar_macro_g: the lift the macro acts on. Its pins act only while sample is high and
+    // for lift_hold after it falls (before the first sampling: at any time); a change of the
+    // pins outside that moves nothing until the next sampling, and a change inside it (the
+    // pins known before it) breaks the logic's rule. One block for both events, with its own
+    // record of sample's edges, so that a change at the very instant sample rises is in time
+    // and one at the instant it falls is not, in whatever order a simulator takes the two.
+    always @(lift_c or sample or gvar) if (gvar) begin
+        if (sample !== g_sq) begin
+            if (sample === 1'b1) begin g_trise = $realtime; g_bad = 1'b0; end   // a sampling begins
+            if (sample === 1'b0 && g_sq === 1'b1) begin g_tfall = $realtime; g_fell = 1'b1; end
+            g_sq = sample;
+        end
+        if (lift_c !== lift_prev) begin
+            if ((^lift_prev !== 1'bx) && ((sample === 1'b1 && $realtime > g_trise)
+                                          || (sample !== 1'b1 && g_fell && ($realtime - g_tfall) < lift_hold))) begin
+                n_glift_bad = n_glift_bad + 1; g_bad = 1'b1;
+                if (!g_err) begin
+                    g_err = 1'b1;
+                    $display("sar_macro_model: ERROR at %0t (%m): lift changed while sample was high or within %0.0f ns of its falling edge (the macro takes its lift then; the logic must move lift only while the converter waits); the decisions of that conversion are X", $time, lift_hold);
+                end
+            end
+            lift_prev = lift_c;
+        end
+        if (!g_fell || sample === 1'b1 || ($realtime - g_tfall) < lift_hold) lift_q = lift_c;
+    end
+
     // switches open: hold the inputs
     always @(sample) begin
         if (sample === 1'b1 && sample_q !== 1'b1 && zvar) begin   // a sampling begins
@@ -345,8 +386,15 @@ module sar_macro #(
                 dec_tok <= #(TDEC) gen;
             else begin
                 // the common mode the comparator sees at this edge sets its decision time
-                if (sample === 1'b1) cm_now = (mode == 3) ? 0.5 * (vext_p + vext_n) : vcm;
-                else cm_now = 0.5 * (vtop(vsp, csp, ctlp) + vtop(vsn, csn, ctln)) + vlift(lift_c);
+                if (sample === 1'b1) begin
+                    cm_now = (mode == 3) ? 0.5 * (vext_p + vext_n) : vcm;
+                    // sar_macro_z: its P side is what the two switches choose (as in the decision below)
+                    if (zvar && !(sp_c === 1'b1)) begin
+                        vn_now = (mode == 3) ? vext_n : vcm - 0.5 * vdiff_at($realtime * 1.0e-9);
+                        cm_now = (sz_c === 1'b1) ? vn_now + 0.5 * vz_res : 0.5 * (vsp + vn_now);
+                    end
+                end
+                else cm_now = 0.5 * (vtop(vsp, csp, ctlp) + vtop(vsn, csn, ctln)) + vlift(lift_q);
                 t_dec = TDEC + cm_t70 * $exp((0.70 - cm_now) / cm_efold);
                 if (t_dec > 1.0e9) t_dec = 1.0e9;
                 dec_pend = 1'b1;
@@ -366,11 +414,12 @@ module sar_macro #(
                 // sar_macro_z: the P side by its two switches: vp, the vn pad, or the held plate
                 if (zvar && !(sp_c === 1'b1)) vtp = (sz_c === 1'b1) ? vtn + vz_res : vsp;
             end else begin
-                vtp = vtop(vsp, csp, ctlp) + vlift(lift_c);
-                vtn = vtop(vsn, csn, ctln) + vlift(lift_c);
+                vtp = vtop(vsp, csp, ctlp) + vlift(lift_q);
+                vtn = vtop(vsn, csn, ctln) + vlift(lift_q);
             end
             n_decisions = n_decisions + 1;
-            q_new = (zvar && ((sample === 1'b1 && sp_c === 1'b1 && sz_c === 1'b1) || (sample !== 1'b1 && p_bad)))
+            q_new = ((zvar && ((sample === 1'b1 && sp_c === 1'b1 && sz_c === 1'b1) || (sample !== 1'b1 && p_bad)))
+                     || (g_bad && sample !== 1'b1))
                     ? 1'bx : (vtp + vos + vt(trima) > vtn + vt(trimb));
             q <= #(TLATCH) q_new;      // through the buffers, the latch and its driver
             if (sample === 1'b0 && conv_bits < 8) begin
@@ -568,7 +617,7 @@ module sar_macro_g (
     input  wire [4:0] trima,
     input  wire [4:0] trimb,
     output wire       latch_out,
-    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2
+    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
 );
     sar_macro u_core (
 `ifdef USE_POWER_PINS
@@ -576,7 +625,10 @@ module sar_macro_g (
 `endif
         .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
         .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    initial u_core.gvar = 1'b1;
     always @(lift) u_core.lift_c = lift;
+    // the times lift moved where it must not (see the header), for a bench at the cell
+    wire [31:0] n_lift_bad = u_core.n_glift_bad;
 endmodule
 
 module sar_macro_g_r (
@@ -594,7 +646,7 @@ module sar_macro_g_r (
     input  wire [4:0] trima,
     input  wire [4:0] trimb,
     output wire       latch_out,
-    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2
+    input  wire [1:0] lift      // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
 );
     sar_macro u_core (
 `ifdef USE_POWER_PINS
@@ -602,7 +654,10 @@ module sar_macro_g_r (
 `endif
         .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
         .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    initial u_core.gvar = 1'b1;
     always @(lift) u_core.lift_c = lift;
+    // the times lift moved where it must not (see the header), for a bench at the cell
+    wire [31:0] n_lift_bad = u_core.n_glift_bad;
 endmodule
 
 `endif
