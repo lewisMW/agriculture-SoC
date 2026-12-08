@@ -11,6 +11,7 @@
 # named <macro>__<cell>). -rd cell=<name> relabels that one cell only. At least one
 # cell must be found.
 import re
+import sys
 import pya
 
 ly = pya.Layout()
@@ -18,12 +19,14 @@ ly.read(gds)
 if "cell" in dir():
     targets = [ly.cell(cell)]
     if targets[0] is None:
-        raise SystemExit("cell %s not found in %s" % (cell, gds))
+        print("cf_relabel_gds.py: FAIL, cell %s not found in %s" % (cell, gds))
+        sys.exit(1)        # (KLayout ends with status 0 on SystemExit("text"))
 else:
     pat = re.compile(r"^(sar_afe|sar_macro)\w*$")
     targets = [c for c in ly.each_cell() if pat.match(c.name) and "__" not in c.name]
     if not targets:
-        raise SystemExit("no ADC macro cell (sar_afe*, sar_macro*) in %s" % gds)
+        print("cf_relabel_gds.py: FAIL, no ADC macro cell (sar_afe*, sar_macro*) in %s" % gds)
+        sys.exit(1)
 done = []
 for c in targets:
     n = 0
