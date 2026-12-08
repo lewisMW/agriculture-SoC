@@ -544,8 +544,11 @@ CYC_NS=$(( 2 * ${CLK_HALF_NS:-10} ))
 if [ -z "${TIMEOUT_NS:-}" ]; then
     TRY=0; [ -f "$OPENFRAME_GL_RUN/flash.hex" ] && TRY=$(( 420 * $(wc -l < "$OPENFRAME_GL_RUN/flash.hex") ))
     case "${FLASH:-}" in
-        "")     TIMEOUT_NS=3300000;;
-        blank)  TIMEOUT_NS=$(( 3300000 + 400000 * CYC_NS ));;
+        # (with the strap high the host link is FT1248, one bit at a time where HOSTIO4
+        # carries four: a program's output takes many times longer to reach the testbench;
+        # the run ends when the test does, so the longer limit costs a passing run nothing)
+        "")     TIMEOUT_NS=3300000; [ -n "${BOARD:-}" ] && TIMEOUT_NS=200000000;;
+        blank)  TIMEOUT_NS=$(( 3300000 + 400000 * CYC_NS )); [ -n "${BOARD:-}" ] && TIMEOUT_NS=$(( 200000000 + 400000 * CYC_NS ));;
         # three reads and the stop message twice; or, with a debugger's reset at the stop, one more read
         badsum|swapped|memfault)
                 TIMEOUT_NS=$(( (3 * TRY + 400000 + 1750000) * CYC_NS ))
