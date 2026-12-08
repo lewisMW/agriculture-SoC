@@ -87,6 +87,9 @@ STEPS = [
     ("clo",         "ip",   "make -C Wrapper clo",     ["SENS-CLO"]),
     ("adcdiv",      "ip",   "make -C Wrapper adcdiv",  ["SENS-CLO[div1]", "SENS-CLO[div2]", "SENS-CLO[div8]"]),
     ("trim",        "ip",   "make -C Wrapper trim",    ["TRIM"]),
+    # MA-1..6 at one to four converters: every lane of every sample, the enable mask, the
+    # per-instance reset (make exits 0 when it fails: only these summaries judge it)
+    ("multi",       "ip",   "make -C Wrapper multi",   ["SENS-MULTI[n%d]" % n for n in range(1, 5)]),
     ("params",      "ip",   "make -C Wrapper params",  ["WRAPPER", "SENS-GAP"]),
     ("soak",        "ip",   "make -C Wrapper soak SEEDS=%d" % SOAK_SEEDS,
                                                        ["SENS-SOAK[seed%d]" % s for s in range(1, SOAK_SEEDS + 1)]),
