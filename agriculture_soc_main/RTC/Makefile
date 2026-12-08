@@ -5,8 +5,9 @@
 #   make rand   tb_rtc_control_rand  constrained-random collision / liveness
 #   make clo    tb_rtc_closure       closure tests RTC-1..RTC-12 (+ FIX-1) with
 #                                    the bound SVA (--assert)
-#   STUB_RTC=1  PL031 stand-in (no ARM IP; NOT sign-off) - otherwise the real
-#               PL031 from ARM_IP_LIBRARY_PATH
+#   The PL031 comes from ARM_IP_LIBRARY_PATH (STUB_RTC=1 is refused: the
+#   stand-in it named is not in the repository; without the licensed block,
+#   use the open SoC's RTC control below)
 # The open SoC's RTC control, RTC/rtc_control_v1core.v (module rtc_control_2)
 # over the first team's RTC/rtc_control.v, no licensed block:
 #   make v1core tb_rtc_control_v1core  self-checking unit bench (Icarus), V1_SEEDS
