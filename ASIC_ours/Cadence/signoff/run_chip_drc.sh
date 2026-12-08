@@ -135,7 +135,7 @@ awk '/^RULECHECK/ { n=$0; sub(/.*Total Result */,"",n); gsub(/[()]/," ",n); spli
     "$TOP.drc.sum" | sort > counts.txt
 # density/fill = windowed CDR/CDRW checks (*.local.*, *.global.*) and the
 # *.fill.* rules on fill shapes. Other CDR.* rules are geometry rules: REAL.
-DENS='\.(local|global)\.|dens|\.fill\.|\.oldfill\.'   # oldfill: the older fill-block layers, "not supported"
+DENS='\.(local|global)\.|dens'   # density windows; *.fill.* and *.oldfill.* go to classify_drc.py
 grep -E "$DENS" counts.txt > density.txt || true
 grep -v -E "$DENS" counts.txt > real.txt || true
 echo "    rules with results: $(wc -l < counts.txt)  (REAL $(wc -l < real.txt), DENSITY/FILL $(wc -l < density.txt))"
