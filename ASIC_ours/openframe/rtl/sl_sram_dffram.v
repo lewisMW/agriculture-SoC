@@ -68,7 +68,7 @@
 `define OF_HARDEN_DMEM_128 1
 `endif
 `ifndef OF_HARDEN_DMEM_FF
-`define OF_HARDEN_DMEM_FF 0
+`define OF_HARDEN_DMEM_FF 1024
 `endif
 `ifndef OF_HARDEN_IMEM_FF
 `define OF_HARDEN_IMEM_FF 0

@@ -33,6 +33,9 @@
 //          OF_BOARD_ROMLESS        the program was started without the boot ROM
 //                                  (of_dead_mem.sv +OF_ROMLESS): every line on
 //                                  UART2 is the program's.
+//          OF_BOARD_END_ON_STOP    the run also ends when the boot ROM prints a
+//                                  line that ends in ", stopped" (the runs
+//                                  that expect a dead memory's failure).
 // Not with OF_FLASH_PROG (the frame model's own USB chip then drives GPIO 1-4).
 // With OF_RTL_SIM it also counts the program's writes to UART2 and to the
 // stream port (wires at the top of the SoC Labs system level), to say why a
@@ -166,8 +169,14 @@ module of_board_mon;
     if (scale == 1.0) $display("[BOARD] clock %0.0f ns, the board's 10 MHz", clk_ns);
     else              $display("[BOARD] clock %0.0f ns: the board's is %0.0f ns, so time is scaled, the receiver's bit time with it", clk_ns, BOARD_CLK_NS);
     @(posedge `BRD_TB.NRST);
+`ifdef OF_HARDEN_ADC2ND
+    // the second sensing peripheral: pad 11 is an analog input (its input buffer is off)
+    // and the mode strap is tied high inside the chip
+    #(2 * clk_ns) $display("[BOARD] the mode strap is tied high inside the chip (FT1248 + UART2); pad 11 is an analog input and reads %b", `BRD_PADS.gpio_in[11]);
+`else
     #(2 * clk_ns) $display("[BOARD] the mode strap reads %b (1: FT1248 + UART2)", `BRD_PADS.gpio_in[11]);
     if (`BRD_PADS.gpio_in[11] !== 1'b1) $display("[BOARD] ERROR: the mode strap is not high");
+`endif
   end
 
   // ------------------------------------------------- the USB serial port
@@ -178,6 +187,9 @@ module of_board_mon;
   reg       rom_done = 1'b1;            // no boot ROM: the program from the start
 `else
   reg       rom_done = 1'b0;            // the boot ROM has handed over to the program
+`endif
+`ifdef OF_BOARD_END_ON_STOP
+  reg       rom_stopped = 1'b0;         // the boot ROM has said that it stopped
 `endif
   reg [7:0] ch;
   string    line = "";
@@ -200,6 +212,9 @@ module of_board_mon;
           // ROM prints "REMAP->IMEM0" and starts the program
           // (or "flash: in place", and runs a program straight from the flash)
           if (line == "REMAP->IMEM0" || line == "flash: in place") rom_done = 1'b1;
+`ifdef OF_BOARD_END_ON_STOP
+          else if (line.len() >= 9 && line.substr(line.len() - 9, line.len() - 1) == ", stopped") rom_stopped = 1'b1;
+`endif
           else if (line.len() > 7 && line.substr(0, 6) == "flash: " && line.substr(7, 7) != "B") t_flash = $realtime;
         end
         line = "";
@@ -272,6 +287,14 @@ module of_board_mon;
     #(12.0 * bit_ns) $display("[BOARD] end: the program has printed %0d lines", prog_lines);
     $finish;
   end
+`ifdef OF_BOARD_END_ON_STOP
+  // (run_board_sim.sh EXPECT_DEAD: a chip whose memory does not work) the boot
+  // ROM stops and says so; it would go on saying so until the timeout
+  always @(posedge rom_stopped) begin
+    #(12.0 * bit_ns) $display("[BOARD] end: the boot ROM has stopped");
+    $finish;
+  end
+`endif
   // A program that sets UART2 up again at once cuts the ROM's last line short
   // (UartStdOutInit() does): the program has started 20 character times after
   // the "flash: " line at the latest.

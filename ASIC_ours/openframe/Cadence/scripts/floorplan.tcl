@@ -123,6 +123,17 @@ if {$of_mem eq "prebuilt"} {
         if {[llength $_m] > 1} { error "floorplan.tcl: [llength $_m] blocks $cell match $pat; one place is planned" }
         if {[llength $_m] == 1} { lappend of_mem_place $cell $pat $x $y; lappend _have "$cell $pat" } else { lappend _absent "$cell $pat" }
     }
+    # a block of the netlist that none of the places is for (said by name; the count
+    # check below would only give numbers)
+    set _lost {}
+    foreach _i [of_mem_insts] {
+        set _hit 0
+        foreach {cell pat x y} $of_mem_place {
+            if {[get_db $_i .base_cell.name] eq $cell && [string match $pat [get_db $_i .name]]} { set _hit 1 }
+        }
+        if {!$_hit} { lappend _lost "[get_db $_i .base_cell.name] [get_db $_i .name]" }
+    }
+    if {[llength $_lost]} { error "floorplan.tcl: [llength $_lost] memory block(s) of the netlist have no place in the table: [join $_lost {; }]" }
     puts "floorplan.tcl: memory blocks in the netlist, [llength $_have] of the [expr {[llength $_mem_table] / 4}] places (DFFRAM512x32: the $of_dffram512 block): [join $_have {, }]"
     puts "floorplan.tcl: places without a block (that memory is flip-flops, or in its other arrangement): [join $_absent {, }]"
 } else {
@@ -214,6 +225,59 @@ for {set _i 0} {$_i < [llength $_mems]} {incr _i} {
     }
 }
 puts "floorplan.tcl: [llength $_mems] memory blocks placed, no two overlapping"
+
+### Flip-flop memories (../../rtl/sl_sram_dffram.v's OF_HARDEN_*_FF switches). A memory,
+### or a part of one, built from flip-flops has its array as standard cells inside the
+### memory's wrapper (instance u_ff* of sl_sram: ..._u_sram_g_*.u_ff* in the flattened
+### netlist) and no block in the place planned above. The placer is free to put those
+### cells anywhere. OF_FF_GUIDES 1 gives each array a SOFT guide (a group of type
+### guide: its cells are preferred inside, it may overflow and other cells may come
+### in) over the planned places of its memory that hold no block, so that the array
+### stands where its block would, beside the bus logic that addresses it in the channel
+### between the two columns, and clear of the rows under the ADC macros' rings (their
+### rails have no via stack: floorplan of the ADC macros, below). Not a region or a
+### fence: preplace.tcl caps the placer's local density at 0.4, at which an array needs
+### about as much area as its place has. An array whose memory has a block in every
+### place (a flip-flop window beside the blocks) gets no guide.
+### OF_FF_GUIDES_MIN: fewer array cells than this are left alone.
+set OF_FF_GUIDES 0
+set OF_FF_GUIDES_MIN 1000
+if {$of_mem eq "prebuilt"} {
+    #         memory    its array's cells              the places it may take
+    set _ff_table [list \
+        imem     *region_imem_0*u_sram_g_*.u_ff*   [list [list $col_1 1100.0 [expr {$col_1 + 1200.0}] 2250.0] [list $col_1 2250.0 [expr {$col_1 + 1200.0}] 3300.0]] \
+        dmem     *region_dmem_0*u_sram_g_*.u_ff*   [list [list $col_2 1072.0 [expr {$col_2 + 606.0}] 1634.0] [list [expr {$col_2 + 606.0}] 1072.0 [expr {$col_3 + 552.0}] 1634.0]] \
+        expram_h *region_expram_h*u_sram_g_*.u_ff* [list [list $col_2 1760.0 [expr {$col_2 + 552.0}] 2322.0]] \
+        expram_l *region_expram_l*u_sram_g_*.u_ff* [list [list $col_3 1760.0 [expr {$col_3 + 552.0}] 2322.0]]]
+    foreach {_mem _pat _places} $_ff_table {
+        set _cells [get_db insts -if ".name == $_pat"]
+        if {[llength $_cells] == 0} continue
+        set _area 0.0
+        foreach _a [get_db $_cells .area] { set _area [expr {$_area + $_a}] }
+        # the places of this memory that no block (halo included) stands in
+        set _free {}
+        set _farea 0.0
+        foreach _r $_places {
+            lassign $_r _p1 _q1 _p2 _q2
+            set _taken 0
+            foreach _m [of_mem_insts] {
+                lassign [lindex [get_db $_m .place_halo_bbox] 0] _c1 _d1 _c2 _d2
+                if {$_p1 < $_c2 && $_p2 > $_c1 && $_q1 < $_d2 && $_q2 > $_d1} { set _taken 1 }
+            }
+            if {!$_taken} { lappend _free $_r; set _farea [expr {$_farea + ($_p2 - $_p1) * ($_q2 - $_q1)}] }
+        }
+        set _what "no guide"
+        if {!$OF_FF_GUIDES} { set _what "no guide (OF_FF_GUIDES 0)"
+        } elseif {[llength $_cells] < $OF_FF_GUIDES_MIN} { set _what "no guide (fewer than $OF_FF_GUIDES_MIN cells)"
+        } elseif {[llength $_free] == 0} { set _what "no guide (a block stands in every place of this memory)"
+        } else {
+            create_group -name ffmem_$_mem -type guide -rects $_free
+            update_group -name ffmem_$_mem -add -objs [get_db $_cells .name]
+            set _what [format "soft guide ffmem_%s over %s (%.3f mm2: %.0f %% of it if all inside)" $_mem $_free [expr {$_farea / 1e6}] [expr {100.0 * $_area / $_farea}]]
+        }
+        puts [format "floorplan.tcl: flip-flop memory %s: %d cells, %.3f mm2; %s" $_mem [llength $_cells] [expr {$_area / 1e6}] $_what]
+    }
+}
 
 # The ADC macros. They are found in the netlist by their cell (config.tcl's
 # adc_macro_set) and grouped by the sar_adc instance they belong to, which is the

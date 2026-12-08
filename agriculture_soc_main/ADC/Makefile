@@ -45,7 +45,7 @@ QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div quad model macro-model powerup clean
+.PHONY: all cal div quad model macro-model macro-var powerup clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -72,6 +72,15 @@ macro-model:
 	$(VVP) -n $(OBJ)/sar_macro_model_tb.vvp | grep -v '^sar_macro_model: behavioural'
 	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_model_tb -o $(OBJ)/sar_macro_model_pg_tb.vvp ./tb/sar_macro_model_tb.v ./sim/sar_macro_model.v
 	$(VVP) -n $(OBJ)/sar_macro_model_pg_tb.vvp +sar_macro_supply_nofatal | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_MODEL:/=== SAR_MACRO_MODEL[pg]:/'
+
+# The improved macros' models (sar_macro_z: on-chip zero; sar_macro_g: common-mode
+# lift) and the model's common-mode law, with their negative controls.
+macro-var:
+	@mkdir -p $(OBJ)
+	$(IVERILOG) -g2012 -s sar_macro_var_tb -o $(OBJ)/sar_macro_var_tb.vvp ./tb/sar_macro_var_tb.v ./sim/sar_macro_model.v
+	$(VVP) -n $(OBJ)/sar_macro_var_tb.vvp | grep -v '^sar_macro_model: behavioural'
+	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_var_tb -o $(OBJ)/sar_macro_var_pg_tb.vvp ./tb/sar_macro_var_tb.v ./sim/sar_macro_model.v
+	$(VVP) -n $(OBJ)/sar_macro_var_pg_tb.vvp | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_VAR:/=== SAR_MACRO_VAR[pg]:/'
 
 # Power-up and reset with every flop and latch starting X: sarlogic without its
 # initial block (stripped into the build directory; the RTL keeps it), the

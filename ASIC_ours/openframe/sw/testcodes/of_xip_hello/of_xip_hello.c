@@ -36,12 +36,25 @@ static void ph(uint32_t v)
     for (i = 28; i >= 0; i -= 4) UartPutc((unsigned char)"0123456789ABCDEF"[(v >> i) & 15u]);
 }
 
-/* the CRC-32 of zlib, one word at a time (as the boot ROM computes it) */
+/* The CRC-32 of zlib, one word at a time, four bits a step with a 16-entry table in RAM (filled at the start):
+ * a loop fetched from the flash costs some hundreds of clock cycles a turn, so eight turns a word and not 32. */
+static uint32_t crc_tab[16];
+
+static void crc32_init(void)
+{
+    uint32_t i, k, c;
+    for (i = 0; i < 16u; i++) {
+        c = i;
+        for (k = 0; k < 4u; k++) c = (c & 1u) ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+        crc_tab[i] = c;
+    }
+}
+
 static uint32_t crc32_word(uint32_t crc, uint32_t w)
 {
     int i;
     crc ^= w;
-    for (i = 0; i < 32; i++) crc = (crc & 1u) ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+    for (i = 0; i < 8; i++) crc = (crc >> 4) ^ crc_tab[crc & 15u];
     return crc;
 }
 
@@ -56,6 +69,7 @@ int main(void)
     if (XIP_CTRL != 1u) { ps("FAIL: the hand-over register reads "); ph(XIP_CTRL); ps("\n"); bad++; }
     if ((CMSDK_SYSCON->REMAP & 1u) != 1u) { ps("FAIL: REMAP is not 1\n"); bad++; }
 
+    crc32_init();
     n = h[1];
     if (h[0] != 0x5049584Eu || h[3] != ~n || (n & 3u)) { ps("FAIL: no header at flash 0x2000\n"); bad++; n = 0; }
     crc = ~0u;
