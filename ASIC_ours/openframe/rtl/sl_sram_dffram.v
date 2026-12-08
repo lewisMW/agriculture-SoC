@@ -20,9 +20,18 @@
 // OpenRAM wrapper put one 8 kbyte macro behind a 16 kbyte region and dropped
 // the top address bit).
 //
-// The 512- and 256-word macros hold Do0 while EN0 is low (their output register
-// is clock-gated); the 128-word macro's Do0 goes to 0. The bus bridge only
-// looks at RDATA in the cycle after an access.
+// After a rising edge with EN0 low the 256-word macro and the repository's
+// 512-word macro hold Do0 (their output register is clock-gated); the 128-word
+// macro and the RELEASED 512-word macro (DFFRAM512x32 v1.0.1, config.tcl's
+// of_dffram512 release) give 0. In a write cycle every macro's Do0 is the word
+// as written. (Each macro's gate netlist against sim/dffram_pg_models.v, which
+// models exactly this.) This wrapper relies on neither: the bus bridge only
+// looks at RDATA in the cycle after a read. Shown so far, when this was
+// written, by runs in which a block's read data was made garbage: after every
+// write cycle of every block, and after every idle edge of every block, this
+// design's of_mem_test passes at RTL; after every write cycle of expansion
+// RAM L, build 7's passes at RTL and on build 7's netlist. Not yet shown on a
+// netlist of this design, nor with delays.
 //
 // Hardening switches. Each is a parameter of sl_sram that no instance overrides;
 // its value is the `define below, the one place where it is set (synthesis
