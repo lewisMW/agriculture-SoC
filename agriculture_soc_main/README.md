@@ -31,11 +31,13 @@ forward to today's function, in place, and both chips build them again.
 | `Wrapper/adc_apb_wrapper_rev2.v` | `adc_apb_wrapper_rev2` | written in 2026 | nothing by default (comparison) |
 | `Wrapper/adc_apb_wrapper_rev0.v` | `adc_apb_wrapper_rev0` | the first team's first wrapper (2024-25) | nothing |
 | `RTC/rtc_control_2.v` | `rtc_control_2` | written in 2026, around the licensed RTC block | the present chip |
-| `RTC/rtc_control.v` | `rtc_control` | the first team's RTC control (2025): its own seconds counter, match and interrupt; two marked one-line edits | the open SoC, under `RTC/rtc_control_v1core.v` |
+| `RTC/rtc_control.v` | `rtc_control` | the first team's RTC control (2025): its own seconds counter, match and interrupt; two marked one-line edits | the open SoC, under `RTC/rtc_control_v1core.v`; the present chip's second sensing peripheral, under `RTC/rtc_control_2nd.v` |
 | `RTC/rtc_control_v1core.v` | `rtc_control_2` | 2026: the control unit the first team's RTC control was designed to be driven by (period, re-arm, resets, clock-domain discipline, APB passthrough); no licensed block | the open SoC |
 | `FIFO/fifo_apb_adc.v` | `fifo_apb_adc` | the first team's FIFO (2025), with later fixes | both chips |
 | `Wrapper/adc_apb_wrapper_2nd.v`, `ADC/sar_adc_2nd.v` | `adc_apb_wrapper_2nd`, `sar_adc_2nd` | 8 Dec 2026: copies of `Wrapper/adc_apb_wrapper_rev1.v` and `ADC/sar_adc.v` under other module names, written by `Wrapper/mk_2nd.py` (never edited by hand) | the present chip's second sensing peripheral, when it is built with one (below) |
+| `RTC/rtc_control_2nd.v` | `rtc_control_2nd` | 8 Dec 2026: a copy of `RTC/rtc_control_v1core.v` under another module name, written by `Wrapper/mk_2nd.py` (never edited by hand) | the same: the second peripheral's RTC control, around the first team's `rtc_control` |
 | `Wrapper/sens_apb_split.v` | `sens_apb_split` | 8 Dec 2026: the block that lets two peripherals share the subsystem's APB port | the same |
+| `Dummy/dummy_amux.v`, `dummy_pll.v` | as named | the first team's stand-ins | both chips (no gates) |
 
 ## The second sensing peripheral
 
@@ -49,18 +51,35 @@ names, the macro of each converter, converter 1's own input pair, a parameter fo
 enables) and why copies are needed (a macro's cell cannot follow a parameter without renaming the instance
 the constraints and the physical flow know).
 
-**Change `ADC/sar_adc.v` or `Wrapper/adc_apb_wrapper_rev1.v`, then run `python3 Wrapper/mk_2nd.py`** and commit
-the copies with the change. `make verify` fails while a copy is stale (step `second_src`).
+**Its RTC is the first team's.** The second peripheral keeps time with the first team's RTC control of 2025
+(`RTC/rtc_control.v`, module `rtc_control`, the file as it is), driven by the control unit written for it
+(`RTC/rtc_control_v1core.v`, here under the module name `rtc_control_2nd`, since its own name is the first
+peripheral's RTC control's). The first peripheral keeps its RTC control and the licensed block, which is
+still instantiated once on the chip. One line of `Wrapper/mk_2nd.py` chooses (`RTC = "first_team"`; `"pl031"`
+gives the second peripheral the first's RTC control again). Both peripherals count the same 1 Hz tick, the
+one the first peripheral's `rtc_prescale` register sets; each has its own time, alarm period and polling
+switch. What firmware sees at the second peripheral's 0x200 to 0x21C, against the first's (same offsets and
+names): a time load (RTCLR) lands on the second tick after the write; RTCMR is read-only and shows the armed
+match (time + period - 1); RTCRIS and RTCMIS stay 1 for up to three ticks after an alarm is served or RTCICR
+is written, and RTCICR drops a held alarm; no identification registers; about 4 wait states per access. The
+tick must be at least 32 bus clock cycles long (`rtc_prescale` of 16 or more). Its clock-domain crossings and
+resets are described in the header of `RTC/rtc_control_v1core.v`.
+
+**Change `ADC/sar_adc.v`, `Wrapper/adc_apb_wrapper_rev1.v` or `RTC/rtc_control_v1core.v`, then run
+`python3 Wrapper/mk_2nd.py`** and commit the copies with the change. `make verify` fails while a copy is stale
+(step `second_src`).
 
 | Command | What it shows |
 |---|---|
 | `make -C Wrapper check2nd` | the copies in the tree are what `mk_2nd.py` writes from the sources |
-| `make -C Wrapper second` | both peripherals behind one APB port as the subsystem holds them, the first peripheral alone beside them (`Wrapper/sens_2nd_tb.sv`, 2ND-1..7): the second's reset values, that it does nothing until enabled, the address window, six converters on six inputs, the input pairs at the macros' pins, its own interrupt, its wait states reaching the bridge, and in every cycle of the run the first peripheral's state and bus answers equal to the first alone |
-| `make -C Wrapper second-neg` | the same bench on six changed designs (`Wrapper/second_neg.sh`): each must fail |
+| `make -C Wrapper second` | both peripherals behind one APB port as the subsystem holds them, the first peripheral alone beside them (`Wrapper/sens_2nd_tb.sv`, 2ND-1..8): the second's reset values, that it does nothing until enabled, the address window, six converters on six inputs, the input pairs at the macros' pins, its own interrupt, both peripherals' wait states reaching the bridge, its sampling on its own alarm (left alone: exactly one period apart), and in every cycle of the run the first peripheral's state and bus answers equal to the first alone |
+| `make -C Wrapper second-neg` | the same bench on seven changed designs (`Wrapper/second_neg.sh`): each must fail |
 | `make -C Wrapper multi2nd` | the multi-converter bench as it is, on the second peripheral's modules, with 1 and 2 converters: the same counts as `make -C Wrapper multi` |
 | `make -C Wrapper equiv2nd` | the first peripheral's wrapper and the second's side by side on the same inputs (the benches of `make -C Wrapper equiv`), with 1 and 2 converters: every output and 21 registers twice a cycle |
-| `make -C Wrapper lec2nd LEC=<Conformal lec>` | Conformal (`Wrapper/lec_2nd.sh`): the second's wrapper equivalent to the first's at its default parameters (its converters off at reset: the enable flops and nothing else differ); the second's ADC logic equivalent to the first's with both input pairs on the same nets, and with separate pairs different in converter 1's macro alone; with `SUB_GOLDEN` and `SUB_GENDEF` set, the subsystem without the second peripheral equivalent to the subsystem before it existed, and with it different only in what the bridge reads back and in the second's interrupt output (every input of the first peripheral unchanged) |
-| `Dummy/dummy_amux.v`, `dummy_pll.v` | as named | the first team's stand-ins | both chips (no gates) |
+| `make -C Wrapper aux2nd` | the control bits of the improved macros (`Wrapper/sens_2nd_aux_tb.sv`, AUX-1..7): the second peripheral as `mk_2nd.py` writes it with `sar_macro_z` and `sar_macro_g`, whatever its table says today, on cells of the bench's own. In every time step: `samplep` and `samplez` never high together, exactly one of them with `sample`, moving only when `sample` moves; a converter's selection and lift change only while it waits. A zero bit written and a trigger at once gives a zero conversion; written during a sampling it leaves that conversion alone; random writes under polling; a converter in reset does not hold the other up; a reset during a zero sampling |
+| `make -C Wrapper aux2nd-neg` | the same bench on six changed designs (`Wrapper/aux_neg.sh`): each must fail |
+| `make -C Wrapper acc2nd` | the peripheral's acceptance regression (`verif/acceptance`) on the second peripheral's modules (its wrapper under the first's module name, its ADC logic, its RTC control): the verdicts of the regression's `open` configuration, which has the same RTC, its four known differences included |
+| `make -C Wrapper lec2nd LEC=<Conformal lec>` | Conformal (`Wrapper/lec_2nd.sh`): the second's wrapper, as the script writes it with the first peripheral's macros and RTC, equivalent to the first's at its default parameters (its converters off at reset: the enable flops and nothing else differ); the RTC control's copy equivalent to `RTC/rtc_control_v1core.v`; the second's ADC logic equivalent to the first's with both input pairs on the same nets, and with separate pairs different in converter 1's macro alone; with `SUB_GOLDEN` and `SUB_GENDEF` set, the subsystem without the second peripheral equivalent to the subsystem before it existed, and with it different only in what the bridge reads back and in the second's interrupt output (every input of the first peripheral unchanged) |
 
 The file names of the first team's files were kept although the modules in them
 now carry today's names, so that `git blame` keeps their lines with their

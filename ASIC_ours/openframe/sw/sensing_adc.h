@@ -25,6 +25,27 @@
  *
  * Every function takes the peripheral's base address (SENSING_IP_REGS_BASE, 0x60000000, in the project's sensing
  * header). Costs, and the test that runs it: ./README.md ("sensing_adc.h").
+ *
+ * The second sensing peripheral (a chip built with OF_HARDEN_ADC2ND): the same register map at
+ * SENSING_ADC_2ND_BASE, so every function here and in sensing_trim.h works on it with that base. What differs:
+ *   - two converters, each on an input pair of its own (converter 0: pads 22/23, converter 1: pads 10/11);
+ *     adc_inst_num (0x120) reads 2, a sample has two lanes (bits 15:0), masks are 0x1, 0x2, 0x3;
+ *   - adc_inst_en (0x11C) resets to 0: nothing converts until sensing_adc_select(SENSING_ADC_2ND_BASE, mask).
+ *     Its polling resets on like the first's, so until then each poll ends in the conversion time-out
+ *     (status bit 6) and stores nothing: call sensing_adc_quiet() on it first, or enable its converters;
+ *   - its rtc_prescale register (0x22C) has no effect: the RTC tick of both peripherals is the first's;
+ *   - its RTC (0x200-0x21C) is the first team's RTC control, at the first peripheral's offsets and names. What
+ *     differs for firmware: a time load (RTCLR, 0x208) lands on the SECOND tick after the write (the fourth,
+ *     just after power-on); RTCMR (0x204) is read-only and shows the armed match, time + period - 1; RTCRIS
+ *     and RTCMIS (0x214, 0x218) stay 1 for up to three ticks after an alarm is served or RTCICR (0x21C) is
+ *     written, and RTCICR drops a held alarm; each access there takes about 4 wait states. The alarm period
+ *     (0x224) and the polling switch (0x228) work as the first's. Keep the FIRST peripheral's rtc_prescale
+ *     at 16 or more (a tick of at least 32 clock cycles) while this RTC is in use;
+ *   - its interrupt is interrupt 12 at the processor (the first's is 11);
+ *   - register 0x100 (SENSING_ADC_R_AUX; reset 0) holds the control bits of its improved macros, where a
+ *     build has them (SENSING_ADC_AUX_* below). A converter takes its bits only while it waits, and no
+ *     conversion starts before it has: write them, then convert; a conversion under way is not disturbed;
+ *   - a chip without it reads 0 everywhere in its window (adc_inst_num 0): sensing_adc_2nd_present().
  */
 #ifndef SENSING_ADC_H
 #define SENSING_ADC_H
@@ -35,6 +56,7 @@
 /* register offsets used here (the register map: agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v) */
 #define SENSING_ADC_R_STATUS     0x004u   /* [1:0] FIFO (0 empty), [3:2] ADC (0 idle) */
 #define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
+#define SENSING_ADC_R_AUX        0x100u   /* second peripheral: control bits of its improved macros */
 #define SENSING_ADC_R_TRIGGER    0x108u
 #define SENSING_ADC_R_CLKDIV     0x110u
 #define SENSING_ADC_R_SAMPLEDIV  0x114u
@@ -50,6 +72,24 @@
 #define SENSING_ADC_TIMEOUT      400000u  /* polls of the status register before a conversion is given up */
 
 #define SENSING_ADC_REG(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))
+
+#define SENSING_ADC_2ND_BASE     0x60001000u   /* the second sensing peripheral: 0x1000 above the first */
+
+/* The second peripheral's register 0x100. Which converter has which macro is the build's choice
+ * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
+ *   converter 0 as sar_macro_z: with ZERO0 set its conversions convert the vn input against itself, so the
+ *     code is the converter's own offset about mid-scale (vn must be where a normal conversion works);
+ *   converter 1 as sar_macro_g: LIFT1(n) lifts both top plates after sampling (n = 0 none, 1 a quarter of
+ *     vref, 2 or 3 half of it) for inputs near ground; discard one conversion after changing it, and
+ *     calibrate with 0. */
+#define SENSING_ADC_AUX_ZERO0    0x00000001u
+#define SENSING_ADC_AUX_LIFT1(n) (((uint32_t)(n) & 3u) << 8)
+
+/* 1 on a chip that has the second sensing peripheral (its adc_inst_num reads its converter count, 2). */
+static inline int sensing_adc_2nd_present(void)
+{
+    return SENSING_ADC_REG(SENSING_ADC_2ND_BASE, SENSING_ADC_R_INST_NUM) != 0u;
+}
 
 /* Polling off, the ADC idle, the FIFO empty. Returns the polling bit to give back to
  * sensing_adc_resume(). */

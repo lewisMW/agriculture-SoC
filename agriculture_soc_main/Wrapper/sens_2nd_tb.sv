@@ -36,7 +36,18 @@
 //   2ND-7  wait states pass the split: with the second peripheral polling on
 //          its own, reads of its RTC are stalled now and then (the RTC control
 //          is busy arming the next alarm); the bridge sees every one of those
-//          wait states, and the time read never runs backwards.
+//          wait states, and the time read never runs backwards. Meanwhile its
+//          own alarm goes on storing samples (never more than two RTC seconds
+//          apart under that traffic). The same for the first peripheral's wait
+//          states.
+//   2ND-8  left alone, the second peripheral samples on its own alarm: with a
+//          period of two RTC seconds and no bus traffic, a sample every two
+//          seconds exactly (after the one that a held alarm gives at once when
+//          polling is turned on), and nothing in the first peripheral (polling
+//          off).
+// RTC_FT = 1 when the second peripheral's RTC control is the first team's
+// (mk_2nd.py's RTC "first_team"; the makefile passes it): its time may then be
+// a few ticks apart from the first peripheral's, which is all that differs here.
 //   ALWAYS the first peripheral behind the split is the first peripheral
 //          alone: in every cycle of the whole run its registers, state machine,
 //          FIFO, ADC clock, results and interrupt equal u_ref's, and for every
@@ -50,7 +61,8 @@
 // =============================================================================
 module sens_2nd_tb #(
     parameter int          ADC_CLK_DIV = 4,
-    parameter logic [3:0]  EN_RESET    = 4'b0000   // the second peripheral's ADC_INST_EN_RESET
+    parameter logic [3:0]  EN_RESET    = 4'b0000,  // the second peripheral's ADC_INST_EN_RESET
+    parameter int          RTC_FT      = 0         // 1: its RTC control is the first team's
 );
     localparam logic [15:0] BASE2 = 16'h1000;
     localparam logic [15:0]
@@ -224,16 +236,30 @@ module sens_2nd_tb #(
         end
     end
     int unsigned n_push1 = 0, n_push2 = 0, n_irq_a = 0;
+    // the spacing of the second peripheral's pushes while gap_on (its polling: 2ND-7)
+    bit  gap_on = 1'b0;
+    int unsigned gap_n = 0, gap_skip = 0;       // pushes since gap_on; gaps left out at the start
+    time t_push2 = 0, gap_min = 0, gap_max = 0;
     always @(posedge PCLK) if (PRESETn) begin
         if (u_first.fifo_write_en)  n_push1++;
-        if (u_second.fifo_write_en) n_push2++;
+        if (u_second.fifo_write_en) begin
+            n_push2++;
+            if (gap_on) gap_n++;
+            if (gap_on && t_push2 != 0 && gap_n > 1 + gap_skip) begin
+                if (gap_min == 0 || $time - t_push2 < gap_min) gap_min = $time - t_push2;
+                if ($time - t_push2 > gap_max) gap_max = $time - t_push2;
+            end
+            t_push2 = gap_on ? $time : 0;
+        end
         if (IRQ_A) n_irq_a++;
     end
     // wait states: the second peripheral's own, and what the bridge sees in its window
-    int unsigned n_stall_b = 0, n_stall_bus = 0;
+    int unsigned n_stall_b = 0, n_stall_bus = 0, n_stall_a = 0, n_stall_bus_a = 0;
     always @(posedge PCLK) if (PRESETn) begin
         if (PSEL_B && PENABLE_B && !PREADY_B)            n_stall_b++;
         if (PSEL && PENABLE && in_window && !PREADY)     n_stall_bus++;
+        if (PSEL && PENABLE && !in_window && !PREADY_A)  n_stall_a++;
+        if (PSEL && PENABLE && !in_window && !PREADY)    n_stall_bus_a++;
     end
     // sar_clk periods, in ns
     time t_a = 0, per_a = 0, t_b = 0, per_b = 0;
@@ -341,7 +367,8 @@ module sens_2nd_tb #(
         rd(BASE2 + A_ALARM, r); rd(A_ALARM, r2);
         check(r == 32'h22 && r2 == 32'h11, $sformatf("2ND-3 after the writes elsewhere both are unchanged (0x%08h, 0x%08h)", r, r2));
         rd(BASE2 + A_RTCDR, r); rd(A_RTCDR, r2);
-        check(r == r2 && r != 0, $sformatf("2ND-3 each has a running RTC of its own on the one tick (0x%08h, 0x%08h)", r, r2));
+        check(r != 0 && r2 != 0 && (RTC_FT ? (absdiff(int'(r), int'(r2)) <= 4) : (r == r2)),
+              $sformatf("2ND-3 each has a running RTC of its own on the one tick (0x%08h, 0x%08h)", r, r2));
         wr(BASE2 + A_ALARM, 32'h5); wr(A_ALARM, 32'h5); wr(BASE2 + A_PLL, 32'h0); wr(A_PLL, 32'h0);
 
         // ---------------------------------------------------------- 2ND-4
@@ -446,6 +473,7 @@ module sens_2nd_tb #(
             logic [31:0] prev;
             int back = 0;
             wait_idle();
+            p2 = n_push2; t_push2 = 0; gap_min = 0; gap_max = 0; gap_n = 0; gap_skip = 0; gap_on = 1'b1;
             wr(BASE2 + A_ALARM, 32'h1); wr(BASE2 + A_RTCCTRL, 32'h1);     // it polls every RTC second
             prev = 0;
             for (int i = 0; i < 4000; i++) begin
@@ -455,13 +483,55 @@ module sens_2nd_tb #(
                 if ((i % 16) == 0) rd(BASE2 + A_MEAS_LO, r2);             // keep its FIFO from filling
             end
             wr(BASE2 + A_RTCCTRL, 32'h0); wr(BASE2 + A_ALARM, 32'h5);
+            gap_on = 1'b0;
+            $display("INFO 2ND-7 %0d samples from the second peripheral's own alarm meanwhile, %0d to %0d ns apart (an RTC second is 4000 ns here)",
+                     n_push2 - p2, gap_min, gap_max);
+            check(n_push2 - p2 >= 20, $sformatf("2ND-7 its own alarm goes on storing samples under that traffic (%0d samples)", n_push2 - p2));
+            check(gap_max <= 8000, $sformatf("2ND-7 never more than two RTC seconds apart (%0d ns at most)", gap_max));
             wait_idle();
             wr(BASE2 + A_FCLR, 32'h1); cyc(4);
             $display("INFO 2ND-7 %0d wait states of the second peripheral, %0d seen by the bridge, RTC time at the end %0d", n_stall_b, n_stall_bus, prev);
             check(n_stall_b > 0, $sformatf("2ND-7 the second peripheral stalled some RTC reads (%0d wait states)", n_stall_b));
             check(n_stall_bus == n_stall_b, $sformatf("2ND-7 the bridge saw each of them (%0d of %0d)", n_stall_bus, n_stall_b));
             check(back == 0 && prev > 2, $sformatf("2ND-7 the time read never ran backwards and advanced (%0d steps back, at %0d)", back, prev));
+            // the first peripheral's wait states, the same way
+            back = 0; prev = 0;
+            wr(A_ALARM, 32'h1); wr(A_RTCCTRL, 32'h1);
+            for (int i = 0; i < 4000; i++) begin
+                rd(A_RTCDR, r);
+                if (r < prev) back++;
+                prev = r;
+                if ((i % 16) == 0) rd(A_MEAS_LO, r2);
+            end
+            wr(A_RTCCTRL, 32'h0); wr(A_ALARM, 32'h5);
+            wait_idle();
+            wr(A_FCLR, 32'h1); cyc(4);
+            $display("INFO 2ND-7 %0d wait states of the first peripheral, %0d seen by the bridge", n_stall_a, n_stall_bus_a);
+            check(n_stall_a > 0 && n_stall_bus_a == n_stall_a,
+                  $sformatf("2ND-7 the first peripheral's wait states reach the bridge too (%0d of %0d)", n_stall_bus_a, n_stall_a));
+            check(back == 0 && prev > 2, "2ND-7 and its time read never ran backwards");
         end
+
+        // ---------------------------------------------------------- 2ND-8
+        $display("--- 2ND-8 left alone, the second peripheral samples every alarm period ---");
+        wait_idle();
+        wr(BASE2 + A_FCLR, 32'h1); wr(A_FCLR, 32'h1); cyc(4);
+        wr(BASE2 + A_ALARM, 32'h2);
+        cyc(3 * 400);                                   // (a changed period takes effect at a tick)
+        // (the alarm that came due while polling was off is served at once when it is turned
+        // on; the period then counts from the last tick: the first gap is left out)
+        p1 = n_push1; p2 = n_push2; t_push2 = 0; gap_min = 0; gap_max = 0; gap_n = 0; gap_skip = 1; gap_on = 1'b1;
+        wr(BASE2 + A_RTCCTRL, 32'h1);
+        cyc(14 * 400 + 200);                            // 14 RTC seconds, no bus traffic
+        wr(BASE2 + A_RTCCTRL, 32'h0);
+        gap_on = 1'b0;
+        $display("INFO 2ND-8 %0d samples in 14 RTC seconds at a period of 2, after the first two %0d to %0d ns apart", n_push2 - p2, gap_min, gap_max);
+        check(n_push2 - p2 >= 7 && n_push2 - p2 <= 9, $sformatf("2ND-8 a sample every two RTC seconds (%0d in 14 seconds)", n_push2 - p2));
+        check(gap_min == gap_max && gap_min >= 7980 && gap_max <= 8020,
+              $sformatf("2ND-8 exactly two RTC seconds apart, every time (%0d to %0d ns)", gap_min, gap_max));
+        check(n_push1 == p1, "2ND-8 nothing stored in the first peripheral meanwhile");
+        wait_idle();
+        wr(BASE2 + A_FCLR, 32'h1); wr(BASE2 + A_ALARM, 32'h5); cyc(4);
 
         // --------------------------------------------------------- summary
         cyc(20);

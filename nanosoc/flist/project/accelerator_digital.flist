@@ -40,6 +40,11 @@ $(ACCELERATOR_DIR)/FSM/wrapper_control.v
 $(ACCELERATOR_DIR)/RTC/rtc_control_2.v
 $(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_rev1.v
 
+// The flash read block of the OpenFrame chip (accelerator_subsystem's OF_HARDEN_XIP, which only the OpenFrame
+// wrapper sets; nothing else instantiates it) and the SPI controller inside it (PicoRV32's spimemio, ISC licence)
+$(ACCELERATOR_DIR)/../ASIC_ours/openframe/rtl/of_xip_flash.v
+$(ACCELERATOR_DIR)/../ASIC_ours/openframe/rtl/spimemio.v
+
 // PL031 RTC IP — rtc_control_2.v instantiates the PL031 `Rtc` module. Same IP the
 // standalone SoC uses; it lives under ARM_IP_LIBRARY_PATH, not ACCELERATOR_DIR.
 // The module sources are flat in .../rtc_pl031/verilog/rtl_source (siblings:

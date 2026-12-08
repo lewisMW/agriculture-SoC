@@ -8,6 +8,8 @@ change for it:
 
     ADC/sar_adc.v                     ->  ADC/sar_adc_2nd.v             module sar_adc_2nd
     Wrapper/adc_apb_wrapper_rev1.v    ->  Wrapper/adc_apb_wrapper_2nd.v module adc_apb_wrapper_2nd
+    RTC/rtc_control_v1core.v          ->  RTC/rtc_control_2nd.v         module rtc_control_2nd
+                                          (used only with RTC = "first_team", below)
 
 Why copies and not parameters of the one module: the macro of converter 0 is an
 instance at module level (u_afe). Its cell can follow a parameter only inside a
@@ -33,10 +35,14 @@ originals is therefore this list and nothing else:
   adc_apb_wrapper_2nd
     - the module name, and sar_adc_2nd in place of sar_adc;
     - a parameter ADC_INST_EN_RESET, the reset value of adc_inst_en (0x11C).
-      Its default, all ones, is the first peripheral's.
+      Its default, all ones, is the first peripheral's;
+    - its RTC control: RTC below;
+  rtc_control_2nd
+    - the module name (RTC/rtc_control_2.v and RTC/rtc_control_v1core.v both
+      declare rtc_control_2: the first peripheral keeps the first of them).
 
 Usage (from anywhere):
-    mk_2nd.py            write the two copies
+    mk_2nd.py            write the copies
     mk_2nd.py --check    write nothing; exit 1 if a copy in the tree is not
                          what this script would write (a source changed and
                          the copy was not made again, or a copy was edited).
@@ -53,9 +59,14 @@ a build directory, never into the tree:
     mk_2nd.py --dut <adc_apb_wrapper_2nd.v> <out>   the second's wrapper under the
                          module name the equivalence benches give their second
                          DUT (adc_apb_wrapper_rev1_dut)
-    mk_2nd.py --trial <cell 0>,<cell 1> <dir>   the two copies with these macros
-                         in place of KINDS, written into <dir>: to try a macro
-                         before the table below is changed
+    mk_2nd.py --as-first <adc_apb_wrapper_2nd.v> <out>   the second's wrapper under the
+                         first's module name (adc_apb_wrapper_rev2), for the
+                         acceptance regression, which builds a peripheral of
+                         that name
+    mk_2nd.py --trial <cell 0>,<cell 1>,<rtc> <dir>   the copies with these macros
+                         and this RTC in place of KINDS and RTC, written into
+                         <dir>: to try a choice before the tables below change
+    mk_2nd.py --rtc      print RTC (for the benches)
 """
 import re
 import os
@@ -74,35 +85,67 @@ KINDS = ("sar_macro_hv", "sar_macro_hv")
 # improved macro come from the second peripheral's own pll_control register
 # (0x100: 32 bits, read/write, reset 0, which otherwise drives only the
 # behavioural stand-in dummy_pll): converter 0 has its bits [1:0], converter 1
-# its bits [9:8]; they reach sar_adc_2nd as aux[1:0] and aux[3:2]. Static
-# levels: a program changes them only while the converter is idle. All 0 (the
+# its bits [9:8]; they reach sar_adc_2nd as aux[1:0] and aux[3:2]. All 0 (the
 # reset value): the macro behaves as sar_macro_hv.
+# A macro must not see its control change during a conversion, and a program
+# cannot know when a polled conversion runs. So the bits are not wired to the
+# macro: each converter TAKES its bits into flops of its own on the ADC clock
+# (sar_clk, the clock of the SAR state machine) and only on an edge where it
+# waits (sWait) and does not start; while a converter has not yet taken a
+# changed bit, no conversion of this peripheral starts (aux_hold: at most the
+# conversion under way and two sar_clk periods). A conversion triggered after
+# the bits were written therefore always runs with them, and none sees them
+# change.
 #   None    nothing more (sar_macro_hv, and sar_macro, the first peripheral's)
 #   "zero"  sar_macro_z, the zero on the input side: pins samplep and samplez.
-#           The lower bit of the converter's pair is "zero": samplep = sample &
-#           ~zero, samplez = sample & zero; sample itself goes to the macro as
-#           it is. With zero set a conversion converts the vn input against
-#           itself (0 V: the converter's own offset)
+#           The lower bit of the converter's pair is "zero". Two flops, selp
+#           and selz (reset 0; selp = ~zero, selz = zero once taken):
+#           samplep = sample & selp, samplez = sample & selz; sample itself
+#           goes to the macro as it is. With zero set a conversion converts
+#           the vn input against itself (0 V: the converter's own offset).
+#           samplep and samplez are never high together, not for a gate delay:
+#           the flops change only while sample is low and stays low
 #   "lift"  sar_macro_g, the common-mode lift: pins lift[1:0] = the converter's
-#           two bits
+#           two bits as taken (two flops, reset 00)
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_g": "lift"}
 
+# The RTC control of the second peripheral (its instance u_rtc). To change it:
+# change the name here, run this script, and commit the copies with it.
+#   "pl031"       the first peripheral's: module rtc_control_2 of
+#                 RTC/rtc_control_2.v, around the licensed RTC block
+#   "first_team"  the first team's own RTC of 2025, RTC/rtc_control.v (module
+#                 rtc_control, used as that file is), driven by its adapter
+#                 RTC/rtc_control_v1core.v. The adapter has rtc_control_2's
+#                 name, parameters and ports, so it is written here a second
+#                 time as module rtc_control_2nd (RTC/rtc_control_2nd.v) and
+#                 the second peripheral's wrapper instantiates that. No
+#                 licensed block in the second peripheral then. What a program
+#                 sees differently at 0x200 and up is in the adapter's header
+#                 (the match register read-only, a time load taking effect on
+#                 the second tick, the alarm flags lingering a tick, four wait
+#                 states an access).
+# RTC/rtc_control_2nd.v is written, checked and listed for synthesis whichever
+# is chosen, so that the choice is this one line.
+RTC = "first_team"
+RTC_MODULE = {"pl031": "rtc_control_2", "first_team": "rtc_control_2nd"}
 
-def notice(src, module, what):
+
+def notice(src, module, what, intro=None):
     lines = [
         "// -----------------------------------------------------------------------------",
         "// GENERATED FILE: do not edit. Written by agriculture_soc_main/Wrapper/mk_2nd.py",
         "// from agriculture_soc_main/%s; change that file or the script and run the" % src,
         "// script again (mk_2nd.py --check fails while this copy is stale).",
         "//",
+    ] + (intro or [
         "// Module %s: the logic of the SECOND sensing peripheral, which is the" % module,
         "// first one's line for line. The text below is the source's; what differs:",
-    ]
+    ])
     for item in what:              # one item: its first line, then its continuation lines
         lines += ["//   - " + item[0]] + ["//     " + more for more in item[1:]]
     lines += [
-        "// Everything the text below says of the first peripheral's module holds for",
-        "// this one, read with those differences.",
+        "// Everything the text below says of the source's module holds for this one,",
+        "// read with those differences.",
         "// -----------------------------------------------------------------------------",
         "",
     ]
@@ -197,27 +240,79 @@ def make_sar_adc():
             "                                // [3:2] converter 1's\n"
             ");\n", 1))
         what.append(["an input aux[3:0]: the control bits of the improved macros, [1:0] for",
-                     "converter 0's and [3:2] for converter 1's (0: as sar_macro_hv);"])
+                     "converter 0's and [3:2] for converter 1's (0: as sar_macro_hv). A converter",
+                     "takes its bits into flops on sar_clk only while it waits (sWait) and does",
+                     "not start, and no instance starts while a changed bit has not been taken",
+                     "(aux_hold in front of the barrier);"])
+        subs.append((
+            "    assign inst_go = {NADC{en}} & inst_act &\n",
+            "    // (second peripheral) aux_pend[i]: converter i has a control bit of its improved\n"
+            "    // macro that it has not taken yet (at the macros, below). No instance starts\n"
+            "    // meanwhile: the converter then stays in, or after its conversion returns to,\n"
+            "    // sWait, where it takes the bit on the next edge. An instance that is not\n"
+            "    // active does not hold the others up.\n"
+            "    wire [NADC-1:0] aux_pend;\n"
+            "    wire            aux_hold = |aux_pend;\n"
+            "    assign inst_go = {NADC{en & ~aux_hold}} & inst_act &\n", 1))
     for i, k, sample, head, ind in (
             (0, k0, "        .sample    (inst_sample[0]),\n", "`ifdef SAR_ADC_2ND_MIRROR_0\n", "    "),
             (1, k1, "                .sample    (inst_sample[1]),\n", "`ifdef SAR_ADC_2ND_MIRROR_1\n", "            ")):
+        if not (EXTRA[k0] or EXTRA[k1]):
+            break
+        # (these substitutions act on the text the list above has already made)
         if EXTRA[k] == "zero":
-            # (the two substitutions act on the text the list above has already made)
-            subs.append((head,
-                         "%s// %s: the zero on the input side. While this converter's zero bit is set\n"
-                         "%s// its sampling closes the switch from vn to the P input (samplez) in place\n"
-                         "%s// of the one from vp (samplep); sample itself is not gated.\n"
-                         "%swire afe%d_zero    = aux[%d];\n"
-                         "%swire afe%d_samplep = inst_sample[%d] & ~afe%d_zero;\n"
-                         "%swire afe%d_samplez = inst_sample[%d] &  afe%d_zero;\n" %
-                         (ind, k, ind, ind, ind, i, 2 * i, ind, i, i, i, ind, i, i, i) + head, 1))
-            subs.append((sample, sample +
-                         "%s    .samplep   (afe%d_samplep),\n%s    .samplez   (afe%d_samplez),\n" % (ind, i, ind, i), 1))
-            what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its" % (i, 2 * i),
-                         "zero bit (samplep = sample & ~zero, samplez = sample & zero);"])
+            t = ("// @K@: the zero on the input side. sample goes to the macro as it is; samplep\n"
+                 "// closes the switch from vp to the P input, samplez the one from vn (the zero).\n"
+                 "// Which of the two follows sample is held in two flops on sar_clk, sarlogic's\n"
+                 "// own clock: all three nets are launched by the same edge of the same clock,\n"
+                 "// the two new ones one gate after sample. The flops take the zero bit (aux[@B@],\n"
+                 "// a level from the clk domain, read on sar_clk like en and cal) only on an edge\n"
+                 "// where this converter waits (sWait); aux_hold keeps it from starting on that\n"
+                 "// edge while they differ from the bit. So they change only between two edges\n"
+                 "// at which sample is low, and samplep and samplez are never high together, not\n"
+                 "// for a gate delay either. Reset: both 0 (neither switch closes, and no start).\n"
+                 "reg  afe@I@_selp, afe@I@_selz;\n"
+                 "wire afe@I@_zero = aux[@B@];\n"
+                 "always @(posedge sar_clk or negedge rstn) begin\n"
+                 "    if (!rstn) begin\n"
+                 "        afe@I@_selp <= 1'b0;\n"
+                 "        afe@I@_selz <= 1'b0;\n"
+                 "    end else if (inst_wait[@I@]) begin\n"
+                 "        afe@I@_selp <= ~afe@I@_zero;\n"
+                 "        afe@I@_selz <=  afe@I@_zero;\n"
+                 "    end\n"
+                 "end\n"
+                 "assign aux_pend[@I@] = inst_act[@I@] & ((afe@I@_selz ^ afe@I@_zero) | ~(afe@I@_selp ^ afe@I@_zero));\n"
+                 "wire afe@I@_samplep = inst_sample[@I@] & afe@I@_selp;\n"
+                 "wire afe@I@_samplez = inst_sample[@I@] & afe@I@_selz;\n")
+            pins = "    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
+            what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its zero" % (i, 2 * i),
+                         "bit, taken into the flops afe%d_selp / afe%d_selz (samplep = sample & selp," % (i, i),
+                         "samplez = sample & selz; never both);"])
         elif EXTRA[k] == "lift":
-            subs.append((sample, sample + "%s    .lift      (aux[%d:%d]),\n" % (ind, 2 * i + 1, 2 * i), 1))
-            what.append(["converter %d's macro has the pins lift[1:0] = aux[%d:%d];" % (i, 2 * i + 1, 2 * i)])
+            t = ("// @K@: the common-mode lift. lift[1:0] must stand still during a conversion:\n"
+                 "// the macro gets the two bits (aux[@H@:@B@], levels from the clk domain, read on\n"
+                 "// sar_clk like en and cal) as this converter took them on an edge where it\n"
+                 "// waited (sWait); aux_hold keeps it from starting on that edge while they\n"
+                 "// differ from the bits. Reset: 00 (the macro is then sar_macro_hv).\n"
+                 "reg  [1:0] afe@I@_lift;\n"
+                 "always @(posedge sar_clk or negedge rstn) begin\n"
+                 "    if (!rstn)              afe@I@_lift <= 2'b00;\n"
+                 "    else if (inst_wait[@I@])  afe@I@_lift <= aux[@H@:@B@];\n"
+                 "end\n"
+                 "assign aux_pend[@I@] = inst_act[@I@] & (afe@I@_lift != aux[@H@:@B@]);\n")
+            pins = "    .lift      (afe@I@_lift),\n"
+            what.append(["converter %d's macro has the pins lift[1:0]: aux[%d:%d] as taken into the" % (i, 2 * i + 1, 2 * i),
+                         "flops afe%d_lift;" % i])
+        else:
+            t = "assign aux_pend[@I@] = 1'b0;   // @K@: no control bit\n"
+            pins = ""
+        t = "".join(ind + line + "\n" for line in t.split("\n")[:-1])
+        for a, b in (("@K@", k), ("@I@", str(i)), ("@B@", str(2 * i)), ("@H@", str(2 * i + 1))):
+            t = t.replace(a, b); pins = pins.replace(a, b)
+        subs.append((head, t + head, 1))
+        if pins:
+            subs.append((sample, sample + ind + pins, 1))
     with open(os.path.join(AGRI, src)) as f:
         text = f.read()
     return "ADC/sar_adc_2nd.v", notice(src, "sar_adc_2nd", what) + substitute(text, subs, src)
@@ -250,6 +345,13 @@ def make_wrapper():
         ["(with SAR_AMS defined the shim below still holds the first peripheral's",
          "sar_adc: the mixed-signal flow is not set up for this module.)"],
     ]
+    if RTC not in RTC_MODULE:
+        sys.exit("mk_2nd.py: RTC is %r (known: %s)" % (RTC, ", ".join(sorted(RTC_MODULE))))
+    if RTC == "first_team":
+        subs.append(("    rtc_control_2 #(\n", "    rtc_control_2nd #(\n", 1))
+        what.insert(2, ["its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first",
+                        "team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.",
+                        "At 0x200-0x21C a program sees that RTC's registers (the adapter's header);"])
     k0, k1 = kinds_checked()
     if EXTRA[k0] or EXTRA[k1]:
         subs.append(("        .vinp   (ADC_VINP),\n"
@@ -268,8 +370,26 @@ def make_wrapper():
     return "Wrapper/adc_apb_wrapper_2nd.v", notice(src, "adc_apb_wrapper_2nd", what) + substitute(text, subs, src)
 
 
+def make_rtc():
+    src = "RTC/rtc_control_v1core.v"
+    subs = [("module rtc_control_2 #(\n", "module rtc_control_2nd #(\n", 1)]
+    what = [
+        ["the module name: rtc_control_2nd. (RTC/rtc_control_2.v, the first peripheral's",
+         "RTC control, declares rtc_control_2 as well; this one is the second",
+         "peripheral's when mk_2nd.py's RTC is \"first_team\", and is not instantiated",
+         "otherwise.) The core it drives, rtc_control of RTC/rtc_control.v, is the first",
+         "team's file as it is."],
+    ]
+    with open(os.path.join(AGRI, src)) as f:
+        text = f.read()
+    intro = ["// Module rtc_control_2nd: the adapter of the first team's RTC (rtc_control,",
+             "// RTC/rtc_control.v) a second time, for the SECOND sensing peripheral. The text",
+             "// below is the source's; what differs:"]
+    return "RTC/rtc_control_2nd.v", notice(src, "rtc_control_2nd", what, intro) + substitute(text, subs, src)
+
+
 def bench_files():
-    """The --sva, --bench and --dut modes (see the usage)."""
+    """The --sva, --bench, --dut and --as-first modes (see the usage)."""
     mode, src, dst = sys.argv[1:4]
     with open(src) as f:
         text = f.read()
@@ -290,6 +410,8 @@ def bench_files():
         ], src)
     elif mode == "--dut":
         out = substitute(text, [("module adc_apb_wrapper_2nd #(\n", "module adc_apb_wrapper_rev1_dut #(\n", 1)], src)
+    elif mode == "--as-first":
+        out = substitute(text, [("module adc_apb_wrapper_2nd #(\n", "module adc_apb_wrapper_rev2 #(\n", 1)], src)
     else:
         sys.exit(__doc__)
     with open(dst, "w") as f:
@@ -297,27 +419,31 @@ def bench_files():
 
 
 def main():
-    global KINDS
-    if len(sys.argv) == 4 and sys.argv[1] in ("--sva", "--bench", "--dut"):
+    global KINDS, RTC
+    if len(sys.argv) == 4 and sys.argv[1] in ("--sva", "--bench", "--dut", "--as-first"):
         bench_files()
         return
+    if sys.argv[1:] == ["--rtc"]:
+        print(RTC)
+        return
     if len(sys.argv) == 4 and sys.argv[1] == "--trial":
-        # the two copies with other macros, written somewhere else (never into the tree)
-        KINDS = tuple(sys.argv[2].split(","))
-        if len(KINDS) != 2:
+        # the copies with other choices, written somewhere else (never into the tree)
+        choice = sys.argv[2].split(",")
+        if len(choice) != 3:
             sys.exit(__doc__)
+        KINDS, RTC = tuple(choice[:2]), choice[2]
         os.makedirs(sys.argv[3], exist_ok=True)
-        for name, text in (make_sar_adc(), make_wrapper()):
+        for name, text in (make_sar_adc(), make_wrapper(), make_rtc()):
             path = os.path.join(sys.argv[3], os.path.basename(name))
             with open(path, "w") as f:
                 f.write(text)
-            print("mk_2nd.py: wrote %s (trial: %s, %s)" % (path, KINDS[0], KINDS[1]))
+            print("mk_2nd.py: wrote %s (trial: %s, %s, %s)" % (path, KINDS[0], KINDS[1], RTC))
         return
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] and not check:
         sys.exit(__doc__)
     stale = 0
-    for name, text in (make_sar_adc(), make_wrapper()):
+    for name, text in (make_sar_adc(), make_wrapper(), make_rtc()):
         path = os.path.join(AGRI, name)
         if check:
             try:
@@ -336,7 +462,7 @@ def main():
             print("mk_2nd.py: wrote agriculture_soc_main/%s" % name)
     if check:
         # (the form the peripheral's sign-off script reads: a copy up to date passes, a stale one fails)
-        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (2 - stale, stale))
+        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (3 - stale, stale))
     sys.exit(1 if stale else 0)
 
 

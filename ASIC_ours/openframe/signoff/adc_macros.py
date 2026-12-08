@@ -10,10 +10,12 @@ config.tcl's adc_macro_file does): <macro>.lef, .gds, .cdl, .v, <macro>__<corner
 Which converters a build has (instances(), resolved as config.tcl resolves it):
   1. ADC_MACROS (environment), a space-separated list, if set: for a database built from
      another configuration;
-  2. else the build's own record, ../Cadence/outputs/of_adc_macros.txt, when it is there
-     (config.tcl writes its resolved list there in every flow stage: one line, converter
-     0 first). So a build made with OF_ADC_INSTANCES in the environment is checked
-     against what it was built as, not against the file's default;
+  2. else the build's own record, of_adc_macros.txt in the build's outputs directory
+     (OF_BUILD_OUTPUTS in the environment, which run_chain.sh sets to the outputs of the
+     build under check; else ../Cadence/outputs), when it is there (config.tcl writes its
+     resolved list there in every flow stage: one line, converter 0 first). So a build
+     made with OF_ADC_INSTANCES in the environment, or another build than this tree's, is
+     checked against what it was built as, not against this file's default;
   3. else config.tcl alone, as config.tcl resolves it: the first sensing peripheral's
      converters are the first `set adc_instances` names of adc_macros (1 to 4); with
      `set adc_2nd 1` (OF_ADC2ND in the environment) the second peripheral's two follow,
@@ -76,7 +78,14 @@ def _config_text():
 
 PERIPHERAL_MAX = 4      # converters the first sensing peripheral holds at most (see groups())
 SECOND = 2              # converters of the second sensing peripheral
-RESOLVED = os.path.join(HERE, "..", "Cadence", "outputs", "of_adc_macros.txt")
+
+
+def resolved_file():
+    """the build's record of its macro list: of_adc_macros.txt in the outputs directory of the
+    build under check (OF_BUILD_OUTPUTS in the environment, else this tree's Cadence/outputs)"""
+    return os.path.join(os.environ.get("OF_BUILD_OUTPUTS") or os.path.join(HERE, "..", "Cadence", "outputs"), "of_adc_macros.txt")
+
+
 SECOND_RTL = os.path.join(HERE, "..", "..", "..", "agriculture_soc_main", "ADC", "sar_adc_2nd.v")
 WRAPPER_RTL = os.path.join(HERE, "..", "rtl", "openframe_project_wrapper.v")
 _resolved = None
@@ -103,10 +112,11 @@ def _resolve():
     if env:
         _resolved = (env, "ADC_MACROS (environment)", grp(len(env)))
         return _resolved
-    if os.path.exists(RESOLVED):
-        names = open(RESOLVED).read().split()
+    if os.path.exists(resolved_file()):
+        names = open(resolved_file()).read().split()
         if names:
-            _resolved = (names, "the build's of_adc_macros.txt (config.tcl's resolved list)", grp(len(names)))
+            _resolved = (names, "the build's of_adc_macros.txt (config.tcl's resolved list%s)" % (
+                ", in OF_BUILD_OUTPUTS" if os.environ.get("OF_BUILD_OUTPUTS") else ""), grp(len(names)))
             return _resolved
     m = re.search(r"^set adc_macros\s+\{([^}]*)\}", cfg, re.M)
     if not m:

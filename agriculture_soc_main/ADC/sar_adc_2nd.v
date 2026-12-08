@@ -12,8 +12,8 @@
 //     SAR_ADC_MIRROR_<i> does not act here);
 //   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
 //     converter has an input pair of its own.
-// Everything the text below says of the first peripheral's module holds for
-// this one, read with those differences.
+// Everything the text below says of the source's module holds for this one,
+// read with those differences.
 // -----------------------------------------------------------------------------
 `timescale 1ns/1ps
 // -----------------------------------------------------------------------------

@@ -27,7 +27,7 @@
 # The second sensing peripheral (adc_apb_wrapper_2nd, sar_adc_2nd: copies of
 # adc_apb_wrapper_rev1.v and ../ADC/sar_adc.v written by mk_2nd.py):
 #   make check2nd   the two copies are what mk_2nd.py writes from the sources
-#   make second     2ND-1..6 (sens_2nd_tb): both peripherals behind one APB port
+#   make second     2ND-1..8 (sens_2nd_tb): both peripherals behind one APB port
 #                   (sens_apb_split) as the subsystem holds them, the first
 #                   peripheral alone beside them: reset values, off at reset,
 #                   the address window, six converters on six inputs, the input
@@ -41,6 +41,23 @@
 #                   converters: every output and 21 registers, twice a cycle
 #   make lec2nd     Conformal: the second peripheral's modules against the
 #                   first's (lec_2nd.sh; needs Conformal)
+#   make aux2nd     the control bits of the improved macros (sens_2nd_aux_tb):
+#                   the second peripheral as mk_2nd.py writes it with sar_macro_z
+#                   (the zero: samplep, samplez) and sar_macro_g (lift[1:0]),
+#                   whatever its KINDS says today, on cells of the bench's own:
+#                   the enables never high together, moving only with sample;
+#                   a bit is taken only while the converter waits, a start is
+#                   held until it is; make aux2nd-neg: six changed designs must
+#                   fail it (aux_neg.sh)
+#   make acc2nd     the peripheral's acceptance regression (../verif/acceptance)
+#                   on the second peripheral's modules: its wrapper under the
+#                   first's module name, its ADC logic and its RTC control, as
+#                   mk_2nd.py writes them with the tree's RTC choice and the first
+#                   peripheral's macro (the regression sets the macro model's
+#                   inputs by name; the macro is not what it tests). With the
+#                   first team's RTC the reference is the regression's "open"
+#                   configuration, which has that RTC: the same verdicts, known
+#                   differences included
 #
 #   make lec      Conformal RTL-to-RTL equivalence of adc_apb_wrapper_rev1.v
 #                 against adc_apb_wrapper_rev2.v (submodules black-boxed),
@@ -74,7 +91,13 @@ SEC_ADC   ?= $(AGRI)/ADC/sar_adc_2nd.v
 SEC_SPLIT ?= ./sens_apb_split.v
 SEC_TAG   ?= wrap_2nd
 SEC_G     ?=
-SEC_FILES  = $(SENS_DUT) $(SEC_WRAP) $(SEC_ADC) $(SEC_SPLIT)
+# its RTC control by mk_2nd.py's choice: with "first_team" the adapter's copy
+# and the first team's RTC (both built whichever is chosen, so that the choice
+# is one line; not listed twice when SENS_CFG=open has the RTC already)
+SEC_RTC   ?= $(AGRI)/RTC/rtc_control_2nd.v
+SEC_RTC_FILES = $(filter-out $(SENS_DUT),$(SEC_RTC) $(AGRI)/RTC/rtc_control.v)
+SEC_RTC_FT ?= $(if $(filter first_team,$(shell python3 ./mk_2nd.py --rtc)),1,0)
+SEC_FILES  = $(SENS_DUT) $(SEC_WRAP) $(SEC_ADC) $(SEC_SPLIT) $(SEC_RTC_FILES)
 
 SEEDS     ?= 10
 SEED_LIST  = $(shell seq 1 $(SEEDS))
@@ -83,7 +106,8 @@ ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
 .PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean \
-        check2nd second second-neg second-sva multi2nd equiv2nd lec2nd
+        check2nd second second-neg second-sva multi2nd equiv2nd lec2nd acc2nd \
+        aux2nd aux2nd-src aux2nd-run aux2nd-neg
 
 all:
 	$(call tb_run,wrap,adc_apb_wrapper_rev2_tb,$(DIR_FILES),$(RTC_INC) --trace,)
@@ -130,7 +154,7 @@ trim:
 	$(call tb_run,wrap_trim,sens_trim_tb,$(TRIM_FILES),$(RTC_INC) --assert,)
 
 # ---- the second sensing peripheral ---------------------------------------------
-# Pass: "=== MK-2ND: 2 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src).
+# Pass: "=== MK-2ND: 3 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src).
 check2nd:
 	python3 ./mk_2nd.py --check
 
@@ -142,7 +166,7 @@ second-sva:
 
 # Pass: "=== SENS-2ND: n PASSED, 0 FAILED ===".
 second: second-sva
-	$(call tb_run,$(SEC_TAG),sens_2nd_tb,./sens_2nd_tb.sv $(SEC_FILES) $(SVA_FILE) $(SEC_DIR)/sva_2nd.sv,$(RTC_INC) --assert $(SEC_G),)
+	$(call tb_run,$(SEC_TAG),sens_2nd_tb,./sens_2nd_tb.sv $(SEC_FILES) $(SVA_FILE) $(SEC_DIR)/sva_2nd.sv,$(RTC_INC) --assert -GRTC_FT=$(SEC_RTC_FT) $(SEC_G),)
 
 # Pass: "=== SENS-2ND-NEG: n of n changed designs FAILED the bench ===".
 second-neg: second-sva
@@ -159,12 +183,20 @@ multi2nd: second-sva
 # the second's (uut_x: adc_apb_wrapper_2nd under the name the equivalence benches
 # use) side by side, each with its own ADC module. Pass: "EQUIV: <n> comparisons,
 # 0 mismatches" in every run and "=== WRAP-EQUIV2ND: n PASSED, 0 FAILED ===".
+# What is compared is what mk_2nd.py writes with both converters sar_macro_hv
+# and the first peripheral's RTC control (its --trial output): with an improved
+# macro or the first team's RTC in the script's tables the copies in the tree
+# differ from the first peripheral by design, and their own benches prove that.
 EQ2_SEEDS ?= 1 2
 EQ2_OPS   ?= 20000
-EQ2_X     ?= $(SEC_WRAP)
+EQ2_X     ?= $(SEC_DIR)/base/adc_apb_wrapper_2nd.v
 EQ2_TAG   ?= eq2
 equiv2nd:
 	@mkdir -p $(SEC_DIR)
+	@python3 ./mk_2nd.py --trial sar_macro_hv,sar_macro_hv,pl031 $(SEC_DIR)/base > /dev/null
+	@cmp -s $(SEC_DIR)/base/adc_apb_wrapper_2nd.v $(SEC_WRAP) && cmp -s $(SEC_DIR)/base/sar_adc_2nd.v $(SEC_ADC) \
+	    && echo "(equiv2nd: the copies in the tree are that output: they are what is compared)" \
+	    || echo "(equiv2nd: the copies in the tree have another macro or RTC: compared is the script's output with sar_macro_hv twice and the first peripheral's RTC)"
 	@python3 ./mk_2nd.py --dut $(EQ2_X) $(SEC_DIR)/$(EQ2_TAG)_dut.v
 	python3 equiv/mk_dual.py ./adc_apb_wrapper_rev2_tb.v $(SEC_DIR)/eq_dir_tb.v
 	python3 equiv/mk_dual.py ./adc_apb_wrapper_rand_tb.v $(SEC_DIR)/eq_rand_tb.v
@@ -173,6 +205,41 @@ equiv2nd:
 	$(call eq2_run,$(EQ2_TAG)_long,equiv_long_tb,equiv/equiv_long_tb.sv,)
 	$(call eq2_run,$(EQ2_TAG)_long16n2,equiv_long_tb,equiv/equiv_long_tb.sv,-GADDR_WIDTH=16 -GN=2)
 	@bash ./equiv2nd_run.sh "$(SEC_DIR)" "$(EQ2_TAG)" "$(EQ2_OPS)" $(EQ2_SEEDS)
+
+# The improved macros' control bits. aux2nd-src writes the second peripheral with
+# both improved macros into the build directory (mk_2nd.py --trial) and gives the
+# two cells the names of the bench's own (aux_cell_z, aux_cell_g: the pins, and
+# the core's model behind them), so the bench needs no model of either macro.
+AUX_DIR  = $(SEC_DIR)/aux
+AUX_ADC ?= $(AUX_DIR)/sar_adc_2nd_cells.v
+AUX_TAG ?= wrap_aux2nd
+AUX_RTC  = $(if $(filter 1,$(SEC_RTC_FT)),$(AUX_DIR)/src/rtc_control_2nd.v $(filter-out $(SENS_DUT),$(AGRI)/RTC/rtc_control.v))
+aux2nd-src:
+	@mkdir -p $(AUX_DIR)/src
+	@python3 ./mk_2nd.py --trial sar_macro_z,sar_macro_g,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(AUX_DIR)/src > /dev/null
+	@sed 's/\bsar_macro_z\b/aux_cell_z/g;s/\bsar_macro_g\b/aux_cell_g/g' $(AUX_DIR)/src/sar_adc_2nd.v > $(AUX_DIR)/sar_adc_2nd_cells.v
+
+aux2nd-run:
+	$(call tb_run,$(AUX_TAG),sens_2nd_aux_tb,./sens_2nd_aux_tb.sv $(SENS_DUT) $(AUX_DIR)/src/adc_apb_wrapper_2nd.v $(AUX_ADC) $(AUX_RTC),$(RTC_INC) --assert,)
+
+aux2nd: aux2nd-src aux2nd-run
+
+# Pass: "=== SENS-2ND-AUX-NEG: n of n changed designs FAILED the bench ===".
+aux2nd-neg: aux2nd-src
+	@bash ./aux_neg.sh "$(MAKE)" "$(abspath $(AUX_DIR))/neg" "$(abspath $(AUX_DIR))/sar_adc_2nd_cells.v"
+
+# Pass: the regression's own last line, "ACCEPTANCE second: ... 0 failed, 0 skipped of <n>",
+# with the counts of "acceptance.sh <tree> --config open" (first team's RTC) or
+# "--config present" (the first peripheral's RTC).
+ACC_JOBS ?= 2
+acc2nd:
+	@mkdir -p $(SEC_DIR)/acc_src
+	@python3 ./mk_2nd.py --trial sar_macro,sar_macro,$(if $(filter 1,$(SEC_RTC_FT)),first_team,pl031) $(SEC_DIR)/acc_src > /dev/null
+	@python3 ./mk_2nd.py --as-first $(SEC_DIR)/acc_src/adc_apb_wrapper_2nd.v $(SEC_DIR)/acc_wrap.v
+	bash $(VERIF)acceptance/acceptance.sh $(abspath $(AGRI)/..) --config $(if $(filter 1,$(SEC_RTC_FT)),open,present) \
+	    --wrap $(abspath $(SEC_DIR))/acc_wrap.v --add $(abspath $(SEC_DIR))/acc_src/sar_adc_2nd.v \
+	    $(if $(filter 1,$(SEC_RTC_FT)),--add $(abspath $(SEC_DIR))/acc_src/rtc_control_2nd.v) \
+	    --run $(abspath $(SEC_DIR))/acc --label second --jobs $(ACC_JOBS) --clean
 
 lec2nd:
 	@mkdir -p $(SEC_DIR)/lec
@@ -205,7 +272,7 @@ LEC_NUMS   ?= 1 2 4
 define eq2_run
 	@mkdir -p $(SEC_DIR)
 	( $(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) $(4) -I$(CURDIR)/equiv --Mdir $(SEC_DIR)/obj_$(1) \
-	    --top $(2) -o V$(1) $(3) $(SEC_DIR)/$(EQ2_TAG)_dut.v $(SENS_DUT) $(SEC_ADC) ) > build_$(1).log 2>&1 || { echo "BUILD FAILED: $(1), see build_$(1).log"; false; }
+	    --top $(2) -o V$(1) $(3) $(SEC_DIR)/$(EQ2_TAG)_dut.v $(SENS_DUT) $(SEC_DIR)/base/sar_adc_2nd.v ) > build_$(1).log 2>&1 || { echo "BUILD FAILED: $(1), see build_$(1).log"; false; }
 endef
 
 # like tb_run, but the build log is not printed (it may quote licensed sources)

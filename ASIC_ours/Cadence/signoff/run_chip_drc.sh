@@ -9,7 +9,8 @@
 #   --dp N           Pegasus threads (default 8)
 #   --max-results N  results kept per rule in the ASCII database (default
 #                    5000); the summary still counts every result
-#   --min-free-gb G  wait until `free -g` shows G GB available before
+#   --min-free-gb G  (or DRC_MIN_FREE_GB=G in the environment, which also reaches the
+#                    DRC that run_fill.sh starts) wait until `free -g` shows G GB available before
 #                    launching (default 20: the run needs ~10 GB and 8 GB
 #                    must stay free for everyone else)
 #
@@ -34,7 +35,7 @@ SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die(){ echo "ERROR: $*" >&2; exit 2; }
 usage(){ sed -n '2,32p' "$0"; exit "${1:-0}"; }
 
-GDS=""; TOP=""; OUT=""; DP=8; MAXRES=5000; MINFREE=20; CLASSIFY=1
+GDS=""; TOP=""; OUT=""; DP=8; MAXRES=5000; MINFREE="${DRC_MIN_FREE_GB:-20}"; CLASSIFY=1
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage 0;;

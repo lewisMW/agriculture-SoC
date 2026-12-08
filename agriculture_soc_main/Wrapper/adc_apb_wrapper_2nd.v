@@ -10,10 +10,13 @@
 //     for converter i;
 //   - the parameter ADC_INST_EN_RESET: the reset value of adc_inst_en (0x11C).
 //     Its default, all ones, is the first peripheral's reset value;
+//   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
+//     team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.
+//     At 0x200-0x21C a program sees that RTC's registers (the adapter's header);
 //   - (with SAR_AMS defined the shim below still holds the first peripheral's
 //     sar_adc: the mixed-signal flow is not set up for this module.)
-// Everything the text below says of the first peripheral's module holds for
-// this one, read with those differences.
+// Everything the text below says of the source's module holds for this one,
+// read with those differences.
 // -----------------------------------------------------------------------------
 `timescale 1ns/1ps
 // Module inspired by fpu_apb_wrapper.v
@@ -854,7 +857,7 @@ dummy_pll pll(
         .err_adc_timeout(err_adc_timeout)
     );
 
-    rtc_control_2 #(
+    rtc_control_2nd #(
         .DATA_WIDTH(32),
         .ADDR_WIDTH(12)
     ) u_rtc (

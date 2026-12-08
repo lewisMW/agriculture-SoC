@@ -2,7 +2,7 @@
 """block_census.py -- which hard blocks does this build's netlist hold, and are they the
 ones the configuration names? A statement of what was built, at the head of the chain.
 
-  block_census.py <netlist.v> [<cell>=<n> ...]
+  block_census.py <netlist.v> [--records <outputs dir> | --no-records] [<cell>=<n> ...]
 
 <netlist.v>: the layout's netlist (run_stream_out.sh's <top>.pg.flat.v, or any flat or
 top-level netlist that instantiates the blocks by their cell names).
@@ -14,11 +14,17 @@ Counts the instances of every memory block (DFFRAM<w>x<b>, RAM<n>) and ADC macro
     the sensing peripheral instances found (adc_macros.py peripherals: <peripheral>u_adc/
     u_afe is its converter 0, g_adc[i].u_afe its converter i), the first peripheral's
     first; the peripherals and their converters are printed;
-  - every <cell>=<n> given: exactly n instances of that cell (n = 0: none). For a build
-    whose memory arrangement is known, e.g. DFFRAM128x32=4 DFFRAM256x32=0 for the data
-    memory on two 128-word blocks. Without any, the memory blocks are listed, not judged
-    (their words are added up, so that a memory that fell back to another arrangement
-    shows in the line).
+  - the memories to be the ones the BUILD'S OWN RECORDS give (build_config.py: the address
+    widths of of_mem_config.vh in the build's outputs directory and the switches of the
+    build tree's sl_sram_dffram.v), region by region: the instruction memory, the data
+    memory and the two expansion RAMs each hold exactly the blocks of their arrangement
+    and, for a memory or part of one built from flip-flops, 32 flops per word in its
+    array (up to 64 more: its address register) and none otherwise; no memory block
+    outside the four regions. So a memory that fell back to a block, to flip-flops or to
+    its other arrangement fails. The outputs directory is --records <dir>, else
+    OF_BUILD_OUTPUTS (run_chain.sh sets it), else ../Cadence/outputs. --no-records: not
+    judged against records (a netlist that is no build's, e.g. a stand-in);
+  - every <cell>=<n> given as well: exactly n instances of that cell (n = 0: none);
   - the sensing peripherals found to hold the converters the configuration gives each
     (adc_macros.py groups: four in the first; with six converters two in the second).
 Prints the blocks, the standard-cell flops (scan and plain), and the round's features as
@@ -35,6 +41,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adc_macros  # noqa: E402
+import build_config  # noqa: E402
 
 MEM = re.compile(r"^(DFFRAM(\d+)x(\d+)\w*|RAM(\d+))$")
 ADC = re.compile(r"^(sar_macro|sar_afe)\w*$")
@@ -44,14 +51,22 @@ def main(argv):
     if not argv:
         sys.exit(__doc__)
     net = argv[0]
-    want = {}
-    for a in argv[1:]:
-        c, n = a.split("=", 1)
-        want[c] = int(n)
+    want, records, rest = {}, "", list(argv[1:])
+    while rest:
+        a = rest.pop(0)
+        if a == "--no-records":
+            records = None
+        elif a == "--records" and rest:
+            records = rest.pop(0)
+            os.environ["OF_BUILD_OUTPUTS"] = records    # (adc_macros.py: the same build's macro list)
+        else:
+            c, n = a.split("=", 1)
+            want[c] = int(n)
     blocks = collections.OrderedDict()      # cell -> [instance names]
     nsff = nff = 0
     feat = collections.Counter()            # feature -> flops
     ffmem = collections.Counter()           # memory instance -> flops of its flip-flop array
+    fftag = collections.Counter()           # memory region (build_config.REGIONS' tag) -> those flops
     flop = re.compile(r"^\s*sky130_fd_sc_hd__(s?)d(f|lx|lr|lclk)\w*\s+(\\\S+|\S+)")
     ffm = re.compile(r"u_region_(\w+?)_u_\w+?_u_sram[_/]g_\w+\.(u_ff(?:_lo|_hi)?)[_/.]")
     ncg = 0
@@ -75,6 +90,9 @@ def main(argv):
                     fm = ffm.search(name)
                     if fm:
                         ffmem["%s.%s" % (fm.group(1), fm.group(2))] += 1
+                        for _, _, tag in build_config.REGIONS:
+                            if tag in name:
+                                fftag[tag] += 1
                 continue
             m = pat.match(line)
             if m and (MEM.match(m.group(1)) or ADC.match(m.group(1))):
@@ -123,8 +141,42 @@ def main(argv):
         print("expected %s x%d: found %d: %s" % (cell, n, have, "ok" if ok else "FAIL"))
         if not ok:
             fails.append("%s: %d instance(s), %d expected" % (cell, have, n))
-    if not want:
-        print("memory blocks: no expectation given (<cell>=<n>): listed, not judged")
+    # the memories against the build's own records, region by region
+    if records is None:
+        print("memories: not judged against a build's records (--no-records)%s" % ("" if want else ": listed, not judged"))
+    else:
+        outs = build_config.outputs_dir(records or None)
+        try:
+            aw, sw, src = build_config.memory_records(outs)
+            plan = build_config.memory_plan(aw, sw)
+        except build_config.Bad as e:
+            plan = None
+            fails.append("the build's memory records: %s" % e)
+        if plan is not None:
+            print("memories expected, from the build's records (%s):" % "; ".join(src))
+            seen = set()
+            for region, tag, blk, ffw in plan:
+                found = collections.Counter()
+                for cell, insts in blocks.items():
+                    if MEM.match(cell):
+                        for i in insts:
+                            if tag in i:
+                                found[cell] += 1
+                                seen.add(i)
+                nff_r = fftag.get(tag, 0)
+                okb = dict(found) == blk
+                okf = (nff_r == 0) if ffw == 0 else (32 * ffw <= nff_r <= 32 * ffw + build_config.FF_SLACK)
+                exp = " + ".join(["%s x%d" % kv for kv in sorted(blk.items())] + (["flip-flops for %d words" % ffw] if ffw else [])) or "nothing"
+                got = " + ".join(["%s x%d" % kv for kv in sorted(found.items())] + (["%d flops in a flip-flop array" % nff_r] if nff_r else [])) or "nothing"
+                print("  %-18s expected %s; found %s: %s" % (region + ":", exp, got, "ok" if okb and okf else "FAIL"))
+                if not okb:
+                    fails.append("%s: its blocks are %s, the build's records give %s" % (region, " + ".join("%s x%d" % kv for kv in sorted(found.items())) or "none", " + ".join("%s x%d" % kv for kv in sorted(blk.items())) or "none"))
+                if not okf:
+                    fails.append("%s: %d flops in a flip-flop array, %s expected" % (region, nff_r, "none" if ffw == 0 else "%d to %d (%d words)" % (32 * ffw, 32 * ffw + build_config.FF_SLACK, ffw)))
+            stray = [i for cell, insts in blocks.items() if MEM.match(cell) for i in insts if i not in seen]
+            if stray:
+                fails.append("memory block(s) outside the four memory regions: %s" % "; ".join(stray))
+            print("  in all: %s" % " ".join("%s=%d" % kv for kv in build_config.totals(plan).items()))
     for f in fails:
         print("FAIL: %s" % f)
     print("CENSUS: %s (%d ADC macro(s), %d memory block(s), %d failure(s))" % (

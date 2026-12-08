@@ -119,18 +119,19 @@ run() {        # <name> <golden files> <revised files> <expect: eq | neq:<count>
 }
 
 # What is compared with the first peripheral is what mk_2nd.py writes with both
-# converters sar_macro_hv (its --trial output, in the work directory). While
-# KINDS in the script is that, these are the copies in the tree, byte for byte
-# (checked here). With an improved macro in KINDS the tree's copies have that
-# macro's extra pins and control bits on top, which no comparison with the
-# first peripheral can cover: this script then says so, and their proof is the
-# simulation of those pins.
-python3 "$HERE/mk_2nd.py" --trial sar_macro_hv,sar_macro_hv "$W/base" > /dev/null || { echo "lec_2nd.sh: mk_2nd.py --trial failed"; exit 2; }
+# converters sar_macro_hv and the first peripheral's RTC control (its --trial
+# output, in the work directory). While the script's tables say that, these are
+# the copies in the tree, byte for byte (checked here). With an improved macro
+# or the first team's RTC in the tables the tree's copies differ from the first
+# peripheral by design (the macro's extra pins and control bits, another RTC
+# control), which no comparison with the first peripheral can cover: this
+# script then says so, and their proof is in simulation.
+python3 "$HERE/mk_2nd.py" --trial sar_macro_hv,sar_macro_hv,pl031 "$W/base" > /dev/null || { echo "lec_2nd.sh: mk_2nd.py --trial failed"; exit 2; }
 REV1="$HERE/adc_apb_wrapper_rev1.v"; SEC="$W/base/adc_apb_wrapper_2nd.v"; SEC_TREE="$HERE/adc_apb_wrapper_2nd.v"
 if cmp -s "$SEC" "$SEC_TREE" && cmp -s "$W/base/sar_adc_2nd.v" "$AGRI/ADC/sar_adc_2nd.v"; then
-    echo "(the copies in the tree are the script's output with both converters sar_macro_hv: they are what is compared)"
+    echo "(the copies in the tree are the script's output with both converters sar_macro_hv and the first peripheral's RTC: they are what is compared)"
 else
-    echo "(the copies in the tree have an improved macro: compared below is the script's output with both converters sar_macro_hv)"
+    echo "(the copies in the tree have another macro or RTC: compared below is the script's output with both converters sar_macro_hv and the first peripheral's RTC)"
 fi
 for cfg in 1:12 2:12 2:16; do
     n="${cfg%%:*}"; aw="${cfg##*:}"
@@ -230,6 +231,34 @@ if [ -n "${SUB_GOLDEN:-}" ] && [ -n "${SUB_GENDEF:-}" ]; then
              "subsystem with ADC2ND = 1: only the bridge's read-back and EXP_IRQ[1] differ, the first peripheral's inputs do not"; fi
 else
     echo "(subsystem not compared: set SUB_GOLDEN to accelerator_subsystem.v as it was before the second peripheral, and SUB_GENDEF)"
+fi
+
+# ---- the adapter of the first team's RTC, its copy against the original ----------
+# RTC/rtc_control_2nd.v (module rtc_control_2nd) against RTC/rtc_control_v1core.v
+# (module rtc_control_2), the first team's RTC (RTC/rtc_control.v) read on both
+# sides: every output and flop EQUIVALENT (the copy differs in its name alone).
+RTCG="$AGRI/RTC/rtc_control_v1core.v"; RTCR="$AGRI/RTC/rtc_control_2nd.v"; RTCC="$AGRI/RTC/rtc_control.v"
+{   echo "set log file lec_rtc_adapter.log -replace"
+    echo "read design -verilog2k -golden $RTCG $RTCC"
+    echo "read design -verilog2k -revised $RTCR $RTCC"
+    echo "set root module rtc_control_2 -golden"
+    echo "set root module rtc_control_2nd -revised"
+    echo "set mapping method -unreach"
+    echo "set system mode lec"
+    echo "report unmapped points -summary"
+    echo "add compared points -all"
+    echo "compare"
+    echo "report compare data -summary"
+    echo "exit -force"; } > lec_rtc_adapter.do
+: > lec_rtc_adapter.log
+"$LEC" -XL -nogui -dofile lec_rtc_adapter.do > lec_rtc_adapter.out 2>&1
+s="$(awk '/^\/\/ Command: report compare data -summary/{p=1; next} /^\/\/ Command:/{p=0} p' lec_rtc_adapter.log \
+     | grep -E '^(Equivalent|Non-equivalent|Abort|Not-compared|Inverted-equivalent)' | tr -s ' ' | tr '\n' ';')"
+if [ -n "$s" ] && ! echo "$s" | tr ';' '\n' | grep -v '^$' | grep -qv '^Equivalent ' &&
+   ! grep -q 'unmapped key points which will not be compared' lec_rtc_adapter.log; then
+    np=$((np+1)); echo "rtc_adapter (the adapter's copy rtc_control_2nd against rtc_control_2 of rtc_control_v1core.v): as expected: $s"
+else
+    nf=$((nf+1)); echo "rtc_adapter (the adapter's copy against the original): NOT as expected: ${s:-no result, see $W/lec_rtc_adapter.out}"
 fi
 
 echo "=== LEC-2ND: $np PASSED, $nf FAILED ==="

@@ -29,6 +29,14 @@
 //        without the ROM (halt, load the image at 0, write 0 to REMAP at
 //        0x4001F000, set SP and PC from the image's first two words, resume).
 //        The SWD path itself is not simulated.
+//   +OF_XIP_HANDOVER
+//        (RTL only) the flash read block's hand-over bit (rtl/of_xip_flash.v) is
+//        set as the system reset ends: the probe's write of 0x58495001 to
+//        0x78000000 before it starts a program that runs straight from the
+//        flash. With +OF_ROMLESS and the program's stack pointer and entry in
+//        the instruction memory's first two words (run_gl_sim.sh FLASH=xip)
+//        that is the probe's start of such a program: register, stack pointer,
+//        program counter.
 // =====================================================================
 `timescale 1ns/1ps
 `ifndef OF_GL_PATHS_VH
@@ -128,6 +136,16 @@ module of_dead_mem;
     end
 `endif
   end
+`ifdef OF_RTL_SIM
+`define ODM_ACC `ODM_CHIP.u_openframe.u_nanosoc_chip.u_system.u_ss_expansion.u_region_exp.u_ss_accelerator
+  initial if ($test$plusargs("OF_XIP_HANDOVER")) begin
+    @(posedge `ODM_ACC.HRESETn);
+    force `ODM_ACC.g_xip.u_xip_flash.en = 1'b1;
+    repeat (2) @(posedge `ODM_ACC.HCLK);
+    release `ODM_ACC.g_xip.u_xip_flash.en;
+    $display("[DEADMEM] the flash's pads handed to the flash read block at %0t, as a probe's write does", $time);
+  end
+`endif
   // what the boot ROM did with the flash, for the dead-memory verdicts
   final $display("[DEADMEM] at the end: the flash was read %0d times", `ODM_CHIP.u_flash.reads);
 endmodule
