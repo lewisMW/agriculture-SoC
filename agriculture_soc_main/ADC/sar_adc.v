@@ -82,7 +82,8 @@
 //   cal[i]      instance i's next conversion is a calibration (42 sar_clk
 //               instead of 10).
 //   result      instance i's result in bits 8*i+7:8*i.
-//   valid       all active instances have valid high (0 if none is active).
+//   valid       all active instances have valid high from a conversion they
+//               sampled since they last became active (0 if none is active).
 //   sample      (to the divider) any active instance is sampling.
 //   Barrier     an instance's en is held low unless every active instance is
 //               where it is: all in sWait, or all in sDone (sarlogic reads en
@@ -285,7 +286,20 @@ module sar_adc #(
     wire           all_done = &(inst_done | ~inst_act);
     assign inst_go = {NADC{en}} & inst_act &
                      ((inst_wait & {NADC{all_wait}}) | (inst_done & {NADC{all_done}}));
-    assign valid   = (|inst_act) & (&(inst_valid | ~inst_act));
+    // inst_fresh[i]: instance i has sampled since it last became active. An
+    // instance that was disabled (inst_en) keeps valid and its last result in
+    // sWait; enabled again while a capture waits, it would count as valid with
+    // that old result, and when the others finished, the capture would store
+    // the old result in its lane. Counted only once fresh, it joins the
+    // others' next conversion and its lane is new. inst_act is a
+    // clk-domain level, read here on sar_clk like srst and en (half a clk
+    // period). One flop per instance.
+    reg  [NADC-1:0] inst_fresh;
+    always @(posedge sar_clk or negedge rstn) begin
+        if (!rstn) inst_fresh <= {NADC{1'b0}};
+        else       inst_fresh <= inst_act & (inst_fresh | inst_sample);
+    end
+    assign valid   = (|inst_act) & (&((inst_valid & inst_fresh) | ~inst_act));
     assign sample  = |(inst_sample & inst_act);
     genvar g;
     generate
