@@ -14,6 +14,11 @@
 //        part of a memory keep working, which is the point of them. A block
 //        the design does not have (its path macro is not defined: that part
 //        of the memory is flip-flops) is reported as absent, not killed;
+//   +OF_STUCK31_DMEM, +OF_STUCK31_DLO, +OF_STUCK31_DHI
+//        bit 31 of that data-memory block's read data is held at 0 from time 0
+//        (the rest works): a fault a program survives (its stack holds no word
+//        with that bit set) and a memory test must find. The negative control
+//        of of_mem_test's data-memory ranges;
 //   +OF_ROMLESS
 //        the remap control is held at 0 from time 0, so that the processor
 //        takes its stack pointer and first instruction from the image in the
@@ -83,6 +88,24 @@ module of_dead_mem;
       $display("[DEADMEM] ABSENT: the expansion RAMs have no block (flip-flops)");
 `endif
     end
+`ifdef OF_DMEM
+    if ($test$plusargs("OF_STUCK31_DMEM")) begin
+      force `ODM_CHIP.`OF_DMEM .Do0[31] = 1'b0;
+      $display("[DEADMEM] bit 31 of the data memory's read data is stuck at 0");
+    end
+`endif
+`ifdef OF_DMEM_LO
+    if ($test$plusargs("OF_STUCK31_DLO")) begin
+      force `ODM_CHIP.`OF_DMEM_LO .Do0[31] = 1'b0;
+      $display("[DEADMEM] bit 31 of the data memory's lower block's read data is stuck at 0");
+    end
+`endif
+`ifdef OF_DMEM_HI
+    if ($test$plusargs("OF_STUCK31_DHI")) begin
+      force `ODM_CHIP.`OF_DMEM_HI .Do0[31] = 1'b0;
+      $display("[DEADMEM] bit 31 of the data memory's upper block's read data is stuck at 0");
+    end
+`endif
 `ifdef OF_RTL_SIM
     // (an RTL name: a netlist has no such hierarchy, and run_board_sim.sh asks for RTL=1)
     if ($test$plusargs("OF_ROMLESS")) begin
