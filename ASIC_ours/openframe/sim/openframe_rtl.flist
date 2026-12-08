@@ -11,6 +11,10 @@
 +incdir+$(SOCLABS_PROJECT_DIR)/system/src/defines
 +incdir+$(OPENFRAME_GL_RUN)
 
+// first of all sources: the processor's instruction trace of the testbench set-up
+// (tarmac1.log) is off unless run_gl_sim.sh is given TARMAC=1 (of_no_tarmac.v says why)
+$(OPENFRAME_DIR)/sim/of_no_tarmac.v
+
 // SoC Labs gate-level testbench (no references into the design's hierarchy) and its verification IP
 $(OPENFRAME_TB_DIR)/nanosoc_tb_GATE.v
 $(SOCLABS_NANOSOC_TECH_DIR)/hostio4/target_rtl/hostio4_target.v

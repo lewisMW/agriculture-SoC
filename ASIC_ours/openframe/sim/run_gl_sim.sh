@@ -156,6 +156,11 @@
 #      the chip prints is then seen; the run passes when the frame model sees
 #      the processor fetch the program's first word. Use it with FLASH=boot;
 #      NO_GLITCH_MON=1 leaves the ADC glitch monitor (adc_glitch_mon.sv) out;
+#      TARMAC=1 turns the processor's instruction trace on (tarmac1.log in the run
+#      directory, for debugging: a line or more of text for every instruction
+#      executed: 12 MB for hello, over 100 MB for a board run). It is OFF by default here
+#      (of_no_tarmac.v, the first source of both file lists), although the SoC
+#      Labs set-up defines USE_TARMAC on the simulator's command line;
 #      HARDEN="<X>=<n> ..." (RTL only) sets hardening switches of the memory
 #      wrapper (../rtl/sl_sram_dffram.v, OF_HARDEN_<X>) for this run, e.g.
 #      HARDEN="DMEM_128=0" or HARDEN="IMEM_FF=4096 DMEM_FF=1024 EXPRAM_FF=512"
@@ -525,6 +530,7 @@ case "${FLASH:-}" in none|upload|rescue|busy|staleskip)
 esac
 [ -n "${NOHOST:-}" ] && { DEFS="$DEFS +define+OF_NO_HOST"; EXPECT="\\[OPENFRAME\\] no host: the program started"; }
 [ -n "${HEARTBEAT_NS:-}" ] && DEFS="$DEFS +define+OF_HEARTBEAT_NS=$HEARTBEAT_NS"
+[ -n "${TARMAC:-}" ] && DEFS="$DEFS +define+OF_TARMAC"
 [ -n "${PADLOG:-}" ] && DEFS="$DEFS +define+OF_PADLOG"
 # SMALL_SW=1: the software build's compiler flags, replaced as one make variable
 SWARGS=()
