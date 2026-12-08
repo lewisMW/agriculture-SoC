@@ -132,6 +132,11 @@
 #      a program that put it there leaves it at a reset without a power cycle;
 #      FLASH_TRES1_NS=<n> is then the time the part takes to wake after 0xAB
 #      (default 3,000 ns: the W25Q32JV's 3 us; the ROM waits 40 us at 10 MHz);
+#      FLASH_GONE=<0|1> no flash on the board (of_xip_board.sv): its data line
+#      reads the level given, whatever the chip asks;
+#      ROM_TIMES=1 (RTL) prints, in clock cycles from the end of reset, when the
+#      ROM first selects the flash, each of its looks, and when REMAP falls: for
+#      comparing two boot ROMs to the cycle;
 #      DEADMEM="<blocks>" holds the read data of memory blocks at 0 from time 0
 #      (of_dead_mem.sv; any of dmem imem_lo imem_hi expram dlo dhi, separated by
 #      spaces or commas): a chip whose blocks do not work, under the host
@@ -505,6 +510,10 @@ if [ -n "${DEADMEM:-}" ]; then
             *) echo "DEADMEM: any of dmem, imem_lo, imem_hi, expram, dlo, dhi"; exit 2;;
         esac
     done
+fi
+# FLASH_GONE, ROM_TIMES: of_xip_board as one more top-level module
+if [ -n "${FLASH_GONE:-}${ROM_TIMES:-}" ]; then
+    XDEAD="$XDEAD $SD/of_xip_board.sv -top of_xip_board${FLASH_GONE:+ +OF_FLASH_GONE=$FLASH_GONE}${ROM_TIMES:+ +OF_ROM_TIMES}"
 fi
 [ -n "${XIP_EXPECT:-}" ] && { [ -n "${XIP_TEST:-}" ] || { echo "XIP_EXPECT needs XIP_TEST"; exit 2; }; EXPECT="flash: in place"; }
 case "${DBGRESET:-}" in "") ;; remap0) MON="$MON +OF_SRQ_ON_REMAP0";;  *) MON="$MON +OF_SRQ_AT_NS=$DBGRESET";; esac
