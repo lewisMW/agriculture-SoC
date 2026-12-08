@@ -47,7 +47,10 @@ Used as a module (import adc_macros) and from the shell:
   adc_macros.py files <ext>   the view files <macro><ext> of the distinct macros,
                               colon-separated (e.g. .lef, .cdl, .gds, .v)
   adc_macros.py pins <macro>  inputs=<vp vn> output=<latch_out> (from its LEF)
-  adc_macros.py vref          pad 15's port the reference is on (config.tcl adc_vref_pin)
+  adc_macros.py vref          per converter, converter 0 first: the port its reference is on
+                              (vref_nets() below: pad 15's pin, and with config.tcl's adc_vref2
+                              pad 14's for the second sensing peripheral's converters)
+  adc_macros.py vrefgroups    each reference net with its converters: <net>:<i>,<j>,...
   adc_macros.py count         the number of ADC instances (converters)
   adc_macros.py groups        the converters per sensing peripheral instance, the first
                               peripheral first (e.g. "4", or "4 2" with six converters)
@@ -280,12 +283,70 @@ def signal_pins(macro, lef=None):
     sys.exit("adc_macros.py: %s has neither vp/vn/latch_out nor vinp/vinn/outp/outn" % macro)
 
 
-def vref_net():
-    """pad 15's port the reference is on, as config.tcl's adc_vref_pin says"""
+def _vref_pin_kind():
     m = re.search(r"^set adc_vref_pin\s+(\w+)", _config_text(), re.M)
     if not m:
         sys.exit("adc_macros.py: no 'set adc_vref_pin' in %s" % CONFIG)
-    return {"noesd": "analog_noesd_io[15]", "esd": "analog_io[15]"}[m.group(1)]
+    if m.group(1) not in ("noesd", "esd"):
+        sys.exit("adc_macros.py: adc_vref_pin is %s in %s; noesd or esd" % (m.group(1), CONFIG))
+    return m.group(1)
+
+
+def _vref_port(pad):
+    """the port of a pad's pin of the kind config.tcl's adc_vref_pin names"""
+    return ("analog_noesd_io[%d]" if _vref_pin_kind() == "noesd" else "analog_io[%d]") % pad
+
+
+def vref_net():
+    """pad 15's port the reference is on, as config.tcl's adc_vref_pin says (converter 0's;
+    the first sensing peripheral's converters are all on it)"""
+    return _vref_port(15)
+
+
+# The reference's pads (9 Dec): pad 15 for the first sensing peripheral's converters; with
+# config.tcl's adc_vref2 (env OF_ADC_VREF2) pad 14 for the second peripheral's, on a tree whose
+# wrapper makes pad 14 the second reference's analog pad (the word OF_ADC_VREF2_PAD14 in it).
+VREF2_MARK = "OF_ADC_VREF2_PAD14"
+
+
+def vref_record():
+    """the build's record of its references: of_adc_vref.txt beside of_adc_macros.txt"""
+    return os.path.join(os.path.dirname(resolved_file()), "of_adc_vref.txt")
+
+
+def vref_nets():
+    """[the port converter 0's vref is on, converter 1's, ...] of this build, resolved as the
+    macro list is: ADC_VREFS (environment, space-separated) > the build's of_adc_vref.txt (one line,
+    config.tcl writes it in every flow stage) > config.tcl (adc_vref_pin, adc_vref2, adc_2nd, the
+    wrapper's word). Exits if the list is not one net per converter."""
+    n = len(instances())
+    env = os.environ.get("ADC_VREFS", "").split()
+    if env:
+        nets, src = env, "ADC_VREFS (environment)"
+    elif os.path.exists(vref_record()) and open(vref_record()).read().split():
+        nets, src = open(vref_record()).read().split(), "the build's of_adc_vref.txt"
+    else:
+        cfg = _config_text()
+        m = re.search(r"^set adc_vref2\s+(\d+)", cfg, re.M)
+        two = (os.environ.get("OF_ADC_VREF2") or (m.group(1) if m else "0")) == "1"
+        g = groups()
+        if two and len(g) > 1:
+            two = os.path.exists(WRAPPER_RTL) and VREF2_MARK in open(WRAPPER_RTL, errors="replace").read()
+        else:
+            two = False
+        nets = [vref_net()] * g[0] + [(_vref_port(14) if two else vref_net())] * (n - g[0])
+        src = "config.tcl (adc_vref_pin, adc_vref2%s)" % ("" if two else ": one reference")
+    if len(nets) != n:
+        sys.exit("adc_macros.py: %d reference nets (%s) for %d converters" % (len(nets), src, n))
+    return nets
+
+
+def vref_groups():
+    """[(net, [converters on it])], in order of first use"""
+    out = {}
+    for c, v in enumerate(vref_nets()):
+        out.setdefault(v, []).append(c)
+    return list(out.items())
 
 
 def main(argv):
@@ -306,7 +367,9 @@ def main(argv):
         p = signal_pins(argv[1])
         print("inputs=%s output=%s" % (" ".join(p["inputs"]), " ".join(p["outputs"])))
     elif cmd == "vref":
-        print(vref_net())
+        print(" ".join(vref_nets()))
+    elif cmd == "vrefgroups":
+        print(" ".join("%s:%s" % (v, ",".join(map(str, cs))) for v, cs in vref_groups()))
     elif cmd == "pads":
         print(" ".join("%d,%d" % p for p in input_pads()))
     elif cmd == "source":

@@ -11,7 +11,10 @@
 # What differs from the chip:
 #   - Supplies are the frame's (vccd1/vssd1 core; vccd2/vssd2 for the ADC macros'
 #     vdda/vssa; the macros' vref is on the net of pad 15's analog_noesd_io[15] or
-#     analog_io[15], as config.tcl's adc_vref_pin says).
+#     analog_io[15], as config.tcl's adc_vref_pin says; with config.tcl's adc_vref2 the
+#     second sensing peripheral's two on pad 14's pin of the same kind: a net of its
+#     own, which the port-tie check (lvs_port_ties.py) would show joined to pad 15's
+#     if the layout joined them, and check_macro_supplies.py judges per placement).
 #   - The ADC macros are whatever config.tcl's adc_macros names (sar_macro,
 #     sar_macro_hv and their mirrored _r variants; sar_afe on older layouts):
 #     black boxes by their pins, or with --bb-default --full adc each at transistor
