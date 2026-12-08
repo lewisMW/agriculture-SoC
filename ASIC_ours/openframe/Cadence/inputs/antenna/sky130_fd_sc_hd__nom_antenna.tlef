@@ -11,17 +11,21 @@
 # are the PDK's (the extraction this flow uses builds its capacitance tables from
 # them).
 #
-# Why: the open PDK's own antenna rule is Magic's (sky130A.tech, "model partial",
-# "antenna m1,m2,m3 sidewall 400 2200 400" and the same for m4,m5: a layer's side
-# area over the gate area it reaches, at most 400 without diffusion on the net and
-# 2200 + 400 A with A um2 of diffusion; the side area with Magic's thicknesses,
-# met1/met2 0.36, met3/met4 0.845, met5 1.26 um). The PDK's technology LEF allows
-# about 2600 + 400 A, and its thicknesses are lower (0.35, 0.8, 1.2 um), so a route
-# Innovus passed was 15 % or more over the open PDK's limit (8 Dec, the first chip
-# on the ADC macros: a control pin's route at 3030 against 2552 on met4). Here the
-# limit is Magic's times (this file's THICKNESS / Magic's), which makes Innovus'
-# test "side area with this file's thickness / gate area <= limit" the same as
-# Magic's. li1 is left as it is (the router does not use it).
+# Why: the limits here are this flow's own, stricter than the open PDK's tools: a
+# layer's side area over the gate area it reaches, at most 400 without diffusion on
+# the net and 2200 + 400 A with A um2 of diffusion, the side area taken at Magic's
+# thicknesses (sky130A.tech: met1/met2 0.36, met3/met4 0.845, met5 1.26 um). The
+# open PDK's own tools agree with each other on a looser limit with diffusion:
+# Magic's check (its "antenna m1,m2,m3 sidewall 400 2200 400" adds up to
+# 2600 + 400 A) and the PDK's technology LEF (PWL 2609 at 0.0225 um2, 11600 at 22.5)
+# both allow 2600 + 400 A, the LEF with lower thicknesses (0.35, 0.8, 1.2 um). Ours
+# errs on the safe side by 400. With the PDK's two LEFs Innovus passed a route on
+# the first chip on the ADC macros (8 Dec: a control pin's route at 3030 against
+# 2552 by ours, 2952 by Magic's and the LEF's) because the PDK's cell LEF counts the
+# router's diodes as gates (see the diode file beside this one). Here each limit is
+# ours times (this file's THICKNESS / Magic's), which makes Innovus' test "side area
+# with this file's thickness / gate area <= limit" the same as ours with Magic's
+# thicknesses. li1 is left as it is (the router does not use it).
 # =====================================================================
 # Copyright 2020 The SkyWater PDK Authors
 #
@@ -142,7 +146,7 @@ LAYER met1
 
   ANTENNAMODEL OXIDE1 ;
   # was: ANTENNADIFFSIDEAREARATIO PWL ( ( 0 400 ) ( 0.0125 400 ) ( 0.0225 2609 ) ( 22.5 11600 ) ) ;
-  # now: Magic's limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion) times 0.9722 = THICKNESS 0.35 / Magic's 0.36
+  # now: our limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion; Magic and the PDK's LEF: 2600 + 400 A) times 0.9722 = THICKNESS 0.35 / Magic's 0.36
   ANTENNADIFFSIDEAREARATIO PWL ( ( 0 388.89 ) ( 0.0125 388.89 ) ( 0.0225 2147.64 ) ( 22.5 10888.89 ) ) ;
 
   EDGECAPACITANCE 40.567E-6 ;
@@ -194,7 +198,7 @@ LAYER met2
 
   ANTENNAMODEL OXIDE1 ;
   # was: ANTENNADIFFSIDEAREARATIO PWL ( ( 0 400 ) ( 0.0125 400 ) ( 0.0225 2609 ) ( 22.5 11600 ) ) ;
-  # now: Magic's limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion) times 0.9722 = THICKNESS 0.35 / Magic's 0.36
+  # now: our limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion; Magic and the PDK's LEF: 2600 + 400 A) times 0.9722 = THICKNESS 0.35 / Magic's 0.36
   ANTENNADIFFSIDEAREARATIO PWL ( ( 0 388.89 ) ( 0.0125 388.89 ) ( 0.0225 2147.64 ) ( 22.5 10888.89 ) ) ;
 
   MAXIMUMDENSITY 70 ;
@@ -238,7 +242,7 @@ LAYER met3
 
   ANTENNAMODEL OXIDE1 ;
   # was: ANTENNADIFFSIDEAREARATIO PWL ( ( 0 400 ) ( 0.0125 400 ) ( 0.0225 2609 ) ( 22.5 11600 ) ) ;
-  # now: Magic's limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion) times 0.9467 = THICKNESS 0.8 / Magic's 0.845
+  # now: our limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion; Magic and the PDK's LEF: 2600 + 400 A) times 0.9467 = THICKNESS 0.8 / Magic's 0.845
   ANTENNADIFFSIDEAREARATIO PWL ( ( 0 378.70 ) ( 0.0125 378.70 ) ( 0.0225 2091.36 ) ( 22.5 10603.55 ) ) ;
 
   MAXIMUMDENSITY 70 ;
@@ -282,7 +286,7 @@ LAYER met4
 
   ANTENNAMODEL OXIDE1 ;
   # was: ANTENNADIFFSIDEAREARATIO PWL ( ( 0 400 ) ( 0.0125 400 ) ( 0.0225 2609 ) ( 22.5 11600 ) ) ;
-  # now: Magic's limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion) times 0.9467 = THICKNESS 0.8 / Magic's 0.845
+  # now: our limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion; Magic and the PDK's LEF: 2600 + 400 A) times 0.9467 = THICKNESS 0.8 / Magic's 0.845
   ANTENNADIFFSIDEAREARATIO PWL ( ( 0 378.70 ) ( 0.0125 378.70 ) ( 0.0225 2091.36 ) ( 22.5 10603.55 ) ) ;
 
   MAXIMUMDENSITY 70 ;
@@ -326,7 +330,7 @@ LAYER met5
 
   ANTENNAMODEL OXIDE1 ;
   # was: ANTENNADIFFSIDEAREARATIO PWL ( ( 0 400 ) ( 0.0125 400 ) ( 0.0225 2609 ) ( 22.5 11600 ) ) ;
-  # now: Magic's limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion) times 0.9524 = THICKNESS 1.2 / Magic's 1.26
+  # now: our limit (400 without diffusion, 2200 + 400 A with A um2 of diffusion; Magic and the PDK's LEF: 2600 + 400 A) times 0.9524 = THICKNESS 1.2 / Magic's 1.26
   ANTENNADIFFSIDEAREARATIO PWL ( ( 0 380.95 ) ( 0.0125 380.95 ) ( 0.0225 2103.81 ) ( 22.5 10666.67 ) ) ;
 END met5
 
