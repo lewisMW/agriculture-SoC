@@ -104,3 +104,42 @@ sar_adc shall use the instance index to instantiate different versions of u_afe,
 * **Analog load (note for the analog team):** sharing an input pair means each input samples 9.65 pF per instance of its pair (8.86 pF of capacitor array and 0.79 pF of extracted top-plate parasitic; 19.3 pF for the two instances of a pair, 4 instances on 2 pairs) through the same pad, and all instances draw on vref at the same moments. The sampling time set by adc_samplediv (reset 8) was sized for one instance and may need to grow.
 * **Backend (brief):** (with the macros of 8 Dec there is no u_latch; the rest holds) instance 0 keeps its names (u_logic, u_latch, u_afe), so NUM_ADC_INSTANCES = 1 changes no instance name. Instances 1..N-1 are g_adc[i].u_logic, g_adc[i].u_latch and g_adc[i].u_afe, so for them sar_adc.sdc, adc_inputs.tcl (one route per input pair: pads 16/17 for instances 0-1, pads 12/13 for 2-3), the power intent (connect_supply_net on each u_afe), check_macro_supplies.py, the LEC/ATPG scripts and the floorplan must follow. Each sarlogic and latch belongs next to its own macro; sar_clk and en fan out to all of them.
 * **Other places that assume one 8-bit sample:** the SENSING_CHECK and SENSING_DEBUG blocks in adc_apb_wrapper_rev2, sar_ams_shim (AMS flow), sensing_ip.h (lane layout, adc_cal per instance, the three new registers) and the sensing testbenches.
+
+### A second peripheral for two more converters (8 Dec 2026)
+
+Two more converters were wanted, each on a pad pair of its own, without changing the four that exist. They are
+not instances 4 and 5 of this peripheral: a sample word and the FIFO hold four lanes, and a fifth and sixth
+converter would have needed a lane-source register and changes to `sar_adc.v` and both wrappers. They are a
+**second sensing peripheral** beside the first: the same logic a second time, with two converters, its own
+registers, FIFO, state machine, RTC and ADC clock, at offset `0x1000` of the subsystem's address range (the same
+register map from there). Nothing of the first peripheral changes.
+
+* **Its sources are copies.** `Wrapper/mk_2nd.py` writes `ADC/sar_adc_2nd.v` (module `sar_adc_2nd`) from
+  `sar_adc.v` and `Wrapper/adc_apb_wrapper_2nd.v` (module `adc_apb_wrapper_2nd`) from
+  `Wrapper/adc_apb_wrapper_rev1.v`, by a short list of substitutions that is all that differs: the module names;
+  the macro of each converter (both `sar_macro_hv`; a table in the script); converter 1 on input pair 1 of its
+  module and not on pair 0, so each converter has a pair of its own; and a parameter for the reset value of
+  `adc_inst_en`. Why not parameters of the one module: converter 0's macro is an instance at module level
+  (`u_afe`), and Verilog can make its cell follow a parameter only inside a generate block, whose name becomes
+  part of the instance name; the macro would no longer be `<sar_adc>/u_afe`, the name the constraints and the
+  physical flow know (and the first peripheral's macro would be renamed with it).
+* **Names.** In the subsystem the second peripheral is `g_adc2nd.sensor2_wrapper`; inside it everything has the
+  first's names: `u_adc`, `u_adc/u_logic`, `u_adc/u_afe`, `u_adc/g_adc[1].u_logic`, `u_adc/g_adc[1].u_afe`,
+  `u_adc/sar_clk_reg`.
+* **Inputs.** The analog bus through the hierarchy is four pairs wide: pairs 0 and 1 the first peripheral's,
+  as before; pair 2 the second peripheral's converter 0 and pair 3 its converter 1.
+* **Reset.** As the first, except that `adc_inst_en` resets to 0: neither converter takes part in anything
+  until a program enables it. Polling resets on as in the first, so until then each poll ends in the
+  conversion time-out (status bit 6) and stores nothing.
+* **The bus.** `Wrapper/sens_apb_split.v` selects the second peripheral in its 4 kbyte window and returns its
+  answer to the bridge there. The first peripheral is connected to the bridge as before: it has no register in
+  that window and takes no notice of an access to the second.
+* **The RTC tick** of both is the first peripheral's (one divider in the subsystem); the second's
+  `rtc_prescale` register is a plain register with no effect. Its interrupt is the subsystem's `EXP_IRQ[1]`.
+* **An improved macro** for one of its converters goes in by its cell name in the script's table; its extra
+  control inputs are to come from the second peripheral's own `pll_control` register (0x100, which drives
+  only a behavioural stand-in today): bits [1:0] for converter 0's macro, bits [9:8] for converter 1's.
+* **Verification** (`make -C Wrapper check2nd second second-neg multi2nd equiv2nd lec2nd`, listed in
+  `agriculture_soc_main/README.md`): the copies are proven against the originals by Conformal and by running
+  the two wrappers side by side; the pair, behind the bus split, by `Wrapper/sens_2nd_tb.sv`, in which the
+  first peripheral is compared in every cycle with the first peripheral alone.
