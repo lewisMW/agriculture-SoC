@@ -152,7 +152,7 @@ if [ -n "${ROMLESS:-}" ]; then
     if [ -n "${XIP:-}" ]; then
         export FLASH=xip                # the program in the flash only, run from there
         DEADMEM="${DEADMEM-dmem imem_hi}"
-        MON="$MON +OF_XIP_HANDOVER"
+        MON="$MON +OF_XIP_HANDOVER +define+OF_DEADMEM_XIP"
     else
         export FLASH=skip               # the image preloaded into the instruction memory
         export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}"
