@@ -132,9 +132,9 @@ int main(void)
 
     /* 4. the timing helper (board clock 10 MHz) */
     SC_CHECK(sensing_adc_set_timing(BASE, 700u, 10000u) == 4 && SENSING_IP_REGS->adc_clkdiv == 4u, "cm 700: 4");
-    SC_CHECK(sensing_adc_set_timing(BASE, 650u, 10000u) == 8 && SENSING_IP_REGS->adc_clkdiv == 8u, "cm 650: 8");
-    SC_CHECK(sensing_adc_set_timing(BASE, 630u, 10000u) == 16 && SENSING_IP_REGS->adc_clkdiv == 16u, "cm 630: 16");
-    SC_CHECK(sensing_adc_set_timing(BASE, 600u, 10000u) == 32 && SENSING_IP_REGS->adc_clkdiv == 32u, "cm 600: 32");
+    SC_CHECK(sensing_adc_set_timing(BASE, 660u, 10000u) == 8 && SENSING_IP_REGS->adc_clkdiv == 8u, "cm 660: 8");
+    SC_CHECK(sensing_adc_set_timing(BASE, 640u, 10000u) == 16 && SENSING_IP_REGS->adc_clkdiv == 16u, "cm 640: 16");
+    SC_CHECK(sensing_adc_set_timing(BASE, 620u, 10000u) == 32 && SENSING_IP_REGS->adc_clkdiv == 32u, "cm 620: 32");
     SC_CHECK(sensing_adc_set_timing(BASE, 500u, 10000u) == -1 && SENSING_IP_REGS->adc_clkdiv == 32u &&
              SENSING_IP_REGS->adc_samplediv >= 2u, "cm 500: out of rule");
     (void)sensing_adc_set_timing(BASE, 700u, 10000u);

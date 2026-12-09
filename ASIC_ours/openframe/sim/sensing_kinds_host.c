@@ -28,11 +28,17 @@ static void check(int ok, const char *what, long got)
 }
 
 /* the floors the measurements give, in mV, per kind and adc_clkdiv step (4, 8, 16, 32): BOARD.md A5 for
- * sar_macro_zg2, sar_macro_zg4's README for sar_macro_zg4, each rounded up to 10 mV; 0 = the team's comparator
- * (the first peripheral's figures) */
+ * sar_macro_zg2 and for the team's comparator (kind 0: the first peripheral's; the same input pair), sar_macro_zg4's
+ * README for sar_macro_zg4, each rounded up to 10 mV. -DEXPECT_FIRST_OLD expects the first peripheral's figures of
+ * before 10 Dec (a typical die's 670 / 640 / 620 / 590 mV): a control that must fail K3 */
 static unsigned floor_of(unsigned kind, unsigned s)
 {
-    static const unsigned zg2[4] = {690, 660, 640, 620}, zg4[4] = {530, 510, 490, 470}, team[4] = {670, 640, 620, 590};
+#ifdef EXPECT_FIRST_OLD
+    static const unsigned team[4] = {670, 640, 620, 590};
+#else
+    static const unsigned team[4] = {690, 660, 640, 620};
+#endif
+    static const unsigned zg2[4] = {690, 660, 640, 620}, zg4[4] = {530, 510, 490, 470};
     return kind == 4 ? zg4[s] : kind == 2 ? zg2[s] : team[s];
 }
 

@@ -377,8 +377,9 @@ static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_
 }
 
 /* adc_clkdiv and adc_samplediv for a sensor whose common mode (VINP + VINN) / 2 falls as low as cm_min_mv, at a
- * system clock of pclk_khz (BOARD.md A5, T2: the first peripheral: half period 400 ns down to 0.67 V, 0.8 us to
- * 0.64 V, 1.6 us to 0.62 V, 3.2 us to 0.59 V, the worst corner; the second: the floors of its converters' kinds,
+ * system clock of pclk_khz (BOARD.md A5, T2: the first peripheral: half period 400 ns down to 0.69 V, 0.8 us to
+ * 0.66 V, 1.6 us to 0.64 V, 3.2 us to 0.62 V, every die at the worst corner (the 30-die sample's mean + 3 sigma,
+ * rounded up; until 10 Dec this helper had a typical die's 0.67 / 0.64 / 0.62 / 0.59 V); the second: the floors of its converters' kinds,
  * SENSING_ADC_2ND_FLOOR_MV above; never longer than 3.2 us, for the hold on warm silicon). The
  * sampling phase: adc_samplediv is never lowered (with a real sensor keep the reset value 8, 1.6 us at 10 MHz, or
  * more); it is raised to the floor for a stiff source if it is below it: 400 ns, and SENSING_ADC_2ND_SAMPLE_NS
@@ -388,7 +389,7 @@ static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_
  * Call after sensing_adc_quiet(). */
 static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t pclk_khz)
 {
-    static const uint16_t floor_mv[2][4] = {{670u, 640u, 620u, 590u},
+    static const uint16_t floor_mv[2][4] = {{690u, 660u, 640u, 620u},
         {SENSING_ADC_2ND_FLOOR_MV(0u), SENSING_ADC_2ND_FLOOR_MV(1u), SENSING_ADC_2ND_FLOOR_MV(2u), SENSING_ADC_2ND_FLOOR_MV(3u)}};
     const uint16_t *f = floor_mv[base == (uintptr_t)SENSING_ADC_2ND_BASE];
     uint32_t half_ns = cm_min_mv >= f[0] ? 400u : cm_min_mv >= f[1] ? 800u : cm_min_mv >= f[2] ? 1600u : 3200u;

@@ -203,7 +203,7 @@ the +1.46 % gain, and a +45 mV comparator offset on converter 3, beyond the trim
 the 17-point dithered mean moves +0.23 code on every lane (7 points: +0.14); the override registers and the trims are
 restored; converter 3's calibration ends at its end stop and its offset is measured digitally as 45.3 mV; +1.000 V
 then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
-are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 650 / 630 / 600 mV and refuses 500 mV.
+are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 660 / 640 / 620 mV (BOARD.md A5's floors) and refuses 500 mV.
 `NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must.
 **On `comparator_bin`** (the comparator of `sar_macro_zg2`, the second peripheral's two converters on a chip from
 this tree) the trim has no units: 32 levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), steps 1.3 to 3.1 mV
