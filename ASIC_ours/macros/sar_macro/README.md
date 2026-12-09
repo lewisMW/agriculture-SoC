@@ -153,3 +153,45 @@ from the top of the range (plates) and cannot avoid the bottom plates' part.
 (the device models end at the bulk terminal); the extracted figures at other
 corners than ff −40 °C and ff 125 °C at 1.95 V; mismatch. The simulations'
 record (bench, controller, result files) is named in the round's status file.
+
+## The `XI9` antenna tap (all four layouts)
+
+Each of the four GDS files holds one cell more than the export wrote:
+`CELL__xi9_tap`, placed twice in the top cell, on each capacitor array
+(`CELL__cdac_8b`) with that array's own placement. It is the tap of
+`sar_macro_zg2` (its README, item 2): a contacted p-tap of 180 µm² (tap and
+li1 3 × 60 µm, `psdm`, 250 licon and 250 mcon, met1 over it) in the array's
+empty column (x 163.6–166.6 µm, y 3–63 µm of the array cell), joined by five
+via1 to the array's own `vssa` met2 line (y 0.76–1.76 µm).
+
+Why: the gate of each array's termination driver `XI9` (input `ctl_dum`,
+0.1455 µm²) is tied to that met2 line, which meets the rest of `vssa` only at
+met4. Without the tap its antenna ratio is 35,973 at met2 and 34,369 at met3
+against 2200 + 400 × 3.87 µm² = 3,748 (4,504 in the thick-oxide kinds), and
+the sign-off listed it as a known item. A simulation of a hard gate-oxide short
+in any one of these eight devices on the chip showed the damage in the
+reference that all the converters share (10 kΩ moves every converter 2–4
+codes; 100 Ω collapses the reference). With the tap the limit is
+2200 + 400 × 183.87 = 75,748 (76,504): the items are gone. The tap is on
+`vssa`, the substrate's own net: no device, nothing in the netlist.
+
+Unchanged: outline, pins, LEF, libraries, Verilog, CDL, and every other cell
+of each GDS byte for byte (the top cell keeps its records and gains the two
+placements). Checked against the untapped GDS as the control:
+
+| Check | Untapped | Tapped |
+|---|---|---|
+| Flattened XOR, every layer | – | nothing removed; added only tap 360, `psdm` 391.6, li1 360, met1 372.8, licon and mcon 14.45, via1 0.225 µm², equal to `sar_macro_zg2`'s tap |
+| Net trace (KLayout) | – | at met2 the tap is on `XI9`'s gate net (the array's line); no net merged; at met5 it is `vssa` |
+| `signoff/antenna_adc.py`, macro alone | 4 `XI9` items over | none; the 16 bare control pins (946.7, closed by the chip's drivers) as before |
+| `signoff/antenna_chip.drc`, macro alone | met2 2 (4), met3 20 | 0 |
+| Shuttle KLayout decks (FEOL, BEOL, off-grid) | 0 / 0 / 0 | 0 / 0 / 0 |
+| Magic full DRC round each tap | – | no new result |
+| Chip (build 7 stream) | – | no chip shape within 1 µm of a tap; the LEF blocks li1–met2 over the whole outline |
+
+The sign-off tables no longer list the item (`antenna_adc.py` `KNOWN`,
+`antenna_chip_judge.py`, `antenna_chip_known.json`): an untapped macro now
+fails the antenna checks. Still to do with the licensed tools: Pegasus LVS and
+DRC of the four GDS, the same tap drawn in the Virtuoso library (so that
+`export_macro.sh` writes these GDS again), and an extracted conversion of each
+kind.
