@@ -326,7 +326,7 @@ seed gives the same dies. tt 27 °C 1.8 V:
 So calibrate at a pad level of 1.2 V, not 0.9 V (the board's 0.9 to 1.3 V allows both). Input-referred noise
 (transient noise to 10 GHz, tt, CM 0.9 V, macro-trim's bench): 516 µV rms (macro-trim: 556 µV). The review of
 7 December found 9.55 mV on the team's comparator with four of the seven multipliers (vth0 and voff of both types);
-with those four comparator_bin gives 8.5 mV (19 dies), with all seven 13.5 mV, and the team's comparator with all seven 13.4 mV
+with those four comparator_bin gives 8.1 mV (30 dies), with all seven 13.5 mV, and the team's comparator with all seven 13.4 mV
 (30 dies): the difference is the PDK's toxe and pfet nfactor terms, not the trim cell. Each die's offset at the reset code moves with the common mode by sigma
 3.05 mV (worst 7.4) from 0.89 to 1.30 V and 4.97 mV (worst 10.1) from 0.89 to 0.70 V.
 
@@ -366,7 +366,8 @@ LSB, sigma / worst:
 | trim found at the lifted CM (0.89 V) | 0.06 / 0.21 | 0.51 / 1.44 | 0.97 / 2.63 | 1.28 / 3.40 |
 | **reset trim, minus the lifted zero** | 0 | 0.12 / 0.28 | 0.18 / 0.45 | 0.22 / 0.53 |
 
-(31 dies, 27 °C.) Over temperature (the same 9 dies at −40 and 125 °C): the reset-trim rule stays within
+(31 dies, 27 °C; the team's comparator, as `sar_macro_zg` has it, ranks the rules the same: 7 dies, reset trim minus the lifted zero
+worst 0.30 LSB, the old rule 1.47 LSB.) Over temperature (the same 9 dies at −40 and 125 °C): the reset-trim rule stays within
 0.48 / 0.58 LSB worst with the zero taken once at 27 °C and 0.34 / 0.81 LSB with it taken again at the
 temperature; the old rule 0.83 / 0.98 and 0.88 / 0.99. A calibration holds only at its own common mode; the
 plain mode is the same (VINN 1.2 V, VINP 0.2 V, CM 0.70 V: calibrated 0.97 / 1.81 LSB, reset trim minus a zero
