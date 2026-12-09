@@ -329,6 +329,8 @@ So calibrate at a pad level of 1.2 V, not 0.9 V (the board's 0.9 to 1.3 V allows
 seven comparator_bin gives 13.5 mV. Each die's offset at the reset code moves with the common mode by sigma
 3.05 mV (worst 7.4) from 0.89 to 1.30 V and 4.97 mV (worst 10.1) from 0.89 to 0.70 V.
 
+**The common-mode floor over mismatch** (fs −40 °C 1.8 V, the worst corner; 30 dies of the team's comparator, whose input pair and delays `comparator_bin` shares to 1 %; each die's floor from its own delay curve at 0.5 mV): mean + 3 sigma 0.683 / 0.658 / 0.635 / 0.615 V for a half period of 400 ns / 800 ns / 1.6 µs / 3.2 µs (`adc_clkdiv` 4 / 8 / 16 / 32; the slowest die 0.677 / 0.651 / 0.628 / 0.606 V); at 27 °C 0.563 / 0.534 / 0.506 / 0.479 V. One LSB of overdrive lowers it by only 7 mV: below its floor a converter errs by several codes. BOARD A5 carries the consequence (a plain lane's single-ended sensor: VINN 1.40 V with `adc_clkdiv` 8, or 1.30 V with 32).
+
 **The trim's codes stay monotonic.** Device mismatch scales every unit's effect alike; against the units' own
 mismatch (the PDK's smallest metal-finger capacitor, 0.78 fF, carries 1.1 % sigma; the trim units are ~1 fF
 fingers that no PDK statistical model covers) the closest code step, 15 → 16, keeps 8.1 sigma even counting

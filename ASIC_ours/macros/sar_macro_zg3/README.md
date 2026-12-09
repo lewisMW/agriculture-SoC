@@ -34,9 +34,11 @@ macros. Monte Carlo: all of the PDK's mismatch multipliers of the device types p
 |---|---|---|
 | Floor, fs −40 °C 1.8 V (the worst corner), 0.5 mV: decision delay at CM 0.70 / 0.66 / 0.62 / 0.58 / 0.55 / 0.52 / 0.50 V | 150 / 379 / 1128 ns / — | 12 / 24 / 54 / 139 / 305 / 742 / 1398 ns |
 | Floor for a 400 ns / 1.6 µs / 3.2 µs half period (`adc_clkdiv` 4, the reset value / 16 / 32), nominal | about 0.66 / 0.61 / 0.60 V | about 0.54 / 0.50 / 0.48 V |
-| The same over mismatch (fs −40 °C 1.8 V, 15 dies, each die's floor from its own delay curve): worst die; mean + 3 sigma | 0.673 / 0.627 / 0.604 V; 0.687 / 0.641 / 0.617 V | 0.552 / 0.502 / 0.477 V; 0.560 / 0.511 / 0.487 V |
+| The same over mismatch (fs −40 °C 1.8 V, 30 dies, each die's own floor from its delay curve; the team's comparator measured, the same input pair): worst die; mean + 3 sigma | 0.677 / 0.628 / 0.606 V; 0.683 / 0.635 / 0.615 V | 0.558 / 0.513 / 0.492 V; 0.564 / 0.520 / 0.499 V |
+| The same at 27 °C (15 dies), mean + 3 sigma | 0.563 / 0.506 / 0.479 V | 0.466 / 0.410 / 0.383 V |
+| VINN a single-ended sensor reaching 0 V needs at the worst corner (2 × the floor), `adc_clkdiv` 4 / 8 / 16 / 32 | 1.37 / 1.32 / 1.27 / 1.23 V | 1.13 / 1.08 / 1.04 / 1.00 V |
 | Floor, ss −40 °C 1.6 V, 400 ns | about 0.64 V | about 0.53 V |
-| Floor over mismatch (15 dies, fs −40 °C): dies deciding within 400 ns at CM 0.66 / 0.62 / 0.58 / 0.54 V | 8 / 0 / 0 / 0 of 15 (within 3.2 µs: 15 / 15 / 4 / 0) | 15 / 15 / 15 / 5 of 15 (worst 29 / 69 / 180 / 547 ns; within 3.2 µs: all) |
+| Floor over mismatch, a first sample (15 dies, fs −40 °C): dies deciding within 400 ns at CM 0.66 / 0.62 / 0.58 / 0.54 V | 8 / 0 / 0 / 0 of 15 (within 3.2 µs: 15 / 15 / 4 / 0) | 15 / 15 / 15 / 5 of 15 (worst 29 / 69 / 180 / 547 ns; within 3.2 µs: all) |
 | Macro, extracted, fs −40 °C 1.8 V, reset clock, plain inputs at comparator CM 0.62 / 0.58 V | 128 for 133 / 127 for 122 (no decision after the first bit) | 133 / 122 (right) |
 | Decision delay at 0.5 mV, CM 0.9 / 1.2 / 1.7 V: tt 27 °C | 2.45 / 0.90 / 0.52 ns | 1.42 / 0.71 / 0.48 ns |
 | ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns |
