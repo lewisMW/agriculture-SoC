@@ -57,6 +57,8 @@ set signoff_fail {}
 set_multi_cpu_usage -local_cpu 8
 read_db ${block_name}_route
 source $env(SOCLABS_ASIC_FLOW_DIR)/Cadence/procs.tcl
+# the memory blocks' orientation and the mirrored cell's symmetry (config.tcl) in this session
+of_mem_orient_check route_drc.tcl
 
 # the sign-off margins: analysis mode and derates
 source ../../signoff/timing_margins.tcl

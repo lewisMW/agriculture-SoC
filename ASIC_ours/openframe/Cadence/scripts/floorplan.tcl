@@ -169,7 +169,10 @@ if {$_n_mem * 4 != [llength $of_mem_place]} { error "floorplan.tcl: [llength $of
 foreach {cell pat x y} $of_mem_place {
     set n [of_macro $cell $pat]
     set xy [of_snap $x $y]
-    place_inst $n $xy r0 -fixed
+    # orientation: config.tcl's of_mem_orient (the 2 kbyte expansion blocks mirrored, my; every other r0)
+    set _or [of_mem_orient $cell $n]
+    if {$_or ne "r0"} { set_db [get_db base_cells $cell] .symmetry xy }
+    place_inst $n $xy $_or -fixed
     lassign [lindex [get_db [get_db insts $n] .bbox] 0] _bx _by _bx2 _by2
     if {abs($_bx - [lindex $xy 0]) > 0.01 || abs($_by - [lindex $xy 1]) > 0.01 || [get_db [get_db insts $n] .place_status] ne "fixed"} {
         error "floorplan.tcl: $n was not placed at $xy (it is at $_bx $_by, [get_db [get_db insts $n] .place_status])"
@@ -217,11 +220,16 @@ foreach {cell pat x y} $of_mem_place {
         }
         if {$_npin == 0} { error "floorplan.tcl: no signal pin shapes found for $cell" }
         create_route_blockage -layers met1 -rects [list [list $_bx $_by $_bx2 $_by2]] -except_pg_nets
-        create_route_blockage -layers met3 -rects [list [list $_bx $_by [expr {$_bx2 - 4.5}] $_by2]] -except_pg_nets
+        # (the met3 pin strip on the cell's right edge: on the instance's left edge when it is mirrored)
+        if {$_or eq "my"} {
+            create_route_blockage -layers met3 -rects [list [list [expr {$_bx + 4.5}] $_by $_bx2 $_by2]] -except_pg_nets
+        } else {
+            create_route_blockage -layers met3 -rects [list [list $_bx $_by [expr {$_bx2 - 4.5}] $_by2]] -except_pg_nets
+        }
         create_route_blockage -layers met2 -rects [list [list $_bx [expr {$_by + 4.5}] $_bx2 $_m2top]] -except_pg_nets
         puts "floorplan.tcl: $cell $n: $_npin signal pin shapes, all in the edge strips; met2 [expr {$_m2top < $_by2 ? {open at the bottom and the top edge} : {open at the bottom edge only}}]"
     }
-    puts "floorplan.tcl: $cell $n at [get_db [get_db insts $n] .bbox]"
+    puts "floorplan.tcl: $cell $n at [get_db [get_db insts $n] .bbox][expr {$_or ne "r0" ? " $_or" : ""}]"
 }
 # no two memory blocks overlap, halos included (two arrangements of one memory in the
 # netlist at once, or a place that a block of another size does not fit)
@@ -236,6 +244,7 @@ for {set _i 0} {$_i < [llength $_mems]} {incr _i} {
     }
 }
 puts "floorplan.tcl: [llength $_mems] memory blocks placed, no two overlapping"
+of_mem_orient_check floorplan.tcl
 
 ### Flip-flop memories (../../rtl/sl_sram_dffram.v's OF_HARDEN_*_FF switches). A memory,
 ### or a part of one, built from flip-flops has its array as standard cells inside the

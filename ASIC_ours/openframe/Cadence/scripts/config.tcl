@@ -143,6 +143,35 @@ proc dffram_lib {macro corner} {
     lassign [dict get {slow {max Slowest} typical {nom Typical} fast {min Fastest}} $corner] d n
     return [dffram_dir_of $macro]/timing/lib/$d/$macro.$n.lib
 }
+# The memory blocks' orientation (Innovus only; every P&R stage sources this file and calls of_mem_orient_check
+# once its design is loaded). The 2 kbyte expansion blocks (DFFRAM512x32 in an expansion region, of_expram_2k 1)
+# are MIRRORED about the vertical axis (my): their data-in pins, on the cell's right edge, then face the logic
+# channel on the column's left; r0, they face a dead-end channel at the core's right edge, which on build 16's
+# placement held the chip's congestion hotspot (590 of 591). Every other block is r0.
+# The block's LEF has no SYMMETRY statement, so Innovus allows only r0 (IMPFP-3929), and a LEF read after it cannot
+# add one (IMPLF-58); the cell's symmetry is set in the session (xy: the error reference's own advice), in every
+# stage, before anything checks or moves a placement.
+proc of_mem_orient {cell name} {
+    if {$cell eq "DFFRAM512x32" && [string match *expram_* $name]} { return my }
+    return r0
+}
+proc of_mem_orient_check {where} {
+    global dffram_macros
+    set _bad {}; set _mir 0
+    foreach _i [get_db insts -if {.base_cell.name == DFFRAM*}] {
+        set _c [get_db $_i .base_cell.name]
+        if {[lsearch -exact $dffram_macros $_c] < 0} continue
+        set _want [of_mem_orient $_c [get_db $_i .name]]
+        if {$_want ne "r0"} {
+            incr _mir
+            set _bc [get_db $_i .base_cell]
+            if {[get_db $_bc .symmetry] ne "xy"} { set_db $_bc .symmetry xy }
+        }
+        if {[get_db $_i .place_status] ne "unplaced" && [get_db $_i .orient] ne $_want} { lappend _bad "[get_db $_i .name] is [get_db $_i .orient], not $_want" }
+    }
+    if {[llength $_bad]} { error "$where: memory block orientation: [join $_bad {; }]" }
+    puts "$where: memory blocks' orientation as of_mem_orient says ($_mir mirrored; DFFRAM512x32 symmetry [expr {$_mir ? [get_db [get_db base_cells DFFRAM512x32] .symmetry] : {as its LEF}}])"
+}
 set DFFRAM_LIBS {}; set DFFRAM_LIBS_SLOW {}; set DFFRAM_LIBS_FAST {}
 foreach _m $dffram_macros {
     lappend DFFRAM_LIBS      [dffram_lib $_m typical]

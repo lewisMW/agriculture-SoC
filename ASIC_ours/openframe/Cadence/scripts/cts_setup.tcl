@@ -1,4 +1,6 @@
 source ../scripts/dont_use.tcl
+# the memory blocks' orientation and the mirrored cell's symmetry (config.tcl) in this session
+of_mem_orient_check cts_setup.tcl
 
 ### Sign-off margins from here on: the clock tree is built, and hold is repaired
 ### after it, with the on-chip-variation derates and with the pessimism of the
