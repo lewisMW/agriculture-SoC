@@ -143,8 +143,7 @@ for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $
     # The fillers are already in, and the pass leaves the sites free where it
     # made a cell smaller: a gap of one or two sites between n-wells, which
     # check_drc does not look at and ChipFoundry's deck does (MR_nwell.SP.1).
-    add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
-        -prefix FILLOPT$pass -fill_gap -power_domain PD_TOP
+    of_add_fill FILLOPT$pass
     set signoff_effort [of_extract]
     set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
     set trans [of_max_transition $REPORT_DIR/max_transition_06_post_opt$pass.rpt]
@@ -205,7 +204,7 @@ if {[dict get $trans ALL] > 0} {
             lassign [lindex [get_db $_b .bbox] 0] _x1 _y1 _x2 _y2
             foreach _o [get_obj_in_area -areas [list [list [expr {$_x1 - 10}] [expr {$_y1 - 10}] [expr {$_x2 + 10}] [expr {$_y2 + 10}]]] -obj_type inst] {
                 set _c [get_db $_o .base_cell.name]
-                if {[string match sky130_fd_sc_hd__fill_* $_c] || [string match sky130_fd_sc_hd__decap_* $_c] || [string match sky130_ef_sc_hd__decap_* $_c]} {
+                if {[of_is_fill_cell $_c]} {
                     delete_inst -inst [get_db $_o .name]; incr _gone
                 }
             }
@@ -213,8 +212,7 @@ if {[dict get $trans ALL] > 0} {
         if {[llength $_bufs]} { place_detail -inst [get_db $_bufs .name] }
         puts "route_drc.tcl: [llength $_bufs] buffer(s) added ([get_db $_bufs .name] at [get_db $_bufs .location]); $_gone filler/decap cells taken out round them"
         route_design -global_detail
-        add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
-            -prefix FILLBUF -fill_gap -power_domain PD_TOP
+        of_add_fill FILLBUF
         set _pv1 [_place_viol $REPORT_DIR/check_place_06_buffered.rpt]
         puts "route_drc.tcl: placement violations before the buffers $_pv0, after $_pv1"
         if {$_pv1 > $_pv0} { lappend signoff_fail "the buffers on block-driven nets left [expr {$_pv1 - $_pv0}] placement violation(s) (reports/check_place_06_buffered.rpt)" }
@@ -298,7 +296,7 @@ for {set _ap 1} {$_ap <= 4} {incr _ap} {
             if {![catch {get_db $_p .inst.base_cell.class} _cl] && $_cl eq "block"} { set _w 30 }
             foreach _o [get_obj_in_area -areas [list [expr {$_x - $_w}] [expr {$_y - $_w}] [expr {$_x + $_w}] [expr {$_y + $_w}]] -obj_type inst] {
                 set _c [get_db $_o .base_cell.name]
-                if {[string match sky130_fd_sc_hd__fill_* $_c] || [string match sky130_fd_sc_hd__decap_* $_c] || [string match sky130_ef_sc_hd__decap_* $_c]} {
+                if {[of_is_fill_cell $_c]} {
                     delete_inst -inst [get_db $_o .name]; incr _gone
                 }
             }
@@ -307,8 +305,7 @@ for {set _ap 1} {$_ap <= 4} {incr _ap} {
     set _d0 [llength [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}]]
     delete_routes -net $_ao
     route_design -global_detail
-    add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
-        -prefix FILLANT$_ap -fill_gap -power_domain PD_TOP
+    of_add_fill FILLANT$_ap
     set _d1 [llength [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}]]
     incr n_ant_repaired [llength $_ao]
     puts "route_drc.tcl: antenna repair pass $_ap: [llength $_ao] net(s) rerouted, $_gone filler/decap cells taken out round their loads, diodes $_d0 -> $_d1"
@@ -317,8 +314,7 @@ for {set _ap 1} {$_ap <= 4} {incr _ap} {
         puts "route_drc.tcl: antenna repair pass $_ap left $_n DRC violations: rerouting them"
         delete_routes -regular_wire_with_drc
         route_design -global_detail
-        add_fillers -base_cells {sky130_fd_sc_hd__fill_8 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1} \
-            -prefix FILLANTD$_ap -fill_gap -power_domain PD_TOP
+        of_add_fill FILLANTD$_ap
     }
 }
 if {$n_ant_repaired > 0} {
