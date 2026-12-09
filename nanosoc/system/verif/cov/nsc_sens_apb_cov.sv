@@ -130,6 +130,12 @@ module nsc_sens_apb_cov #(
         end
     end
     wire first_rd = rd && !touched[r];
+    // a power-on reset since rtc_prescale was last accessed (the only register here reset by nPOR alone)
+    logic presc_por = 1'b1;
+    always @(posedge PCLK or negedge nPOR) begin
+        if (!nPOR)                       presc_por <= 1'b1;
+        else if (xfer && r == R_PRESC)   presc_por <= 1'b0;
+    end
 
     function automatic logic reset_value_ok(input reg_e rr, input logic [31:0] d);
         case (rr)
@@ -143,7 +149,9 @@ module nsc_sens_apb_cov #(
             R_CLKDIV:  return d == ADC_CLK_DIV[31:0];
             R_SDIV:    return d == ADC_SAMPLE_DIV[31:0];
             R_IRQEN:   return d == 32'h0;
-            R_PRESC:   return d == RTC_PRESCALE_RESET;
+            // rtc_prescale is reset by nPOR only, as the RTC (the wrapper: "Reset by nPOR like the RTC"): its reset
+            // value is owed only when a power-on reset came since the register was last accessed
+            R_PRESC:   return !presc_por || d == RTC_PRESCALE_RESET;
             R_INST_EN: return d == (32'h1 << NUM_ADC_INSTANCES) - 32'h1;   // every instance enabled
             R_INST_NUM: return d == NUM_ADC_INSTANCES;
             R_INST_RST, R_TRIM_OVR: return d == 32'h0;
