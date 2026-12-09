@@ -154,7 +154,11 @@
 #      ROM's lines arrive whole there: "nanosoc OpenFrame boot", the FLASH line,
 #      and "REMAP->IMEM0" where a program is started from the instruction memory
 #      (a program run in place from the flash has "flash: in place" as the ROM's
-#      last line, and a remap line then fails the run);
+#      last line, and a remap line then fails the run). A design with the second
+#      sensing peripheral runs this way unless HOSTIO4=1;
+#      HOSTIO4=1 (a design with the second sensing peripheral, whose strap is pad 33)
+#      leaves the strap to the testbench's pull-down: HOSTIO4, the testbench's HOSTIO4
+#      host, as a design without that peripheral runs by default;
 #      PINRESET=<ns> pulses the reset pin at that time, PINRESET=remap0 when REMAP
 #      falls for the first time (the ROM starts a program, or stops). With
 #      FLASH=skip the ROM must then load from the flash: the skip word counts once;
@@ -274,12 +278,20 @@ else
     A2ND=0; grep -q -E "^ *sar_macro[a-z0-9_]* +\\\\[^ ]*sensor2_wrapper" "$OPENFRAME_GL_NETLIST" && A2ND=1
 fi
 [ "$A2ND" = 1 ] || A2ND=0
-if [ "$A2ND" = 1 ] && [ -z "${BOARD:-}" ]; then
-    # with the second peripheral the mode strap is tied high inside the chip: there is no
-    # HOSTIO4 mode, and the testbench as a host must use FT1248, as with BOARD=1
-    echo "    note: the design has the second sensing peripheral (mode strap tied high inside): run as with BOARD=1 (FT1248 + UART2)"
+if [ -n "${HOSTIO4:-}" ] && [ -n "${BOARD:-}" ]; then
+    echo "HOSTIO4=1 (the strap low) and BOARD=1 (the strap high) exclude each other"; exit 2
+fi
+if [ "$A2ND" = 1 ] && [ -z "${BOARD:-}" ] && [ -z "${HOSTIO4:-}" ]; then
+    # With the second peripheral the mode strap is pad 33 (pad 11 is its converter's
+    # input; in builds before the strap moved there it was tied high inside the chip).
+    # Such runs are FT1248 + UART2, the strap open as on the board, as with BOARD=1;
+    # HOSTIO4=1 runs them with the testbench's HOSTIO4 host and its pull-down on the
+    # strap instead (a design whose strap is tied high then fails: the host and the
+    # chip speak different modes).
+    echo "    note: the design has the second sensing peripheral: run as with BOARD=1 (FT1248 + UART2; HOSTIO4=1 for the strap low)"
     BOARD=1
 fi
+[ -n "${HOSTIO4:-}" ] && echo "    note: HOSTIO4=1: the testbench's HOSTIO4 host, the mode strap low by its pull-down"
 # hsw <X>: the value of the wrapper's hardening switch OF_HARDEN_<X> in an RTL run
 hsw () {
     local v kv

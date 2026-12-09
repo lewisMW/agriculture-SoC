@@ -12,14 +12,13 @@
 # command line for a runner that does not know OF_ADC2ND: it reaches the
 # wrapper, which then gives the subsystem the second peripheral and the four
 # pads, and the frame model's pad check).
-# BOARD=1: the host link in its FT1248 mode with UART2, the only mode a chip
-# with the second peripheral has (its mode strap is tied high inside; the
-# testbench's default, HOSTIO4, needs the strap low and pad 10, which is now an
-# analog input: a run without BOARD=1 never gets its program started).
+# BOARD=1: the host link in its FT1248 mode with UART2, the board's mode (on a
+# chip with the second peripheral the mode strap is pad 33, open on the board;
+# in the builds before it moved there it was tied high inside the chip).
 # The test bench must know such a chip: the frame model's pad check (pads 10,
-# 11, 22 and 23 are analog) and the boot monitor's UART2 listener (the strap is
-# no longer on pad 11); and the two new converters' models want input
-# frequencies of their own for the lane check.
+# 11, 22 and 23 are analog, the strap is pad 33) and the boot monitor's UART2
+# listener (the strap is no longer on pad 11); and the two new converters'
+# models want input frequencies of their own for the lane check.
 # NEG=1: the negative control, the chip without the second peripheral: its
 # window then reads 0, the first checks fail and the program waits for a
 # peripheral that is not there: the run must FAIL (exits 0 only if it does;

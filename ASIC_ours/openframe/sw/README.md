@@ -39,15 +39,26 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
 
+## The timers' external inputs
+
+nanosoc's timer 0 and timer 1 take their external inputs (CTRL bit 1: the input as an enable; bit 2: as the clock)
+from port 1's inputs 8 and 9. On this chip those inputs are pads 30 and 31 (port 0 bits 6 and 7, header J10.11 and
+J10.10), not the flash's select and clock pads, which port 1 bits 8 and 9 still drive (the wrapper's timer tap,
+`OF_TIMER_TAP`). Reading port 1's DATA bits 8 and 9 gives pads 30 and 31, as do port 1's interrupts on those bits;
+a program that drives P0[6] or P0[7] drives the timers' inputs too. `testcodes/of_timer_tap` counts pulses on pad 30
+with both timers (`sim/of_timer_tap.sv` makes them).
+
 ## The second sensing peripheral
 
 A chip built with `OF_HARDEN_ADC2ND` has a second sensing peripheral at `SENSING_ADC_2ND_BASE` (`0x60001000`,
 defined in `sensing_adc.h`): the first one's register map again, 0x1000 above it. Every helper in `sensing_trim.h`
 and `sensing_adc.h` takes a base address and works on either. What differs:
 
-- **such a chip has no HOSTIO4 host link, and port 1 bits 6 and 12 read 0.** Its converters' inputs take pads 22/23
-  and 10/11 (`../BOARD.md` section 2), so the host-link mode strap is tied high inside the chip (FT1248 + UART2
-  always), and port 1 bits 6 and 12 have no pad: as inputs they read 0, and writes to them reach no pin;
+- **on such a chip port 1 bit 12 and port 0 bits 8 and 9 read 0.** Its converters' inputs take pads 22/23 and
+  10/11 (`../BOARD.md` section 2): port 1 bit 12 has no pad, and the host link's HOSTIO4 data 3 and mode strap
+  (port 1 bits 6 and 7), which were pads 10 and 11, are pads 32 and 33 (J10.9, J10.8), so port 0 bits 8 and 9
+  have no pad. As inputs those three bits read 0, and writes to them reach no pin. The strap works as before: open
+  (the pad's pull-up) FT1248 + UART2, tied low HOSTIO4;
 - it has two converters, each on an input pair of its own (converter 0: pads 22 (VINP) and 23 (VINN); converter 1:
   pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
   masks are 0x1 to 0x3;
@@ -167,8 +178,8 @@ without the second peripheral, where it must fail; `AUXNEG=zero` (`zero1`) gives
 fail too. In an RTL run the frame model also stands in for the power plan's reference connections: a converter
 clocked while its peripheral's reference pad is undriven (`OF_NO_ADC_VREF`: pad 15, `OF_NO_ADC_VREF2`: pad 14) is
 an error. Such a chip
-has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
-`BOARD=1`.
+runs, unless `HOSTIO4=1`, with the mode strap high (FT1248 + UART2, its pad 33 open as on the board): the runner
+sets `BOARD=1`. (Builds before the strap moved to pad 33 had it tied high inside the chip.)
 
 ## sensing_adc.h: more accuracy and a lower common mode, in firmware
 

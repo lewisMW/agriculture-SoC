@@ -73,8 +73,15 @@ for set_ in $SETS; do
         REFF="$RUN/$set_/wrapper_ref_moved.sv"; FP=+FP_GPIO=35
         sed -E "s/^\`REF_GPIO\(14, 3'd2, 1'b0, flash_prog, 1'b1\)/\`REF_GPIO(14, 3'd0, 1'b0, , 1'b1)/; s/^\`REF_P0\(35, 11\)/\`REF_GPIO(35, 3'd2, 1'b0, flash_prog, 1'b1) assign pad_gpio_port0_i[11] = 1'b0;/" \
             "$RUN/wrapper_ref.sv" > "$REFF"
-        nmv=$(diff "$RUN/wrapper_ref.sv" "$REFF" | grep -c '^>')
-        [ "$nmv" = 2 ] || { echo "set adc2nd: moving the reference's pads 14 and 35 changed $nmv lines, not 2"; rc=1; continue; }
+        nmv=$(diff "$RUN/wrapper_ref.sv" "$REFF" | grep -c '^>'); nmw=2
+        if grep -q "^\`OF_GPIO(33, 3'd3, 1'b1, pad_gpio_port1_i\[7\], 1'b1)" "$W"; then
+            # the checked wrapper also has the host link's data 3 and mode strap on pads 32 and 33 (from pads 10
+            # and 11, whose ties go): the reference gets the same, four lines more
+            sed -i -E "s/^assign pad_gpio_port1_i\[6\] = 1'b0;/\/\/ (P1[6]: pad 32)/; s/^assign pad_gpio_port1_i\[7\] = 1'b1;/\/\/ (P1[7]: pad 33)/; s/^\`REF_P0\(32, 8\)/\`REF_P1(32, 6) assign pad_gpio_port0_i[8] = 1'b0;/; s/^\`REF_P0\(33, 9\)/\`REF_GPIO(33, 3'd3, 1'b1, pad_gpio_port1_i[7], 1'b1) assign pad_gpio_port0_i[9] = 1'b0;/" "$REFF"
+            nmv=$(diff "$RUN/wrapper_ref.sv" "$REFF" | grep -c '^>'); nmw=6
+            echo "set adc2nd: the reference with data 3 and the mode strap on pads 32 and 33 as well"
+        fi
+        [ "$nmv" = $nmw ] || { echo "set adc2nd: moving the reference's pads changed $nmv lines, not $nmw"; rc=1; continue; }
         echo "set adc2nd: the reference with pad 14 analog and FLASH_PROG on pad 35, as the checked wrapper has them"
     fi
     one $set_ reset_state   "PASS (never"      "+XIP_EN=0 $FP" "$RUN/wrapper_on.sv"

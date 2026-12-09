@@ -244,8 +244,13 @@ module tb_scan_gl;
     // ---- phase 1: scan mode, every chain must shift exactly
     ctl_hold = ctl_test_stays; ctl_test_stays = 0;      // (a control acts from phase 3 on)
     reset_with_test(1'b1);
-    // the design under test, by its pad 11 (a static pad configuration)
-    if (dm(11) === 3'b000) begin
+    // the design under test, by its pad 11 and, with pad 11 analog, its pad 33 (static pad
+    // configurations): the strap on pad 11; or on pad 33 (a chip with the second sensing
+    // peripheral, from the change that moved the strap there); or tied high inside
+    if (dm(11) === 3'b000 && dm(33) === 3'b111 && goeb[33] === 1'b0 && gout[33] === 1'b1) begin
+      strap_pad = 1'b1;
+      $display("SCAN_CHECK: design: pad 11 is an analog input and pad 33 the host link's mode strap (a chip with the second sensing peripheral; held low here: HOSTIO4); the system configuration is told by GPIO 9 an input and GPIO 8 on its pull-up");
+    end else if (dm(11) === 3'b000) begin
       strap_pad = 1'b0;
       $display("SCAN_CHECK: design: pad 11 is an analog input (a chip with the second sensing peripheral: the host link's mode strap is tied high inside, the link is always FT1248 and GPIO 9, its select, is driven in the system configuration too); the system configuration is told by GPIO 0 and GPIO 8 on their pull-ups");
     end else if (^dm(11) === 1'bx) begin

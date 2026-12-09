@@ -110,7 +110,13 @@ module of_board_mon;
   // P1[7:0] and what the board has on each: NONE, or HIGH (driven high)
   localparam integer NONE = 0, HIGH = 1, COPY6 = 2, PULLUP = 3, FLASH = 4, PULLDOWN = 5;
   //                                    P1[0] P1[1] P1[2] P1[3] P1[4] P1[5] P1[6] P1[7]
+`ifdef OF_HARDEN_ADC2ND
+  // (the second sensing peripheral: data 3 and the mode strap on GPIO 32 and 33; P0[8] and
+  // P0[9] below then reach no pad, and what is forced on them from those pads goes nowhere)
+  localparam integer P1_GPIO  [0:7] = '{0,    7,    8,    9,    5,    6,    32,   33  };
+`else
   localparam integer P1_GPIO  [0:7] = '{0,    7,    8,    9,    5,    6,    10,   11  };
+`endif
   localparam integer P1_BOARD [0:7] = '{NONE, NONE, NONE, NONE, HIGH, NONE, NONE, NONE};
   // the other port pins: P0[15:0] then P1[15:8]. HIGH: driven high by the
   // board; COPY6: U2's copy of GPIO 6; PULLUP: R7; FLASH: the flash model's
@@ -214,15 +220,16 @@ module of_board_mon;
     @(posedge `BRD_TB.CLK) clk_ns = $realtime - t_ck;
     scale  = clk_ns / BOARD_CLK_NS;
     bit_ns = (1.0e9 / BOARD_BAUD) * scale;
-    $display("[BOARD] board mode: strap (GPIO 11) by the pad's own pull-up, no host, floating pins read %b; UART2 receiver %0.0f baud", FLOAT, BOARD_BAUD);
+    $display("[BOARD] board mode: strap (GPIO %0d) by the pad's own pull-up, no host, floating pins read %b; UART2 receiver %0.0f baud", P1_GPIO[7], FLOAT, BOARD_BAUD);
     $display("[BOARD] the USB chip in UART mode: GPIO 4 (TXD) and GPIO 1 (RTS#) high, GPIO 5 its TXD through U3, GPIO 2 U2's copy of GPIO 6; R7 on GPIO 39");
     if (scale == 1.0) $display("[BOARD] clock %0.0f ns, the board's 10 MHz", clk_ns);
     else              $display("[BOARD] clock %0.0f ns: the board's is %0.0f ns, so time is scaled, the receiver's bit time with it", clk_ns, BOARD_CLK_NS);
     @(posedge `BRD_TB.NRST);
 `ifdef OF_HARDEN_ADC2ND
     // the second sensing peripheral: pad 11 is an analog input (its input buffer is off)
-    // and the mode strap is tied high inside the chip
-    #(2 * clk_ns) $display("[BOARD] the mode strap is tied high inside the chip (FT1248 + UART2); pad 11 is an analog input and reads %b", `BRD_PADS.gpio_in[11]);
+    // and the mode strap is pad 33, with the pad's pull-up
+    #(2 * clk_ns) $display("[BOARD] the mode strap (GPIO 33) reads %b (1: FT1248 + UART2); pad 11 is an analog input and reads %b", `BRD_PADS.gpio_in[33], `BRD_PADS.gpio_in[11]);
+    if (`BRD_PADS.gpio_in[33] !== 1'b1) $display("[BOARD] ERROR: the mode strap is not high");
 `else
     #(2 * clk_ns) $display("[BOARD] the mode strap reads %b (1: FT1248 + UART2)", `BRD_PADS.gpio_in[11]);
     if (`BRD_PADS.gpio_in[11] !== 1'b1) $display("[BOARD] ERROR: the mode strap is not high");

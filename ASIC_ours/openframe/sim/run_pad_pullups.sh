@@ -12,7 +12,8 @@
 #    frame model puts no pull on the line). It must report "the data line
 #    (GPIO 8) reads 1 with nothing attached" and no floating pad, and the
 #    program must start from the flash.
-# 2. The testbench's host attached, strap low (HOSTIO4): hello must pass.
+# 2. The testbench's host attached, strap low (HOSTIO4): hello must pass. (The strap
+#    is GPIO 11, or GPIO 33 on a chip with the second sensing peripheral.)
 # 3. The same with the strap high (FT1248; of_strap_high.sv): hello must pass.
 # Exit 0 only when all pass. Under two minutes.
 # =====================================================================
@@ -30,7 +31,8 @@ show "$RL" "^\[OPENFRAME\] (ERROR|no host|pad configuration)"
 grep -a -q "^\[OPENFRAME\] no host: the data line (GPIO 8) reads 1" "$RL" || RC=1
 
 echo "--- host link, the testbench's host, strap low"
-"$SD/run_gl_sim.sh" "$NET" "$RUN/host_low" hello > "$RUN/host_low.out" 2>&1 || RC=1
+# (HOSTIO4=1: a design with the second sensing peripheral otherwise runs with the strap high)
+HOSTIO4=1 "$SD/run_gl_sim.sh" "$NET" "$RUN/host_low" hello > "$RUN/host_low.out" 2>&1 || RC=1
 show "$RUN/host_low/hello/logs/run_hello.log" "^\[OPENFRAME\] (ERROR|pad configuration)|TEST (PASSED|FAILED)"
 
 echo "--- host link, the testbench's host, strap high"
