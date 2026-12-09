@@ -13,10 +13,12 @@
 #                  constrained to (CLK_HALF_NS=25; the variable also works without
 #                  sdf). The testbench's own generator is fixed at 20 ns, so a copy
 #                  of the testbench with that one delay changed is made in the run
-#                  directory. Timing violations are reported but do not corrupt state
-#                  (xrun -nonotifier): inputs from the testbench are asynchronous to
-#                  the clock, and static timing analysis is the sign-off for setup and
-#                  hold. XRUN_OPTS adds to or replaces that option.
+#                  directory. Timing violations do not corrupt state (xrun
+#                  -nonotifier): inputs from the testbench are asynchronous to the
+#                  clock, and static timing analysis is the sign-off for setup and
+#                  hold. XRUN_OPTS adds to or replaces that option. They are judged
+#                  (timing_violation_judge.py): one at the first stage of a
+#                  synchroniser fed only by input ports passes, any other fails.
 # Env: TIMEOUT_NS ends a run that never reaches the end of the test (default: 3300000,
 #      or with FLASH set 6,000,000 clock cycles, which is time for a 4 kbyte program
 #      to be copied from the flash three times; less for the scenarios in which the
@@ -192,7 +194,7 @@
 # inputs (adc_glitch_check.py).
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,27p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,29p' "$0"; exit 2; }
 TOP=openframe_project_wrapper
 if [ -n "${RTL:-}" ]; then
     NET=
@@ -778,9 +780,14 @@ RL="$OPENFRAME_GL_RUN/logs/run_$TEST.log"
 grep -a -E "^\[OPENFRAME\]|^\[OF_BOOT_MON\]|^\[UART2\] \"|^flash: |^memory: |^reset: |TEST (PASSED|FAILED)|Test (Passed|Failed|FAILED)|_TEST: (PASS|FAIL)|Hello world|Simulation (stopped|complete)|\*[EF]," "$RL" | head -40
 if [ "$MODE" = sdf ]; then
     echo "    SDF path delays $(grep -m1 -o 'Annotated = [0-9.]*%' "$RL"); instances not found: $(grep -c 'SDFINF' "$RL")"
-    echo "    timing violations reported: $(grep -c 'Warning!  Timing violation' "$RL"), by instance (bit numbers dropped):"
-    grep -A3 'Warning!  Timing violation' "$RL" | grep -o 'Scope: [^ ]*' | sed -E 's/.*u_openframe\.//; s/\[[0-9]+\]/[n]/g' | sort | uniq -c | sort -rn | head -5 | sed 's/^/      /'
+    echo "    timing violations reported: $(grep -c 'Warning!  Timing violation' "$RL"), by class (timing_violation_judge.py):"
     grep -q 'SDFINF' "$RL" && { echo "    ERROR: part of the SDF was not applied"; exit 1; }
+    # -nonotifier: a violated check corrupts nothing, so the run cannot fail on it by itself. The
+    # judge allows a violation only at the first stage of a synchroniser fed by the netlist's input
+    # ports alone (an asynchronous pad or reset); any other fails the run. It prints classes and
+    # counts, never an instance name from inside a module that is not ours.
+    python3 -I "$SD/timing_violation_judge.py" "$NET/$TOP.sim.v" "$RL" | sed 's/^/      /'
+    [ "${PIPESTATUS[0]}" = 0 ] || { echo "    ERROR: a timing check failed outside an asynchronous input's first stage"; exit 1; }
 fi
 # the ADC macro's model ends the run when a supply of the macro is missing or
 # tied wrongly; that is a failure in every scenario, the ones below that expect
