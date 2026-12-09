@@ -1,5 +1,81 @@
 # Executive Summary
 
+**9 Dec 2026: the second sensing peripheral's logic with its real macros
+(`sar_macro_zg2`) at transistor level.** Until now the macro had been proven
+in Spectre with a controller model in place of the logic, and the logic with a
+digital model in place of the macro.
+
+- **Files.** `sar_ams_shim_2nd.vams` (around `ADC/sar_adc_2nd.v`: both
+  converters, each on its own input pair behind the pad's 150 ohm; the
+  reference as on the chip: a 1.8 V source of 100 ohm, 10.1 uF at pad 14, the
+  pad's 150 ohm, the macros' own 48 pF each; `vdda` 1 ohm and 10 pF plus the
+  macros' own decoupling), `tb_ams_next_pair.v` + `run_ams_next_pair.sh` (the
+  logic's own ports), `sar_ams_shim_2nd_as_shim.vams` +
+  `tb_ams_next_wrapper.v` + `run_ams_next_wrapper.sh` (the wrapper over APB),
+  `ams_next_mknet.py` (bench-only variants of converter 0's macro: a
+  comparator offset, the extracted comparator, a pin tied off, the extracted
+  netlist; bound to `sar_macro_zg2_r`, which `sar_adc_2nd` takes for
+  converter 0 with `SAR_ADC_2ND_MIRROR_0`), `ams_next_rtlcopy.py`,
+  `ams_next_amsmon.py` (re-judges a log's AMSMON lines with a known gain),
+  `spice/sar_macro_zg2.sch.scs` (the delivered schematic netlist through
+  `prefix_subckts.py`).
+- **The check, extended.** At the end of each converter's sampling the ideal
+  code 128 + 128 (1 + gain) vd / VREF, vd = vp - vn (with or without a lift:
+  the same formula inside rule 8's ranges), 0 for a zero; a conversion fails
+  beyond 1.0 LSB (`code - ofs + 0.5 - x`); `ofs` is the lifted zero's code
+  after a calibration at another common mode (rule 13, BOARD C1); `gain` is 0
+  for a schematic and BOARD U2's +1.46 % for an extraction (the gain firmware
+  converts with), not a wider tolerance. Inputs at code centres: a code is
+  right within one code, as the macro's own tables count. Two monitors more:
+  every control edge of both macros within 5 ns after a rising edge of the
+  shared `sar_clk` and every decision after a falling edge (the connect
+  modules' 0.2 ns ramps put the digital edges 0.13 to 0.28 ns late), and the
+  reference at the macros' pin at every decision.
+- **The generated `sar_adc_2nd.v` does not elaborate in the mixed-signal flow
+  as it is**: converter 1's `samplep`, `samplez`, `lift` are nets declared in
+  the generate block `\g_adc[1]` (xmelab `*E,FGINNS` with a SPICE-bound
+  macro), and converter 0's `lift` pins are the flop `afe0_lift` itself
+  (`*E,CUVRSP`: a variable on a SPICE inout port). The benches compile a copy
+  (`ams_next_rtlcopy.py`: three module-level nets with their assigns and a
+  wire; every edit asserted, the diff printed). Synthesis and plain RTL read
+  the generated file; the cure belongs in `Wrapper/mk_2nd.py`. And with
+  `SAR_AMS` both wrappers instantiate `sar_ams_shim`: a chip simulation with
+  the second peripheral (`ADC2ND` = 1) would build it from the first
+  peripheral's shim (`sar_adc`, `sar_macro`/`sar_macro_hv`, its zero and lift
+  bits unconnected) without an error.
+- **Measured (tt 27 C, schematic netlists, the chip's ADC timing: 400 ns half
+  period, 1.6 us sampling).** Plain and zero: 15/0, 18 conversions checked,
+  every code `floor(ideal)` (250 / 5 at full scale), zeros 127, shorted
+  twins 127. Lifts: 11/0, 14 checked: lift 1x and 01 with the inputs near
+  ground exact, zeros with either lift (`vn` at 0, 0.2, 0.3, 0.6 V) 127, one
+  converter lifted while the other is not. Calibration by the logic's own
+  search, both at once (zero bits set, `vn` pads at 1.2 V, converter 0 with
+  lift 1x set during it), converter 0 with the builder's case (the extracted
+  `comparator_bin`, +28.1 mV at its vp input): **trim 22** (the macro's own
+  bench: 22), converter 1 (no offset) 15; afterwards plain and zero at 1.2 V
+  exact, and **rule 13 exactly**: the lifted zero (`vn` at 0 V) reads 129 on
+  converter 0 and the lifted equal inputs read the same 129 (converter 1:
+  128 / 128); 49.2 mV lifted reads 132 = 131 + 1: 18/0. Every control edge on
+  its `sar_clk` edge (552 edges, 532 decisions); the reference at every
+  decision within 0.019 mV of its idle value.
+- **Negative controls, each fails by name** (`+short`: the first conversions
+  of a segment): a +28.1 mV comparator offset on converter 0 without a
+  calibration (`NET0=sch:os=28.1:cmp=...`): `AMSMON FAIL lane 0 CONV` 202 for
+  200.5, 252 for 250.5; converter 0's zero switch control tied off
+  (`+neg_zero`: `samplez` 0, `samplep` = `sample`): `lane 0 ZERO` 63, the
+  zero reads its input; `lift<1>` tied to `vssa` inside converter 0's macro
+  (`NET0='sch:tie=lift\<1\>=vssa'`): `lane 0 LIFT` 63 for 131.5 while its lift
+  01 still reads 160; the two converters' `ctlp`/`ctln` exchanged
+  (`+neg_words`): `CONV` on both lanes (255 / 0); the two converters' zero
+  and lift bits exchanged at the logic (`+neg_aux`): `lane 0 ZERO` 63 and
+  `lane 1 CONV` 127, then `lane 1 ZERO` 184 and `lane 0 CONV` 127;
+  converter 0's `samplep` never raised (`+neg_samplep`): `lane 0 CONV` 63
+  and 192. The untouched converter reads right in every control.
+- **Cost under the round's load (load 20 to 30, 32 cores).** About 20 s of
+  wall time a conversion of both schematic macros (a1a: 10 conversions and
+  the reset one in 397 s with elaboration); the lock waits (5 to 9 min) are
+  longer than most runs.
+
 **8 Dec 2026, fix round: the mixed-signal benches check every conversion.**
 
 - **Per-conversion check (AMSMON, `sar_ams_shim.vams`).** For each converter

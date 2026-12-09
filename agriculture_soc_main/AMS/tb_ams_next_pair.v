@@ -168,7 +168,7 @@ module tb_ams_next_pair;
         if ($test$plusargs("plain")) begin
             $display("SEGMENT plain");
             cen(0, 200, 0.40); cen(1,  60, 1.35); convert(2);
-            cen(0, 250, 0.05); cen(1,   5, 1.78); convert(2);
+            cen(0, 250, 0.05); cen(1,   5, VDDA - 0.02); convert(2);
             if (!shortrun) begin
             cen(0, 128, 1.20); cen(1, 127, 0.80); convert(2);
             cen(0, 140, 0.90); cen(1, 100, 1.10); convert(2);
