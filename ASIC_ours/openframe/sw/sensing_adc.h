@@ -3,8 +3,10 @@
  * the "easy wins" of the 8 Dec 2026 ADC studies (../BOARD.md, rules A5, A7, T2, U2, U5). Header only, fixed point,
  * no floating point and no 64-bit arithmetic; needs <stdint.h> and ./sensing_trim.h (the trim registers).
  *
- *   sensing_adc_quiet()        polling off, ADC idle, FIFO cleared: the state every function below expects
- *   sensing_adc_select()       which converters convert (0x11C), written only while idle (BOARD.md T4)
+ *   sensing_adc_quiet()        polling off, the converters stopped, FIFO cleared: the state every function below
+ *                              expects
+ *   sensing_adc_wait_quiet()   the converters REALLY stopped: status[3:2] reading 0 is not that (see below)
+ *   sensing_adc_select()       which converters convert (0x11C), written only while they are stopped (BOARD.md T4)
  *   sensing_adc_convert()      one manual trigger, the sample word (all lanes)
  *   sensing_adc_dither_mean()  dithered average (U5): N conversions with each selected converter's comparator trim
  *                              stepped symmetrically about its centre through the override registers (0x138-0x140),
@@ -77,6 +79,7 @@
 #define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
 #define SENSING_ADC_R_AUX        0x100u   /* second peripheral: control bits of its improved macros */
 #define SENSING_ADC_R_TRIGGER    0x108u
+#define SENSING_ADC_R_CAL        0x10Cu   /* bit i: converter i's next conversions calibrate */
 #define SENSING_ADC_R_CLKDIV     0x110u
 #define SENSING_ADC_R_SAMPLEDIV  0x114u
 #define SENSING_ADC_R_INST_EN    0x11Cu
@@ -194,13 +197,13 @@ static inline int sensing_adc_2nd_present(void)
     return SENSING_ADC_REG(SENSING_ADC_2ND_BASE, SENSING_ADC_R_INST_NUM) != 0u;
 }
 
-/* Polling off, the ADC idle, the FIFO empty. Returns the polling bit to give back to
- * sensing_adc_resume(). */
+/* Polling off, the converters stopped (sensing_adc_trim_wait_quiet: a calibration's bound, since what ran
+ * before is not known here), the FIFO empty. Returns the polling bit to give back to sensing_adc_resume(). */
 static inline uint32_t sensing_adc_quiet(uintptr_t base)
 {
-    uint32_t was = SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) & 1u, n = 0;
+    uint32_t was = SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) & 1u;
     SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) = 0u;
-    while ((SENSING_ADC_REG(base, SENSING_ADC_R_STATUS) & 0x0Cu) && ++n < SENSING_ADC_TIMEOUT) ;
+    sensing_adc_trim_wait_quiet(base);
     SENSING_ADC_REG(base, SENSING_ADC_R_FIFO_CLEAR) = 1u;
     return was;
 }
@@ -210,6 +213,10 @@ static inline void sensing_adc_resume(uintptr_t base, uint32_t was)
     SENSING_ADC_REG(base, SENSING_ADC_R_RTC_CTRL) = was;
 }
 
+/* status[3:2] reads 0: the state machine has dropped the converters' enable. NOT that they have stopped: a
+ * second conversion (after a calibration trigger: a second calibration) still runs then (sensing_trim.h,
+ * sensing_adc_trim_wait_quiet). Before reading or writing the trims, the dividers or the enables, or giving up a
+ * calibration's equal inputs: sensing_adc_wait_quiet(). */
 static inline int sensing_adc_wait_idle(uintptr_t base)
 {
     uint32_t n = 0;
@@ -218,24 +225,37 @@ static inline int sensing_adc_wait_idle(uintptr_t base)
     return 0;
 }
 
+/* The converters have stopped: status idle, then the longest the second run can take, from the two divider
+ * registers (PCLK cycles, each status read 2 or more): cal 0, a conversion's 2 x s + 20 x c; cal 1, a
+ * calibration's 82 x s + 4 x c (c = adc_clkdiv, 4 when it reads 0; s = adc_samplediv, or c when 0; measured on
+ * the block RTL with a margin: sens_quiet_tb). At the reset values 96 and 672 cycles (10 and 67 us at 10 MHz).
+ * 0, or -1 when status never read idle. */
+static inline int sensing_adc_wait_quiet(uintptr_t base, int cal)
+{
+    return sensing_adc_wait_stopped(base, cal);                 /* sensing_trim.h: one copy for both headers */
+}
+
 /* Which converters convert: bit i for converter i (0b1010: the thick-oxide ones, BOARD.md U1). Call after
  * sensing_adc_quiet(). */
 static inline void sensing_adc_select(uintptr_t base, uint32_t mask)
 {
-    (void)sensing_adc_wait_idle(base);
+    (void)sensing_adc_wait_quiet(base, 1);
     SENSING_ADC_REG(base, SENSING_ADC_R_INST_EN) = mask;
 }
 
-/* One manual trigger; *sample gets the word (every lane). 0 on success, -1 on a time-out. The function returns
- * with the ADC idle again (each trigger converts twice), so the trims may be changed right after it. */
+/* One manual trigger; *sample gets the word (every lane). 0 on success, -1 on a time-out. Each trigger runs two
+ * conversions (with adc_cal bits set: two calibrations), the second unread; the function returns when that second
+ * one has ENDED too (sensing_adc_wait_quiet, by whether a calibration was asked), so the trims, the dividers and
+ * the inputs may be changed right after it. */
 static int sensing_adc_convert(uintptr_t base, uint32_t *sample)
 {
     uint32_t n = 0;
+    int cal = (SENSING_ADC_REG(base, SENSING_ADC_R_CAL) & 0x0Fu) != 0u;
     SENSING_ADC_REG(base, SENSING_ADC_R_TRIGGER) = 1u;
     while ((SENSING_ADC_REG(base, SENSING_ADC_R_STATUS) & 0x03u) == 0u)
         if (++n >= SENSING_ADC_TIMEOUT) return -1;
     *sample = SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLE);
-    return sensing_adc_wait_idle(base);
+    return sensing_adc_wait_quiet(base, cal);
 }
 
 static inline uint32_t sensing_adc_units(uint32_t code)   /* trim units a pin code carries */
@@ -256,15 +276,17 @@ static inline uint32_t sensing_adc_code(int32_t units)    /* the pin code for 0.
  * on a time-out. Call after sensing_adc_quiet(). h at most 8. */
 static int sensing_adc_dither_mean(uintptr_t base, uint32_t mask, uint32_t h, int centre, int32_t mean_q8[4])
 {
-    uint32_t sa = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET);
-    uint32_t sb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OVR_OFFSET);
-    uint32_t se = SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
-    uint32_t ra = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);   /* the codes the macros have now */
-    uint32_t rb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
+    uint32_t sa, sb, se, ra, rb;
     uint32_t sum[4] = {0u, 0u, 0u, 0u}, n = 2u * h + 1u, k, i, sample, bin = sensing_adc_bin_lanes(base);
     int32_t a0[4], b0[4], u;
     int clipped = 0, bad = 0;
 
+    sensing_adc_trim_wait_quiet(base);                 /* the converters stopped: the codes are final */
+    sa = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OVR_OFFSET);
+    sb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OVR_OFFSET);
+    se = SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
+    ra = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);   /* the codes the macros have now */
+    rb = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
     for (i = 0; i < 4u; i++) {
         if (bin & (1u << i)) {   /* comparator_bin: a0 is the code k0 (the trimb pin's), b0 unused */
             a0[i] = centre == SENSING_ADC_CENTRE_BAL ? (int32_t)SENSING_ADC_TRIM_RESET : (int32_t)SENSING_ADC_TRIM_LANE(rb, i);
@@ -347,7 +369,7 @@ static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t p
     if (clkdiv > 255u) clkdiv = 255u;
     if (clkdiv == 1u) sdmin = 2u * sdmin;                             /* samplediv + 1 cycles at clkdiv 1 */
     if (sd == 0u || sd < sdmin) sd = sdmin < 1u ? 1u : sdmin;
-    (void)sensing_adc_wait_idle(base);
+    (void)sensing_adc_wait_quiet(base, 1);
     SENSING_ADC_REG(base, SENSING_ADC_R_CLKDIV) = clkdiv;
     SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) = sd;
     return cm_min_mv >= 590u ? (int)clkdiv : -1;

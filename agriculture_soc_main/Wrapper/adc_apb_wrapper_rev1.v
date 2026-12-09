@@ -81,7 +81,9 @@
 //                            calibration: it ran to an end stop), or the
 //                            override. Read both with the instance idle: during
 //                            a calibration they change on the ADC clock, and a
-//                            read can be torn
+//                            read can be torn. Idle here and below means the
+//                            converters have STOPPED, which status[3:2] = 0
+//                            does not say (next paragraph)
 //   0x138 adc_trima_ovr (RW) instance i in [8i+4:8i]: the trima code instance i's
 //                            macro takes while its adc_trim_ovr bit is set (reset 0)
 //   0x13C adc_trimb_ovr (RW) the same for trimb (reset 0)
@@ -99,6 +101,14 @@
 // Change adc_clkdiv, adc_samplediv and the trim override (0x138-0x140) only while
 // the ADC is idle (autonomous polling off, rtc_ctrl bit0 = 0, and then
 // status[3:2] = 0: otherwise a trigger can start a capture between the two).
+// status[3:2] = 0 is NOT that the converters have stopped: wrapper_control holds
+// adc_en until it sees valid, so each trigger runs a second conversion (with
+// adc_cal set a second calibration, which searches the trims again) that status
+// does not show and no register tells the end of. After status reads 0 wait
+// 2 x s + 20 x c PCLK cycles (a calibration: 82 x s + 4 x c; c = adc_clkdiv,
+// s = adc_samplediv or c when 0) before changing these registers or the inputs,
+// or reading 0x130 / 0x134 (sens_quiet_tb.sv; the firmware's
+// sensing_adc_wait_quiet()).
 // adc_inst_en and adc_inst_rst may change at any time (lane 0 while inactive).
 //
 // NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;

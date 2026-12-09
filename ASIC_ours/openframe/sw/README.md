@@ -16,15 +16,19 @@ Each converter i (0 to 3 on this chip) has a byte lane in each register, its fiv
 A firmware test uses it like this:
 
 1. Calibrate, with the override off (0x140 bit i = 0): set the instances' bits in adc_cal (0x10C), trigger (0x108),
-   wait until status (0x004) bits [3:2] read 0 (the converter idle), then clear adc_cal (it stays set otherwise, and
-   every conversion calibrates again).
-2. Read both codes per instance with `sensing_adc_trim_read(base, i, &a, &b)`. `b` (0x134) is the code the
+   wait until status (0x004) bits [3:2] read 0, then clear adc_cal (it stays set otherwise, and every conversion
+   calibrates again). Status reading 0 is NOT the end of it: the trigger's second calibration runs on (82 x s + 4 x c
+   PCLK cycles at most, below): keep the inputs equal until `sensing_adc_wait_quiet(base, 1)` returns
+   (`sensing_adc_convert` does it when adc_cal was set).
+2. Read both codes per instance with `sensing_adc_trim_read(base, i, &a, &b)` (it waits for the converters to stop:
+   read while the second calibration runs, 0x134 shows its trial codes). `b` (0x134) is the code the
    calibration found (16 after reset); `a` (0x130) is the code on the macro's other trim pin, the complement of `b`
    (5 bits). Flag the instance when `SENSING_ADC_TRIM_AT_END(b)`: a code of 0 or 31 means the calibration ran to an end
    stop and the converter's offset is outside the trim's range. (An instance held in adc_inst_rst, 0x124, also reads 31
    and 0; that is not an end stop.)
-3. Override, only while the converter is idle: stop the peripheral's own polling (rtc_ctrl, 0x228, bit 0 = 0, if it is
-   on), wait for status bits [3:2] = 0, then `sensing_adc_trim_override(base, i, a, b)` writes both codes into
+3. Override, only while the converters have stopped: stop the peripheral's own polling (rtc_ctrl, 0x228, bit 0 = 0,
+   if it is on), then `sensing_adc_trim_override(base, i, a, b)` (it waits for status bits [3:2] = 0 and then a
+   calibration's bound itself, `sensing_adc_trim_wait_quiet`) writes both codes into
    instance i's lane (the other lanes are kept) and sets its bit in the enable register (0x140). Read 0x130 and 0x134:
    they now show the override. `sensing_adc_trim_release(base, i)` gives the instance its calibration's codes back.
    The override registers reset to 0 and are not cleared by a calibration.
@@ -173,7 +177,7 @@ symmetrically about its centre through the override registers, which are put bac
 1/256 code), `_offset_q8` (the offset from a dithered mean with the zero switch closed, A7: also for a converter whose
 offset is beyond the trim), `_uv` (a mean to microvolts of VINP - VINN, offset subtracted and the +1.46 % gain taken
 out, U2) and `_set_timing` (`adc_clkdiv` and `adc_samplediv` for the lowest common mode a sensor reaches, A5/T2).
-Fixed point only. Each function's comment says what it expects.
+Fixed point only. Each function's comment says what it expects. **"The ADC idle" in these functions means the converters have STOPPED:** status [3:2] (0x004) reads 0 while the second conversion of a trigger (with `adc_cal` set: a second calibration, which searches the trims again) still runs, and no register shows it. `sensing_adc_wait_quiet(base, cal)` waits for status idle and then that run's bound from the two divider registers (2 x s + 20 x c PCLK cycles after a conversion, 82 x s + 4 x c after a calibration; c = `adc_clkdiv`, s = `adc_samplediv` or c when 0), as half as many status reads (each at least 2 PCLK cycles); `sensing_adc_convert` returns only then, `sensing_adc_quiet`, `_select`, `_set_timing` and `_dither_mean` wait for it, and `sensing_trim.h`'s read, override and release do too (`sensing_adc_trim_wait_quiet`, the calibration bound). A program of its own must do the same before it reads 0x130 / 0x134, writes the trim override, the dividers or `adc_inst_en`, or gives up a calibration's equal inputs. **Tested:** `../sim/run_adc_quiet.sh` (`testcodes/of_adc_quiet`: a calibration, then 0x134 read 32 times at once: all the result; built the old way, waiting for status idle only, the run fails), on the four-converter chip and with both peripherals; the block-level facts in `agriculture_soc_main/Wrapper/sens_quiet_tb.sv` (`make quiet`, `make quiet2nd`).
 
     uint32_t was = sensing_adc_quiet(BASE);
     sensing_adc_select(BASE, 0xAu);                         /* converters 1 and 3 (U1) */
