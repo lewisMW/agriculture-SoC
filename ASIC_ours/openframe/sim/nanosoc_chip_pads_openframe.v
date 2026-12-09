@@ -74,6 +74,11 @@
 //          OF_NO_VCCD2, OF_NO_ADC_VREF leave the ADC macros' supply or reference
 //          out (below; run_supply_missing.sh); OF_NO_ADC_VREF2 the second
 //          sensing peripheral's reference (pad 14, with OF_HARDEN_ADC2ND);
+//          OF_AMS_CHIP puts the board's analog side and its sensors (of_ams_chip_board.vams) on the
+//          analog pads' core side and on vccd2/vssd2, for the mixed-signal runs (run_ams_chip.sh, which
+//          binds the converters' macros to their transistor-level netlists): the reference and vccd2
+//          below are then the board model's, and the macros' models are not used;
+//          OF_AMS_CHIP_SWAP (with it) wires the board's pair 0 to pads 12/13 and pair 1 to 16/17;
 //          OF_VCCD_LATE_NS=<n> brings the 1.8 V rails up n ns after the 3.3 V,
 //          after the frame's power-on reset has released, so that no reset
 //          reaches the wrapper; OF_RESET_PRESS_NS=<t> then presses RESET for
@@ -168,7 +173,10 @@ module nanosoc_chip_pads (
 `else
   wire vccd2_brd = 1'b1;
 `endif
-`ifndef OF_NO_ADC_VREF
+`ifdef OF_AMS_CHIP
+  // the reference comes from the board model (below)
+`elsif OF_NO_ADC_VREF
+`else
   // both of pad 15's analog pins: the reference is on one of them, as config.tcl's
   // adc_vref_pin chose (analog_noesd_io straight from the pad, analog_io through its
   // 150 ohm); the other is not connected inside the wrapper
@@ -176,6 +184,7 @@ module nanosoc_chip_pads (
   assign analog_noesd_io[15] = 1'b1;
 `endif
 `ifdef OF_HARDEN_ADC2ND
+`ifndef OF_AMS_CHIP
 `ifndef OF_NO_ADC_VREF2
   // the second sensing peripheral's reference, pad 14 (its own, for its two macros;
   // the power plan puts them on analog_io[14]): both pins, as for pad 15
@@ -183,7 +192,10 @@ module nanosoc_chip_pads (
   assign analog_noesd_io[14] = 1'b1;
 `endif
 `endif
-`ifdef OF_RTL_SIM
+`endif
+`ifdef OF_AMS_CHIP
+  // (the macros are transistor-level netlists: no model to watch; the board model drives both references)
+`elsif OF_RTL_SIM
   // In an RTL run the macros' models have no supply pins (the supplies are connected in
   // the power plan, not in RTL), so a missing reference cannot show there. This stands
   // in for the power plan's connection: each converter needs its peripheral's reference
@@ -412,6 +424,36 @@ module nanosoc_chip_pads (
 `define OF_FP_PAD pad[14]
 `endif
 
+`ifdef OF_AMS_CHIP
+  // The board's analog side and its sensors (of_ams_chip_board.vams), on the core side of pads 12, 13,
+  // 15, 16 and 17 (the pad's 150 ohm is in the board model), on vccd2/vssd2, and the zero switches on
+  // P0[0] and P0[1] as the board monitor (of_board_mon.sv) has those pins; P0[5:2] tell a scenario the
+  // program's phase (a test fixture on header pins, ams_chip_sw/of_ams_chip_campaign).
+  wire of_ams_vccd2, of_ams_vssd2;
+`ifdef OF_RTL_SIM
+  localparam integer OF_AMS_RTL = 1;
+`else
+  localparam integer OF_AMS_RTL = 0;
+`endif
+`ifdef OF_AMS_CHIP_SWAP
+  of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[12]), .a17(analog_io[13]), .a12(analog_io[16]),
+    .a13(analog_io[17]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
+    .phase(P0[5:2])
+`ifdef OF_HARDEN_ADC2ND
+    , .a22(analog_io[22]), .a23(analog_io[23]), .a10(analog_io[10]), .a11(analog_io[11]), .a14(analog_io[14])
+`endif
+    );
+`else
+  of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[16]), .a17(analog_io[17]), .a12(analog_io[12]),
+    .a13(analog_io[13]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
+    .phase(P0[5:2])
+`ifdef OF_HARDEN_ADC2ND
+    , .a22(analog_io[22]), .a23(analog_io[23]), .a10(analog_io[10]), .a11(analog_io[11]), .a14(analog_io[14])
+`endif
+    );
+`endif
+`endif
+
   // ------------------------------------------------------- the board's flash
 `ifdef OF_FLASH
 `define OF_FLASH_FILE "flash.hex"
@@ -565,7 +607,11 @@ module nanosoc_chip_pads (
   openframe_project_wrapper u_openframe (
 `ifdef USE_POWER_PINS
     .vdda (vpwr), .vdda1 (vpwr), .vdda2 (vpwr), .vssa (vgnd), .vssa1 (vgnd), .vssa2 (vgnd),
+`ifdef OF_AMS_CHIP
+    .vccd (vpwr), .vccd1 (vpwr), .vccd2 (of_ams_vccd2), .vssd (vgnd), .vssd1 (vgnd), .vssd2 (of_ams_vssd2),
+`else
     .vccd (vpwr), .vccd1 (vpwr), .vccd2 (vccd2_brd), .vssd (vgnd), .vssd1 (vgnd), .vssd2 (vgnd),
+`endif
     .vddio (vpwr), .vssio (vgnd),
 `endif
     .porb_h             (porb),
@@ -962,6 +1008,7 @@ module nanosoc_chip_pads (
   // converted. OF_ADC_LANES_SAME keeps the old, equal inputs. The paths are
   // run_gl_sim.sh's (openframe_gl_paths.vh).
 `ifndef OF_ADC_LANES_SAME
+`ifndef OF_AMS_CHIP
 `ifdef OF_ADC_MODEL_0
   initial begin
     #1;
@@ -983,6 +1030,7 @@ module nanosoc_chip_pads (
 `endif
     $display("[OPENFRAME] ADC converters' inputs: 5 kHz + 700 Hz per converter (OF_ADC_LANES_SAME keeps them equal)");
   end
+`endif
 `endif
 `endif
 
