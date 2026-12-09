@@ -22,6 +22,9 @@ foreach v {DB OUT} { if {![info exists $v]} { puts "SIGNAL_REFF_ERROR: set $v wi
 file mkdir $OUT
 set OUT [file normalize $OUT]
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "signal_reff.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 source [file dirname [info script]]/timing_margins.tcl
 
 # the ADC macros: every block with a pair of analog input pins (vp/vn, or vinp/vinn on

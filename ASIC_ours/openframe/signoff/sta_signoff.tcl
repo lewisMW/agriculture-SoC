@@ -36,6 +36,9 @@ if {![info exists BOARD_NS]} { set BOARD_NS 100.0 }
 if {![info exists GATE_HOLD_FLOOR]} { set GATE_HOLD_FLOOR 0.3 }
 file mkdir $OUT
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "sta_signoff.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 # of_max_transition
 source [file dirname [info script]]/timing_margins.tcl
 set fh [open $OUT/sta_summary.txt w]

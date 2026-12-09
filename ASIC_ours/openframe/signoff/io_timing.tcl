@@ -15,6 +15,9 @@
 foreach v {DB OUT} { if {![info exists $v]} { puts "IO_TIMING_ERROR: set $v with -execute"; exit 1 } }
 file mkdir $OUT/paths
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "io_timing.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set_interactive_constraint_modes [get_db constraint_modes .name]
 set_propagated_clock [all_clocks]
 

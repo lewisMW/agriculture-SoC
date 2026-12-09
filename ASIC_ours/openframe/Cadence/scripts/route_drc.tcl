@@ -56,6 +56,9 @@ set signoff_fail {}
 
 set_multi_cpu_usage -local_cpu 8
 read_db ${block_name}_route
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "route_drc.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 source $env(SOCLABS_ASIC_FLOW_DIR)/Cadence/procs.tcl
 # the memory blocks' orientation and the mirrored cell's symmetry (config.tcl) in this session
 of_mem_orient_check route_drc.tcl

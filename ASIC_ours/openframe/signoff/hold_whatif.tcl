@@ -91,6 +91,9 @@ source $SIGNOFF_DIR/timing_margins.tcl
 
 set_multi_cpu_usage -local_cpu $CPUS
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "hold_whatif.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set TOP [get_db current_design .name]
 set n_ideal0 0; catch { set n_ideal0 [get_message -id TCLCMD-1126 -count] }
 set_interactive_constraint_modes [get_db constraint_modes .name]

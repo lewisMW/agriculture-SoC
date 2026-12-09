@@ -81,3 +81,13 @@ set_db route_design_antenna_cell_name {sky130_fd_sc_hd__diode_2}
 ### tree's nets are kept to met2 and met3, so it cannot move one up a layer
 ### either: one build ended with a single violation, on a clock buffer's input.
 set_db route_design_diode_insertion_for_clock_nets true
+
+### RC extraction WITHOUT the layer-independent estimate (extract_rc_layer_independent 0, from this stage on; the
+### placement and the clock tree keep the tool's default, 1, with which they were tuned). On 10 Dec the first
+### extraction after route_design (4_pnr_route.tcl's 04_route report) killed the tool on build 15's routed design
+### every time (SEGV in the RC grid's layer bucketing, computeLIELayerBucketing; pre-route and post-route low engine
+### alike: this flow has no cap table and no extraction technology file, so both build that grid); build 14's same
+### line had passed. Every later session that reads a routed database sets it again after its read_db (route_drc.tcl,
+### the sign-off scripts, ../../sim/write_sim_netlist.tcl), whether or not the database carries it.
+set_db extract_rc_layer_independent 0
+puts "route_setup.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"

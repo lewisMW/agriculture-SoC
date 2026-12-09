@@ -20,6 +20,9 @@
 foreach v {DB OUT} { if {![info exists $v]} { puts "SIM_NETLIST_ERROR: set $v with -execute"; exit 1 } }
 file mkdir $OUT
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "write_sim_netlist.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set TOP [get_db current_design .name]
 write_netlist $OUT/$TOP.sim.v -flat -include_pg -exclude_leaf_cells
 # One triplet per corner: min = the fast corner (the hold view), typ = the typical

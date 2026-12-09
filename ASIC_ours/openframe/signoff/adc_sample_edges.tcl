@@ -22,6 +22,9 @@
 # Lines ADC_EDGES ...; the last says PASS, FAIL or that no macro has the pins.
 # =====================================================================
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "adc_sample_edges.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 if {![info exists PINS]} { set PINS {sample samplep samplez} }
 lassign $PINS skr ska skb
 proc tryrun {tag body} { if {[catch {uplevel 1 $body} e]} { puts "ADC_EDGES_ERR $tag: [string range $e 0 200]" } }

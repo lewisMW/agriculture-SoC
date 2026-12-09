@@ -32,6 +32,9 @@ file mkdir $OUT
 set OUT [file normalize $OUT]
 
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "ir_drop_analog.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set_multi_cpu_usage -local_cpu $CPUS
 set VIEW ""
 set _hold [get_db [get_db analysis_views -if {.is_hold}] .name]

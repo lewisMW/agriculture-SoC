@@ -43,6 +43,9 @@
 set t0 [clock seconds]
 proc T {} { global t0; return [expr {[clock seconds] - $t0}] }
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "adcedge_start.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 puts "ADCEDGE_T read_db [T] s"
 catch { set_multi_cpu_usage -local_cpu 4 }
 if {![info exists NW]} { set NW 4 }
