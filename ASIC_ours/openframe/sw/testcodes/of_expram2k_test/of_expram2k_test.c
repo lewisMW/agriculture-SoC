@@ -18,6 +18,8 @@
  *   3. Halfwords, each read straight back, then every word.
  *   4. A write and at once a read of the word before it and of the word itself (the read after a write).
  *   5. Both regions alternately, word by word (the two blocks never mix up their data).
+ * -DOF_X2K_QUICK (SW_DEFS=OF_X2K_QUICK) leaves out passes 2-4, for runs with the memories as gate netlists, which
+ * are slow: every word of both memories is still written and read back (1 and 5).
  * Prints through UartPutc only. Ends with "** TEST PASSED **" or "** TEST FAILED **".
  */
 #ifdef CORTEX_M0
@@ -158,8 +160,12 @@ int main(void)
     ps("of_expram2k_test: start\n");
     alias_check("expram_l 0x80000000", 0x80000000u);
     alias_check("expram_h 0x90000000", 0x90000000u);
+#ifndef OF_X2K_QUICK
     region("expram_l 0x80000000", 0x80000000u);
     region("expram_h 0x90000000", 0x90000000u);
+#else
+    ps("OF_X2K_QUICK: the pattern passes left out\n");
+#endif
     both();
     if (failures == 0) ps("** TEST PASSED **\n");
     else { ps("failures: "); ph((uint32_t)failures); ps("\n** TEST FAILED **\n"); }
