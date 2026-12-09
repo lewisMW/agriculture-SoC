@@ -52,6 +52,40 @@
 // the part behaves as it does while it erases or programs: it takes no command
 // but the status read (whose bit 0 is then 1) and leaves its output released.
 //
+// A part that a program writes (OF_FLASH_FULL defined; off by default, so every
+// other run is unchanged): what a program running on the chip needs from the
+// W25Q32JV when it erases and programs the flash itself, as sw/flashprog.py's own
+// model has it:
+//   - the whole 4 Mbyte (addresses no longer wrap at 64 kbyte);
+//   - status registers 1-3: 0x05 (SRP SEC TB BP2 BP1 BP0 WEL BUSY), 0x35 (SR2:
+//     bit 0 SRL, bit 6 CMP) and 0x15 (SR3: bit 2 WPS), at power-up OF_FLASH_SR1,
+//     OF_FLASH_SR2, OF_FLASH_SR3 (default 0x00, 0x02, 0x60: QE set, the drive
+//     strength bits); writes 0x01 (SR1, or SR1 and SR2), 0x31 (SR2), 0x11 (SR3),
+//     each after a write enable, ignored while SRL is set;
+//   - BUSY for a realistic time after every program, erase and status write:
+//     OF_FLASH_TPP_NS (page program, default 700,000: the part's typical 0.7 ms),
+//     OF_FLASH_TSE_NS (4 kbyte sector erase, default 45,000,000: typical 45 ms),
+//     OF_FLASH_TCE_NS (chip erase, default 100 ms: shorter than the part's 10 s),
+//     OF_FLASH_TW_NS (status write, default 10,000,000: typical 10 ms); while
+//     busy the part takes only the three status reads (BUSY is bit 0 of 0x05;
+//     WEL is cleared when the command is taken, where the part clears it at the
+//     end of the operation);
+//   - protection: any BP bit set, or WPS set (the individual block locks, all
+//     locked at power-up), protects the WHOLE array (stricter than the part, as
+//     flashprog.py's model): a program or erase there is refused (nothing
+//     changes, WEL is cleared, no BUSY) and counted in "refused";
+//   - one line per program, erase and status write, and per refusal:
+//     "[OPENFRAME] flash: ..." (the address and how long the part is busy).
+// The page program still takes the AND of old and new (bits only go 1 -> 0).
+// Controls (each only with OF_FLASH_FULL, each must make sim/of_flash_write FAIL):
+// OF_FLASH_CTL_OVERWRITE (a page program writes the bytes as given, no AND),
+// OF_FLASH_CTL_NOBUSY (no BUSY at all), OF_FLASH_CTL_NOPROTECT (protection ignored).
+// Not modelled: suspend/resume, the 32/64 kbyte block erases, the individual
+// block lock commands, the security registers, SRP's hardware protection (WP#
+// is held high by every program), power loss in the middle of an operation (an
+// erase or program here takes effect whole when CSB rises), the real timing
+// spread (the times are fixed), quad modes.
+//
 // The second module in this file, of_boot_mon, is not part of the flash model:
 // see there.
 // =====================================================================
@@ -64,6 +98,27 @@
 `endif
 `ifndef OF_FLASH_BUSY_NS
 `define OF_FLASH_BUSY_NS 0
+`endif
+`ifndef OF_FLASH_SR1
+`define OF_FLASH_SR1 8'h00
+`endif
+`ifndef OF_FLASH_SR2
+`define OF_FLASH_SR2 8'h02
+`endif
+`ifndef OF_FLASH_SR3
+`define OF_FLASH_SR3 8'h60
+`endif
+`ifndef OF_FLASH_TPP_NS
+`define OF_FLASH_TPP_NS 700000
+`endif
+`ifndef OF_FLASH_TSE_NS
+`define OF_FLASH_TSE_NS 45000000
+`endif
+`ifndef OF_FLASH_TCE_NS
+`define OF_FLASH_TCE_NS 100000000
+`endif
+`ifndef OF_FLASH_TW_NS
+`define OF_FLASH_TW_NS 10000000
 `endif
 module spiflash_model #(
   parameter FILE = "",
@@ -91,7 +146,11 @@ module spiflash_model #(
   input  wire io2,
   input  wire io3
 );
+`ifdef OF_FLASH_FULL
+  localparam integer BYTES = 1 << 22;      // the W25Q32JV's 4 Mbyte
+`else
   localparam integer BYTES = 1 << 16;
+`endif
   reg [7:0] mem [0:BYTES-1];
   integer k;
   initial begin
@@ -119,6 +178,50 @@ module spiflash_model #(
   integer    page_n;
   reg [23:0] page_addr;
   integer    reads = 0, programs = 0, erases = 0;   // for the testbench
+  integer    refused = 0, status_writes = 0;
+  reg [7:0]  sr1 = `OF_FLASH_SR1 & 8'hFC;   // bits 7:2 (WEL and BUSY are wel and is_busy())
+  reg [7:0]  sr2 = `OF_FLASH_SR2;
+  reg [7:0]  sr3 = `OF_FLASH_SR3;
+  reg [7:0]  wsr_a, wsr_b;                  // the data bytes of a status write
+  realtime   busy_until = 0.0;              // the end of the program, erase or status write in progress
+  // busy: the start-up case (OF_FLASH_BUSY_NS), or an operation in progress (OF_FLASH_FULL)
+  function is_busy (input dummy);
+    begin
+`ifdef OF_FLASH_FULL
+      is_busy = busy || ($realtime < busy_until);
+`else
+      is_busy = busy;
+`endif
+    end
+  endfunction
+  function is_status (input [7:0] c);
+    begin
+`ifdef OF_FLASH_FULL
+      is_status = (c == 8'h05 || c == 8'h35 || c == 8'h15);
+`else
+      is_status = (c == 8'h05);
+`endif
+    end
+  endfunction
+  function prot (input dummy);
+    begin
+`ifdef OF_FLASH_CTL_NOPROTECT
+      prot = 1'b0;
+`else
+      prot = (sr1[4:2] != 3'b000) || sr3[2];
+`endif
+    end
+  endfunction
+  task go_busy (input real t, input [8*24-1:0] what, input [23:0] a);
+    begin
+`ifdef OF_FLASH_CTL_NOBUSY
+      busy_until = $realtime;
+`else
+      busy_until = $realtime + t;
+`endif
+      $display("[OPENFRAME] flash: %0s at 0x%06h, busy for %0.0f ns, at %0t", what, a, busy_until - $realtime, $time);
+    end
+  endtask
 
   wire hold = (io3 === 1'b0);
   wire [23:0] a16 = addr & (BYTES - 1);
@@ -168,7 +271,13 @@ module spiflash_model #(
       case (cmd)
         8'h03, 8'h0B: next_out_byte = mem[a16] ^ ((reads <= `OF_FLASH_BAD_READS && a16 == `OF_FLASH_BAD_ADDR) ? 8'h80 : 8'h00);
         8'h9F:        next_out_byte = (n % 3 == 0) ? 8'hEF : (n % 3 == 1) ? 8'h40 : 8'h16;
+`ifdef OF_FLASH_FULL
+        8'h05:        next_out_byte = {sr1[7:2], wel, is_busy(0)};
+        8'h35:        next_out_byte = sr2;
+        8'h15:        next_out_byte = sr3;
+`else
         8'h05:        next_out_byte = {6'b0, wel, busy};
+`endif
         default:      next_out_byte = 8'hFF;
       endcase
     end
@@ -190,8 +299,8 @@ module spiflash_model #(
         cmd = shift_in;
         if (!powered && cmd != 8'hAB) cmd = 8'h00;
         if ($realtime < t_awake) cmd = 8'h00;          // still waking (TRES1)
-        if (busy && cmd != 8'h05) cmd = 8'h00;
-        if (cmd == 8'h9F || cmd == 8'h05) reading = 1'b1;
+        if (is_busy(0) && !is_status(cmd)) cmd = 8'h00;
+        if (cmd == 8'h9F || is_status(cmd)) reading = 1'b1;
       end else if (nbytes <= 4 && (cmd == 8'h03 || cmd == 8'h0B || cmd == 8'h02 || cmd == 8'h20)) begin
         addr = {addr[15:0], shift_in};
         if (nbytes == 4 && cmd == 8'h03) begin reading = 1'b1; reads = reads + 1; end
@@ -201,6 +310,11 @@ module spiflash_model #(
       end else if (cmd == 8'h02) begin
         page[page_n % 256] = shift_in;
         page_n = page_n + 1;
+`ifdef OF_FLASH_FULL
+      end else if (cmd == 8'h01 || cmd == 8'h31 || cmd == 8'h11) begin
+        if (nbytes == 2) wsr_a = shift_in;
+        if (nbytes == 3) wsr_b = shift_in;
+`endif
       end
     end
   end
@@ -221,29 +335,86 @@ module spiflash_model #(
   // commands that act when CSB rises on a byte boundary
   integer j;
   reg [23:0] pa;
+`ifdef OF_FLASH_FULL
+  always @(posedge csb) last_was_write = (cmd == 8'h02 || cmd == 8'h20 || cmd == 8'hC7 || cmd == 8'h60 || cmd == 8'h06
+                                          || cmd == 8'h01 || cmd == 8'h31 || cmd == 8'h11);
+`else
   always @(posedge csb) last_was_write = (cmd == 8'h02 || cmd == 8'h20 || cmd == 8'hC7 || cmd == 8'h60 || cmd == 8'h06);
+`endif
   always @(posedge csb) if ((nbits % 8) == 0) begin
     case (cmd)
       8'hAB: begin if (!powered) t_awake = $realtime + TRES1; powered = 1'b1; end
       8'hB9: if (nbytes == 1) powered = 1'b0;
       8'h06: if (nbytes == 1) wel = 1'b1;
       8'h04: if (nbytes == 1) wel = 1'b0;
+`ifdef OF_FLASH_FULL
+      8'h01, 8'h31, 8'h11: if (wel && (nbytes == 2 || (nbytes == 3 && cmd == 8'h01))) begin
+               if (sr2[0]) begin
+                 $display("[OPENFRAME] flash: status write 0x%02h refused: the status registers are locked (SRL), at %0t", cmd, $time);
+                 refused = refused + 1;
+               end else begin
+                 if (cmd == 8'h01) begin sr1 = wsr_a & 8'hFC; if (nbytes == 3) sr2 = wsr_b; end
+                 else if (cmd == 8'h31) sr2 = wsr_a;
+                 else sr3 = wsr_a;
+                 status_writes = status_writes + 1;
+                 go_busy(`OF_FLASH_TW_NS, "status write", {16'h0, cmd});
+               end
+               wel = 1'b0;
+             end
+`endif
       8'h02: if (wel && nbytes > 4) begin
+`ifdef OF_FLASH_FULL
+             if (prot(0)) begin
+               $display("[OPENFRAME] flash: page program at 0x%06h refused: protected (SR1 0x%02h SR3 0x%02h), at %0t", page_addr, sr1, sr3, $time);
+               refused = refused + 1;
+             end else begin
+`endif
                // byte j of the data goes to offset j within the page, wrapping; of
                // more than 256 bytes only the last 256 are kept
                for (j = (page_n > 256) ? page_n - 256 : 0; j < page_n; j = j + 1) begin
                  pa = {page_addr[23:8], page_addr[7:0] + j[7:0]} & (BYTES - 1);
+`ifdef OF_FLASH_CTL_OVERWRITE
+                 mem[pa] = page[j % 256];
+`else
                  mem[pa] = mem[pa] & page[j % 256];
+`endif
                end
-               wel = 1'b0; programs = programs + 1;
+               programs = programs + 1;
+`ifdef OF_FLASH_FULL
+               go_busy(`OF_FLASH_TPP_NS, "page program", page_addr);
+             end
+`endif
+               wel = 1'b0;
              end
       8'h20: if (wel && nbytes == 4) begin
+`ifdef OF_FLASH_FULL
+             if (prot(0)) begin
+               $display("[OPENFRAME] flash: sector erase at 0x%06h refused: protected (SR1 0x%02h SR3 0x%02h), at %0t", addr, sr1, sr3, $time);
+               refused = refused + 1;
+             end else begin
+`endif
                for (j = 0; j < 4096; j = j + 1) mem[({addr[23:12], 12'h000} & (BYTES - 1)) + j] = 8'hFF;
-               wel = 1'b0; erases = erases + 1;
+               erases = erases + 1;
+`ifdef OF_FLASH_FULL
+               go_busy(`OF_FLASH_TSE_NS, "sector erase", {addr[23:12], 12'h000});
+             end
+`endif
+               wel = 1'b0;
              end
       8'hC7, 8'h60: if (wel && nbytes == 1) begin
+`ifdef OF_FLASH_FULL
+             if (prot(0)) begin
+               $display("[OPENFRAME] flash: chip erase refused: protected, at %0t", $time);
+               refused = refused + 1;
+             end else begin
+`endif
                for (j = 0; j < BYTES; j = j + 1) mem[j] = 8'hFF;
-               wel = 1'b0; erases = erases + 1;
+               erases = erases + 1;
+`ifdef OF_FLASH_FULL
+               go_busy(`OF_FLASH_TCE_NS, "chip erase", 24'h0);
+             end
+`endif
+               wel = 1'b0;
              end
       default: ;
     endcase
