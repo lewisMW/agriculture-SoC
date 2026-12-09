@@ -35,6 +35,12 @@ endif
 
 include ../../sens_rtl.mk
 
+# the nanosoc-side APB and RTC-boundary covergroups (nanosoc/system/verif/cov), bound to the wrapper as the
+# coverage block runs bind them: this bench resets the peripheral during traffic under its scoreboard (its
+# reset sequences), and only here is the reset-during-activity group (cg_sens_rst) measured
+NSC_DIR = $(ROOT)/../nanosoc/system/verif/cov
+NSC_COV = $(NSC_DIR)/nsc_sens_apb_cov.sv $(NSC_DIR)/nsc_rtc_boundary_cov.sv $(NSC_DIR)/nsc_bind_sensing.sv
+
 FILES = $(VL_UVM) \
         ../apb/apb_if.sv sample_if.sv ../apb/apb_uvm_pkg.sv sensing_uvm_pkg.sv sensing_tb_top.sv \
         $(WRAP_RTL) \
@@ -46,6 +52,7 @@ FILES = $(VL_UVM) \
         $(ROOT)/Dummy/dummy_amux.v $(ROOT)/Dummy/dummy_pll.v \
         $(RTC_RTL) \
         ../../cov/fifo_cov.sv ../../cov/fsm_cov.sv ../../cov/rtc_cov.sv ../../cov/wrapper_cov.sv \
+        $(NSC_COV) \
         ../../sensing_assertions.sv
 
 .PHONY: all build run report clean
