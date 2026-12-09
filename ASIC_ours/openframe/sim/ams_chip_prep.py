@@ -16,6 +16,10 @@ Usage: ams_chip_prep.py --out <dir> --mode rtl|gl [--net <netlist dir>] [--macro
                         [--corner tt] [--temp 27] [--stop 2.0] [--scn <name>] [--list]
 --macros: one word for all, or four comma-separated (converters 0..3), each sch or pex; the cells of a
 netlist that mixes them are renamed per converter (a copy of the netlist, ams_chip_net.v).
+The second sensing peripheral (gl, converters 4 and 5): each converter is bound to its own macro kind as the
+netlist instantiates it (KINDS2 below: sar_macro_zg2, sar_macro_zg4, either on either converter); --zg2 sch
+(AMS/spice/<kind>.sch.scs) or pex (the kind's extracted netlist: --zg2-pex / AMS_CHIP_ZG2_PEX for
+sar_macro_zg2, --zg4-pex / AMS_CHIP_ZG4_PEX for sar_macro_zg4). A kind without an entry stops the script.
 """
 import argparse
 import os
@@ -125,12 +129,18 @@ def write_amsd(a, kinds, cells):
             lines.append('include "%s"' % out)
         done[cell] = kinds[i]
         binds.append(cell)
-    if getattr(a, "zg2_cell", None):
-        zsrc = os.path.join(ams, "spice/sar_macro_zg2.sch.scs") if a.zg2 == "sch" else a.zg2_pex
-        if not os.path.isfile(zsrc):
-            die("no netlist %s for sar_macro_zg2" % zsrc)
-        lines.append('include "%s"' % zsrc)
-        binds.append("sar_macro_zg2")
+    # the second peripheral: each cell its converters instantiate (a kind of KINDS2, or its mirrored <kind>_r,
+    # which the committed schematic netlists define too), the kind's netlist included once
+    inc2 = set()
+    for c in getattr(a, "cells2", None) or []:
+        base = c[:-2] if c.endswith("_r") else c
+        if base not in inc2:
+            zsrc = os.path.join(ams, "spice/%s.sch.scs" % base) if a.zg2 == "sch" else a.pex2.get(base, "")
+            if not zsrc or not os.path.isfile(zsrc):
+                die("no netlist '%s' for %s (the second peripheral, --zg2 %s)" % (zsrc, base, a.zg2))
+            lines.append('include "%s"' % zsrc)
+            inc2.add(base)
+        binds.append(c)
     if a.mode == "rtl":
         lines += ["subckt ams_chip_gtap vdda vref",
                   "    VTD (vdda ams_vdda) vsource dc=0",
@@ -227,12 +237,16 @@ def write_glitch(a, text, insts, insts2=None):
 
 
 GL_W2 = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_g_adc2nd.sensor2_wrapper"
+# the second peripheral's macro kinds this script binds (the cell, or <cell>_r): the environment variable that
+# names the kind's extracted netlist (its schematic one is AMS/spice/<kind>.sch.scs)
+KINDS2 = {"sar_macro_zg2": "AMS_CHIP_ZG2_PEX", "sar_macro_zg4": "AMS_CHIP_ZG4_PEX"}
 
 
 def gl_paths2(text):
-    """the second sensing peripheral (sar_macro_zg2 x 2): converter 4 = its u_adc/u_afe, 5 = its g_adc[1]; None without it"""
+    """the second sensing peripheral (two converters of a kind of KINDS2 each): converter 4 = its u_adc/u_afe, 5 = its
+    g_adc[1]; None without it. A converter of the zero-and-lift family (sar_macro_zg*) of another kind stops it."""
     insts = {}
-    for m in re.finditer(r"^( *)(sar_macro_zg2[a-z_]*) +(\\\S+) +\(", text, re.M):
+    for m in re.finditer(r"^( *)(sar_macro_zg\w*) +(\\\S+) +\(", text, re.M):
         name = m.group(3)
         if "sensor2_wrapper_u_adc/u_afe" in name:
             i = 4
@@ -240,6 +254,10 @@ def gl_paths2(text):
             i = 5
         else:
             die("which converter is %s?" % name)
+        kind = m.group(2)[:-2] if m.group(2).endswith("_r") else m.group(2)
+        if kind not in KINDS2:
+            die("the second peripheral's converter %d is %s: no netlist known for that kind (KINDS2: %s)"
+                % (i, m.group(2), ", ".join(sorted(KINDS2))))
         end = text.index(");", m.end())
         insts[i] = (m.group(2), name, text[m.start(2):end + 1], m.start(2))
     if not insts:
@@ -687,6 +705,7 @@ def main():
     ap.add_argument("--first", type=int, default=None, help="the state machine's start that is the first polled sample")
     ap.add_argument("--zg2", default="sch", choices=["sch", "pex"])
     ap.add_argument("--zg2-pex", default=os.environ.get("AMS_CHIP_ZG2_PEX", ""))
+    ap.add_argument("--zg4-pex", default=os.environ.get("AMS_CHIP_ZG4_PEX", ""))
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--k", type=int, default=64)
     ap.add_argument("--f0", default="187.5")
@@ -725,7 +744,12 @@ def main():
         if rename:
             die("mixed netlists within one cell kind: not written yet (%s)" % rename)
         insts2 = gl_paths2(text)
-        a.zg2_cell = "sar_macro_zg2" if insts2 else None
+        a.cells2 = sorted(set(v[0] for v in insts2.values())) if insts2 else []
+        a.pex2 = {"sar_macro_zg2": a.zg2_pex, "sar_macro_zg4": a.zg4_pex}
+        for i in range(4):
+            print("ams_chip_prep: converter %d: %s (%s)" % (i, cells[i], kinds[i]))
+        for i in sorted(insts2 or {}):
+            print("ams_chip_prep: converter %d (second peripheral): %s (%s)" % (i, insts2[i][0], a.zg2))
         write_amsd(a, kinds, cells)
         write_paths(a, insts, insts2)
         write_glitch(a, text, insts, insts2)
