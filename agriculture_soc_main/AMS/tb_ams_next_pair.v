@@ -266,7 +266,8 @@ module tb_ams_next_pair;
         // the shim's monitors
         if (u_shim.amsmon_fail == 0) pass;
         else fail("AMSMON conversions outside the ideal code +/- AMS_TOL_LSB (lines AMSMON FAIL)");
-        if (u_shim.amsmon_n > 0 && u_shim.amsmon_n == nask) pass;
+        // (a +calonly run asks for no checked conversion: its checks are CAL0 / CAL1)
+        if (u_shim.amsmon_n == nask && (nask > 0 || $test$plusargs("calonly"))) pass;
         else begin nf = nf + 1; $display("FAIL [%0t] COUNT %0d conversions checked, %0d asked for", $time, u_shim.amsmon_n, nask); end
         if (u_shim.edge_bad == 0 && u_shim.edge_n > 0 && u_shim.dec_n > 0) pass;
         else fail("EDGE a control pin or a decision off its sar_clk edge (lines EDGE FAIL)");

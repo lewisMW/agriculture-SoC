@@ -71,6 +71,22 @@ digital model in place of the macro.
   `lane 1 CONV` 127, then `lane 1 ZERO` 184 and `lane 0 CONV` 127;
   converter 0's `samplep` never raised (`+neg_samplep`): `lane 0 CONV` 63
   and 192. The untouched converter reads right in every control.
+- **On the extracted macro** (`NET0=pex=<the review's extraction of
+  sar_macro_zg2>`: converter 0 extracted, converter 1 schematic; APS 8
+  threads; `AMS_GAIN0=0.0146`, the inputs at the centres of that gain's codes;
+  about 90 s of wall time a conversion slot): tt: plain 200 and 250 (full
+  scale), its zero 128, lift 1x near ground 131, lift 01 160, all the ideal
+  (10/0); the logic's calibration with +28.1 mV in the extracted comparator
+  (`pex=...:os=28.1`, `+cal +calonly`) ends at trim 22, as the review's
+  Spectre run on the same extraction; with that offset and trim 22 set
+  through the override (`+ovr0=22 +short`): plain at 1.2 V 128, and rule 13
+  on the extraction: the lifted zero and the lifted equal inputs both 129
+  (at the reset trim the same converter read 202 for 200.5: the offset).
+  sf -40 C, 1.6 V (`CORNER=sf TEMP=-40 VDD=1.6`, the connect rules at
+  1.6 V): 200, 250, zero 128, 110, lift 1x 131, lift 01 160, all the ideal
+  (10/0, 861 s); fs 125 C, 1.95 V: the same codes (10/0, 820 s), the
+  reference at the decisions at most 0.53 mV under its idle value (0.035
+  code; the macro's README: 0.63 mV for two macros on one pad there).
 - **The wrapper over its bus** (`run_ams_next_wrapper.sh`, both macros
   schematic unless said): register 0x100 (bit 0 / [3:2] converter 0's zero /
   lift, bit 10 / [9:8] converter 1's), a trigger (0x108), the FIFO (0x00C):
@@ -129,11 +145,23 @@ digital model in place of the macro.
   xrun's, not the verdict (the verdict line is the criterion). Hence the
   shim's check takes the gain as a parameter, `AMS_GAIN` (default 0: the
   check as before; `AMS_GAIN=0.0146 run_macro_pair_ams.sh` for extracted
-  netlists), so that a run on extracted netlists fails for a real error.
+  netlists), so that a run on extracted netlists fails for a real error:
+  the same run with it, 22 PASSED, 0 FAILED (708 s), the same codes.
+- **Not shown by these runs:** noise and mismatch; converter 1 on its
+  extraction (B binds converter 0 only; E binds all four of build 7);
+  corners other than tt, sf -40 C 1.6 V and fs 125 C 1.95 V, and the
+  calibration away from tt; the wrapper away from tt and the schematic
+  (except the dither's extracted comparators); the chip's own gate delays
+  between `sample`, `samplep` and `samplez` (here the three fall together);
+  the firmware level: the suite's nanosoc bench has no second peripheral
+  (`ADC2ND` = 0), and with `ADC2ND` = 1 the shared shim name above would
+  give it the first peripheral's logic.
 - **Cost under the round's load (load 20 to 30, 32 cores).** About 20 s of
   wall time a conversion of both schematic macros (a1a: 10 conversions and
-  the reset one in 397 s with elaboration); the lock waits (5 to 9 min) are
-  longer than most runs.
+  the reset one in 397 s with elaboration); about 90 s with one extracted
+  macro (2 to 3 min at sf -40 C and fs 125 C); about 3.5 min a conversion of
+  build 7's four extracted macros; the lock waits (0 to 22 min) were often
+  longer than the runs.
 
 **8 Dec 2026, fix round: the mixed-signal benches check every conversion.**
 
