@@ -11,6 +11,7 @@
 if {[info exists ADC_FF_KEEPOUT] && [info exists adc_insts] && $ADC_FF_KEEPOUT > 0} {
     adc_keepout_check $adc_insts $ADC_FF_KEEPOUT [expr {[info exists ADC_KEEPOUT_CLOCKED] && $ADC_KEEPOUT_CLOCKED}]
 }
+### (the second row's halo, ADC_ROW2_CELL_HALO: adc_row2_halo_check, at the end of this file, after the tie cells)
 ### ADC keep-out check: end
 
 set_db add_tieoffs_max_fanout 10
@@ -35,3 +36,7 @@ add_tieoffs -lib_cell sky130_fd_sc_hd__conb_1 -prefix LTIE -power_domain PD_TOP
 #add_tieoffs -lib_cell sky130_fd_sc_hd__conb_1 -prefix LTIE -power_domain PD_ACC -exclude_pin ../scripts/tieoff_exclude
 #add_tieoffs -prefix LTIE -power_domain PD_TOP
 check_tieoffs
+### ADC second-row halo check (floorplan.tcl's ADC_ROW2_CELL_HALO): no standard cell of
+### any kind, the tie cells just added included, inside the placement-halo box of a
+### second-row ADC macro; the build stops if there is one.
+if {[info exists adc_insts]} { adc_row2_halo_check }

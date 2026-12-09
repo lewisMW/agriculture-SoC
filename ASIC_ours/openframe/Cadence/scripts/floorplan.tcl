@@ -465,6 +465,23 @@ set ADC_FF_KEEPOUT 200.0
 # postplace.tcl counts the clocked cells near each macro after placement.
 set ADC_KEEPOUT_CLOCKED 1
 if {[info exists ::env(OF_ADC_KEEPOUT_CLOCKED)]} { set ADC_KEEPOUT_CLOCKED $::env(OF_ADC_KEEPOUT_CLOCKED) }
+# ADC_ROW2_CELL_HALO (9 Dec, the project lead): the placement halo, in um on each of the
+# four sides, of the SECOND ROW's macros (the second peripheral's two: the instances that
+# stand under one of the row, adc_above below). NO standard cell of any kind stands in it:
+# not the converters' own logic, nor combinational logic, buffers, clock buffers, tie
+# cells, well taps or fillers (every stage after this one keeps out of a place halo: the
+# placer, add_well_taps (preplace.tcl), add_tieoffs, the clock tree, the optimisers and
+# the filler and fill steps). The first row keeps 9.6 um, the route halo stays as it is
+# for both. With 9.6 on the earlier build's routed layout 32 and 89 logic cells and 10
+# and 6 clock-buffer cells stood within 50 um of the two macros, the converters' own
+# flip-flops from 48 um. Env OF_ADC_ROW2_CELL_HALO overrides it; 0 (or anything below
+# 9.6) or 9.6 gives the second row the first row's 9.6 um, the layout before this
+# variable. postplace.tcl checks after placement that no cell stands inside the halo's
+# box of a second-row macro (adc_row2_halo_check, below).
+set ADC_ROW2_CELL_HALO 50.0
+if {[info exists ::env(OF_ADC_ROW2_CELL_HALO)]} { set ADC_ROW2_CELL_HALO $::env(OF_ADC_ROW2_CELL_HALO) }
+if {![string is double -strict $ADC_ROW2_CELL_HALO]} { error "floorplan.tcl: ADC_ROW2_CELL_HALO is '$ADC_ROW2_CELL_HALO', not a number of um" }
+if {$ADC_ROW2_CELL_HALO < 9.6} { set ADC_ROW2_CELL_HALO 9.6 }
 proc adc_cell_size {inst} {
     lassign [lindex [get_db $inst .base_cell.bbox] 0] x1 y1 x2 y2
     return [list [expr {$x2 - $x1}] [expr {$y2 - $y1}]]
@@ -530,7 +547,10 @@ for {set _k 0} {$_k < $adc_n_macros} {incr _k} {
     lappend _adc_x $_kx
     set _y [expr {$_top - $_h}]
     place_inst $_name [list $_kx $_y] r0 -fixed
-    create_place_halo -insts $_name -halo_deltas {9.6 9.6 9.6 9.6}
+    # the placement halo: 9.6 um, or ADC_ROW2_CELL_HALO for a second-row macro (above)
+    set _halo [expr {[info exists adc_above($_k)] ? $ADC_ROW2_CELL_HALO : 9.6}]
+    create_place_halo -insts $_name -halo_deltas [list $_halo $_halo $_halo $_halo]
+    puts "floorplan.tcl: ADC instance $_k: placement halo $_halo um on each side[expr {[info exists adc_above($_k)] ? " (second row: ADC_ROW2_CELL_HALO; no standard cell of any kind within it)" : " (first row)"}], place_halo_bbox [get_db [get_db insts $_name] .place_halo_bbox]"
     create_route_halo -insts $_name -space 4.8 -bottom_layer met1 -top_layer met4
     # the rings must stay inside the core and clear of the memory blocks' halos
     set _rb [list [expr {$_kx - $ADC_RING_EXT}] [expr {$_y - $ADC_RING_EXT}] [expr {$_kx + $_w + $ADC_RING_EXT}] [expr {$_top + $ADC_RING_EXT}]]
@@ -737,6 +757,48 @@ proc adc_keepout_check {insts keepout clocked} {
         if {$bad(held)} { error "postplace.tcl: ADC_KEEPOUT_CLOCKED is on and cells that its region holds stand nearer than $keepout um to an ADC macro (the region was not obeyed)" }
         puts "postplace.tcl: ADC_KEEPOUT_CLOCKED: no cell of the region ([array size inreg] clocked cells) within $keepout um of an ADC macro; clocked cells that no region holds within it: $bad(free) (macro by macro above)"
     }
+}
+# adc_row2_halo_check: after placement, every standard cell (any instance that is not a
+# block or a pad) whose box overlaps the placement-halo box of a second-row ADC macro
+# (ADC_ROW2_CELL_HALO), counted by library cell; the build stops if there is any. Cells
+# that touch the box's edge only are outside it.
+proc adc_row2_halo_check {} {
+    global adc_insts adc_above ADC_ROW2_CELL_HALO
+    if {![info exists ADC_ROW2_CELL_HALO] || ![array exists adc_above]} {
+        puts "postplace.tcl: ADC_ROW2_CELL_HALO: no second row in this design: nothing to check"
+        return
+    }
+    set bad 0
+    foreach k [lsort -integer [array names adc_above]] {
+        set m [lindex $adc_insts $k]
+        set mn [get_db $m .name]
+        lassign [lindex [get_db $m .bbox] 0] a1 b1 a2 b2
+        set h $ADC_ROW2_CELL_HALO
+        set box [list [expr {$a1 - $h}] [expr {$b1 - $h}] [expr {$a2 + $h}] [expr {$b2 + $h}]]
+        lassign $box x1 y1 x2 y2
+        if {[catch {get_obj_in_area -areas [list $box] -obj_type inst} cand]} {
+            set cand [get_db insts]
+        }
+        array unset by
+        set n 0
+        foreach i $cand {
+            if {[get_db $i .name] eq $mn} continue
+            set cl [get_db $i .base_cell.class]
+            if {$cl eq "block" || $cl eq "pad"} continue
+            lassign [lindex [get_db $i .bbox] 0] c1 d1 c2 d2
+            if {min($c2, $x2) - max($c1, $x1) > 0.001 && min($d2, $y2) - max($d1, $y1) > 0.001} {
+                incr n
+                incr by([get_db $i .base_cell.name])
+            }
+        }
+        set l {}
+        foreach c [lsort [array names by]] { lappend l "$c $by($c)" }
+        puts [format "postplace.tcl: ADC_ROW2_CELL_HALO: ADC macro %d (second row): %d standard cell(s) inside its %.1f um halo box (%.2f %.2f %.2f %.2f)%s" \
+                  $k $n $h $x1 $y1 $x2 $y2 [expr {$n ? ": [join $l {, }]" : ""}]]
+        incr bad $n
+    }
+    if {$bad} { error "postplace.tcl: ADC_ROW2_CELL_HALO: $bad standard cell(s) stand inside the placement halo of a second-row ADC macro (the halo was not obeyed)" }
+    puts "postplace.tcl: ADC_ROW2_CELL_HALO $ADC_ROW2_CELL_HALO: no standard cell of any kind inside the halo box of either second-row macro"
 }
 ### ADC keep-out procs: end
 
