@@ -66,7 +66,7 @@ set of_dffram512 release
 #      2 -> 5 kbyte, 9 kbyte on the chip. The regions (0x80000000, 0x90000000), the rest
 #      of the memory map and the boot ROM do not change; a program linked for 512 byte
 #      runs unchanged (each region repeats its memory above its size).
-set of_expram_2k 0
+set of_expram_2k 1
 if {$of_expram_2k ne "0" && $of_expram_2k ne "1"} { error "config.tcl: of_expram_2k is '$of_expram_2k'; 0 or 1" }
 switch -- $of_mem {
     prebuilt {
