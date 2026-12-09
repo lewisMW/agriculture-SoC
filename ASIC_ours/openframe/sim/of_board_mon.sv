@@ -108,7 +108,7 @@ module of_board_mon;
   localparam [0:0] FLOAT        = `OF_BOARD_FLOAT;      // what a floating pin reads
 
   // P1[7:0] and what the board has on each: NONE, or HIGH (driven high)
-  localparam integer NONE = 0, HIGH = 1, COPY6 = 2, PULLUP = 3, FLASH = 4;
+  localparam integer NONE = 0, HIGH = 1, COPY6 = 2, PULLUP = 3, FLASH = 4, PULLDOWN = 5;
   //                                    P1[0] P1[1] P1[2] P1[3] P1[4] P1[5] P1[6] P1[7]
   localparam integer P1_GPIO  [0:7] = '{0,    7,    8,    9,    5,    6,    10,   11  };
   localparam integer P1_BOARD [0:7] = '{NONE, NONE, NONE, NONE, HIGH, NONE, NONE, NONE};
@@ -118,9 +118,17 @@ module of_board_mon;
   localparam integer PX_GPIO  [0:23] = '{24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 1,     2,     3,     4,
   //                                     P1[8]   P1[9]  P1[10] P1[11] P1[12] P1[13] P1[14] P1[15]
                                          39,     40,    41,    42,    23,    36,    37,    43};
+`ifdef OF_AMS_CHIP
+  // the mixed-signal runs (run_ams_chip.sh): P0[0] and P0[1] drive the zero switches of pairs 0 and 1
+  // (BOARD.md A7), with a pull-down on the board that keeps each switch open while its pin is not driven
+  localparam integer PX_BOARD [0:23] = '{PULLDOWN, PULLDOWN, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
+                                         HIGH,   COPY6,  NONE,  HIGH,
+                                         PULLUP, FLASH,  FLASH, FLASH,  NONE,  FLASH,  FLASH,  NONE};
+`else
   localparam integer PX_BOARD [0:23] = '{NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
                                          HIGH,   COPY6,  NONE,  HIGH,
                                          PULLUP, FLASH,  FLASH, FLASH,  NONE,  FLASH,  FLASH,  NONE};
+`endif
 
   // ------------------------------------------- the pads in that situation
   // what each frame pad does, as openframe_gpio_pad_model has it
@@ -176,6 +184,7 @@ module of_board_mon;
                    : (PX_BOARD[g] == HIGH)    ? 1'b1                  // the board does
                    : (PX_BOARD[g] == COPY6)   ? `BRD_TB.P1[5]         // U2: GPIO 6 as the board has it
                    : (PX_BOARD[g] == PULLUP)  ? 1'b1                  // R7
+                   : (PX_BOARD[g] == PULLDOWN) ? 1'b0                 // a pull-down (OF_AMS_CHIP: the zero switches)
                    : pad_pull[N]              ? out[N]                // the pad's own pull
                    :                            FLOAT;                // nothing does
         if (g < 16) begin : g_p0
