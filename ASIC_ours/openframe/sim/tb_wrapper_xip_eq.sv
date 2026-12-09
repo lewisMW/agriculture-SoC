@@ -48,7 +48,11 @@ endmodule
 module eq_sensor #(parameter NUM_ADC_INSTANCES = 1) (); endmodule
 module eq_region_exp ();   eq_accelerator u_ss_accelerator (); endmodule
 module eq_ss_expansion (); eq_region_exp  u_region_exp ();     endmodule
-module eq_system #(parameter IMEM_RAM_ADDR_W = 14, DMEM_RAM_ADDR_W = 14, EXPRAM_L_RAM_ADDR_W = 14, EXPRAM_H_RAM_ADDR_W = 14) ();
+// (FT1248_CLKON: the host link's clock switch, which the wrapper sets by defparam since the clock fix; its default
+// is the system's own, 1, so a reference wrapper without that defparam keeps it, as on its chip; the bench
+// prints both sides' values and does not judge them: the switch acts inside the system, which this bench stubs)
+module eq_system #(parameter IMEM_RAM_ADDR_W = 14, DMEM_RAM_ADDR_W = 14, EXPRAM_L_RAM_ADDR_W = 14, EXPRAM_H_RAM_ADDR_W = 14,
+                   parameter integer FT1248_CLKON = 1) ();
   eq_ss_expansion u_ss_expansion ();
 endmodule
 
@@ -132,6 +136,8 @@ module tb_wrapper_xip_eq;
       end
       #5;
     end
+    $display("FT1248_CLKON: checked wrapper %0d, reference %0d", dut.u_nanosoc_chip.u_system.FT1248_CLKON,
+             old.u_nanosoc_chip.u_system.FT1248_CLKON);
     $display("steps %0d, steps that differ %0d (of them in what the chip sees: %0d), pads that ever differed %011h", steps, diffs, other, dmask);
     if (di_bad != 0) $display("WRAPPER_EQ: FAIL (the flash block's input was wrong or floating in %0d steps)", di_bad);
     else if (xip_en != 1) begin
