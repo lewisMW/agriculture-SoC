@@ -2,10 +2,11 @@
 """ams_next_mknet.py OUT CELL=SPEC [CELL=SPEC ...]
 
 One Spectre netlist for an AMS run of the second sensing peripheral
-(run_ams_next_pair.sh): each CELL (sar_macro_zg2: converter 1, and converter 0
-without SAR_ADC_2ND_MIRROR_0; sar_macro_zg2_r: converter 0 with it) is bound
-to the circuit SPEC names. Bench variants are written to OUT only, never to
-AMS/spice.
+(run_ams_next_pair.sh): each CELL (a kind of KINDS below: converter 1, and
+converter 0 without SAR_ADC_2ND_MIRROR_0; <kind>_r: converter 0 with it) is
+bound to the circuit SPEC names. Bench variants are written to OUT only, never
+to AMS/spice. (sar_macro_zg2 is the example below; sar_macro_zg4 the same with
+its own core sar_zg4 and comparator comparator_binw.)
 
 SPEC:
   sch                     the committed schematic netlist (AMS/spice/sar_macro_zg2.sch.scs)
@@ -27,8 +28,9 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCH = os.path.join(HERE, 'spice', 'sar_macro_zg2.sch.scs')
-TOP = 'sar_macro_zg2'
+# the macro kinds this script knows: the core cell and the comparator inside each (its committed
+# schematic netlist: AMS/spice/<kind>.sch.scs)
+KINDS = {'sar_macro_zg2': ('sar_zg2', 'comparator_bin'), 'sar_macro_zg4': ('sar_zg4', 'comparator_binw')}
 
 
 def blocks(txt):
@@ -50,6 +52,9 @@ def blocks(txt):
 
 
 def sch_copy(cell, opts):
+    TOP = cell[:-2] if cell.endswith('_r') else cell
+    CORE, CMP = KINDS[TOP]
+    SCH = os.path.join(HERE, 'spice', TOP + '.sch.scs')
     txt = ''.join(b for n, b in blocks(open(SCH).read()) if n != TOP + '_r' and n is not None)
     if cell != TOP:
         txt = re.sub(r'\b' + TOP + '__', cell + '__', txt)
@@ -57,37 +62,38 @@ def sch_copy(cell, opts):
         txt = re.sub(r'^ends ' + TOP + r'[ \t]*$', 'ends ' + cell, txt, flags=re.M)
     extra = ''
     if 'os' in opts:
-        core = cell + '__sar_zg2'
+        core = cell + '__' + CORE
         m = re.search(r'(?ms)^subckt %s .*?^ends %s\n' % (core, core), txt)
         assert m, core
         blk = m.group(0)
-        a = 'cdac_nout cdac_pout vssa) %s__comparator_bin\n' % cell
+        a = 'cdac_nout cdac_pout vssa) %s__%s\n' % (cell, CMP)
         assert blk.count(a) == 1, blk.count(a)
-        master = cell + '__comparator_bin'
+        master = cell + '__' + CMP
         if 'cmp' in opts:
-            master = cell + '__comparator_bin_x'
+            master = cell + '__' + CMP + '_x'
             pex = open(opts['cmp']).read()
-            assert pex.count('subckt comparator_bin ') == 1 and pex.count('ends comparator_bin') == 1
-            extra = (pex.replace('subckt comparator_bin ', 'subckt %s ' % master)
-                        .replace('ends comparator_bin', 'ends %s' % master))
+            assert pex.count('subckt %s ' % CMP) == 1 and len(re.findall(r'ends %s\b' % CMP, pex)) == 1
+            extra = (pex.replace('subckt %s ' % CMP, 'subckt %s ' % master)
+                        .replace('ends %s' % CMP, 'ends %s' % master))
         blk2 = blk.replace(a, 'cdac_nout cmp_vp vssa) %s\n    Vosbench (cmp_vp cdac_pout) vsource dc=%sm type=dc\n'
                            % (master, opts['os']))
         txt = txt[:m.start()] + blk2 + txt[m.end():]
     if 'tie' in opts:
         pin, net = opts['tie'].split('=')
-        m = re.search(r'(?m)^(\s*XCORE \()([^)]*)(\) %s__sar_zg2)$' % re.escape(cell), txt)
+        m = re.search(r'(?m)^(\s*XCORE \()([^)]*)(\) %s__%s)$' % (re.escape(cell), CORE), txt)
         assert m, 'XCORE line'
         toks = m.group(2).split()
         assert toks.count(pin) == 1, (pin, toks.count(pin))
         toks[toks.index(pin)] = net
         txt = txt[:m.start()] + m.group(1) + ' '.join(toks) + m.group(3) + txt[m.end():]
-    head = '// %s: the schematic sar_macro_zg2 (AMS/spice/sar_macro_zg2.sch.scs)%s\n' % (
-        cell, ''.join(' %s=%s' % kv for kv in sorted(opts.items())) and
+    head = '// %s: the schematic %s (AMS/spice/%s.sch.scs)%s\n' % (
+        cell, TOP, TOP, ''.join(' %s=%s' % kv for kv in sorted(opts.items())) and
         ' with' + ''.join(' %s=%s' % (k, os.path.basename(v)) for k, v in sorted(opts.items())))
     return head + txt + extra
 
 
 def pex_copy(cell, path, opts):
+    TOP = cell[:-2] if cell.endswith('_r') else cell
     s = open(path).read()
     assert s.count('subckt %s ' % TOP) == 1 and len(re.findall(r'(?m)^ends %s[ \t]*$' % TOP, s)) == 1
     if 'os' in opts:
@@ -98,8 +104,8 @@ def pex_copy(cell, path, opts):
                    'Vosbench (osb_vp XCORE\\\\|cdac_pout) vsource dc=%sm type=dc\nends %s' % (opts['os'], TOP), s)
     s = s.replace('subckt %s ' % TOP, 'subckt %s ' % cell, 1)
     s = re.sub(r'(?m)^ends %s[ \t]*$' % TOP, 'ends %s' % cell, s)
-    return '// %s: the extracted sar_macro_zg2 (%s)%s\n' % (
-        cell, os.path.basename(path), (' with os=%sm' % opts['os']) if 'os' in opts else '') + s
+    return '// %s: the extracted %s (%s)%s\n' % (
+        cell, TOP, os.path.basename(path), (' with os=%sm' % opts['os']) if 'os' in opts else '') + s
 
 
 def main():
@@ -107,7 +113,7 @@ def main():
     parts = []
     for a in sys.argv[2:]:
         cell, spec = a.split('=', 1)
-        assert cell in (TOP, TOP + '_r'), cell
+        assert (cell[:-2] if cell.endswith('_r') else cell) in KINDS, cell
         f = spec.split(':')
         opts = {}
         for o in f[1:]:

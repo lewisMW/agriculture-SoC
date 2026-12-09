@@ -2,17 +2,25 @@
 # -----------------------------------------------------------------------------
 # run_ams_next_pair.sh -- tb_ams_next_pair.v: the SECOND sensing peripheral's
 # logic (ADC/sar_adc_2nd.v, its two sarlogic) with both converters' macros
-# (sar_macro_zg2) at transistor level, through sar_ams_shim_2nd.vams.
+# (the tree's kinds: sar_macro_zg2, sar_macro_zg4) at transistor level, through
+# sar_ams_shim_2nd.vams.
 #
 # Usage:  BUILD=<dir> [NET0=<spec>] [NET1=<spec>] [CORNER=tt TEMP=27 VDD=1.8]
 #         ./run_ams_next_pair.sh <plusargs: +plain +zero +lift +cal +neg_... >
-#   NET1  converter 1's circuit (cell sar_macro_zg2), default "sch": the
-#         committed schematic netlist AMS/spice/sar_macro_zg2.sch.scs
-#   NET0  converter 0's circuit, default the same cell as converter 1. Any
-#         other spec (ams_next_mknet.py: sch:os=MV[:cmp=PEX], sch:tie=PIN=NET,
-#         pex=FILE[:os=MV]) is bound to sar_macro_zg2_r, which sar_adc_2nd
+#   KIND0, KIND1  each converter's macro kind, default as ADC/sar_adc_2nd.v has
+#         them (its u_afe lines, as sim/run_adc2nd.sh reads them); each must be a
+#         kind ams_next_mknet.py knows (AMS/spice/<kind>.sch.scs)
+#   NET1  converter 1's circuit (cell KIND1), default "sch": the committed
+#         schematic netlist AMS/spice/<KIND1>.sch.scs
+#   NET0  converter 0's circuit, default the schematic of KIND0. Any other spec
+#         (ams_next_mknet.py: sch:os=MV[:cmp=PEX], sch:tie=PIN=NET,
+#         pex=FILE[:os=MV]) is bound to <KIND0>_r, which sar_adc_2nd
 #         instantiates for converter 0 with SAR_ADC_2ND_MIRROR_0 (the mirrored
 #         cell is the same circuit; here it carries the variant)
+#   CAL0_EXP, R13_OFS0, CAL1_LO, CAL1_HI  the bench's expectations of +cal (its
+#         parameters: converter 0's calibration code, its lifted zero's code above
+#         128 after it, converter 1's range), by KIND0's measurements; defaults
+#         the bench's (sar_macro_zg2 with +28.1 mV: 22, +1, 14..17)
 #   CORNER, TEMP, VDD  the model corner (sky130 corners/<CORNER>.spice, typical
 #         R and C), the temperature, vdda = vref = the logic's level (the
 #         connect rules are written for VDD when it is not 1.8 V)
@@ -37,13 +45,22 @@ CORNER="${CORNER:-tt}"; TEMP="${TEMP:-27}"; VDD="${VDD:-1.8}"
 mkdir -p "$BUILD"
 cd "$BUILD"
 
+# each converter's macro kind (the mirrored cell <kind>_r counts as <kind>)
+A2V="$SOC/ADC/sar_adc_2nd.v"
+KIND0="${KIND0:-$(sed -n 's/^    \(sar_macro[a-z0-9_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')}"
+KIND1="${KIND1:-$(sed -n 's/^            \(sar_macro[a-z0-9_]*\) u_afe ($/\1/p' "$A2V" | head -1 | sed 's/_r$//')}"
+[ -n "$KIND0" ] && [ -n "$KIND1" ] || { echo "run_ams_next_pair.sh: the kinds of $A2V were not found"; exit 2; }
+echo "run_ams_next_pair.sh: converter 0 $KIND0, converter 1 $KIND1"
 # the netlist and the binding
-DEFS=""; CELLS="sar_macro_zg2"
+DEFS=""; CELLS="$KIND1"
 if [ -n "$NET0" ]; then
-  python3 "$SD/ams_next_mknet.py" "$BUILD/macros.scs" "sar_macro_zg2=$NET1" "sar_macro_zg2_r=$NET0"
-  DEFS="-define SAR_ADC_2ND_MIRROR_0"; CELLS="sar_macro_zg2 sar_macro_zg2_r"
+  python3 "$SD/ams_next_mknet.py" "$BUILD/macros.scs" "$KIND1=$NET1" "${KIND0}_r=$NET0"
+  DEFS="-define SAR_ADC_2ND_MIRROR_0"; CELLS="$KIND1 ${KIND0}_r"
+elif [ "$KIND0" != "$KIND1" ]; then
+  python3 "$SD/ams_next_mknet.py" "$BUILD/macros.scs" "$KIND1=$NET1" "$KIND0=sch"
+  CELLS="$KIND1 $KIND0"
 else
-  python3 "$SD/ams_next_mknet.py" "$BUILD/macros.scs" "sar_macro_zg2=$NET1"
+  python3 "$SD/ams_next_mknet.py" "$BUILD/macros.scs" "$KIND1=$NET1"
 fi
 {
   echo "// written by run_ams_next_pair.sh: corner $CORNER, $TEMP C, vdda = vref = $VDD V"
@@ -67,10 +84,17 @@ fi
   echo "tran1 tran start=0 stop=${STOP:-400u} method=trap errpreset=conservative"
 } > acf.scs
 
-# the RTL: the generated sar_adc_2nd.v as a copy with converter 1's three
-# generate-local macro connections on module-level nets (ams_next_rtlcopy.py:
-# Xcelium AMS refuses the generated file with that macro bound to SPICE, FGINNS)
-python3 "$SD/ams_next_rtlcopy.py" "$SOC/ADC/sar_adc_2nd.v" "$BUILD/sar_adc_2nd_ams.v"
+# the RTL: the generated sar_adc_2nd.v. Since mk_2nd.py writes the macros' pins on
+# module-level nets under SAR_AMS (afe0_lift_m, afe1_samplep_m, ...) it is used as it
+# is; an older copy without them gets them from ams_next_rtlcopy.py (Xcelium AMS
+# refuses converter 1's generate-local nets on a SPICE-bound macro, FGINNS); the
+# copy script on a file that has them would declare them twice (DUPIDN)
+if grep -q 'afe1_samplep_m' "$SOC/ADC/sar_adc_2nd.v"; then
+  cp "$SOC/ADC/sar_adc_2nd.v" "$BUILD/sar_adc_2nd_ams.v"
+  echo "run_ams_next_pair.sh: ADC/sar_adc_2nd.v has the module-level nets for SAR_AMS: used as it is"
+else
+  python3 "$SD/ams_next_rtlcopy.py" "$SOC/ADC/sar_adc_2nd.v" "$BUILD/sar_adc_2nd_ams.v"
+fi
 
 # connect rules: the library's 1.8 V rules, or the same rules at VDD
 if [ "$VDD" = "1.8" ]; then
@@ -108,6 +132,8 @@ xrun -64bit -ams -clean -timescale 1ns/1ps \
   -defparam tb_ams_next_pair.VDDA=$VDD -defparam tb_ams_next_pair.VREF=$VDD \
   -defparam tb_ams_next_pair.AMS_GAIN0=${AMS_GAIN0:-${AMS_GAIN:-0.0}} \
   -defparam tb_ams_next_pair.AMS_GAIN1=${AMS_GAIN1:-0.0} \
+  ${CAL0_EXP:+-defparam tb_ams_next_pair.CAL0_EXP=$CAL0_EXP} ${R13_OFS0:+-defparam tb_ams_next_pair.R13_OFS0=$R13_OFS0} \
+  ${CAL1_LO:+-defparam tb_ams_next_pair.CAL1_LO=$CAL1_LO} ${CAL1_HI:+-defparam tb_ams_next_pair.CAL1_HI=$CAL1_HI} \
   ${SPECTRE_ARGS:+-spectre_args "$SPECTRE_ARGS"} \
   -access +r "$@" > xrun.out 2>&1 || true
 # the verdict, from our own bench's lines only (the log's other lines are not ours to print)
