@@ -183,10 +183,10 @@
  * THE CHIP OF THIS TREE: see the two values below. A program for a chip built otherwise defines them before
  * including. Every constant of this header that depends on the macro is taken per converter from its kind. */
 #ifndef SENSING_ADC_2ND_KIND0
-#define SENSING_ADC_2ND_KIND0 2u
+#define SENSING_ADC_2ND_KIND0 4u
 #endif
 #ifndef SENSING_ADC_2ND_KIND1
-#define SENSING_ADC_2ND_KIND1 2u
+#define SENSING_ADC_2ND_KIND1 4u
 #endif
 /* Per kind: (1) whether its trim is the 32-level binary one (8, 4, 2, 1 and 3/4 of a unit: the dither steps its
  * code, not units; see the top): comparator_bin and comparator_binw both; (2) its common-mode floor in mV for each

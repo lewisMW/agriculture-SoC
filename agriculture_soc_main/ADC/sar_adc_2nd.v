@@ -7,8 +7,8 @@
 // first one's line for line. The text below is the source's; what differs:
 //   - the module name; one or two converters (the blocks of converters 2 and 3
 //     below are never built);
-//   - converter 0's macro is sar_macro_zg2, converter 1's sar_macro_zg2 (the mirrored
-//     cells sar_macro_zg2_r and sar_macro_zg2_r with SAR_ADC_2ND_MIRROR_0 / _1;
+//   - converter 0's macro is sar_macro_zg4, converter 1's sar_macro_zg4 (the mirrored
+//     cells sar_macro_zg4_r and sar_macro_zg4_r with SAR_ADC_2ND_MIRROR_0 / _1;
 //     SAR_ADC_MIRROR_<i> does not act here);
 //   - converter 1 takes input pair 1 (vinp[1]/vinn[1]), not pair 0: each
 //     converter has an input pair of its own.
@@ -76,7 +76,7 @@
 // single-ADC one, instance names included. Instance i >= 1 is g_adc[i].u_logic
 // and g_adc[i].u_afe.
 //
-// [this copy: converter 0 is sar_macro_zg2, converter 1 sar_macro_zg2; what follows is the first
+// [this copy: converter 0 is sar_macro_zg4, converter 1 sar_macro_zg4; what follows is the first
 // peripheral's.]
 // Which macro each instance is: even instances (0, 2) sar_macro, the 1.8 V
 // sampling switch; odd instances (1, 3) sar_macro_hv, the 5 V thick-oxide
@@ -407,10 +407,10 @@ module sar_adc_2nd #(
     assign comp            = inst_comp[0];
 
     // ------------------------------------------------------------------------
-    // Instance 0's macro: [this copy: sar_macro_zg2] (pair 0), or mirrored with
+    // Instance 0's macro: [this copy: sar_macro_zg4] (pair 0), or mirrored with
     // [this copy: SAR_ADC_2ND_MIRROR_0]
     // ------------------------------------------------------------------------
-    // sar_macro_zg2: the zero on the input side AND the common-mode lift, on one macro: the
+    // sar_macro_zg4: the zero on the input side AND the common-mode lift, on one macro: the
     // two blocks of sar_macro_z and sar_macro_g as they are, side by side. sample goes
     // to the macro as it is; samplep closes the switch from vp to the P input,
     // samplez the one from vn (the zero); lift[1:0] lifts both top plates once the
@@ -453,9 +453,9 @@ module sar_adc_2nd #(
     wire [1:0] afe1_lift_m;
     `endif
 `ifdef SAR_ADC_2ND_MIRROR_0
-    sar_macro_zg2_r u_afe (
+    sar_macro_zg4_r u_afe (
 `else
-    sar_macro_zg2 u_afe (
+    sar_macro_zg4 u_afe (
 `endif
 `ifdef SAR_ADC_PG
         .vdda      (vdda),
@@ -523,12 +523,12 @@ module sar_adc_2nd #(
     // ------------------------------------------------------------------------
     // The macros of instances 1 .. 3, one block each, named \g_adc[i] so that
     // the netlist names the macro g_adc[i].u_afe (header). [this copy: only
-    // instance 1 is built: sar_macro_zg2 on input pair 1; SAR_ADC_2ND_MIRROR_1 picks
+    // instance 1 is built: sar_macro_zg4 on input pair 1; SAR_ADC_2ND_MIRROR_1 picks
     // the mirrored cell.] Trims crossed as for instance 0.
     // ------------------------------------------------------------------------
     generate
         if (NADC > 1) begin : \g_adc[1]
-            // sar_macro_zg2: the zero on the input side AND the common-mode lift, on one macro: the
+            // sar_macro_zg4: the zero on the input side AND the common-mode lift, on one macro: the
             // two blocks of sar_macro_z and sar_macro_g as they are, side by side. sample goes
             // to the macro as it is; samplep closes the switch from vp to the P input,
             // samplez the one from vn (the zero); lift[1:0] lifts both top plates once the
@@ -568,9 +568,9 @@ module sar_adc_2nd #(
             assign afe1_lift_m = afe1_lift;
             `endif
 `ifdef SAR_ADC_2ND_MIRROR_1
-            sar_macro_zg2_r u_afe (
+            sar_macro_zg4_r u_afe (
 `else
-            sar_macro_zg2 u_afe (
+            sar_macro_zg4 u_afe (
 `endif
 `ifdef SAR_ADC_PG
                 .vdda      (vdda),

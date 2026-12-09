@@ -56,8 +56,10 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   board; revision A wires J10.1-J10.7 differently: find pad 35 on the board in hand)**, and port 0 bit 11 has no pad
   (it reads 0; writes reach no pin). Build 10 and the builds before this tree have one reference pin, pad 15, for all
   six converters, and FLASH_PROG on pad 14. `../BOARD.md` section 2 and rules A3, T6;
-- **on a chip from this tree both converters are `sar_macro_zg2`** (`sar_macro_zg`'s revision, the same pins and
-  rules; its comparator is `comparator_bin`, whose trim the dither steps by code: below): the zero AND the lift on one macro, three control
+- **on a chip from this tree both converters are `sar_macro_zg4`** (`sar_macro_zg2` with the comparator's input
+  pair at low threshold and W 2 um, the same pins and rules; its comparator is `comparator_binw`, a 32-level trim
+  of `comparator_bin`'s form, which the dither steps by code: below; `sensing_adc.h` takes every constant that
+  depends on the macro per converter from `SENSING_ADC_2ND_KIND0` / `_KIND1`, which `mk_2nd.py` writes): the zero AND the lift on one macro, three control
   bits a converter in register 0x100 (`SENSING_ADC_R_AUX`, reset 0 = the plain converter): bit 0
   `SENSING_ADC_AUX_ZERO0` and bits [3:2] `SENSING_ADC_AUX_LIFT0(n)` for converter 0, bits [9:8]
   `SENSING_ADC_AUX_LIFT1(n)` and bit 10 `SENSING_ADC_AUX_ZERO1` for converter 1 (`SENSING_ADC_AUX_ZERO(c)`,
@@ -205,8 +207,9 @@ restored; converter 3's calibration ends at its end stop and its offset is measu
 then reads 1.00034 V on converters 0-2 and 0.99947 V on converter 3, where the same means without the gain correction
 are more than 10 mV off; `_set_timing` gives 4 / 8 / 16 / 32 for 700 / 660 / 640 / 620 mV (BOARD.md A5's floors) and refuses 500 mV.
 `NEG=1` is the negative control (a trim that moves nothing): the test then fails, as it must.
-**On `comparator_bin`** (the comparator of `sar_macro_zg2`, the second peripheral's two converters on a chip from
-this tree) the trim has no units: 32 levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), steps 1.3 to 3.1 mV
+**On `comparator_bin`** (the comparator of `sar_macro_zg2`) **and `comparator_binw`** (`sar_macro_zg4`'s: the
+second peripheral's two converters on a chip from this tree; unit 2.23 mV at 0.9 V, 3.60 mV at 1.2 V, range
++37.1 / -41.3 mV at 0.9 V) the trim has no units: 32 levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), steps 1.3 to 3.1 mV
 and a range of +34.1 / -38.3 mV at a common mode of 0.9 V, about twice at 1.2 V. On such a lane `_dither_mean`
 steps the CODE and keeps the pins complementary (trima = 31 - k, trimb = k, k = the calibrated code (or the reset
 code 16 with `SENSING_ADC_CENTRE_BAL`) + j, j = -h .. +h): one level a step, so h = 8 spans about +-19 mV at 0.9 V

@@ -88,7 +88,7 @@ AGRI = os.path.normpath(os.path.join(HERE, ".."))
 # The macro of each converter of the second peripheral (the cell's name),
 # converter 0 first. To give a converter another macro: change the name here,
 # run this script, and commit the two copies with it.
-KINDS = ("sar_macro_zg2", "sar_macro_zg2")
+KINDS = ("sar_macro_zg4", "sar_macro_zg4")
 
 # What each cell needs beyond sar_macro_hv's pins (every cell has those, with
 # the same sense; <cell>_r is its mirrored variant). The control bits of an

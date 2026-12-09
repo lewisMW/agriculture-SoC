@@ -11,7 +11,7 @@
 //   - the parameter ADC_INST_EN_RESET: the reset value of adc_inst_en (0x11C).
 //     Its default, all ones, is the first peripheral's reset value;
 //   - pll_control (0x100) holds the control bits of the improved macros of ADC
-//     instances 0 and 1 (sar_macro_zg2, sar_macro_zg2: ADC/sar_adc_2nd.v), three a converter:
+//     instances 0 and 1 (sar_macro_zg4, sar_macro_zg4: ADC/sar_adc_2nd.v), three a converter:
 //     bit 0 instance 0's zero, bits [3:2] its lift; bits [9:8] instance 1's lift,
 //     bit 10 its zero;
 //   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
