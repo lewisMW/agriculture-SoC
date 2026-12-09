@@ -13,17 +13,21 @@ resolved it):
   - no error at all;
   - the ANALOG pads (configuration USER_STD_ANALOG) are exactly: pad 15 (the reference),
     the input pads of the converters configured (16/17 and 12/13; with six converters
-    also 22/23 and 10/11) and pad 22 (parked as an analog pad when no converter uses
-    it); each has exactly one warning, "missing analog connection" (the ADC macros are
-    black boxes to the check);
+    also 22/23 and 10/11), pad 22 (parked as an analog pad when no converter uses it)
+    and, with a second sensing peripheral, pad 14 (its own reference: the wrapper of
+    this tree makes pad 14 analog whenever OF_HARDEN_ADC2ND is set); each has exactly
+    one warning, "missing analog connection" (the ADC macros are black boxes to the
+    check);
   - the DIGITAL pads with warnings are exactly these, each with exactly these kinds
     (dm = "unrecognized dm configuration [11?]", drv = "output always drives input",
     low = "bidirectional oeb is always low"), as measured on the 8 Dec candidate:
         0: dm drv   3: dm drv   5: dm   7: low   8: dm drv   39: dm drv
-    With six converters pads 10 and 11 are analog and the strap on pad 11 is tied, so
-    pad 5's output enable becomes a constant: "5: dm drv" is predicted (the pad study of
-    8 Dec) and "5: dm" is accepted too until a six-converter build has been measured;
-    the line says which was found.
+    With six converters pads 10 and 11 are analog. In the builds before the host link's
+    strap moved to pad 33 (with data 3 on pad 32) it was tied high inside the chip, pad 5's
+    output enable a constant, and "5: dm drv" was predicted (the pad study of 8 Dec); with
+    the strap on pad 33 pad 5 is as on the four-converter chip, "5: dm", and pads 32 (a
+    bidirectional pad) and 33 (an input with the pull-up, as pad 11 was) have no warning.
+    Both values of pad 5 are accepted; the line says which was found.
     --pad N=KINDS[/KINDS...] replaces the expectation of digital pad N (e.g. --pad
     39=dm,drv/dm for a build whose flash pads behave differently; KINDS "none" = no
     warning), for a feature whose pads this table does not know yet.
@@ -43,7 +47,7 @@ import adc_macros  # noqa: E402
 KINDS = [("dm", "unrecognized dm configuration"), ("drv", "output always drives input"),
          ("low", "bidirectional oeb is always low"), ("analog", "missing analog connection")]
 DIGITAL = {0: [("dm", "drv")], 3: [("dm", "drv")], 5: [("dm",)], 7: [("low",)], 8: [("dm", "drv")], 39: [("dm", "drv")]}
-REFERENCE_PAD, PARKED_ANALOG = 15, 22
+REFERENCE_PAD, PARKED_ANALOG, REFERENCE2_PAD = 15, 22, 14
 
 
 def kind_of(text):
@@ -74,8 +78,10 @@ def main(argv):
     pads = adc_macros.input_pads()
     conv_pads = sorted({p for pr in pads for p in pr})
     analog_want = sorted(set(conv_pads) | {REFERENCE_PAD, PARKED_ANALOG})
+    if len(adc_macros.groups()) > 1:
+        analog_want = sorted(set(analog_want) | {REFERENCE2_PAD})   # the second peripheral's reference
     if len(pads) > 4:
-        digital[5] = [("dm", "drv"), ("dm",)]      # predicted first, then the measured four-converter value
+        digital[5] = [("dm",), ("dm", "drv")]      # the strap on pad 33 first; then the tied strap of earlier builds
     print("oeb_expect.py: %s" % files[0])
     print("expected (%d converter(s), %s): analog pads %s, one 'missing analog connection' each; digital pads %s; no error" % (
         len(pads), adc_macros.source(), " ".join(map(str, analog_want)),
