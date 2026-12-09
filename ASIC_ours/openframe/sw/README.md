@@ -39,6 +39,15 @@ style: the fields `adc_trima`, `adc_trimb`, `adc_trima_ovr`, `adc_trimb_ovr` and
 `SENSING_TRIM_LANE(v, i)`, `SENSING_TRIM_TO_LANE(c, i)` and `SENSING_TRIM_AT_END(c)`, with the same values as the
 `SENSING_ADC_TRIM_*` ones here. A test can use either; the names do not clash, so both headers can be included.
 
+## The timers' external inputs
+
+nanosoc's timer 0 and timer 1 take their external inputs (CTRL bit 1: the input as an enable; bit 2: as the clock)
+from port 1's inputs 8 and 9. On this chip those inputs are pads 30 and 31 (port 0 bits 6 and 7, header J10.11 and
+J10.10), not the flash's select and clock pads, which port 1 bits 8 and 9 still drive (the wrapper's timer tap,
+`OF_TIMER_TAP`). Reading port 1's DATA bits 8 and 9 gives pads 30 and 31, as do port 1's interrupts on those bits;
+a program that drives P0[6] or P0[7] drives the timers' inputs too. `testcodes/of_timer_tap` counts pulses on pad 30
+with both timers (`sim/of_timer_tap.sv` makes them).
+
 ## The second sensing peripheral
 
 A chip built with `OF_HARDEN_ADC2ND` has a second sensing peripheral at `SENSING_ADC_2ND_BASE` (`0x60001000`,

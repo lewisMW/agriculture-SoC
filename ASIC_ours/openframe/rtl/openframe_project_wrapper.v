@@ -635,6 +635,20 @@ assign pad_gpio_port0_i[11] = 1'b0;
 `OF_PT_IN_HI(36, pad_gpio_port1_o[13], pad_gpio_port1_i[13], pad_gpio_port1_z[13])
 `OF_PT_IN_HI(37, pad_gpio_port1_o[14], pad_gpio_port1_i[14], pad_gpio_port1_z[14])
 
+// The timer tap. nanosoc's timer 0 and timer 1 take their external inputs from port
+// 1's inputs 8 and 9 (nanosoc_ss_systemctrl.v), which here are the flash's select and
+// clock pads (39, 40), driven by the chip. With OF_TIMER_TAP 1 those two port inputs
+// are taken from pads 30 and 31 (header pins, port 0 bits 6 and 7, which keep their
+// own port bits too: one pad's input seen by two port bits), so that the timers'
+// external inputs and port 1's interrupts on bits 8 and 9 reach header pins. Every
+// output stays as it was: port 1 bits 8 and 9 still drive the flash's select and
+// clock. Nothing reads those two inputs back (the boot ROM reads port 1's inputs 7 and
+// 11 only; the flash read block takes pad 42 directly). 0: as before.
+localparam OF_TIMER_TAP = 1;
+wire fl_csb_in, fl_sck_in;              // the flash's select and clock pads, as inputs
+assign pad_gpio_port1_i[8] = (OF_TIMER_TAP != 0) ? gpio_in[30] : fl_csb_in;
+assign pad_gpio_port1_i[9] = (OF_TIMER_TAP != 0) ? gpio_in[31] : fl_sck_in;
+
 // bottom edge: the clock, the board's flash, the LED
 `OF_GPIO(38, 3'd1, 1'b0, pad_clk_i, 1'b1)
 // GPIO 39, the flash's CSB (P1[8], or the FTDI's CSB while FLASH_PROG is high).
@@ -644,7 +658,7 @@ assign pad_gpio_port0_i[11] = 1'b0;
 // CF_gpio_config: the bidirectional setting while something drives it, the
 // input-with-pull-up setting while nothing does.
 wire fl_csb_hiz = ~flash_prog & ~xip_en & pad_gpio_port1_z[8];
-assign pad_gpio_port1_i[8]  = gpio_in[39];
+assign fl_csb_in            = gpio_in[39];
 assign gpio_dm2[39]         = gpio_loopback_one[39];
 assign gpio_dm1[39]         = gpio_loopback_one[39];
 assign gpio_dm0[39]         = fl_csb_hiz;
@@ -658,7 +672,7 @@ assign gpio_ib_mode_sel[39] = gpio_loopback_zero[39];
 assign gpio_vtrip_sel[39]   = gpio_loopback_zero[39];
 assign gpio_slow_sel[39]    = gpio_loopback_zero[39];
 assign gpio_holdover[39]    = gpio_loopback_zero[39];
-`OF_PT_OUT(40, pad_gpio_port1_o[9],  pad_gpio_port1_i[9],  pad_gpio_port1_z[9],  ftdi_sck, xip_sck)
+`OF_PT_OUT(40, pad_gpio_port1_o[9],  fl_sck_in,           pad_gpio_port1_z[9],  ftdi_sck, xip_sck)
 `OF_PT_OUT(41, pad_gpio_port1_o[10], pad_gpio_port1_i[10], pad_gpio_port1_z[10], ftdi_sdi, xip_mosi)
 `OF_PT_IN_X(42, pad_gpio_port1_o[11], pad_gpio_port1_i[11], pad_gpio_port1_z[11])
 `OF_P1(43, 15)
