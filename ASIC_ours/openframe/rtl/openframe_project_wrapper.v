@@ -346,6 +346,11 @@ defparam u_nanosoc_chip.u_system.IMEM_RAM_ADDR_W     = `OF_IMEM_AW;
 defparam u_nanosoc_chip.u_system.DMEM_RAM_ADDR_W     = `OF_DMEM_AW;
 defparam u_nanosoc_chip.u_system.EXPRAM_L_RAM_ADDR_W = `OF_EXPRAM_L_AW;
 defparam u_nanosoc_chip.u_system.EXPRAM_H_RAM_ADDR_W = `OF_EXPRAM_H_AW;
+// The FT1248 host link's clock only while a transfer needs it (SoC Labs'
+// socdebug_ft1248_control.v, FT1248_CLKON 0: "quiet when no access"), not for
+// ever: left on (the system's default, 1) it runs at 312.5 kHz on pad 7 from the
+// boot on, three pads from pad 10, an analog input of the second peripheral.
+defparam u_nanosoc_chip.u_system.FT1248_CLKON        = 0;
 // The number of ADC instances in the sensing peripheral (NUM_ADC_INSTANCES, 1 to
 // 4; agriculture_soc_main/ADC/extra_adc_instances.md), from the same file:
 // config.tcl's adc_instances. Nothing between here and the peripheral passes it
