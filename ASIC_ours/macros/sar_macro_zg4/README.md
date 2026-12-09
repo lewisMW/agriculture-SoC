@@ -1,0 +1,146 @@
+# sar_macro_zg4: sar_macro_zg2 with a low-threshold comparator input pair at W 2 µm
+
+`sar_macro_zg4` is `sar_macro_zg2` (`../sar_macro_zg2/README.md`) with ONE change: the comparator's input pair
+(the two transistors whose gates are the top plates) is the PDK's low-threshold device `nfet_01v8_lvt` at
+**W 2 µm** (L 0.3 µm, one finger) instead of `nfet_01v8` at W 1 µm. Everything else is `sar_macro_zg2` as
+reviewed: **the outline (293.795 × 569.32 µm), the supplies, all 38 pins (LEF identical: SIZE, every pin
+rectangle, the obstructions), the rules for the logic and the trim's sense and five-bit interface.** The
+comparator keeps its footprint and pins: the pair grows DOWN by 1 µm inside the comparator's own NMOS guard
+ring, its gate contacts and every gate wire where they were. A flattened XOR of the GDS against
+`sar_macro_zg2`'s differs only inside (225.3, 283.4)-(227.7, 286.0) µm in the unmirrored cell (the
+comparator's NMOS row): the pair's longer diffusion, poly, contacts and implants, its lvtn, and three li1
+patches on nets the pair already met. It drops into the place of `sar_macro_zg2`.
+
+**Status (9 December 2026): offered by round 3 of the macro series as the RECOMMENDED cell of the family for a
+lower common-mode floor (the project lead's question); not yet independently reviewed; round 3's whole-corner
+proof (part C: the 9 main corners extracted, the 45-corner schematic table, the kick windows at the skewed
+corners) is completing this file.** What it buys against `sar_macro_zg2`: the comparator's common-mode floor
+about 0.16 V lower at the worst corner over mismatch (0.526 against 0.683 V at the reset clock: a single-ended
+sensor that reaches 0 V needs VINN 1.05 V instead of 1.37 V), every decision 1.2 to 3.7 times faster, about 25 %
+less noise, the same offset sigma (13.1 against 13.5 mV) and better trim coverage at 0.9 V. What it costs: a
+common-mode kick about 1.9 times `sar_macro_zg2`'s (no code moved anywhere it was measured), an offset near the
+top rail about twice `sar_macro_zg2`'s (about half an LSB at CM 1.85 to 1.9 V hot, removed by a zero taken at
+the operating common mode), a 9 % narrower trim span at 1.2 V (still 4.5 sigma), a new trim law for the chip
+side. Against `sar_macro_zg3`: 0.04 V lower floor and 16 % less offset sigma, for twice the kick and a narrower
+span at 1.2 V.
+
+| Cell | Analog inputs | Digital pins |
+|---|---|---|
+| `sar_macro_zg4` | left edge | right edge |
+| `sar_macro_zg4_r` | the same, mirrored: right edge | left edge |
+
+Files as for the other macros (`CELL.lef`, `CELL__<corner>.lib`, `CELL.gds`, `CELL.v`, `CELL.cdl`), generated
+by `analog/cadence/pv/macro/export_macro.sh`; regenerate them, don't edit them.
+
+## The trade, against sar_macro_zg2 and sar_macro_zg3
+
+Round 3's runs unless a cell says round 2 (`../sar_macro_zg3/README.md`, `../sar_macro_zg2/README.md`). The
+comparators alone are the extracted cells (`comparator_bin`, `comparator_binl`, `comparator_binw`, each
+extracted on its own); "macro" rows are the extracted macros. Monte Carlo: all of the PDK's mismatch
+multipliers of the device types present (the low-threshold model's own four included), tt 27 °C unless said.
+Negative thresholds read high.
+
+| | `sar_macro_zg2` (`comparator_bin`) | `sar_macro_zg3` (`comparator_binl`) | `sar_macro_zg4` (`comparator_binw`) |
+|---|---|---|---|
+| Input pair | `nfet_01v8` W 1 µm | `nfet_01v8_lvt` W 1 µm | `nfet_01v8_lvt` W 2 µm |
+| Floor over mismatch, fs −40 °C 1.8 V (the worst corner), each die's own floor at 0.5 mV, mean + 3 sigma, for a 400 ns / 800 ns / 1.6 µs / 3.2 µs half period (`adc_clkdiv` 4 / 8 / 16 / 32) | 0.683 / 0.658 / 0.635 / 0.615 V (round 2, the team's comparator, the same pair, 30 dies) | 0.564 / 0.541 / 0.520 / 0.499 V (round 2, 30 dies); round 3's 15 more 0.561 / 0.537 / 0.516 / 0.495 V | **0.526 / 0.504 / 0.483 / 0.462 V** (30 dies; worst die 0.522 / 0.499 / 0.478 / 0.457) |
+| The same at 27 °C (15 dies) | 0.563 / 0.534 / 0.506 / 0.479 V | 0.466 / 0.438 / 0.410 / 0.383 V | **0.424 / 0.396 / 0.370 / 0.343 V** |
+| VINN a single-ended sensor reaching 0 V needs at the worst corner (2 × the floor), `adc_clkdiv` 4 / 8 / 16 / 32 | 1.37 / 1.32 / 1.27 / 1.23 V | 1.13 / 1.08 / 1.04 / 1.00 V | **1.05 / 1.01 / 0.97 / 0.92 V** |
+| The floor ON THE MACRO, fs −40 °C 1.8 V, reset clock, nominal: inputs at code centres 5.5 LSB apart, right at / wrong at | 0.674 / 0.634 V | 0.554 / 0.514 V | **0.524 / 0.484 V** |
+| Decision delay at 0.5 mV, CM 0.9 / 1.2 / 1.7 V: tt 27 °C | 2.47 / 0.90 / 0.52 ns | 1.42 / 0.71 / 0.48 ns | 0.96 / 0.54 / 0.42 ns |
+| ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns | 0.80 / 0.49 / 0.37 ns |
+| ss −40 °C 1.6 V | 4.61 / 1.16 / 0.73 ns | 1.91 / 0.90 / 0.70 ns | 1.24 / 0.70 / 0.65 ns |
+| Input-referred noise (transient noise, tt, CM 0.9 V, comparator alone) | 516 / 562 µV rms (rounds 2 / 3) | 424 / 384 µV | 403 µV |
+| Offset sigma at the reset code, CM 0.89 / 1.20 V (pooled dies) | 13.5 / 14.7 mV (61) | 15.5 / 16.8 mV (90) | **13.1 / 14.0 mV (60)** |
+| Trim span half, CM 0.89 V (K = 0 .. 31, mean over the dies), in sigma; Gaussian tails beyond | 34.9 mV, 2.59 σ; 0.98 % | 45.4 mV, 2.92 σ; 0.37 % | 38.2 mV, 2.92 σ; 0.41 % |
+| The same at CM 1.20 V | 69.6 mV, 4.74 σ; 0.000 % | 81.6 mV, 4.86 σ; 0.000 % | 63.2 mV, 4.53 σ; 0.001 % (narrower: a named cost) |
+| Trim law, nominal (32 thresholds): span at CM 0.9 / 1.2 V; mean step | 72.2 / 139.8 mV; 2.33 / 4.51 mV | 93.5 / 164.1 mV; 3.02 / 5.29 mV | 78.4 / 126.8 mV; 2.53 / 4.09 mV |
+| The reset code's threshold, worst over 9 corners × CM 0.9 / 1.2 / 1.4 V | 2.1 mV (round 2) | 2.5 mV (round 2) | 2.6 mV |
+| The same near the top rail, comparator alone, CM 1.85 / 1.90 V: fs 125 °C 1.95 V; ff 125 °C; tt | −2.28 / −2.53; −4.16 / −4.59; −3.22 / −3.59 mV | −3.09 / −3.47; −5.22 / −5.72; −4.41 / −4.97 mV | −4.53 / −5.09; −6.22 / −6.84; −5.97 / −6.72 mV (a named cost) |
+| The macro's threshold at CM 1.85 V, fs 125 °C 1.95 V (residue sweep at the last decision) | −3.0 .. −4.6 mV (0.25 LSB) | −6.05 .. −9.0 mV (about 0.5 LSB) | −6.05 .. −9.0 mV; at CM 1.90 V beyond −7.43 mV: an input at a code centre reads one code high there (zg2, zg3: right) |
+| Kick, comparator alone: charge drawn from vp / vn in a decision's evaluation, common mode, tt CM 0.9 / 1.7 V; differential | −1.80 / −3.31 fC; −0.24 fC | −1.98 / −3.50 fC; −0.24 fC | −3.37 / −6.51 fC (1.9 ×, a named cost); −0.25 fC |
+| Kick on the macro's plates, held phase of each decision, fs 125 °C 1.95 V, CM 1.85 V: common mode; differential at most; transient peak | −0.39 mV; 0.12 mV; 27..29 mV | −0.42 mV; 0.12 mV; 26 mV | −0.81 mV; 0.30 mV; 45 mV |
+| Macro, extracted: round 1's 12 code points (full scales, the zero with lift 1x, both lift edges, mid; fs −40 °C 1.6 V, sf 125 °C 1.95 V) | 254 / 1 / 128 / 144 / 168 / 128 and 254 / 1 / 128 / 145 / 178 / 128 | the same twelve, residues within 0.06 mV | the same twelve; residues within 0.5 mV (full scale about 0.03 LSB more gain) |
+| Macro, extracted: the same six points at fs 125 °C 1.95 V and sf −40 °C 1.6 V | as zg3 | the same codes as zg2, residues within 0.03 mV | (round 3's part C) |
+| Macro, extracted: the logic's calibration against an offset of −40 mV, tt | | ends at 8 (its law: 8) | ends at 6 (its law: 6); the plates within ±3.2 mV during it (zg3 ±1.9) |
+| The lifted 49 mV after that calibration | | 130 for 131 (one low: BOARD C1's rule) | 130 for 131 (the same) |
+| Hold, `adc_clkdiv` 32, fs 125 °C 1.95 V, lift 1x at ground: residue | +8.9914 mV | +8.9908 mV | +8.9969 mV |
+| Two macros on one reference pad behind 150 Ω, the same clock (schematic): the reference at the decisions, fs / ff 125 °C 1.95 V | 0.630 / 0.282 mV | the same | the same |
+| Comparator supply current idle (clock low), ff 125 °C 1.95 V, CM 0.9 V | 0.165 nA | 0.168 nA | 0.209 nA |
+
+**The chip side's trim law** (the behavioural model's TRIM_LAW 2 form: a side's shift = the sum of its code's
+bits' effective weights 9.09 / 4.49 / 2.21 / 1 / 0.69 times a unit, plus the comparator's own offset on the
+`vp` side; least squares to the 32 extracted thresholds of `comparator_binw`, tt 27 °C): **unit 2.228 mV and own
+offset +2.18 mV at a common mode of 0.9 V, 3.600 mV and +3.75 mV at 1.2 V** (largest error 0.34 / 0.60 mV);
+`comparator_bin`: 2.053 / +2.04 and 3.968 / +3.71 (`comparator_binl`: 2.656 / +2.52 and 4.658 / +4.42). With it a
++28.1 mV offset calibrates to 23 at 1.2 V and 27 at 0.9 V, −40 mV to 6 at 1.2 V (the extracted macro: 6). The 32
+thresholds at both common modes are in round 3's run directory (`mc/runs/law32_binw_tt27/law32_table.txt`,
+macro-trim's row form). Everything else of the interface is `sar_macro_zg2`'s: 32 levels, the trim's sense,
+the reset code 16, "0 or 31 = at the end", the firmware's complementary-code dither.
+
+## How it is made
+
+`analog/cadence/pv/macro/sar_macro_zg4.il` copies the committed `sar_macro_zg2` cells and re-masters one
+instance at each level:
+
+- `comparator_binw` = `comparator_bin` (sar_macro_zg2's comparator) with NM2 / NM3 re-mastered to the PDK's
+  `nfet_01v8_lvt` pcell and symbol at `w` = `fw` = 2 µm (`as`/`ad` 530f, `ps`/`pd` 4.53 µm), L 0.3 µm. NM2 is
+  placed R180 with its gate contact at the pcell's bottom (drawn on top), so it grows down at the same origin;
+  NM3 is placed R0 with its gate contact on top, so its origin moves 1 µm down (9.81, 5.12 → 9.81, 4.12 in the
+  comparator's frame). Both diffusions then span y 4.12..6.12 µm, inside the closed met1 + met2 `vss` ring of
+  the NMOS row (y 4.5..7.1 µm: metal over the grown diffusion, no contact to it). The longer source / drain li1
+  strips would leave 0.05 to 0.1 µm gaps to the li1 risers they already met; three li1 rectangles close them,
+  each on the net it joins (`net19` (8.115, 4.075)-(8.645, 6.12), `net18` (9.055, 4.12)-(9.755, 6.12), `net17`
+  (10.165, 4.11)-(10.695, 6.12)): no new connection. The pcell draws its own lvtn, 0.18 µm round each
+  diffusion; the two merge.
+- `sar_zg4` = `sar_zg2` with I2 → `comparator_binw`; `sar_macro_zg4` / `_r` = `sar_macro_zg2` / `_r` with the
+  core → `sar_zg4`. Every connection is kept on re-pointing (17 at the comparator, 36 at each macro);
+  schCheck 0 errors (the inherited 2 warnings).
+
+Before it draws, the generator checks what it assumes (the pair's names, master, W, L, places and
+gate-contact sides; the li1 shapes it patches, by net and box). `R3_NEG=1` builds the scratch negative control
+`comparator_binwx` (the W 2 µm low-threshold pair in the layout only).
+
+## Proof (structure)
+
+Round 3's status file `macro-r3.md`, run directory `work/macro-r3/` (scripts and outputs named there).
+
+| What | Result |
+|---|---|
+| Pegasus LVS (`--blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv`), `comparator_binw`, both macros, and the delivered GDS against the delivered CDL | MATCH and Extraction Clean, 0 stamping conflicts; the CDL is `sar_macro_zg2`'s but MNM2 / MNM3 `nfet_01v8_lvt W=2u L=300n` |
+| LVS negative controls | `comparator_binwx` (the W 2 µm lvt pair in the layout only); CDL copies of the delivered macro: the pair back to W 1 µm (parameter), the pair back to `nfet_01v8` (instance subtype), NM2 alone at W 1 µm (parameter): MISMATCH, four of four |
+| Pegasus DRC, both cells and `comparator_binw`, the cells and the delivered GDS | 0 real; the parents' 17 density / fill items (the comparator alone: 12, as `comparator_binl`) |
+| The implant, measured on the delivered GDS (the PDK's Pegasus deck codes lvtn.3a, lvtn to a gate it does not enclose, as lvtn to lvtn, and the shuttle's deck checks only lvtn width / spacing / straddle: this measurement is the only check of that rule) | one new lvtn polygon, 5.43 µm²; it holds exactly the two pair gates (2.0 × 0.3 µm), covers no other gate even in part, encloses them by 0.180 µm (lvtn.4b), lies 0.365 µm from the nearest other gate (lvtn.3a, 0.18), no nwell, hvtp or tap near it |
+| Shuttle decks FEOL / BEOL / off-grid, delivered GDS | 0 / 0 / 0, both cells |
+| Antenna (`signoff/antenna_adc.py`, each GDS alone) | as `sar_macro_zg2`: 4 over, the bare `ctln<4:1>` pins at 946.7 (the pair's gate area doubles on the top plates: their ratio halves) |
+| Latch-up (the review's script) | as `sar_macro_zg2`: n+ to a contacted p-tap at most 14.85 µm; 84 wells tapped, p+ to n-tap at most 2.92 µm |
+| Fill blocks over gates | the comparator's 80 gates (16.59 µm², the pair's added area included) under every block, diffusion to met5 |
+| Views | `_r` the exact mirror; 153 cells prefixed, none shared; LEF = GDS; LEF against `sar_macro_zg2`'s identical (SIZE, 38 of 38 pins, OBS); export AGREE for both cells |
+| Layout XOR against `sar_macro_zg2` | only inside (225.3, 283.4)-(227.7, 286.0) µm: diffusion +1.66, poly +0.60, licon +0.36 / −0.01, li1 +1.23, nsdm +2.22, lvtn +5.43 µm² |
+| Extraction | 806 FETs, 733 MIM, 38 ports, every MOS at its finger width; `comparator_binw` alone: every net pair within 0.1 fF of `comparator_bin`'s (the pair's own junctions scale with W in the model) |
+
+**An extraction note** (round 3; for every extracted netlist of this family, not this cell only). Quantus's own
+output (DSPF from the same Pegasus data) of `sar_macro_zg2` and `sar_macro_zg3` is identical value for value; the
+OA extracted view that `run_pex.sh` netlists keeps only part of the per-MIM-unit couplings from each unit's top
+plate terminal to its own bottom plate (about 2.5 fF a unit, which the PDK's MIM model already counts as its
+perimeter term, about 3 fF a 4 × 4 µm unit), and which part depends on the database order. So two extractions
+of cells that differ only at the comparator differ by up to about 17 fF between a top plate and one bit's
+bottom plate (up to 0.6 % of that bit); conversions do not show it (the same codes to 0.1 µV on a hybrid with
+the other cell's netlist), but a sub-LSB comparison of two cells is made on a hybrid netlist.
+
+## Not proven
+
+The electrical table (being measured, round 3); the review; silicon.
+
+## Regenerate
+
+From `analog/cadence/pv`, after `sar_macro_zg2` exists (`../sar_macro_zg2/README.md`):
+
+```
+MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zg4.il     # comparator_binw, sar_zg4, sar_macro_zg4, _r
+./run_lvs.sh sar_adc sar_macro_zg4 --blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv     # and _r
+./run_drc.sh sar_adc sar_macro_zg4
+./netlist_spectre.sh sar_adc sar_macro_zg4 runs/sar_macro_zg4.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
+LVS_SCH_VIEWS=schematic_hv ./run_pex.sh sar_adc sar_macro_zg4 --gnd vssa --filter-source "C (CP)"
+AFE_NAME=sar_macro_zg4 SCH=runs/sar_macro_zg4.sch.scs macro/export_macro.sh --cell sar_macro_zg4 --cell sar_macro_zg4_r
+```

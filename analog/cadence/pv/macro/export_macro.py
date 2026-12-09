@@ -87,6 +87,7 @@ RELATED_POWER_PIN = {"sar_macro_g": dict([("ctlp<%d>" % i, "vdda") for i in rang
 RELATED_POWER_PIN["sar_macro_zg"] = RELATED_POWER_PIN["sar_macro_g"]      # the same core (sar_g) behind the zero's switches
 RELATED_POWER_PIN["sar_macro_zg2"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg on the core sar_zg2: the same gates
 RELATED_POWER_PIN["sar_macro_zg3"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg2 with the lvt comparator pair: the same gates
+RELATED_POWER_PIN["sar_macro_zg4"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg2 with the lvt comparator pair at W 2 um: the same gates
 RELATED_GROUND = "vssa"
 SUPPLY_NAMES = [s[0] for s in SUPPLIES]
 SUPPLY_KIND = {s[0]: s[1] for s in SUPPLIES}
