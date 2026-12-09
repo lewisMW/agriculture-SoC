@@ -9,8 +9,10 @@
  * converter the same DC input (the model's dc mode), so every setting's word must be the reset pair's: checked
  * here. (2, 2) is below the macros' 400 ns half period at the board's 10 MHz: the logic must run cleanly there, a
  * real macro would not convert right (said in the output). The sar_clk half period each setting gives is measured
- * by the glitch monitor (sim/adc_glitch_mon.sv, +glitch_conv_log) and judged by the runner.
- * Built with -DOF_ADC_CLKDIV_SHORT (the runs with delays): (255, 255) is left out.
+ * by the glitch monitor (sim/adc_glitch_mon.sv, +glitch_conv_log) and judged by the runner. Each setting is
+ * written when the converters have really stopped (wait_stopped(): status idle is not enough).
+ * Built with -DOF_ADC_CLKDIV_SHORT (the runs with delays): (4, 8), (16, 0), (5, 9), (2, 2); the two longest, (32, 32)
+ * and (255, 255), are left to the runs without delays (a run with delays simulates about 1 us of chip time a second).
  * On a chip with the second sensing peripheral (a header that knows it) its divider is set to OTHER values than the
  * first's at the same time, (5, 9) against the first's (16, 8): each converts, "sample2 0x..." is printed, and the
  * monitor shows each peripheral's clock following its own registers.
@@ -32,17 +34,33 @@
 #define BASE ((uintptr_t)SENSING_IP_REGS_BASE)
 #define R(b, off) SENSING_ADC_REG(b, off)
 
+#ifdef OF_ADC_CLKDIV_SHORT
+static const uint8_t cd_set[] = {4u, 16u, 5u, 2u};
+static const uint8_t sd_set[] = {8u, 0u, 9u, 2u};
+#define NSET 4u
+#else
 static const uint8_t cd_set[] = {4u, 16u, 32u, 5u, 2u, 255u};
 static const uint8_t sd_set[] = {8u, 0u, 32u, 9u, 2u, 255u};
-#ifdef OF_ADC_CLKDIV_SHORT
-#define NSET 5u
-#else
 #define NSET 6u
 #endif
 
-static void setting(uintptr_t base, uint32_t cd, uint32_t sd)     /* the ADC is idle when this is called */
+/* The converters really stopped: status[3:2] reads 0 while the second conversion the logic starts at the end of
+ * a trigger still runs, and a divider written then changes that run's clock. So: status idle, then a bounded
+ * wait from the two divider registers, a conversion's length (2 x s' + 20 x c PCLK cycles, s' = adc_samplediv
+ * or adc_clkdiv when it is 0; this program never calibrates; each status read takes 2 PCLK cycles at least). */
+static void wait_stopped(uintptr_t base)
 {
+    uint32_t cd = R(base, SENSING_ADC_R_CLKDIV) & 0xFFu, sd = R(base, SENSING_ADC_R_SAMPLEDIV) & 0xFFu, n;
+    if (cd == 0u) cd = 4u;
+    if (sd == 0u) sd = cd;
+    n = (2u * sd + 20u * cd) / 2u + 4u;
     (void)sensing_adc_wait_idle(base);
+    while (n--) (void)R(base, SENSING_ADC_R_STATUS);
+}
+
+static void setting(uintptr_t base, uint32_t cd, uint32_t sd)
+{
+    wait_stopped(base);
     R(base, SENSING_ADC_R_CLKDIV) = cd;
     R(base, SENSING_ADC_R_SAMPLEDIV) = sd;
 }
