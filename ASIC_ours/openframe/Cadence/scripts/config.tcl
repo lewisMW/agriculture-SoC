@@ -482,7 +482,10 @@ set power_nets  [list vccd1 vccd2 ADC_VREF $vref_net]
 if {$adc_vref2} { lappend power_nets $vref2_net }
 set ground_nets {vssd1 vssd2}
 
-set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef]
+# sky130_ef_sc_hd.lef: the filler recipe's cells (of_fill_cells below; physical only, no
+# Liberty view). It must be in the list when the design is created: added to a loaded
+# database (read_physical -add_lefs), add_fillers ignores its cells (IMPSP-5184).
+set BASE_LEF      [list ${sky130_digital_dir}/techlef/sky130_fd_sc_hd__nom.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef ${sky130_digital_dir}/lef/sky130_ef_sc_hd.lef]
 # The process-antenna rules the router works to and the sign-off stage checks
 # (8 Dec). They are this flow's own, stricter than the open PDK's tools: the first
 # build on the new ADC macros passed Innovus' antenna repair and check with the PDK's
@@ -528,13 +531,31 @@ set ANTENNA_BLOCK_LEF {}
 switch -- $of_antenna_rules {
     magic {
         set _ant_dir [file normalize ../inputs/antenna]
-        set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef]
+        set BASE_LEF [list $_ant_dir/sky130_fd_sc_hd__nom_antenna.tlef ${sky130_digital_dir}/lef/sky130_fd_sc_hd.lef $_ant_dir/sky130_fd_sc_hd__diode_2_antenna.lef ${sky130_digital_dir}/lef/sky130_ef_sc_hd.lef]
         if {$of_mem eq "prebuilt"} {
             set ANTENNA_BLOCK_LEF [list $_ant_dir/[expr {$of_dffram512 eq "release" ? "dffram_antenna_release512.lef" : "dffram_antenna.lef"}]]
         }
     }
     pdk {}
     default { error "config.tcl: OF_ANTENNA_RULES is '$of_antenna_rules'; magic or pdk" }
+}
+# Filler and decap cells (filler.tcl, and route_drc.tcl's refills after its repairs):
+# sky130_ef_sc_hd__decap_40_12 wherever 12 sites are free, the ef family's diffusion-only
+# fill_8 / fill_4 in the shorter gaps, plain fill_2 / fill_1 for the last sites. Largest
+# first: add_fillers fills each gap from the front of the list. filler.tcl says why.
+set of_fill_cells [list sky130_ef_sc_hd__decap_40_12 sky130_ef_sc_hd__fill_8 sky130_ef_sc_hd__fill_4 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_1]
+# of_add_fill <prefix> [-fix_drc | other add_fillers options]: the recipe in the core's
+# power domain, combining cells so that no single site is left (-fill_gap); with no
+# option, -check_drc true (no filler against existing routing)
+proc of_add_fill {prefix args} {
+    global of_fill_cells
+    if {[llength $args] == 0} { set args {-check_drc true} }
+    add_fillers -base_cells $of_fill_cells -prefix $prefix -fill_gap -power_domain PD_TOP {*}$args
+}
+# of_is_fill_cell <master>: a filler or decap master (of this recipe or of an older one),
+# which a repair may take out round a cell it moves or adds
+proc of_is_fill_cell {c} {
+    expr {[string match sky130_fd_sc_hd__fill_* $c] || [string match sky130_fd_sc_hd__decap_* $c] || [string match sky130_ef_sc_hd__decap_* $c] || [string match sky130_ef_sc_hd__fill_* $c]}
 }
 set DFFRAM_LEF {}
 foreach _m $dffram_macros { lappend DFFRAM_LEF [dffram_lef $_m] }
