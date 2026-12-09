@@ -22,7 +22,8 @@
 #   3 models       + the extracted models of the two small memory blocks in place
 #                    of their scalar libraries, in every view (only if the wrapper
 #                    found them and the database is of the old flow)
-#   4 constraints  + 0.1 ns of clock uncertainty, 0.5 ns for hold at the memory
+#   4 constraints  + the constraints' own clock uncertainties (read from constraints.sdc:
+#                    0.1 ns set-up, 0.25 ns hold, 0.5 ns for hold at the memory
 #                    blocks, the pins' transitions and loads, the 15 ns limit to
 #                    every ADC macro's control pins (27 a macro)
 #   5 derates      + 5 % early / late on-chip-variation derates, with the shared
@@ -326,14 +327,26 @@ if {$old_flow && [info exists SLOW_LIBS] && [info exists TYPICAL_LIBS] && [info 
 
 # ---- 4. the constraints' new numbers (constraints.sdc has the reasons) -----------------
 wi_try "constraints" {
-    set_clock_uncertainty -setup 0.1 [all_clocks]
-    set_clock_uncertainty -hold  0.1 [all_clocks]
-    set_clock_uncertainty -setup 0.2 -rise_from [get_clocks swdclk] -rise_to [get_clocks clk]
-    set_clock_uncertainty -setup 0.2 -rise_from [get_clocks clk] -rise_to [get_clocks swdclk]
+    # The four uncertainties are the constraints' own (Cadence/inputs/constraints.sdc), read here and not
+    # repeated: a copy of them in this script stayed at 0.1 ns for hold when the constraints went to 0.25 ns,
+    # and this step would then have put a database built with the larger margin BACK to the smaller one.
+    set wi_sdc [file join $SIGNOFF_DIR .. Cadence inputs constraints.sdc]
+    set wi_fh [open $wi_sdc r]; set wi_txt [read $wi_fh]; close $wi_fh
+    foreach wi_v {SETUP_UNCERTAINTY HOLD_UNCERTAINTY HOLD_UNCERTAINTY_MEMORY INTER_CLOCK_UNCERTAINTY} {
+        if {[llength [regexp -all -inline -line "^set\\s+$wi_v\\s+\\S+" $wi_txt]] != 1 ||
+            ![regexp -line "^set\\s+$wi_v\\s+(\[0-9.\]+)\\s*\$" $wi_txt -> wi_unc($wi_v)]} {
+            error "constraints.sdc: no single plain 'set $wi_v <number>' line"
+        }
+    }
+    say "# uncertainties from constraints.sdc: setup $wi_unc(SETUP_UNCERTAINTY), hold $wi_unc(HOLD_UNCERTAINTY), hold at the memory blocks $wi_unc(HOLD_UNCERTAINTY_MEMORY), between the two clocks $wi_unc(INTER_CLOCK_UNCERTAINTY) ns"
+    set_clock_uncertainty -setup $wi_unc(SETUP_UNCERTAINTY) [all_clocks]
+    set_clock_uncertainty -hold  $wi_unc(HOLD_UNCERTAINTY)  [all_clocks]
+    set_clock_uncertainty -setup $wi_unc(INTER_CLOCK_UNCERTAINTY) -rise_from [get_clocks swdclk] -rise_to [get_clocks clk]
+    set_clock_uncertainty -setup $wi_unc(INTER_CLOCK_UNCERTAINTY) -rise_from [get_clocks clk] -rise_to [get_clocks swdclk]
     set mem_clk {}
     foreach pat {DFFRAM* RAM*} { foreach i [get_db insts -if ".base_cell.name == $pat"] { lappend mem_clk [get_db $i .name]/CLK } }
     if {[llength $mem_clk] < 4} { error "found [llength $mem_clk] memory blocks" }
-    set_clock_uncertainty -hold 0.5 [get_pins $mem_clk]
+    set_clock_uncertainty -hold $wi_unc(HOLD_UNCERTAINTY_MEMORY) [get_pins $mem_clk]
     set in_ports [get_ports {gpio_in[*] resetb_l porb_l por_l mask_rev[*] gpio_loopback_one[*] gpio_loopback_zero[*]}]
     set_input_transition -min 0.05 $in_ports
     set_input_transition -max 1.19 $in_ports
