@@ -9,13 +9,19 @@
 #     A  power-up, no button: the boot ROM's banner, "flash: loaded",
 #        "REMAP->IMEM0" and the logger's lines (of_logger_sim from the flash), in
 #        all three UART decoders (38,400 baud and -3 % / +3 %), 0 framing errors,
-#        no pad unknown after the power-on reset, the flash pins' minima above
-#        100 ns
+#        no pad unknown at any sample (frame_pad_judge.py none) nor at the end, the
+#        flash pins' minima above 100 ns
 #     C  the 1.8 V rails 2 us after the 3.3 V, after the frame's power-on reset:
 #        UART2 silent (no character) until RESET is pressed at 5 ms, then the
-#        ROM's banner; no pad unknown
-#     B  RESET pressed 20 us at 150 ms, mid-program (informative: prints only)
-#     D  as A with every floating pin at a weak 0 (informative: prints only)
+#        ROM's banner. The pads (frame_pad_judge.py late1v8): with the 1.8 V up
+#        and before the press EXACTLY the pads whose controls come from logic are
+#        unknown (no reset has reached their flops: a board must hold RESET until
+#        the 1.8 V is good) and none of the pads with fixed controls; after the
+#        press none
+#     B  RESET pressed 20 us at 150 ms, mid-program (prints, and no pad unknown at
+#        any sample)
+#     D  as A with every floating pin at a weak 0 (prints, and no pad unknown at
+#        any sample)
 # Env:
 #   OF_FRAME_RTL  ChipFoundry's frame RTL: the directory holding defines.v,
 #                 pads.v, caravel_openframe.v, chip_io_openframe.v, simple_por.v,
@@ -27,11 +33,12 @@
 #   OPENFRAME_PDK the open PDK (default /opt/pdk/sky130A): its libs.ref cell
 #                 and pad models (sky130_fd_sc_hd, sky130_fd_sc_hvl, sky130_fd_io)
 #   KEEP=1        keep each run's xcelium.d
-# Exit 0 only when every run given passes (B and D always pass if they ran).
+# Exit 0 only when every run given passes (B and D: if they ran and no pad was
+# unknown at a sample).
 # What the bench covers and does not: tb_frame.v's header.
 # =====================================================================
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ $# -ge 2 ] || { sed -n '2,31p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,38p' "$0"; exit 2; }
 TOP=openframe_project_wrapper
 NET="$(cd "$1" && pwd)" || exit 2
 [ -f "$NET/$TOP.sim.v" ] || { echo "no $TOP.sim.v in $NET"; exit 2; }
@@ -116,6 +123,7 @@ for r in "${RUNS[@]}"; do
             || { echo "    A: framing errors (or no summary)"; ok=0; }
         has "$T" "pads that went X after the POR: 0;" || { echo "    A: a pad went X after the power-on reset"; ok=0; }
         has "$T" "pads X at the end: 0$" || { echo "    A: a pad is X at the end"; ok=0; }
+        python3 -I "$SD/frame_pad_judge.py" "$T" "$NET/$TOP.sim.v" none || { echo "    A: a pad unknown at a sample"; ok=0; }
         python3 - "$T" <<'PYEOF' || ok=0
 import re, sys
 s = open(sys.argv[1]).read()
@@ -138,11 +146,15 @@ PYEOF
         has "$T" "^\[TB\] UART2 at [0-9]+: nanosoc OpenFrame boot" || { echo "    C: no banner after the press"; ok=0; }
         has "$T" "pads that went X after the POR: 0;" || { echo "    C: a pad went X"; ok=0; }
         has "$T" "pads X at the end: 0$" || { echo "    C: a pad is X at the end"; ok=0; }
+        python3 -I "$SD/frame_pad_judge.py" "$T" "$NET/$TOP.sim.v" late1v8 \
+            || { echo "    C: the pads unknown before the press are not exactly those with controls from logic, or one is unknown after it"; ok=0; }
         has "$T" "\*E,|\*F," && { echo "    C: an error"; ok=0; }
         has "$T" "framing error at" && { echo "    C: framing errors"; ok=0; }
         [ $ok = 1 ] && echo "    C: PASS" || { echo "    C: FAIL"; RC=1; };;
-    B)  one B -define LINES=12 -define TIMEOUT_NS=260000000 -define RESET_PRESS_NS=150000000 || RC=1;;
-    D)  one D -define FLOAT=0 -define LINES=9 -define TIMEOUT_NS=230000000 || RC=1;;
+    B)  one B -define LINES=12 -define TIMEOUT_NS=260000000 -define RESET_PRESS_NS=150000000 || RC=1
+        python3 -I "$SD/frame_pad_judge.py" "$RUN/B/tb.txt" "$NET/$TOP.sim.v" none || { echo "    B: FAIL (a pad unknown at a sample)"; RC=1; };;
+    D)  one D -define FLOAT=0 -define LINES=9 -define TIMEOUT_NS=230000000 || RC=1
+        python3 -I "$SD/frame_pad_judge.py" "$RUN/D/tb.txt" "$NET/$TOP.sim.v" none || { echo "    D: FAIL (a pad unknown at a sample)"; RC=1; };;
     *)  echo "unknown run $r (A, B, C or D)"; RC=2;;
     esac
 done
