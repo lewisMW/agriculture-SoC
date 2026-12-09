@@ -125,6 +125,9 @@ KNOWN = [
                 # item (measured on each cell alone: no XI9 row over the limit; the bare ctln<4:1> pins only, which
                 # the chip's drivers close as on every macro). Listed, the check would expect four items it
                 # cannot find; unlisted, an XI9 row of it would fail (no known item for the kind).
+                # NOT sar_macro_zg4 / _zg4_r either (sar_macro_zg2 with the comparator's input pair at low threshold
+                # and W 2 um; the same tapped array): measured on each cell alone, 9 Dec, as zg2: 267 net-layer pairs,
+                # 4 over the limit (the bare ctln<4:1> pins, met3, 946.7), 0 known, no XI9 row.
          circuits=("", "__sar"),                 # <kind> or <kind>__sar
          ratio={"met2": (35900.0, 35973.4), "met3": (34300.0, 34368.9)},
          # diffusion on the plane: 3.87 um2 with the 1.8 V switch, 5.76 with the thick-oxide one
