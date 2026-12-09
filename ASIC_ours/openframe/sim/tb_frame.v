@@ -174,6 +174,24 @@ module tb_frame;
     `FRAME_DMEM.m.RAM[0] = 32'h0;
   end
 `endif
+`ifdef FRAME_DMEM_FF
+  // a data memory of flip-flops: word 0 through the flops' back door (run_frame_sim.sh writes the file with
+  // ffram_gl_preload.py). A deposit into a flop stays only while its clock is quiet, and the flops' clock gate
+  // starts unknown: wait for 16 edges of the memory's clock, as the main bench does; then read it back.
+  `include "frame_ff_preload.vh"
+  reg [31:0] frame_w0;
+  initial begin
+    repeat (16) @(posedge of_ffclk_FRAME_DMEM_FF);
+    #1;
+`ifndef FRAME_W0
+`define FRAME_W0 32'h0
+`endif
+    // (FRAME_W0: another word, for a control: 32'h50494B53 is the boot ROM's skip word, which must change its path)
+    of_dep_FRAME_DMEM_FF(0, `FRAME_W0);
+    of_peek_FRAME_DMEM_FF(0, frame_w0);
+    $display("[TB] data memory word 0 set to %h through the flops' back door at %0t, reads back %h", `FRAME_W0, $time, frame_w0);
+  end
+`endif
   always @(u_frame.porb_h)  $display("[TB] porb_h = %b at %0t", u_frame.porb_h, $time);
   always @(u_frame.rstb_l)  $display("[TB] resetb_l = %b at %0t", u_frame.rstb_l, $time);
 `ifdef RESET_PRESS_NS
