@@ -57,14 +57,27 @@ foreach {v n} [of_max_transition $OUT/max_transition.rep] {
 }
 
 # ---- the comparators' clock gates, by name ----------------------------------------
-# the cell that drives each ADC macro's clk pin; its worst check in every view
-set gates {}
+# the gate of each ADC macro's clk pin; its worst check in every view. The gate is the
+# first cell with more than one input on the way back from the pin: clock-tree synthesis
+# may put buffers or inverters (cells with one input) between the gate and the macro,
+# and such a cell has no check of its own. Two macros that reach the same gate count once,
+# so a gate shared by two converters shows as a wrong count (run_sta.sh expects one each).
+set gates {}; set gbufs {}
 foreach m [get_db insts -if {.base_cell.name == sar_macro* || .base_cell.name == sar_afe*}] {
     set g [get_db [get_db $m .pins -if {.base_name == clk}] .net.drivers.inst]
+    set between {}
+    while {[llength $g] == 1 && [llength [get_db $g .pins -if {.direction == in}]] == 1 && [llength $between] < 64} {
+        lappend between [get_db $g .base_name]
+        set g [get_db [get_db $g .pins -if {.direction == in}] .net.drivers.inst]
+    }
+    if {[llength $between]} { lappend gbufs [format "%s<-%s" [get_db $m .base_cell.name] [join $between "<-"]] }
     if {[llength $g] == 1 && [lsearch -exact $gates $g] < 0} { lappend gates $g }
 }
 set gnames {}; foreach g $gates { lappend gnames [get_db $g .base_name] }
 puts $fh [format "%-6s %d comparator clock gate(s): %s" gates [llength $gates] [join $gnames " "]]
+# (information) the one-input cells between a gate and its macro's clk pin, macro kind first
+puts $fh [format "%-6s %d macro(s) with one-input cells between the gate and the clk pin%s" gatebuf [llength $gbufs] \
+    [expr {[llength $gbufs] ? ": [join $gbufs { }]" : ""}]]
 # the ADC clock dividers: each sensing peripheral (a sar_adc: its macros are <sar_adc>u_afe
 # and <sar_adc>g_adc[i].u_afe) has a divider flop of its own, <sar_adc>sar_clk_reg, the
 # source of its comparator clocks (sar_adc.sdc). One line: how many peripherals hold
