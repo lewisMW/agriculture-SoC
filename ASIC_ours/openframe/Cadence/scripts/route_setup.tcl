@@ -1,4 +1,6 @@
 source ../scripts/dont_use.tcl
+# the memory blocks' orientation and the mirrored cell's symmetry (config.tcl) in this session
+of_mem_orient_check route_setup.tcl
 
 ### Sign-off margins (../../signoff/timing_margins.tcl): derates, pessimism
 ### removal, and the extraction effort for the optimisation after routing.
