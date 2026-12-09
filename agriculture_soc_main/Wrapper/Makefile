@@ -173,7 +173,7 @@ quiet2nd:
 	$(call tb_run,wrap_quiet2nd,sens_quiet_tb,$(QUIET_FILES) ./adc_apb_wrapper_2nd.v ../ADC/sar_adc_2nd.v $(QUIET2_RTC),$(RTC_INC) -DQUIET_2ND,)
 
 # ---- the second sensing peripheral ---------------------------------------------
-# Pass: "=== MK-2ND: 3 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src).
+# Pass: "=== MK-2ND: 4 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src): the three copies and the firmware header's kind lines.
 check2nd:
 	python3 ./mk_2nd.py --check
 

@@ -52,5 +52,7 @@ mask_rev[*] input min@0.0 max@1.8
 *(sar_macro_zg_r)/latch_out input min@0.0 max@1.8
 *(sar_macro_zg2)/latch_out input min@0.0 max@1.8
 *(sar_macro_zg2_r)/latch_out input min@0.0 max@1.8
+*(sar_macro_zg4)/latch_out input min@0.0 max@1.8
+*(sar_macro_zg4_r)/latch_out input min@0.0 max@1.8
 *(sar_afe)/outp input min@0.0 max@1.8
 *(sar_afe)/outn input min@0.0 max@1.8

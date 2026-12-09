@@ -268,3 +268,41 @@ module sar_macro_zg2_r (clk, ctln, ctlp, latch_out, lift, sample, samplep, sampl
   inout vref;
   inout vssa;
 endmodule
+
+// sar_macro_zg4: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_zg4 (clk, ctln, ctlp, latch_out, lift, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input samplep;
+  input samplez;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule
+
+// sar_macro_zg4_r: written by signoff/cf_blackbox.py from the macro's LEF
+module sar_macro_zg4_r (clk, ctln, ctlp, latch_out, lift, sample, samplep, samplez, trima, trimb, vdda, vn, vp, vref, vssa);
+  input clk;
+  input [7:0] ctln;
+  input [7:0] ctlp;
+  output latch_out;
+  input [1:0] lift;
+  input sample;
+  input samplep;
+  input samplez;
+  input [4:0] trima;
+  input [4:0] trimb;
+  inout vdda;
+  inout vn;
+  inout vp;
+  inout vref;
+  inout vssa;
+endmodule

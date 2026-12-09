@@ -24,7 +24,7 @@
  * (about 3.1 mV worst static error), h = 8 gives 17 (about 1.9 mV), against 8.5 mV for one conversion.
  * Centre: the calibrated codes (SENSING_ADC_CENTRE_CAL), or the balance, 8 units a side
  * (SENSING_ADC_CENTRE_BAL, the study's advice for 17 points, with the offset measured digitally).
- * A converter on comparator_bin (the comparator of sar_macro_zg2: 32 trim levels, binary weights; which lanes
+ * A converter on comparator_bin (sar_macro_zg2) or comparator_binw (sar_macro_zg4): 32 trim levels, binary weights; which lanes
  * have it: sensing_adc_bin_lanes() below) has no units: there the dither steps the CODE and keeps the two pins'
  * codes complementary, trima = 31 - k and trimb = k with k = k0 + j, j = -h .. +h (2h + 1 conversions, one level a
  * step: 1.3 to 3.1 mV at a common mode of 0.9 V, mean 2.3; about twice at 1.2 V). Centre k0: the calibrated code
@@ -105,8 +105,8 @@
 
 /* The second peripheral's register 0x100. Which converter has which macro is the build's choice
  * (agriculture_soc_main/Wrapper/mk_2nd.py); a bit of a converter whose macro is sar_macro_hv does nothing.
- * THE CHIP OF THIS TREE has sar_macro_zg2 on BOTH converters (sar_macro_zg's revision: the zero AND the lift on
- * one macro, the same pins and rules; its comparator is comparator_bin, see sensing_adc_bin_lanes()), three bits
+ * THE CHIP OF THIS TREE has a revision of sar_macro_zg on BOTH converters (the zero AND the lift on one macro,
+ * the same pins and rules; which revision on which converter: SENSING_ADC_2ND_KIND0 / _KIND1 below), three bits
  * a converter, reset 0 = the plain converter:
  *     bit 0       SENSING_ADC_AUX_ZERO0     converter 0's zero      (the same bit as on the z / g build)
  *     bits [3:2]  SENSING_ADC_AUX_LIFT0(n)  converter 0's lift
@@ -175,16 +175,42 @@
 #define SENSING_ADC_LIFT_HALF    2u            /* by 127/256 of VREF (3 acts as 2) */
 #define SENSING_ADC_LIFT_CLKDIV  4u            /* adc_clkdiv to keep while a converter has a lift set (8 at most) */
 
-/* Which converters have comparator_bin (bit i for converter i), the comparator of sar_macro_zg2: its trim has 32
- * levels on binary weights (8, 4, 2, 1 and 3/4 of a unit), so the dither steps its code, not units (see the top).
- * Which macro a converter has is the build's choice (mk_2nd.py's KINDS for the second peripheral). THE CHIP OF
- * THIS TREE: sar_macro_zg2 on both converters of the second peripheral; the first peripheral's four keep the
- * team's comparator (17 levels, units). A program for a chip built otherwise defines these before including. */
+/* The second peripheral's macro kind ON EACH CONVERTER, by number, converter 0 first: mk_2nd.py's KINDS (it is the
+ * build's choice; mk_2nd.py --check fails when these two are not its KINDS):
+ *     2  sar_macro_zg2  comparator_bin
+ *     4  sar_macro_zg4  comparator_binw: comparator_bin's input pair at low threshold and W 2 um (a lower
+ *                       common-mode floor; the same trim form with its own figures: BOARD.md)
+ * THE CHIP OF THIS TREE: see the two values below. A program for a chip built otherwise defines them before
+ * including. Every constant of this header that depends on the macro is taken per converter from its kind. */
+#ifndef SENSING_ADC_2ND_KIND0
+#define SENSING_ADC_2ND_KIND0 2u
+#endif
+#ifndef SENSING_ADC_2ND_KIND1
+#define SENSING_ADC_2ND_KIND1 2u
+#endif
+/* Per kind: (1) whether its trim is the 32-level binary one (8, 4, 2, 1 and 3/4 of a unit: the dither steps its
+ * code, not units; see the top): comparator_bin and comparator_binw both; (2) its common-mode floor in mV for each
+ * step s of adc_clkdiv (s = 0..3: 4, 8, 16, 32, a half period of 400 ns x 2^s at 10 MHz): the worst corner (fs
+ * -40 C), each die's own floor over mismatch, the sample's mean + 3 sigma, rounded UP to 10 mV (BOARD.md A5 for
+ * sar_macro_zg2: 0.683 / 0.658 / 0.635 / 0.615 V; sar_macro_zg4's README: 0.526 / 0.504 / 0.483 / 0.462 V). An
+ * unknown kind takes sar_macro_zg2's, the higher. */
+#define SENSING_ADC_KIND_BIN(k)          ((k) == 2u || (k) == 4u)
+#define SENSING_ADC_KIND_FLOOR_MV(k, s)  ((k) == 4u ? ((s) == 0u ? 530u : (s) == 1u ? 510u : (s) == 2u ? 490u : 470u) \
+                                                    : ((s) == 0u ? 690u : (s) == 1u ? 660u : (s) == 2u ? 640u : 620u))
+/* the second peripheral's floor for step s: the higher of its two converters' (one adc_clkdiv for both) */
+#define SENSING_ADC_2ND_FLOOR_MV(s) \
+    (SENSING_ADC_KIND_FLOOR_MV(SENSING_ADC_2ND_KIND0, s) > SENSING_ADC_KIND_FLOOR_MV(SENSING_ADC_2ND_KIND1, s) \
+     ? SENSING_ADC_KIND_FLOOR_MV(SENSING_ADC_2ND_KIND0, s) : SENSING_ADC_KIND_FLOOR_MV(SENSING_ADC_2ND_KIND1, s))
+
+/* Which converters have a 32-level binary trim (bit i for converter i). The first peripheral's four keep the
+ * team's comparator (17 levels, units); the second's by their kinds above. A program for a chip built otherwise
+ * defines these before including (SENSING_ADC_BIN_LANES_2ND=0 on a binary-trim chip: a runner's control). */
 #ifndef SENSING_ADC_BIN_LANES_1ST
 #define SENSING_ADC_BIN_LANES_1ST 0x0u
 #endif
 #ifndef SENSING_ADC_BIN_LANES_2ND
-#define SENSING_ADC_BIN_LANES_2ND 0x3u
+#define SENSING_ADC_BIN_LANES_2ND ((SENSING_ADC_KIND_BIN(SENSING_ADC_2ND_KIND0) ? 1u : 0u) | \
+                                   (SENSING_ADC_KIND_BIN(SENSING_ADC_2ND_KIND1) ? 2u : 0u))
 #endif
 static inline uint32_t sensing_adc_bin_lanes(uintptr_t base)
 {
@@ -351,16 +377,21 @@ static int32_t sensing_adc_uv(int32_t mean_q8, int32_t offset_q8, uint32_t vref_
 }
 
 /* adc_clkdiv and adc_samplediv for a sensor whose common mode (VINP + VINN) / 2 falls as low as cm_min_mv, at a
- * system clock of pclk_khz (BOARD.md A5, T2: half period 400 ns down to 0.67 V, 0.8 us to 0.64 V, 1.6 us to
- * 0.62 V, 3.2 us to 0.59 V, the worst corner; never longer than 3.2 us, for the hold on warm silicon). The
+ * system clock of pclk_khz (BOARD.md A5, T2: the first peripheral: half period 400 ns down to 0.67 V, 0.8 us to
+ * 0.64 V, 1.6 us to 0.62 V, 3.2 us to 0.59 V, the worst corner; the second: the floors of its converters' kinds,
+ * SENSING_ADC_2ND_FLOOR_MV above; never longer than 3.2 us, for the hold on warm silicon). The
  * sampling phase: adc_samplediv is never lowered (with a real sensor keep the reset value 8, 1.6 us at 10 MHz, or
  * more); it is raised to the floor for a stiff source if it is below it: 400 ns, and SENSING_ADC_2ND_SAMPLE_NS
  * on the second peripheral, whose converter 0 has one more switch in series with each input. Returns the
- * adc_clkdiv written, or -1 if cm_min_mv is below 590 (it then writes the 3.2 us setting: outside the rule).
+ * adc_clkdiv written, or -1 if cm_min_mv is below the 3.2 us floor (it then writes the 3.2 us setting: outside
+ * the rule).
  * Call after sensing_adc_quiet(). */
 static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t pclk_khz)
 {
-    uint32_t half_ns = cm_min_mv >= 670u ? 400u : cm_min_mv >= 640u ? 800u : cm_min_mv >= 620u ? 1600u : 3200u;
+    static const uint16_t floor_mv[2][4] = {{670u, 640u, 620u, 590u},
+        {SENSING_ADC_2ND_FLOOR_MV(0u), SENSING_ADC_2ND_FLOOR_MV(1u), SENSING_ADC_2ND_FLOOR_MV(2u), SENSING_ADC_2ND_FLOOR_MV(3u)}};
+    const uint16_t *f = floor_mv[base == (uintptr_t)SENSING_ADC_2ND_BASE];
+    uint32_t half_ns = cm_min_mv >= f[0] ? 400u : cm_min_mv >= f[1] ? 800u : cm_min_mv >= f[2] ? 1600u : 3200u;
     uint32_t clkdiv = (half_ns * pclk_khz + 999999u) / 1000000u;      /* system clocks per half period */
     uint32_t smp_ns = (base == (uintptr_t)SENSING_ADC_2ND_BASE) ? SENSING_ADC_2ND_SAMPLE_NS : 400u;
     uint32_t sdmin = ((smp_ns / 2u) * pclk_khz + 999999u) / 1000000u; /* 2 x samplediv clocks >= smp_ns */
@@ -372,7 +403,7 @@ static int sensing_adc_set_timing(uintptr_t base, uint32_t cm_min_mv, uint32_t p
     (void)sensing_adc_wait_quiet(base, 1);
     SENSING_ADC_REG(base, SENSING_ADC_R_CLKDIV) = clkdiv;
     SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) = sd;
-    return cm_min_mv >= 590u ? (int)clkdiv : -1;
+    return cm_min_mv >= f[3] ? (int)clkdiv : -1;
 }
 
 #endif /* SENSING_ADC_H */

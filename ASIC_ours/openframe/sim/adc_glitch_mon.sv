@@ -484,4 +484,6 @@ module adc_glitch_bind;
   bind sar_macro_zg_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
   bind sar_macro_zg2   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
   bind sar_macro_zg2_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg4   adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
+  bind sar_macro_zg4_r adc_glitch_mon_z u_glitch_mon_z (.clk(clk), .sample(sample), .samplep(samplep), .samplez(samplez));
 endmodule

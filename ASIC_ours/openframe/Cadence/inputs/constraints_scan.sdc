@@ -41,7 +41,7 @@ set_case_analysis 1 [get_ports {resetb_l porb_l}]
 # cells to cut any more, as there was beside the old macro sar_afe (u_latch, whose
 # u_nand_qn B -> Y arc was disabled here). That is still done if the netlist has
 # such a latch.
-if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_zg sar_macro_zg2 sar_macro_r sar_macro_hv_r sar_macro_zg_r sar_macro_zg2_r sar_afe} }
+if {[info exists adc_macros]} { set scan_adc_cells [lsort -unique $adc_macros] } else { set scan_adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_zg sar_macro_zg2 sar_macro_zg4 sar_macro_r sar_macro_hv_r sar_macro_zg_r sar_macro_zg2_r sar_macro_zg4_r sar_afe} }
 set scan_adc_n 0
 set scan_adc_n2 0
 foreach scan_adc_c $scan_adc_cells {

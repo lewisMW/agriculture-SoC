@@ -50,7 +50,11 @@ Usage (from anywhere):
     mk_2nd.py            write the copies
     mk_2nd.py --check    write nothing; exit 1 if a copy in the tree is not
                          what this script would write (a source changed and
-                         the copy was not made again, or a copy was edited).
+                         the copy was not made again, or a copy was edited),
+                         or if the firmware header's kind of each converter
+                         (sw/sensing_adc.h, SENSING_ADC_2ND_KIND0 / _KIND1:
+                         KIND_NUM below) is not KINDS' (the script writes
+                         those two lines with the copies)
                          A step of the peripheral's "make verify" (verif/signoff.py,
                          step second_src; "make check2nd" in Wrapper/)
 For the benches of the second peripheral (Wrapper/Makefile), files written into
@@ -137,8 +141,34 @@ KINDS = ("sar_macro_zg2", "sar_macro_zg2")
 #   so the switch between the two is the name in KINDS (both entries). A later
 #   revision with the same pins (sar_macro_zg3, ...): one more "zerolift" entry here;
 #   what else names a kind: the files outside ASIC_ours/macros that name sar_macro_zg2.
+#   sar_macro_zg4 is sar_macro_zg2 with the comparator's input pair at low threshold and
+#   W 2 um (comparator_binw: a lower common-mode floor, the same trim form with its own
+#   figures): the same pins and the same logic, so one converter or both take it by its
+#   name in KINDS (one kind per converter: the two need not be the same).
 EXTRA = {"sar_macro": None, "sar_macro_hv": None, "sar_macro_z": "zero", "sar_macro_zb": "zero",
-         "sar_macro_g": "lift", "sar_macro_zg": "zerolift", "sar_macro_zg2": "zerolift"}
+         "sar_macro_g": "lift", "sar_macro_zg": "zerolift", "sar_macro_zg2": "zerolift",
+         "sar_macro_zg4": "zerolift"}
+
+
+# The firmware's number for a converter's macro kind (ASIC_ours/openframe/sw/sensing_adc.h,
+# SENSING_ADC_2ND_KIND0 / _KIND1: the header takes every constant that depends on the macro,
+# per converter, from it): the kinds with comparator_bin's 32-level trim and its revisions;
+# 0 for every other kind (the team's comparator: units). The script writes the two lines
+# with the copies; --check fails if they are not KINDS'. MK2ND_SENSING_H names another
+# header (a control).
+KIND_NUM = {"sar_macro_zg2": 2, "sar_macro_zg4": 4}
+SENSING_H = os.environ.get("MK2ND_SENSING_H") or os.path.normpath(
+    os.path.join(AGRI, "..", "ASIC_ours", "openframe", "sw", "sensing_adc.h"))
+
+
+def sensing_kind_lines(text):
+    """The header with its two kind lines set to KINDS' numbers (each line must be there once)."""
+    for i, k in enumerate(KINDS):
+        pat = re.compile(r"^#define SENSING_ADC_2ND_KIND%d [0-9]+u$" % i, re.M)
+        if len(pat.findall(text)) != 1:
+            sys.exit("mk_2nd.py: %s has not exactly one line '#define SENSING_ADC_2ND_KIND%d <n>u'" % (SENSING_H, i))
+        text = pat.sub("#define SENSING_ADC_2ND_KIND%d %du" % (i, KIND_NUM.get(k, 0)), text)
+    return text
 
 
 def triples():
@@ -688,6 +718,21 @@ def main():
     if sys.argv[1:] and not check:
         sys.exit(__doc__)
     stale = 0
+    with open(SENSING_H) as f:
+        hdr = f.read()
+    want = sensing_kind_lines(hdr)
+    if check:
+        if hdr != want:
+            stale += 1
+            print("mk_2nd.py: STALE: %s: SENSING_ADC_2ND_KIND0 / _KIND1 are not KINDS' (%s -> %s)"
+                  % (os.path.basename(SENSING_H), ", ".join(KINDS), ", ".join(str(KIND_NUM.get(k, 0)) for k in KINDS)))
+        else:
+            print("mk_2nd.py: up to date: the firmware header's kind of each converter (%s)"
+                  % ", ".join(str(KIND_NUM.get(k, 0)) for k in KINDS))
+    elif hdr != want:
+        with open(SENSING_H, "w") as f:
+            f.write(want)
+        print("mk_2nd.py: wrote the kind lines of %s" % SENSING_H)
     for name, text in (make_sar_adc(), make_wrapper(), make_rtc()):
         path = os.path.join(AGRI, name)
         if check:
@@ -707,7 +752,7 @@ def main():
             print("mk_2nd.py: wrote agriculture_soc_main/%s" % name)
     if check:
         # (the form the peripheral's sign-off script reads: a copy up to date passes, a stale one fails)
-        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (3 - stale, stale))
+        print("=== MK-2ND: %d PASSED, %d FAILED ===" % (4 - stale, stale))
     sys.exit(1 if stale else 0)
 
 

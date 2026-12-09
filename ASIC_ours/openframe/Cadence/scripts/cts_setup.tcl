@@ -92,7 +92,7 @@ set _adc_pid 0.5
 if {[info exists ::env(OF_ADC_CLK_PID)]} { set _adc_pid $::env(OF_ADC_CLK_PID) }
 # Every ADC macro of the netlist, whichever sensing peripheral it belongs to (8 Dec: the
 # second peripheral's two macros have their own divider and gates of the same form).
-if {[info exists adc_macros]} { set _adc_cells [lsort -unique $adc_macros] } else { set _adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_zg sar_macro_zg2 sar_macro_r sar_macro_hv_r sar_macro_zg_r sar_macro_zg2_r sar_afe} }
+if {[info exists adc_macros]} { set _adc_cells [lsort -unique $adc_macros] } else { set _adc_cells {sar_macro sar_macro_hv sar_macro_z sar_macro_g sar_macro_zg sar_macro_zg2 sar_macro_zg4 sar_macro_r sar_macro_hv_r sar_macro_zg_r sar_macro_zg2_r sar_macro_zg4_r sar_afe} }
 if {$_adc_pid > 0} {
     foreach _cell $_adc_cells {
         foreach _i [get_db insts -if ".base_cell.name == $_cell"] {

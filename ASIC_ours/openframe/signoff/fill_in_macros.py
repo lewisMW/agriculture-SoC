@@ -53,7 +53,12 @@ PLACES = {"sar_macro_g": ("the lift row: thin-oxide gates under no fill block", 
           # (sar_macro_zg2: sar_macro_zg's revision, the lift row at the same place in the same outline; every
           # other gate of it under the block of diffusion to met5: its builder's blocks report)
           "sar_macro_zg2": ("the lift row: thin-oxide gates under no fill block", 213.9, 143.6, 279.0, 425.7),
-          "sar_macro_zg2_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7)}
+          "sar_macro_zg2_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7),
+          # (sar_macro_zg4: sar_macro_zg2 with the comparator's pair grown inside the comparator's own
+          # row, which is under the blocks; the lift row and the outline unchanged: its builder names
+          # zg2's windows)
+          "sar_macro_zg4": ("the lift row: thin-oxide gates under no fill block", 213.9, 143.6, 279.0, 425.7),
+          "sar_macro_zg4_r": ("the lift row: thin-oxide gates under no fill block", 14.8, 143.6, 79.9, 425.7)}
 GDS_IN = globals().get("gds")
 OUT = globals().get("out")
 TOPNAME = globals().get("top")

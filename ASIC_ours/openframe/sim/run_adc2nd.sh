@@ -39,8 +39,9 @@
 #     have gone to 10 and back to 00, each time while converter 0 waited.
 #   every converter, the firmware's dither ("dither2", sensing_adc.h, h = 2 about the
 #     reset code): the trims its macro got at its samplings, by the macro's comparator
-#     (read from the macro's CDL: a subcircuit <cell>__comparator_bin or not): on
-#     comparator_bin (sar_macro_zg2) the code stepped by one with the two pins
+#     (read from the macro's CDL: a subcircuit <cell>__comparator_bin, or its revisions
+#     comparator_binl / comparator_binw (sar_macro_zg3 / sar_macro_zg4: the same 32-level
+#     binary trim), or not): on such a comparator (sar_macro_zg2, sar_macro_zg4) the code stepped by one with the two pins
 #     complementary, 15/16 17/14 16/15 15/16 14/17 13/18 (trima/trimb); on the
 #     team's comparator units, two codes a step, 15/16 12/20 14/18 16/16 18/14 20/12. (The
 #     override registers put back afterwards: the program checks them; no sampling follows.)
@@ -71,7 +72,7 @@ G1=; case "$K1" in sar_macro_g|sar_macro_zg|sar_macro_zg[0-9]*) G1=1 ;; esac
 # which comparator each macro has: comparator_bin (32 trim levels; the firmware dithers its code) or the team's
 MD="$SD/../../macros"
 bincmp() { [ -f "$MD/$1/$1.cdl" ] || { echo "run_adc2nd.sh: no $MD/$1/$1.cdl" >&2; return 2; }
-           grep -q "^\.SUBCKT $1__comparator_bin " "$MD/$1/$1.cdl"; }
+           grep -q -E "^\.SUBCKT $1__comparator_bin[lw]? " "$MD/$1/$1.cdl"; }
 B0=; bincmp "$K0"; case $? in 0) B0=1 ;; 1) ;; *) exit 2 ;; esac
 B1=; bincmp "$K1"; case $? in 0) B1=1 ;; 1) ;; *) exit 2 ;; esac
 if [ -n "${NEG:-}" ]; then export OF_ADC2ND=0
@@ -136,7 +137,7 @@ if [ $rc -eq 0 ]; then
     grep -a -q '^dither2 ' "$RL" || { echo "    ERROR: the program did not print dither2"; rc=1; }
     for c in 0 1; do
         if [ $c = 0 ]; then K=$K0; B=$B0; else K=$K1; B=$B1; fi
-        if [ -n "$B" ]; then CMP=comparator_bin; WANT="15/16 17/14 16/15 15/16 14/17 13/18"
+        if [ -n "$B" ]; then CMP="comparator_bin's binary trim"; WANT="15/16 17/14 16/15 15/16 14/17 13/18"
         else CMP="the team's comparator"; WANT="15/16 12/20 14/18 16/16 18/14 20/12"; fi
         GOT="$(grep -a "^\[ADC2ND\] converter $c: trims " "$RL" | sed 's/.* trims \([0-9x]*\/[0-9x]*\) .*/\1/' | paste -s -d ' ')"
         if [ "$GOT" = "$WANT" ]; then echo "    converter $c ($K, $CMP): the dither's trims $GOT"
