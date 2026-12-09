@@ -325,13 +325,15 @@ seed gives the same dies. tt 27 °C 1.8 V:
 
 So calibrate at a pad level of 1.2 V, not 0.9 V (the board's 0.9 to 1.3 V allows both). Input-referred noise
 (transient noise to 10 GHz, tt, CM 0.9 V, macro-trim's bench): 516 µV rms (macro-trim: 556 µV). The review of
-7 December found 9.55 mV on the team's comparator with two of the seven multipliers and a 0.5 mV ramp; with all
-seven comparator_bin gives 13.5 mV. Each die's offset at the reset code moves with the common mode by sigma
+7 December found 9.55 mV on the team's comparator with four of the seven multipliers (vth0 and voff of both types);
+with those four comparator_bin gives 8.5 mV (19 dies), with all seven 13.5 mV, and the team's comparator with all seven 13.4 mV
+(30 dies): the difference is the PDK's toxe and pfet nfactor terms, not the trim cell. Each die's offset at the reset code moves with the common mode by sigma
 3.05 mV (worst 7.4) from 0.89 to 1.30 V and 4.97 mV (worst 10.1) from 0.89 to 0.70 V.
 
 **The common-mode floor over mismatch** (fs −40 °C 1.8 V, the worst corner; 30 dies of the team's comparator, whose input pair and delays `comparator_bin` shares to 1 %; each die's floor from its own delay curve at 0.5 mV): mean + 3 sigma 0.683 / 0.658 / 0.635 / 0.615 V for a half period of 400 ns / 800 ns / 1.6 µs / 3.2 µs (`adc_clkdiv` 4 / 8 / 16 / 32; the slowest die 0.677 / 0.651 / 0.628 / 0.606 V); at 27 °C 0.563 / 0.534 / 0.506 / 0.479 V. One LSB of overdrive lowers it by only 7 mV: below its floor a converter errs by several codes. BOARD A5 carries the consequence (a plain lane's single-ended sensor: VINN 1.40 V with `adc_clkdiv` 8, or 1.30 V with 32).
 
-**The trim's codes stay monotonic.** Device mismatch scales every unit's effect alike; against the units' own
+**The trim's codes stay monotonic.** Over device mismatch, measured: 9 dies, all 32 codes at CM 0.89 V, every one of the
+279 steps positive (1.25 to 3.19 mV; nominal smallest 1.32). Against the units' own
 mismatch (the PDK's smallest metal-finger capacitor, 0.78 fF, carries 1.1 % sigma; the trim units are ~1 fF
 fingers that no PDK statistical model covers) the closest code step, 15 → 16, keeps 8.1 sigma even counting
 drawn capacitance only (the large bits' effective weight adds more).
