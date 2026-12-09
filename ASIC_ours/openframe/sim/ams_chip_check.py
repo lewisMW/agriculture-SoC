@@ -37,6 +37,9 @@ TAU = {}          # input k -> its settling time constant (s) with its 100 nF
 DIST = []         # (t ns, inputs, what): the switches opening and the scenario's steps
 
 
+ens2, valids2 = [], []   # the second sensing peripheral (converters 4 and 5), when the chip has it
+
+
 def parse(path):
     samp = []      # (t, conv, dict)
     ens = []
@@ -53,6 +56,11 @@ def parse(path):
                 samp.append((t, int(f[4]), d))
         elif line.startswith("AMSC EN "):
             ens.append(float(line.split()[2].split("=")[1]))
+        elif line.startswith("AMSC EN2 "):
+            ens2.append(float(line.split()[2].split("=")[1]))
+        elif line.startswith("AMSC VALID2 "):
+            f = line.split()
+            valids2.append((float(f[2].split("=")[1]), int(f[4], 16)))
         elif line.startswith("AMSC VALID "):
             f = line.split()
             valids.append((float(f[2].split("=")[1]), int(f[4], 16)))
@@ -231,6 +239,56 @@ def main():
                 fails.append("SENSOR %s: ideal %.2f from %s, error %+.2f LSB%s"
                              % (name, isn, why or "the sensors (ep %.4f, en %.4f V; VREF %.3f V)" % (d["ep"], d["en"], vnom), es,
                                 explain(i, code, ts, d, cv, gain, tol, "sensor", vnom)))
+    # the second sensing peripheral: "zl c4=.. c5=.." (its zero taken with the lifts in use: the offset a lifted lane
+    # subtracts) and "q<k> t=.. c4=.. c5=.." (a sample), against its own stream of conversions
+    if valids2:
+        convs2, firsts2 = conversions([x for x in samp if x[1] >= 4], valids2, ens2)
+        zl = {}
+        pi2 = -1
+        for p in prog:
+            kind = "q" if re.match(r"q\d+ t=", p) else "zl" if p.startswith("zl") else None
+            if kind is None:
+                continue
+            got = {int(i): int(c) for i, c in LANE.findall(p)}
+            hit = None
+            for q in firsts2:
+                if q <= pi2:
+                    continue
+                r = convs2[q]["res"]
+                if all(((r >> (8 * (i - 4))) & 0xFF) == got[i] for i in got):
+                    hit = q
+                    break
+            if hit is None:
+                fails.append("printed \"%s\": no conversion of the second peripheral after the last one matched has these codes" % p)
+                continue
+            pi2 = hit
+            cv = convs2[hit]
+            for i, code in sorted(got.items()):
+                if i not in cv["s"]:
+                    fails.append("\"%s\": converter %d has no sampling instant in that conversion" % (p, i))
+                    continue
+                ts, d = cv["s"][i]
+                g = gconv.get(i, gain)
+                if kind == "zl":
+                    zl[i] = code
+                    notes.append("converter %d's zero with its lift (%d): code %d, offset %+.1f codes, subtracted from its samples"
+                                 % (i, int(d.get("lift", 0)), code, code - 127.5))
+                    continue
+                corr = code - (zl[i] - 127.5) if (int(d.get("lift", 0)) and i in zl) else code
+                ip = ideal(d["vp"], d["vn"], d["vrefc"], g)
+                isn = ideal(d["ep"], d["en"], vnom, g)
+                ep, es = corr + 0.5 - ip, corr + 0.5 - isn
+                nval += 1; npad += 1; nsen += 1
+                worst_pad = max(worst_pad, abs(ep)); worst_sen = max(worst_sen, abs(es))
+                rows.append((p.split()[0], i, ts, code, ip, ep, isn, es, d))
+                name = "%s converter %d (code %d%s, sampled at %.0f ns)" % (p.split()[0], i, code,
+                        ", %.1f after its lifted zero" % corr if corr != code else "", ts)
+                if abs(ep) > tol:
+                    fails.append("PAD %s: ideal %.2f from the pads (vp %.4f, vn %.4f, vref %.4f V), error %+.2f LSB"
+                                 % (name, ip, d["vp"], d["vn"], d["vrefc"], ep))
+                if abs(es) > tol:
+                    fails.append("SENSOR %s: ideal %.2f from the sensors (ep %.4f, en %.4f V), error %+.2f LSB"
+                                 % (name, isn, d["ep"], d["en"], es))
     print("    %-5s %-4s %-12s %-5s %-9s %-7s %-9s %-7s %-9s %-9s %-9s %-9s %-8s"
           % ("line", "conv", "t (ns)", "code", "ideal pad", "err", "ideal sen", "err", "vp-vn", "ep-en", "pinp", "ep", "vrefp"))
     for (ln, i, ts, code, ip, ep, isn, es, d) in rows:

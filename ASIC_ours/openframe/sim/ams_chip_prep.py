@@ -125,6 +125,12 @@ def write_amsd(a, kinds, cells):
             lines.append('include "%s"' % out)
         done[cell] = kinds[i]
         binds.append(cell)
+    if getattr(a, "zg2_cell", None):
+        zsrc = os.path.join(ams, "spice/sar_macro_zg2.sch.scs") if a.zg2 == "sch" else a.zg2_pex
+        if not os.path.isfile(zsrc):
+            die("no netlist %s for sar_macro_zg2" % zsrc)
+        lines.append('include "%s"' % zsrc)
+        binds.append("sar_macro_zg2")
     if a.mode == "rtl":
         lines += ["subckt ams_chip_gtap vdda vref",
                   "    VTD (vdda ams_vdda) vsource dc=0",
@@ -195,7 +201,7 @@ def pin_expr(blk, pin):
     return e
 
 
-def write_glitch(a, text, insts):
+def write_glitch(a, text, insts, insts2=None):
     """adc_glitch_mon.sv's monitor, one instance a converter on the netlist's pin nets (the macros are SPICE
     cells here: nothing can be bound into them)"""
     out = ["// written by ams_chip_prep.py: adc_glitch_mon on each macro's pins (gate level)",
@@ -207,12 +213,46 @@ def write_glitch(a, text, insts):
         con = ", ".join(".%s(%s)" % (p, pin_expr(blk, p)) for p in
                         ("clk", "sample", "ctlp", "ctln", "trima", "trimb", "latch_out", "vdda", "vref", "vssa"))
         out.append("    if (gi == %d) begin : g_m%d\n      adc_glitch_mon u_mon (%s);\n    end" % (i, i, con))
-    out += ["  end endgenerate", "endmodule"]
+    out += ["  end endgenerate"]
+    for i in sorted(insts2 or {}):
+        blk = insts2[i][2]
+        con = ", ".join(".%s(%s)" % (p, pin_expr(blk, p)) for p in
+                        ("clk", "sample", "ctlp", "ctln", "trima", "trimb", "latch_out", "vdda", "vref", "vssa"))
+        conz = ", ".join(".%s(%s)" % (p, pin_expr(blk, p)) for p in ("clk", "sample", "samplep", "samplez"))
+        out.append("  adc_glitch_mon u_mon%d (%s);" % (i, con))
+        out.append("  adc_glitch_mon_z u_monz%d (%s);" % (i, conz))
+    out += ["endmodule"]
     with open(os.path.join(a.out, "ams_chip_glitch.sv"), "w") as f:
         f.write("\n".join(out) + "\n")
 
 
-def write_paths(a, insts=None):
+GL_W2 = "u_nanosoc_chip_u_system/u_ss_expansion_u_region_exp_u_ss_accelerator_g_adc2nd.sensor2_wrapper"
+
+
+def gl_paths2(text):
+    """the second sensing peripheral (sar_macro_zg2 x 2): converter 4 = its u_adc/u_afe, 5 = its g_adc[1]; None without it"""
+    insts = {}
+    for m in re.finditer(r"^( *)(sar_macro_zg2[a-z_]*) +(\\\S+) +\(", text, re.M):
+        name = m.group(3)
+        if "sensor2_wrapper_u_adc/u_afe" in name:
+            i = 4
+        elif "sensor2_wrapper_u_adc/g_adc[1].u_afe" in name:
+            i = 5
+        else:
+            die("which converter is %s?" % name)
+        end = text.index(");", m.end())
+        insts[i] = (m.group(2), name, text[m.start(2):end + 1], m.start(2))
+    if not insts:
+        return None
+    if sorted(insts) != [4, 5]:
+        die("the second peripheral's converters: %s" % sorted(insts))
+    for nm in ["adc_raw_valid", "adc_en"] + ["adc_result[%d]" % b for b in range(16)]:
+        if not re.search(r"^ *wire \\%s_%s ;" % (re.escape(GL_W2), re.escape(nm)), text, re.M):
+            die("no wire %s_%s in the netlist" % (GL_W2, nm))
+    return insts
+
+
+def write_paths(a, insts=None, insts2=None):
     p = []
     if a.mode == "rtl":
         for i in range(4):
@@ -227,6 +267,17 @@ def write_paths(a, insts=None):
         p.append("`define AMSC_VALID %s\\%s_adc_raw_valid " % (TB, GL_W))
         bits = ", ".join("%s\\%s_adc_result[%d] " % (TB, GL_W, b) for b in range(31, -1, -1))
         p.append("`define AMSC_RESULT {%s}" % bits)
+        if insts2:
+            for i in (4, 5):
+                blk = insts2[i][2]
+                one = lambda e: " ".join(e.split()) + " "         # a define is one line
+                p.append("`define AMSC_SAMPLE%d %s" % (i, one(pin_expr(blk, "sample"))))
+                p.append("`define AMSC_SZ%d %s" % (i, one(pin_expr(blk, "samplez"))))
+                p.append("`define AMSC_LIFT%d %s" % (i, one(pin_expr(blk, "lift"))))
+            p.append("`define AMSC_EN2 %s\\%s_adc_en " % (TB, GL_W2))
+            p.append("`define AMSC_VALID2 %s\\%s_adc_raw_valid " % (TB, GL_W2))
+            bits2 = ", ".join("%s\\%s_adc_result[%d] " % (TB, GL_W2, b) for b in range(15, -1, -1))
+            p.append("`define AMSC_RESULT2 {%s}" % bits2)
     with open(os.path.join(a.out, "ams_chip_paths.vh"), "w") as f:
         f.write("// written by ams_chip_prep.py (%s)\n" % a.mode + "\n".join(p) + "\n")
 
@@ -561,12 +612,53 @@ def write_campaign(a):
                                 GREF="0.0" if a.vref_absent else "1.0 / RREF", ZS=a.zstuck))
 
 
+def divbias(rtop, rbot, v=1.8):
+    """a bias from the 1.8 V rail by a divider (Thevenin), 100 nF at the pin (A5's form)"""
+    return net(v * rbot / (rtop + rbot), r=rtop * rbot / (rtop + rbot))
+
+
+def ref2_init(a):
+    return ["    vrefsrc2_v = %s; gref2 = %s;" % (a.vref, "0.0" if a.vref_absent else "1.0 / RREF")]
+
+
+@scenario("plumb6")
+def scn_plumb6(first=1):
+    """E, plumbing on six converters: plumb's two pairs; pair 2 (pads 22/23, converter 4) a differential driver at
+    +0.30 V and pair 3 (pads 10/11, converter 5) at -0.40 V (CM 0.9 V), stepping to -0.20 / +0.50 V with the others"""
+    init, ev = scn_plumb(first)
+    init2 = ['    $display("AMSC BOARD pair 2 (pads 22/23): differential driver, CM 0.9 V, +0.30 V, then -0.20 V");',
+             '    $display("AMSC BOARD pair 3 (pads 10/11): differential driver, CM 0.9 V, -0.40 V, then +0.50 V");']
+    for k, n in zip((4, 5, 6, 7), diff_driver(+0.30) + diff_driver(-0.40)):
+        init2 += assign(k, n)
+    ev = ev[:-1] + ["    eb[4] = 0.9 - 0.10; eb[5] = 0.9 + 0.10; eb[6] = 0.9 + 0.25; eb[7] = 0.9 - 0.25;"] + ev[-1:]
+    return init, ev, init2
+
+
+@scenario("golden6")
+def scn_golden6(first=3):
+    """E, the golden run's board on the newer design: pairs 0 and 1 as 'golden' (build 7's); pair 2 (pads 22/23,
+    converter 4, lift 1x) a sensor near ground, 0.10 V behind 10 kohm (A1, A9, 100 nF) against VINN at ground (A5 on
+    a lifted converter: no bias needed); pair 3 (pads 10/11, converter 5, lift 01) a sensor at 0.05 V behind 10 kohm
+    against VINN at 0.40 V (a divider 100 k / 28.6 k from the 1.8 V rail, 100 nF)"""
+    init, ev = scn_golden(first)
+    init2 = ['    $display("AMSC BOARD pair 2 (pads 22/23): 10 kohm sensor at 0.10 V against VINN at ground (converter 4, lift 1x)");',
+             '    $display("AMSC BOARD pair 3 (pads 10/11): 10 kohm sensor at 0.05 V against VINN 0.40 V (converter 5, lift 01)");']
+    for k, n in zip((4, 5, 6, 7), (single(0.10, 10e3), net(0.0, r=100.0), single(0.05, 10e3), divbias(100e3, 28.6e3))):
+        init2 += assign(k, n)
+    return init, ev, init2
+
+
 def write_scn(a):
     if a.scn == "campaign":
         return write_campaign(a)
     if a.scn not in SCN:
         die("no scenario %s (have %s)" % (a.scn, ", ".join(sorted(SCN))))
-    init, ev = SCN[a.scn]() if a.first is None else SCN[a.scn](a.first)
+    r = SCN[a.scn]() if a.first is None else SCN[a.scn](a.first)
+    init, ev = r[0], r[1]
+    if getattr(a, "adc2", False):
+        init2 = r[2] if len(r) > 2 else (['    $display("AMSC BOARD pairs 2 and 3: differential drivers +0.30 V / -0.40 V (the scenario names none)");']
+                                          + sum((assign(k, n) for k, n in zip((4, 5, 6, 7), diff_driver(+0.30) + diff_driver(-0.40))), []))
+        init = init + init2 + ref2_init(a)
     common = ["    vrail = 1.8; vrefsrc_v = %s; gref = %s;" % (a.vref, "0.0" if a.vref_absent else "1.0 / RREF"),
               "    gtie[0] = 0.0; gtie[1] = 0.0; zstuck0 = %d; zstuck1 = %d;" % (a.zstuck, a.zstuck)]
     with open(os.path.join(a.out, "ams_chip_scn.vh"), "w") as f:
@@ -593,6 +685,8 @@ def main():
     ap.add_argument("--vref-absent", action="store_true")
     ap.add_argument("--zstuck", type=int, default=0)
     ap.add_argument("--first", type=int, default=None, help="the state machine's start that is the first polled sample")
+    ap.add_argument("--zg2", default="sch", choices=["sch", "pex"])
+    ap.add_argument("--zg2-pex", default=os.environ.get("AMS_CHIP_ZG2_PEX", ""))
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--k", type=int, default=64)
     ap.add_argument("--f0", default="187.5")
@@ -630,9 +724,12 @@ def main():
         text, insts, cells, rename = gl_paths(npath, kinds)
         if rename:
             die("mixed netlists within one cell kind: not written yet (%s)" % rename)
+        insts2 = gl_paths2(text)
+        a.zg2_cell = "sar_macro_zg2" if insts2 else None
         write_amsd(a, kinds, cells)
-        write_paths(a, insts)
-        write_glitch(a, text, insts)
+        write_paths(a, insts, insts2)
+        write_glitch(a, text, insts, insts2)
+        a.adc2 = bool(insts2)
     write_scn(a)
     print("ams_chip_prep: %s, macros %s, corner %s %s C, scenario %s -> %s" % (a.mode, ",".join(kinds), a.corner, a.temp, a.scn, a.out))
     return 0

@@ -38,6 +38,11 @@
  *   OFAC_PRESCALE    rtc_prescale (default 5000: an RTC "second" is 1 ms at 10 MHz; simulation only)
  *   OFAC_PERIOD      RTC seconds between samples (default 15)
  *   OFAC_N           samples printed (default 6)
+ *   OFAC_P2          the second sensing peripheral too (a chip with it): its converters on, its register 0x100 (the
+ *                    zero and lift bits) OFAC_P2_AUX for the samples; with OFAC_P2_ZAUX first one conversion with
+ *                    0x100 = OFAC_P2_ZAUX (the zero with the lifts: BOARD.md, a lifted lane keeps the reset trim and
+ *                    subtracts a zero taken with the same lift), printed "zl c4=.. c5=.."; then after every sample of
+ *                    the first peripheral one manual trigger of the second, printed "q<k> t=<s> c4=<code> c5=<code>"
  *   OFAC_TINY        no first line (a shorter program and run: the runs with the layout's delays)
  *   OFAC_RESTORE_B   (with OFAC_CAL 0) BOARD.md C4's other way: the calibration's codes stored once (trimb, a byte a
  *                    converter, e.g. 0x0F0F0F0F) restored through the override at boot: adc_trima_ovr = 31 - code,
@@ -99,6 +104,8 @@
 #define R_PRESCALE  0x22Cu
 #define ZSW_PINS    0x3u        /* P0[0]: pair 0's zero switch, P0[1]: pair 1's (BOARD.md A7) */
 #define TIMEOUT     400000u
+#define B2          0x60001000u  /* the second sensing peripheral */
+#define REG2(o)     (*(volatile uint32_t *)(B2 + (o)))
 
 static uint32_t fails;
 
@@ -142,6 +149,29 @@ static int take(uint32_t *v)
     return 1;
 }
 
+#ifdef OFAC_P2
+static void stopped2(void)
+{
+    uint32_t n = 0;
+    while ((REG2(R_STATUS) & 0x0Cu) && ++n < TIMEOUT) ;
+    for (n = (2u * 8u + 20u * 4u) / 2u + 1u; n; n--) (void)REG2(R_STATUS);   /* the reset dividers, 4 and 8 */
+}
+static uint32_t conv2(void)                 /* one manual trigger of the second peripheral, F7 */
+{
+    uint32_t n = 0, v;
+    REG2(R_TRIGGER) = 1u;
+    while ((REG2(R_STATUS) & 0x3u) == 0u)
+        if (++n >= TIMEOUT) { board_uart_puts("ams_chip: no sample 2\n"); fails++; return 0u; }
+    v = REG2(R_SAMPLE);
+    stopped2();
+    return v;
+}
+static void put2(uint32_t v)
+{
+    board_uart_puts(" c4="); put_dec(v & 0xFFu); board_uart_puts(" c5="); put_dec((v >> 8) & 0xFFu);
+}
+#endif
+
 static void put_lanes(uint32_t v)
 {
     uint32_t i;
@@ -183,6 +213,20 @@ int main(void)
     REG(R_CLKDIV)  = OFAC_CLKDIV;
     REG(R_SAMPDIV) = OFAC_SAMPLEDIV;
     REG(R_PRESCALE) = OFAC_PRESCALE;
+#ifdef OFAC_P2
+    /* the second peripheral (F1 for it too): polling off, its converters on, the FIFO empty, the zero / lift bits
+     * written with it idle (a lift changed during a sampling is not taken: the macro's contract) */
+    REG2(R_RTCCTRL) = 0u;
+    stopped2();
+    REG2(R_INST_EN) = 0x3u;
+    REG2(R_FIFOCLR) = 1u;
+#ifdef OFAC_P2_ZAUX
+    REG2(0x100u) = OFAC_P2_ZAUX;
+    v = conv2();
+    board_uart_puts("zl"); put2(v); board_uart_putc('\n');
+#endif
+    REG2(0x100u) = OFAC_P2_AUX;
+#endif
 #ifdef OFAC_RESTORE_B
     /* C4: the stored codes through the override, with the ADC idle (T4) */
     REG(R_TRIMA_OVR) = 0x1F1F1F1Fu - (OFAC_RESTORE_B);
@@ -227,6 +271,10 @@ int main(void)
         if (!take(&v)) break;
         board_uart_putc('s'); put_dec(k); board_uart_puts(" t="); put_dec(REG(R_TIME));
         put_lanes(v); board_uart_putc('\n');
+#ifdef OFAC_P2
+        v = conv2();
+        board_uart_putc('q'); put_dec(k); board_uart_puts(" t=0"); put2(v); board_uart_putc('\n');
+#endif
     }
     REG(R_RTCCTRL) = 0u;
     board_uart_puts("ams_chip: end, "); put_dec(fails); board_uart_puts(" faults\n");

@@ -17,6 +17,7 @@
 #      AMS_VREF     the reference source's voltage (default 1.8); AMS_VREF_ABSENT=1: no source on the pin
 #      AMS_ZSTUCK=1 the zero switches never close (a bench fault); AMS_SWAP=1 the board's two pairs
 #                   wired to each other's pads (a bench fault)
+#      AMS_PREP_EXTRA  more ams_chip_prep.py options (e.g. --zg2 pex --zg2-pex <netlist>)
 #      AMS_STOP     the analog transient's length in s (default 1.0: longer than the run)
 #      AMS_ERRPRESET, AMS_RELTOL  Spectre's error control (default conservative, its own reltol)
 #      AMS_TOL      the check's tolerance in LSB (default 1.0); AMS_GAIN the converters' gain error taken
@@ -44,6 +45,7 @@ PREP=(python3 "$SD/ams_chip_prep.py" --out "$OUT" --mode $M --macros "${AMS_MACR
       --errpreset "${AMS_ERRPRESET:-conservative}" --reltol "${AMS_RELTOL:-}")
 [ "$M" = gl ] && PREP+=(--net "$NETDIR")
 [ -n "${AMS_VREF_ABSENT:-}" ] && PREP+=(--vref-absent)
+[ -n "${AMS_PREP_EXTRA:-}" ] && PREP+=($AMS_PREP_EXTRA)
 "${PREP[@]}" || exit 2
 
 CL="$AMSHOME/tools.lnx86/affirma_ams/etc/connect_lib"

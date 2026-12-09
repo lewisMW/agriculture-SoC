@@ -184,6 +184,7 @@ module nanosoc_chip_pads (
   assign analog_noesd_io[15] = 1'b1;
 `endif
 `ifdef OF_HARDEN_ADC2ND
+`ifndef OF_AMS_CHIP
 `ifndef OF_NO_ADC_VREF2
   // the second sensing peripheral's reference, pad 14 (its own, for its two macros;
   // the power plan puts them on analog_io[14]): both pins, as for pad 15
@@ -191,7 +192,10 @@ module nanosoc_chip_pads (
   assign analog_noesd_io[14] = 1'b1;
 `endif
 `endif
-`ifdef OF_RTL_SIM
+`endif
+`ifdef OF_AMS_CHIP
+  // (the macros are transistor-level netlists: no model to watch; the board model drives both references)
+`elsif OF_RTL_SIM
   // In an RTL run the macros' models have no supply pins (the supplies are connected in
   // the power plan, not in RTL), so a missing reference cannot show there. This stands
   // in for the power plan's connection: each converter needs its peripheral's reference
@@ -434,11 +438,19 @@ module nanosoc_chip_pads (
 `ifdef OF_AMS_CHIP_SWAP
   of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[12]), .a17(analog_io[13]), .a12(analog_io[16]),
     .a13(analog_io[17]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
-    .phase(P0[5:2]));
+    .phase(P0[5:2])
+`ifdef OF_HARDEN_ADC2ND
+    , .a22(analog_io[22]), .a23(analog_io[23]), .a10(analog_io[10]), .a11(analog_io[11]), .a14(analog_io[14])
+`endif
+    );
 `else
   of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[16]), .a17(analog_io[17]), .a12(analog_io[12]),
     .a13(analog_io[13]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
-    .phase(P0[5:2]));
+    .phase(P0[5:2])
+`ifdef OF_HARDEN_ADC2ND
+    , .a22(analog_io[22]), .a23(analog_io[23]), .a10(analog_io[10]), .a11(analog_io[11]), .a14(analog_io[14])
+`endif
+    );
 `endif
 `endif
 

@@ -51,11 +51,28 @@ module of_ams_chip_alias (a, b);
   analog V(a, b) <+ 0.0;
 endmodule
 
-module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, phase);
+`ifdef OF_HARDEN_ADC2ND
+`define AMSC_NIN 8
+`else
+`define AMSC_NIN 4
+`endif
+module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, phase
+`ifdef OF_HARDEN_ADC2ND
+  , a22, a23, a10, a11, a14                // the second sensing peripheral: pair 2 (pads 22/23, its converter 0 = converter 4),
+                                           // pair 3 (pads 10/11, its converter 1 = converter 5), its reference pad 14
+`endif
+  );
   inout  a12, a13, a15, a16, a17, vccd2, vssd2;
   input  zsw0, zsw1;
   input  [3:0] phase;                      // a test fixture: the program's phase on P0[5:2] (header pins), for the scenario
   electrical a12, a13, a15, a16, a17, vccd2, vssd2;
+`ifdef OF_HARDEN_ADC2ND
+  inout a22, a23, a10, a11, a14;
+  electrical a22, a23, a10, a11, a14;
+  electrical vrefp2, vrefsrc2;
+  electrical pp4, pp5, pp6, pp7;
+  real    vrefsrc2_v, gref2;              // the second reference (A3 for pad 14 too)
+`endif
   // RTL: the macros have no supply pins in RTL; their supplies are SPICE globals, joined here
   parameter integer RTL = 0;
 
@@ -73,18 +90,18 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, pha
   localparam real VT_D   = 0.02585;
 
   electrical rail, vccsrc, vrefp, vrefsrc;
-  electrical [0:3] e, s, c, p, core;
+  electrical [0:`AMSC_NIN-1] e, s, c, p, core;
   electrical pp0, pp1, pp2, pp3;         // the pins, scalar, for the monitor (a vector net cannot be read digitally)
   electrical gnd;
   ground gnd;
 
   // ------------------------------------------------------------------ scenario variables
-  real    eb [0:3], es [0:3], et0 [0:3];   // EMF base (V), slope (V/s), ramp start (s)
-  integer er [0:3];                        // 1: the ramp term on
-  integer lopen [0:3];                     // 1: the sensor's line is open (the sensor still says its EMF)
-  real    sa [0:3], sf [0:3], st0 [0:3];   // a sine on the EMF: amplitude (V), frequency (Hz), its time origin (s)
-  real    ge [0:3], gt [0:3], gb [0:3];    // the sensor: EMF's own conductance, to the reference pin, to ground
-  real    ga1 [0:3], ga9 [0:3];            // A1's series resistor, A9's resistor (as conductances)
+  real    eb [0:7], es [0:7], et0 [0:7];   // EMF base (V), slope (V/s), ramp start (s)
+  integer er [0:7];                        // 1: the ramp term on
+  integer lopen [0:7];                     // 1: the sensor's line is open (the sensor still says its EMF)
+  real    sa [0:7], sf [0:7], st0 [0:7];   // a sine on the EMF: amplitude (V), frequency (Hz), its time origin (s)
+  real    ge [0:7], gt [0:7], gb [0:7];    // the sensor: EMF's own conductance, to the reference pin, to ground
+  real    ga1 [0:7], ga9 [0:7];            // A1's series resistor, A9's resistor (as conductances)
   real    gtie [0:1];                      // A6: VINP's pin to VINN's pin of pair k (0 = not tied)
   integer zstuck0, zstuck1;                // 1: pair k's zero switch never closes (a bench fault)
   real    vrail, vrefsrc_v, gref;          // the board's 1.8 V rail; the reference source and its conductance
@@ -124,8 +141,16 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, pha
     I(vrefp) <+ (CREF1 + CREF2) * ddt(V(vrefp));
     I(gnd, vrefp) <+ IS_S * (limexp(V(gnd, vrefp) / VT_D) - 1.0);
     I(vrefp, a15) <+ V(vrefp, a15) / RPAD;
+`ifdef OF_HARDEN_ADC2ND
+    // A3 for pad 14, the second peripheral's own reference
+    V(vrefsrc2) <+ transition(vrefsrc2_v, 0, 1.0e-6);
+    I(vrefsrc2, vrefp2) <+ V(vrefsrc2, vrefp2) * transition(gref2, 0, 1.0e-6);
+    I(vrefp2) <+ (CREF1 + CREF2) * ddt(V(vrefp2));
+    I(gnd, vrefp2) <+ IS_S * (limexp(V(gnd, vrefp2) / VT_D) - 1.0);
+    I(vrefp2, a14) <+ V(vrefp2, a14) / RPAD;
+`endif
     // the four inputs
-    for (j = 0; j < 4; j = j + 1) begin
+    for (j = 0; j < `AMSC_NIN; j = j + 1) begin
       V(e[j]) <+ transition(eb[j], 0, 1.0e-6) + er[j] * es[j] * ($abstime - et0[j])
                  + transition(sa[j], 0, 1.0e-6) * sin(2.0 * `M_PI * sf[j] * ($abstime - st0[j]));
       I(e[j], s[j])   <+ V(e[j], s[j]) * transition(ge[j] * (1 - lopen[j]), 0, 1.0e-6);
@@ -151,6 +176,16 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, pha
     V(pp1, p[1]) <+ 0.0;
     V(pp2, p[2]) <+ 0.0;
     V(pp3, p[3]) <+ 0.0;
+`ifdef OF_HARDEN_ADC2ND
+    V(core[4], a22) <+ 0.0;
+    V(core[5], a23) <+ 0.0;
+    V(core[6], a10) <+ 0.0;
+    V(core[7], a11) <+ 0.0;
+    V(pp4, p[4]) <+ 0.0;
+    V(pp5, p[5]) <+ 0.0;
+    V(pp6, p[6]) <+ 0.0;
+    V(pp7, p[7]) <+ 0.0;
+`endif
   end
 
   // RTL: the macros' supplies (SPICE globals in the netlist's RTL wrapper) joined to vccd2 and pad 15's core node
@@ -189,6 +224,30 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, pha
   always @(negedge `AMSC_SAMPLE3) samp(3);
   always @(posedge `AMSC_EN) begin n_en = n_en + 1; $display("AMSC EN t=%0.1f n %0d", $realtime, n_en); end
   always @(posedge `AMSC_VALID) $display("AMSC VALID t=%0.1f result %08h", $realtime, `AMSC_RESULT);
+`ifdef OF_HARDEN_ADC2ND
+  // the second peripheral: its converter 0 (converter 4: pads 22/23) and 1 (converter 5: pads 10/11), pad 14's reference
+  // zf<i>: the on-chip zero (samplez) was high during this sampling; the lift pins as they are at the sampling's end
+  reg zf4 = 1'b0, zf5 = 1'b0;
+  always @(posedge `AMSC_SZ4) zf4 = 1'b1;
+  always @(posedge `AMSC_SZ5) zf5 = 1'b1;
+  task samp2 (input integer i);
+    begin
+      if (i == 4) begin
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d lift %0d",
+                 $realtime, i, V(a22), V(a23), V(pp4), V(pp5), voc(4), voc(5), V(a14), V(vrefp2), zf4, `AMSC_LIFT4);
+        zf4 = 1'b0;
+      end else begin
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d lift %0d",
+                 $realtime, i, V(a10), V(a11), V(pp6), V(pp7), voc(6), voc(7), V(a14), V(vrefp2), zf5, `AMSC_LIFT5);
+        zf5 = 1'b0;
+      end
+    end
+  endtask
+  always @(negedge `AMSC_SAMPLE4) samp2(4);
+  always @(negedge `AMSC_SAMPLE5) samp2(5);
+  always @(posedge `AMSC_EN2) $display("AMSC EN2 t=%0.1f", $realtime);
+  always @(posedge `AMSC_VALID2) $display("AMSC VALID2 t=%0.1f result %04h", $realtime, `AMSC_RESULT2);
+`endif
   initial begin
     #1;
     $display("AMSC BOARD pair 0 (pads 16/17): %0s", sname0);
