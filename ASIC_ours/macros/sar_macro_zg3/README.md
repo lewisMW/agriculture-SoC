@@ -10,10 +10,10 @@ place, the pair, (225.3, 283.6)-(226.7, 285.9) µm in the unmirrored cell. It dr
 `sar_macro_zg2`.
 
 **Status (9 December 2026): an OPTION offered by round 2 of the macro series for the project lead's decision;
-not yet reviewed (round 3 reviews it).** What it buys: the comparator's common-mode floor about 0.12 V lower
+independently reviewed by round 3: PASS WITH CONDITIONS (section "Round 3's review" below).** What it buys: the comparator's common-mode floor about 0.12 V lower
 (the plain converter's limit for single-ended sensors), faster decisions everywhere, 18 % less noise, a 29 %
-wider trim range at a calibration common mode of 0.9 V. What it costs: about 23 % more offset sigma before a
-calibration (the same coverage after one), steps of the trim 29 % larger at 0.9 V, 10 % more common-mode
+wider trim range at a calibration common mode of 0.9 V. What it costs: more offset sigma before a calibration
+(about +14 % over 90 dies, round 3; round 2's first 60 dies said +23 %; the same coverage after one), steps of the trim 29 % larger at 0.9 V, 10 % more common-mode
 kick charge, a new trim law for the chip side. The table below is the trade.
 
 | Cell | Analog inputs | Digital pins |
@@ -44,7 +44,7 @@ macros. Monte Carlo: all of the PDK's mismatch multipliers of the device types p
 | ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns |
 | ss −40 °C 1.6 V | 4.61 / 1.15 / 0.73 ns | 1.91 / 0.90 / 0.70 ns |
 | Input-referred noise (transient noise, tt, CM 0.9 V) | 516 µV rms | 424 µV rms |
-| Offset sigma at the reset code, CM 0.89 / 1.20 V | 13.5 / 14.7 mV (61 dies; 90 %: 11.7-15.9 at 0.89 V) | 16.6 / 18.0 mV (60 dies; 90 %: 14.5-19.6) |
+| Offset sigma at the reset code, CM 0.89 / 1.20 V | 13.5 / 14.7 mV (61 dies; 90 %: 11.7-15.9 at 0.89 V) | 16.6 / 18.0 mV (60 dies; 90 %: 14.5-19.6); round 3's 30 more dies (seed 311): 11.97 / 12.84 mV; pooled over 90 dies about 15.3 mV at 0.89 V. The three 30-die samples spread 12.0..17.9 mV |
 | Trim span (K = 0 .. 31), CM 0.9 / 1.2 V | ±34.9 / ±69.6 mV | ±45.3 / ±81.6 mV |
 | Dies beyond the span (a calibration ends at 0 or 31), CM 0.89 / 1.20 V | 1 of 61 (Gaussian tails 0.98 %) / 0 (0.000 %) | 1 of 60 (0.65 %) / 0 (0.000 %) |
 | Trim steps at CM 0.9 V / 1.2 V (a calibration ends within one step below) | 1.31-3.19, mean 2.33 / 2.54-5.88 mV | 1.69-4.06, mean 3.02 / 3.00-7.06, mean 5.29 mV |
@@ -92,21 +92,59 @@ connection is kept on re-pointing (17 at the comparator, 36 at each macro); schC
 | Views | `_r` the exact mirror (XOR 0 on 44 layers, 25,689 labels); 153 cells prefixed, none shared; LEF = GDS; LEF against `sar_macro_zg2`'s identical (SIZE, 38 of 38 pins, OBS); layout XOR as above |
 | Extraction | 806 FETs, 733 MIM, 38 ports, every MOS at its finger width |
 
-**An extraction note.** The extractor is repeatable (`sar_macro_zg2` extracted again: byte-identical) and a
-plain copy of `sar_macro_zg2` extracts identically, yet `sar_macro_zg3`'s extraction moves up to 12.3 fF of
-coupling between the top plates and the bottom plates of bits 4 to 7 (`cdac_nout` −17.4 fF in all, `cdac_pout`
-+4.2 fF), far from the only drawn difference, the lvtn implant at the comparator. An implant cannot do that
-physically; it reads as the extractor's response to the extra layer, up to about 0.4 % of bit 6's weight.
-It does not show in the conversions: at round 1's code points the extracted `sar_macro_zg3` gives
-`sar_macro_zg2`'s codes with the same residues to 0.01 mV.
+**An extraction note** (explained by round 3). The extractor is repeatable (`sar_macro_zg2` extracted again:
+byte-identical) and a plain copy of `sar_macro_zg2` extracts identically, yet `sar_macro_zg3`'s extraction moves
+up to 12.3 fF of coupling between the top plates and the bottom plates of bits 4 to 7 (`cdac_nout` −17.4 fF in
+all, `cdac_pout` +4.2 fF). It is NOT the extraction engine and not geometry: Quantus's own output (a DSPF from
+the same Pegasus data) of the two cells is identical value for value (32,894 capacitors, 46,053 resistors). In
+that output each MIM unit carries one ~2.5 fF capacitor from its own top-plate terminal to its own bottom plate
+(the unit's edge fringe, which the PDK's MIM model already counts as its perimeter term, about 3 fF a unit); the
+OA extracted view that `run_pex.sh` netlists keeps only part of them (cdac_nout to the N array's bit 6: 179 of
+352 in `sar_macro_zg2`'s netlist, 174 in `sar_macro_zg3`'s), and which part depends on the database order (the
+lvt device renumbers Pegasus's layout instances). It moves no code: at the most sensitive point found (below)
+`sar_macro_zg3`'s own netlist and a hybrid (`sar_macro_zg2`'s netlist with only the pair switched) agree to
+0.1 µV. A flow item for every extracted netlist of the family, not this cell's.
+
+## Round 3's review: PASS WITH CONDITIONS
+
+From the delivered views and round 3's own runs (status file `macro-r3.md`, run directory `work/macro-r3/`):
+LVS of the delivered GDS against the delivered CDL, both cells, MATCH and Extraction Clean, with six negative
+controls of round 3's own (CDL: pair back to `nfet_01v8`, NM3 alone back, the pair's inputs crossed, the pair at
+W 2 µm; GDS: NM3's lvtn deleted, lvtn added over the latch nfet): six MISMATCH; DRC 0 real; the implant measured
+on the GDS (only the two pair gates, enclosure 0.180 µm, 0.365 µm from the nearest other gate: lvtn.3a, which
+neither the PDK's Pegasus deck nor the shuttle's deck codes as such); round 3's own extraction byte-identical to
+the builder's; the floor ON THE MACRO (fs −40 °C 1.8 V, reset clock: right at CM 0.554 V, wrong at 0.514 V;
+`sar_macro_zg2` right at 0.674, wrong at 0.634 V); the range ends, the zero and both lift edges at fs 125 °C
+1.95 V and sf −40 °C 1.6 V equal to `sar_macro_zg2`'s to 0.03 mV; the logic's calibration of the extracted
+macro against −40 mV ends at 8, the law's code; a hold at `adc_clkdiv` 32 at fs 125 °C equal to
+`sar_macro_zg2`'s to 1 µV (neither device's model has gate tunnelling; the oxide is the same); two macros on one
+150 Ω reference pad equal to `sar_macro_zg2`'s (0.63 mV, 0.041 code at fs 125 °C); the floor over mismatch
+repeated on 15 new dies (0.561 / 0.537 / 0.516 / 0.495 V, mean + 3 sigma, against the 0.564 / 0.541 / 0.520 /
+0.499 V above).
+
+The conditions:
+
+1. **Near the top rail the reset code's threshold walks with the common mode, faster than `sar_macro_zg2`'s.**
+   The comparator alone (extracted, K = 16) at CM 1.85 / 1.90 V: −3.09 / −3.47 mV at fs 125 °C 1.95 V
+   (`comparator_bin` −2.28 / −2.53), −5.22 / −5.72 mV at ff 125 °C (−4.16 / −4.59), −4.41 / −4.97 mV at tt
+   (−3.22 / −3.59); negative = reads high. On the extracted macro at fs 125 °C 1.95 V and CM 1.85 V an input
+   6.5 LSB above mid reads 135 for 134 (the last decision taken high at a residue of −0.40 LSB) where
+   `sar_macro_zg2` reads 134; the hybrid with `sar_macro_zg2`'s netlist reads the same 135: it is the pair. So a
+   plain lane converting near the top rail takes its (dithered, BOARD U5) zero at the operating common mode; a
+   calibration at 1.2 V does not hold there (as round 2 found for the lifted common mode).
+2. The trade table's sigma row reads with round 3's 30 more dies (above): about +14 %, uncertain by about that.
+3. The chip side as round 2's offer lists it; the law checked by the calibration above (and the lifted lanes'
+   rule: after that calibration the lifted 49 mV reads one code LOW, the mirror of round 2's lifted +1).
 
 ## Not proven
 
-Review (round 3); the low-threshold pair's model at L 0.3 µm is an interpolation between the PDK's 0.25 and
+The low-threshold pair's model at L 0.3 µm is an interpolation between the PDK's 0.25 and
 0.5 µm characterisations, as the standard pair's is; mismatch at corners other than tt and of the whole macro;
-the 45-corner code table on this cell (only round 1's points, above); two macros on one reference pad (the
-comparator draws from `vdda`, not `vref`: `sar_macro_zg2`'s figures stand, not re-run); the chip side's
-changes (the law above, the kind `sar_macro_zg3`); silicon.
+the 45-corner code table on this cell (only round 1's and round 3's extracted points, above); two macros on one
+reference pad extracted (round 3 ran the schematic pair at fs 125 °C: `sar_macro_zg2`'s figures exactly); the
+macro's noise at macro level (transient noise on the extracted macro costs about 30 s of wall time a decision
+here: the comparator-level figures stand: round 3's own runs 384 µV for this comparator, 562 µV for
+`comparator_bin`); the chip side's changes (the law above, the kind `sar_macro_zg3`); silicon.
 
 ## Regenerate
 
