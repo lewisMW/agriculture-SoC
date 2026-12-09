@@ -301,6 +301,82 @@ this macro 1: the gain alone); the full-scale codes are about 2 off (254 for
 252, 1 for 3): the array's top-plate gain of +1.5 % (BOARD U2), common to
 both macros.
 
+## The comparator over mismatch, and the trim against the common mode (round 2)
+
+Round 2 of the series (status file `macro-r2.md`, run directory `work/macro-r2/`). Everything here is the
+EXTRACTED `comparator_bin` (macro-trim's extraction) driven alone by a sequencer that runs the logic's own
+calibration search (sarlogic's voting: 8 decisions a trial bit, the first 7 voted) and bisects the threshold to
+31 µV, unless a line says the macro. `K` is the code the ADC register holds (the comparator gets `trimb` = K,
+`trima` = 31 − K); the reset code is 16; a threshold above 0 reads low. LSB = 14.06 mV (`vref` 1.8 V).
+
+**Monte Carlo.** The PDK switches mismatch with one multiplier per device type and parameter
+(`vth0 = nom + X · slope / sqrt(l·w·mult)` in each device's model card, X = 0 unless a Spectre `statistics`
+block varies it; std 1e-6 because the slope is per µm and the netlist is in metres). All seven of the two
+types the comparator holds (38 `nfet_01v8`, 6 `pfet_01v8`): nfet toxe / vth0 / voff, pfet toxe / vth0 / voff /
+nfactor. Control: the same block varying only a dummy parameter gives every die exactly the nominal; the same
+seed gives the same dies. tt 27 °C 1.8 V:
+
+| | CM 0.70 V | CM 0.89 V | CM 1.20 V |
+|---|---|---|---|
+| offset at the reset code, sigma (dies) | 16.1 mV (31) | 13.5 mV (61; 90 %: 11.7 to 15.9) | 14.7 mV (61) |
+| trim span, half (K = 0 to 31) | 19 mV | 34.9 mV = 2.6 sigma | 69.6 mV = 4.7 sigma |
+| dies beyond the span (the calibration ends at 0 or 31) | 5 of 31 | 1 of 61 (Gaussian tails 1.0 %) | 0 of 61 (0.000 %) |
+| the logic's calibration: residual (one-sided, below 0) | | −3.0 .. 0 mV (31 dies) | −5.0 .. 0 mV (31 dies) |
+
+So calibrate at a pad level of 1.2 V, not 0.9 V (the board's 0.9 to 1.3 V allows both). Input-referred noise
+(transient noise to 10 GHz, tt, CM 0.9 V, macro-trim's bench): 516 µV rms (macro-trim: 556 µV). The review of
+7 December found 9.55 mV on the team's comparator with two of the seven multipliers and a 0.5 mV ramp; with all
+seven comparator_bin gives 13.5 mV. Each die's offset at the reset code moves with the common mode by sigma
+3.05 mV (worst 7.4) from 0.89 to 1.30 V and 4.97 mV (worst 10.1) from 0.89 to 0.70 V.
+
+**The trim's codes stay monotonic.** Device mismatch scales every unit's effect alike; against the units' own
+mismatch (the PDK's smallest metal-finger capacitor, 0.78 fF, carries 1.1 % sigma; the trim units are ~1 fF
+fingers that no PDK statistical model covers) the closest code step, 15 → 16, keeps 8.1 sigma even counting
+drawn capacitance only (the large bits' effective weight adds more).
+
+**The trim remembers the previous code for ONE decision.** After a code change the first decision is pulled
+toward the previous code's threshold: a one-code step by under 0.25 mV at CM 0.70 and 0.89 V, 0.25 to 0.5 mV at
+1.2 V, 0.25 to 1 mV at 1.4 V; a jump 31 → 12 by 5 to 10 mV at 1.2 V. From the second decision on the threshold
+is settled within 0.25 mV. The logic's calibration (7 votes a bit) out-votes it; a dither step biases only
+the next single decision.
+
+**Why lifted conversions read one code high after a calibration.** The comparator's common mode is 1.200 V
+while the logic calibrates (pads at 1.2 V, `sample` high, the lift idle) and 0.88 to 0.92 V in a lifted
+conversion with the inputs near ground (the macro's own bench). The trim moves the threshold by unbalancing the
+latch's internal nodes: an effect proportional to the input pair's overdrive, which doubles from 0.9 to 1.2 V
+(K = 22: +11.97 mV at 0.89 V, +18.22 at 1.05, +24.06 at 1.20, +27.97 at 1.30), while the offset it cancels
+(mostly the pair's threshold mismatch) does not scale. With a +28.1 mV offset the 1.2 V calibration stops at
+22 and leaves −4.0 mV at 1.2 V but +16.1 mV = +1.15 LSB at the lifted conversion's 0.89 V: the +1. On the
+EXTRACTED macro (round 1's offset netlist) the logic's calibration with the pads at 0.89 V ends at 28 (the law
+predicts 28), and after it the lifted zero reads 128 and the lifted 49 mV 131: right.
+
+**The rule for a lane used with a lift** (firmware and board; no logic change, the override registers exist):
+keep the reset trim (or write 16 back after a calibration) and subtract a zero converted WITH the same lift
+(dithered for sub-LSB). Error of a lifted conversion over the lift-1x range (comparator CM 0.89 to 1.30 V),
+LSB, sigma / worst:
+
+| Rule | CM 0.89 V | 1.05 V | 1.20 V | 1.30 V |
+|---|---|---|---|---|
+| calibrated at 1.2 V, nothing else (the +1) | 0.50 / 1.26 | 0.25 / 0.77 | 0.11 / 0.35 | 0.19 / 0.63 |
+| calibrated at 1.2 V, minus the lifted zero (the old rule) | 0 | 0.28 / 0.64 | 0.50 / 1.17 | 0.65 / 1.51 |
+| trim found at the lifted CM (0.89 V) | 0.06 / 0.21 | 0.51 / 1.44 | 0.97 / 2.63 | 1.28 / 3.40 |
+| **reset trim, minus the lifted zero** | 0 | 0.12 / 0.28 | 0.18 / 0.45 | 0.22 / 0.53 |
+
+(31 dies, 27 °C.) Over temperature (the same 9 dies at −40 and 125 °C): the reset-trim rule stays within
+0.48 / 0.58 LSB worst with the zero taken once at 27 °C and 0.34 / 0.81 LSB with it taken again at the
+temperature; the old rule 0.83 / 0.98 and 0.88 / 0.99. A calibration holds only at its own common mode; the
+plain mode is the same (VINN 1.2 V, VINP 0.2 V, CM 0.70 V: calibrated 0.97 / 1.81 LSB, reset trim minus a zero
+at 1.2 V 0.46 / 1.09).
+
+**The one code low at 125 °C at a common mode of 1.4 V** (round 1's observation, lift 1x 0.3 V above its range:
+184 for 185) is the SCHEMATIC netlist's comparator: its reset code is +8.3 mV off at CM 1.4 V and ff 125 °C
+(ideal units, no layout strays, no own offset to cancel the 8 : 7.75 imbalance), so a residue of 7.7 mV (an
+input at a code centre) is decided the wrong way, unlifted as well. The EXTRACTED comparator's reset code is
+within 2.1 mV of zero at every corner and common mode (worst sf 125 °C 1.95 V, CM 1.4 V; the team's
+comparator up to 4.3 mV), and the extracted macro at the same three points reads 186 / 69 / 69 for 185 / 70 / 70:
+exactly the array's +1.5 % gain, every residue inside one LSB. Rule 8 is unchanged. Results that hinge on
+sub-LSB comparator offsets in the schematic netlist (the corner table's input on a code edge) carry this bias.
+
 ## What the helpers cost
 
 | | Measured |
@@ -340,8 +416,10 @@ the sampling time, the hold and the edge order on this netlist (`k/ths/`,
 `k/hold/`, `k/sk/`: as `sar_macro_zg`'s README states for it, every
 conversion's code + residue within 0.09 LSB over three edge orders, hold
 0.03 / 0.07 / 0.15 LSB at 0.8 / 1.6 / 3.2 µs at ff 125 °C); two macros on one
-reference pad with unrelated clocks (above). Still running: the other 36 of
-the corner table's 45 corners. Not simulated at all: noise and mismatch; what
+reference pad with unrelated clocks (above). Round 2 added the comparator's
+mismatch and its noise (comparator alone, extracted, tt 27 °C only; section "The comparator over mismatch"):
+no Monte Carlo of the arrays, of the whole macro or at other corners; the temperature runs are 9 dies. Still
+running: the other 36 of the corner table's 45 corners. Not simulated at all: what
 the substrate does with what is still injected; the reference pin's network;
 chip-level LVS, antenna, filled DRC and the sign-off's check of fill inside
 the macros (`fill_in_macros.py` needs a filled chip with this cell; its table
