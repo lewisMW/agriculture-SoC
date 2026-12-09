@@ -63,7 +63,7 @@ set SWDCLK_PERIOD [expr 4*$EXTCLK_PERIOD];
 #     takes most of that race away; the margin stays.) A pin's uncertainty takes
 #     the place of the clock's there, so the figure is the whole 0.5 ns.
 set SETUP_UNCERTAINTY 0.1
-set HOLD_UNCERTAINTY  0.1
+set HOLD_UNCERTAINTY  0.25
 set HOLD_UNCERTAINTY_MEMORY 0.5
 set INTER_CLOCK_UNCERTAINTY 0.2
 
