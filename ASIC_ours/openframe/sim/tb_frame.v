@@ -24,7 +24,11 @@
 //     every other pad floating, a level weaker than any pad pull (FLOAT 1 or 0).
 // Checks printed as "[TB]" lines: the UART lines with their times and any
 // framing error, each pad that went X after the power-on reset, the flash pins'
-// timing minima as the flash sees them, the reset signals' edges.
+// timing minima as the flash sees them, the reset signals' edges, and the pads
+// that ARE unknown, sampled ("[TB] SAMPLE" lines: the time, vccd, the count and
+// the pad numbers) at fixed times after the power-on reset's release (1, 2, 5,
+// 10, 100 us, 1 and 10 ms), just before and 0.1 and 1 ms after a RESET press:
+// a pad that is X from the start never CHANGES to X, so only a sample sees it.
 //
 // What it covers: the frame's power-on reset, reset pad, level shifters, pad
 // modes and the board's static levels around the chip, at gate level (the
@@ -118,6 +122,30 @@ module tb_frame;
       nxp[g] = nxp[g] + 1; if (first_x[g] < 0) first_x[g] = $time;
     end
   end endgenerate
+  // the pads that are unknown now, sampled: "[TB] SAMPLE <tag> at <t>: vccd <v> porb_h <v> resetb_l <v>: X <n>: <pads>"
+  task automatic sample (input [8*16-1:0] tag);
+    integer j, n; reg [8*140-1:0] lst; reg [7:0] d1, d0;
+    begin
+      n = 0; lst = 0;
+      for (j = 0; j < 44; j = j + 1) if (gpio[j] === 1'bx) begin
+        n = n + 1; d1 = 8'h30 + j / 10; d0 = 8'h30 + j % 10;
+        lst = (lst << 24) | {" ", d1, d0};
+      end
+      $display("[TB] SAMPLE %0s at %0t: vccd %b porb_h %b resetb_l %b: X %0d:%0s", tag, $time, p18,
+               u_frame.porb_h, u_frame.rstb_l, n, lst);
+    end
+  endtask
+  realtime t_por = -1.0;
+  initial begin
+    wait (u_frame.porb_h === 1'b1); t_por = $realtime;
+    #1000     sample("por+1us");
+    #1000     sample("por+2us");
+    #3000     sample("por+5us");
+    #5000     sample("por+10us");
+    #90000    sample("por+100us");
+    #900000   sample("por+1ms");
+    #9000000  sample("por+10ms");
+  end
   integer ntog7;
   initial ntog7 = 0;
   always @(gpio[7]) if (u_frame.porb_h === 1'b1) ntog7 = ntog7 + 1;
@@ -150,11 +178,14 @@ module tb_frame;
   always @(u_frame.rstb_l)  $display("[TB] resetb_l = %b at %0t", u_frame.rstb_l, $time);
 `ifdef RESET_PRESS_NS
   initial begin
-    #(`RESET_PRESS_NS) rst_drv = 1'b1;
+    #(`RESET_PRESS_NS) sample("before_press");
+    rst_drv = 1'b1;
     $display("[TB] RESET pressed at %0t; UART2 characters before it: %0d", $time, u_rx.nch);
     nx = 0; for (k = 0; k < 44; k = k + 1) if (gpio[k] === 1'bx) nx = nx + 1;
     $display("[TB] pads X just before the press: %0d", nx);
     #20000 rst_drv = 1'b0; $display("[TB] RESET released at %0t", $time);
+    #100000  sample("press+0.1ms");
+    #900000  sample("press+1ms");
   end
 `endif
 `ifndef LINES

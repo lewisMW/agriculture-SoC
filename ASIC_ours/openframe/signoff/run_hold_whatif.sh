@@ -3,7 +3,7 @@
 # run_hold_whatif.sh -- re-time a routed database of the OpenFrame wrapper
 # with the sign-off margins, without changing it (hold_whatif.tcl): how do hold
 # and setup look with every clock propagated, five hold views, the memory
-# blocks' extracted models, 0.1 ns of clock uncertainty (0.5 ns at the memories)
+# blocks' extracted models, the constraints' own clock uncertainties (read from constraints.sdc; 0.5 ns for hold at the memories)
 # and 5 % derates?
 #
 # Usage: ./run_hold_whatif.sh <run_dir> [<routed_db_dir>] [VAR=value ...]
