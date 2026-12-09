@@ -56,12 +56,24 @@ if {[info exists ::env(OF_MEM)]} { set of_mem $::env(OF_MEM) }
 # as hold margin at its inputs, and the larger address set-up is not made worse by
 # an earlier clock).
 set of_dffram512 release
+# The two expansion memories' size (OF_MEM prebuilt). ONE switch, here; the RTL takes it
+# through of_mem_config.vh (OF_EXPRAM_L_AW, OF_EXPRAM_H_AW, below), the simulation runners
+# read this line:
+#   0  512 byte each: one DFFRAM128x32 per region (address width 9). Every build up to
+#      build 15.
+#   1  2 kbyte each: one DFFRAM512x32 per region (address width 11; the 512-word block of
+#      of_dffram512), floorplan.tcl's column right of the logic channel. RAM for data
+#      2 -> 5 kbyte, 9 kbyte on the chip. The regions (0x80000000, 0x90000000), the rest
+#      of the memory map and the boot ROM do not change; a program linked for 512 byte
+#      runs unchanged (each region repeats its memory above its size).
+set of_expram_2k 0
+if {$of_expram_2k ne "0" && $of_expram_2k ne "1"} { error "config.tcl: of_expram_2k is '$of_expram_2k'; 0 or 1" }
 switch -- $of_mem {
     prebuilt {
         set dffram_dir [file normalize ../../ip/OL-DFFRAM]
         if {[info exists ::env(DFFRAM_ROOT)]} { set dffram_dir $::env(DFFRAM_ROOT) }
         set dffram_macros {DFFRAM512x32 DFFRAM256x32 DFFRAM128x32}
-        set of_mem_aw {12 10 9 9}
+        set of_mem_aw [expr {$of_expram_2k ? {12 10 11 11} : {12 10 9 9}}]
         set _probe $dffram_dir/layout/lef/DFFRAM512x32.lef
         switch -- $of_dffram512 {
             repository { set dffram512_dir $dffram_dir; set _size512 "SIZE 1199.160 BY 1031.665" }
