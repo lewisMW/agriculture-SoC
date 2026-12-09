@@ -227,6 +227,53 @@ module adc_glitch_mon (
     return (t > 1.0e17 || t < 0) ? "-" : $sformatf("%.3f", t);
   endfunction
 
+  // ---------------- per conversion (+glitch_conv_log; off by default, so other runs print what they did) -------
+  // One line per conversion, printed when the next sampling begins (and at the end for the last): the sampling's
+  // length (sample high), and the comparator clock's high and low pulses from the start of that sampling to the
+  // start of the next: the ADC clock's half period as the run gives it, from this monitor's own time stamps
+  // (sim/run_adc_clkdiv.sh reads them). The peripheral: "1st" or "2nd" (an instance path with sensor2).
+  reg      conv_log = 1'b0;
+  string   periph;
+  integer  n_conv = 0, cv_n = 0;
+  realtime cv_start = -1.0, cv_sw = -1.0, cv_hmin = 1.0e18, cv_hmax = -1.0, cv_lmin = 1.0e18, cv_lmax = -1.0;
+  realtime cv_rise = -1.0, cv_fall = -1.0;
+  initial begin
+    string s;
+    s = $sformatf("%m");
+    conv_log = $test$plusargs("glitch_conv_log");
+    periph = "1st";
+    for (int k = 0; k + 7 <= s.len(); k++) if (s.substr(k, k + 6) == "sensor2") periph = "2nd";
+  end
+  task automatic conv_report;
+    if (conv_log && cv_start >= 0)
+      $display("GLITCH_MON: %s CONV %s %0d from %0.3f ns: sample high %s ns; clk %0d high pulses %s..%s ns, low %s..%s ns",
+               me, periph, n_conv, cv_start, ns(cv_sw), cv_n, ns(cv_hmin), ns(cv_hmax), ns(cv_lmin), ns(cv_lmax));
+  endtask
+  always @(sample) if (conv_log) begin
+    try_arm;                                          // (in whatever order the processes run)
+    if (armed)
+    if (sample === 1'b1) begin                        // a sampling begins: the previous conversion is complete
+      conv_report;
+      n_conv++;
+      cv_start = $realtime; cv_sw = -1.0; cv_n = 0;
+      cv_hmin = 1.0e18; cv_hmax = -1.0; cv_lmin = 1.0e18; cv_lmax = -1.0;
+    end else if (sample === 1'b0 && cv_start >= 0 && cv_sw < 0) cv_sw = $realtime - cv_start;
+  end
+  always @(clk) if (conv_log && armed && cv_start >= 0) begin
+    if (clk === 1'b1) begin
+      if (cv_fall >= cv_start) begin
+        if ($realtime - cv_fall < cv_lmin) cv_lmin = $realtime - cv_fall;
+        if ($realtime - cv_fall > cv_lmax) cv_lmax = $realtime - cv_fall;
+      end
+      cv_rise = $realtime;
+    end else if (clk === 1'b0 && cv_rise >= cv_start) begin
+      cv_n++;
+      if ($realtime - cv_rise < cv_hmin) cv_hmin = $realtime - cv_rise;
+      if ($realtime - cv_rise > cv_hmax) cv_hmax = $realtime - cv_rise;
+      cv_fall = $realtime;
+    end
+  end
+
   function automatic void report(input int ph);
     string s;
     $display("GLITCH_MON: ===== %s summary of phase %0d, ending at %0.3f ns =====", me, ph, $realtime);
@@ -254,7 +301,7 @@ module adc_glitch_mon (
                me, gname[g], runt_ns, n_dg[g], ns(dg_min[g]), ns(dg_min_at[g]));
   endfunction
 
-  final report(0);
+  final begin conv_report; report(0); end
 endmodule
 
 // The two enables of a macro with the on-chip zero (see the header).
