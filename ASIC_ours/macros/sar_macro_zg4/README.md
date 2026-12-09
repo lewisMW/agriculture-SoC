@@ -12,17 +12,17 @@ comparator's NMOS row): the pair's longer diffusion, poly, contacts and implants
 patches on nets the pair already met. It drops into the place of `sar_macro_zg2`.
 
 **Status (9 December 2026): offered by round 3 of the macro series as the RECOMMENDED cell of the family for a
-lower common-mode floor (the project lead's question); not yet independently reviewed; round 3's whole-corner
-proof (part C: the 9 main corners extracted, the 45-corner schematic table, the kick windows at the skewed
-corners) is completing this file.** What it buys against `sar_macro_zg2`: the comparator's common-mode floor
+lower common-mode floor (the project lead's question); merged into the next build's branch as an option (no
+build input until a converter kind names it); NOT YET independently reviewed; round 3's whole-corner proof was
+stopped part way (section "Not proven").** What it buys against `sar_macro_zg2`: the comparator's common-mode floor
 about 0.16 V lower at the worst corner over mismatch (0.526 against 0.683 V at the reset clock: a single-ended
 sensor that reaches 0 V needs VINN 1.05 V instead of 1.37 V), every decision 1.2 to 3.7 times faster, about 25 %
-less noise, the same offset sigma (13.1 against 13.5 mV) and better trim coverage at 0.9 V. What it costs: a
+less noise, about 15 % less offset sigma (11.8 against 13.9 mV, 90 dies each) and better trim coverage at both calibration common modes. What it costs: a
 common-mode kick about 1.9 times `sar_macro_zg2`'s (no code moved anywhere it was measured), an offset near the
 top rail about twice `sar_macro_zg2`'s (about half an LSB at CM 1.85 to 1.9 V hot, removed by a zero taken at
-the operating common mode), a 9 % narrower trim span at 1.2 V (still 4.5 sigma), a new trim law for the chip
-side. Against `sar_macro_zg3`: 0.04 V lower floor and 16 % less offset sigma, for twice the kick and a narrower
-span at 1.2 V.
+the operating common mode), a trim span 9 % narrower in mV at 1.2 V (5.0 sigma, wider than zg2's 4.7 sigma), a new trim law for the chip
+side. Against `sar_macro_zg3`: 0.04 V lower floor and 24 % less offset sigma, for twice the kick and a narrower
+span at 1.2 V in mV.
 
 | Cell | Analog inputs | Digital pins |
 |---|---|---|
@@ -51,9 +51,9 @@ Negative thresholds read high.
 | ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns | 0.80 / 0.49 / 0.37 ns |
 | ss −40 °C 1.6 V | 4.61 / 1.16 / 0.73 ns | 1.91 / 0.90 / 0.70 ns | 1.24 / 0.70 / 0.65 ns |
 | Input-referred noise (transient noise, tt, CM 0.9 V, comparator alone) | 516 / 562 µV rms (rounds 2 / 3) | 424 / 384 µV | 403 µV |
-| Offset sigma at the reset code, CM 0.89 / 1.20 V (pooled dies) | 13.5 / 14.7 mV (61) | 15.5 / 16.8 mV (90) | **13.1 / 14.0 mV (60)** |
-| Trim span half, CM 0.89 V (K = 0 .. 31, mean over the dies), in sigma; Gaussian tails beyond | 34.9 mV, 2.59 σ; 0.98 % | 45.4 mV, 2.92 σ; 0.37 % | 38.2 mV, 2.92 σ; 0.41 % |
-| The same at CM 1.20 V | 69.6 mV, 4.74 σ; 0.000 % | 81.6 mV, 4.86 σ; 0.000 % | 63.2 mV, 4.53 σ; 0.001 % (narrower: a named cost) |
+| Offset sigma at the reset code, CM 0.89 / 1.20 V (pooled dies; 30-die samples spread about ±25 %) | 13.9 / 14.8 mV (91) | 15.5 / 16.8 mV (90) | **11.8 / 12.6 mV (90)** |
+| Trim span half, CM 0.89 V (K = 0 .. 31, mean over the dies), in sigma; Gaussian tails beyond | 35.0 mV, 2.52 σ; 1.21 % (2 of 91 dies beyond) | 45.4 mV, 2.92 σ; 0.37 % (1 of 90) | 38.3 mV, 3.25 σ; 0.17 % (0 of 90) |
+| The same at CM 1.20 V | 69.6 mV, 4.71 σ; 0.000 % | 81.6 mV, 4.86 σ; 0.000 % | 63.2 mV, 5.03 σ; 0.000 % (9 % narrower in mV than zg2's, wider in sigma) |
 | Trim law, nominal (32 thresholds): span at CM 0.9 / 1.2 V; mean step | 72.2 / 139.8 mV; 2.33 / 4.51 mV | 93.5 / 164.1 mV; 3.02 / 5.29 mV | 78.4 / 126.8 mV; 2.53 / 4.09 mV |
 | The reset code's threshold, worst over 9 corners × CM 0.9 / 1.2 / 1.4 V | 2.1 mV (round 2) | 2.5 mV (round 2) | 2.6 mV |
 | The same near the top rail, comparator alone, CM 1.85 / 1.90 V: fs 125 °C 1.95 V; ff 125 °C; tt | −2.28 / −2.53; −4.16 / −4.59; −3.22 / −3.59 mV | −3.09 / −3.47; −5.22 / −5.72; −4.41 / −4.97 mV | −4.53 / −5.09; −6.22 / −6.84; −5.97 / −6.72 mV (a named cost) |
@@ -61,7 +61,7 @@ Negative thresholds read high.
 | Kick, comparator alone: charge drawn from vp / vn in a decision's evaluation, common mode, tt CM 0.9 / 1.7 V; differential | −1.80 / −3.31 fC; −0.24 fC | −1.98 / −3.50 fC; −0.24 fC | −3.37 / −6.51 fC (1.9 ×, a named cost); −0.25 fC |
 | Kick on the macro's plates, held phase of each decision, fs 125 °C 1.95 V, CM 1.85 V: common mode; differential at most; transient peak | −0.39 mV; 0.12 mV; 27..29 mV | −0.42 mV; 0.12 mV; 26 mV | −0.81 mV; 0.30 mV; 45 mV |
 | Macro, extracted: round 1's 12 code points (full scales, the zero with lift 1x, both lift edges, mid; fs −40 °C 1.6 V, sf 125 °C 1.95 V) | 254 / 1 / 128 / 144 / 168 / 128 and 254 / 1 / 128 / 145 / 178 / 128 | the same twelve, residues within 0.06 mV | the same twelve; residues within 0.5 mV (full scale about 0.03 LSB more gain) |
-| Macro, extracted: the same six points at fs 125 °C 1.95 V and sf −40 °C 1.6 V | as zg3 | the same codes as zg2, residues within 0.03 mV | (round 3's part C) |
+| Macro, extracted: the same six points at fs 125 °C 1.95 V and sf −40 °C 1.6 V | as zg3 | the same codes as zg2, residues within 0.03 mV | fs 125 °C: both full scales and the zero with lift 1x the same codes (254 / 1 / 128), residues within 0.55 mV; the other three and sf −40 °C not run |
 | Macro, extracted: the logic's calibration against an offset of −40 mV, tt | | ends at 8 (its law: 8) | ends at 6 (its law: 6); the plates within ±3.2 mV during it (zg3 ±1.9) |
 | The lifted 49 mV after that calibration | | 130 for 131 (one low: BOARD C1's rule) | 130 for 131 (the same) |
 | Hold, `adc_clkdiv` 32, fs 125 °C 1.95 V, lift 1x at ground: residue | +8.9914 mV | +8.9908 mV | +8.9969 mV |
@@ -130,7 +130,25 @@ the other cell's netlist), but a sub-LSB comparison of two cells is made on a hy
 
 ## Not proven
 
-The electrical table (being measured, round 3); the review; silicon.
+- **The independent review** of this cell (round 3 built and measured it; nobody else has checked it).
+- **The corner table.** Round 0's 45 corners on the schematic netlist: ONE run (tt 27 °C 1.8 V: 31 of 31
+  right, no code differs from `sar_macro_zg`'s or `sar_macro_zg2`'s); the other 44 not run. On the extracted
+  cell: round 1's 12 points (fs −40 °C 1.6 V, sf 125 °C 1.95 V) and the high common mode at fs 125 °C 1.95 V
+  run; the same six points at fs 125 °C (the first three running when round 3 stopped), sf −40 °C, ff −40 / 125 °C,
+  ss −40 / 125 °C and tt not run. The commands are in round 3's run directory (`macro_r3_notstarted.txt`);
+  what passes: no code `sar_macro_zg` / `sar_macro_zg2` gets right that this cell gets wrong (reader
+  `sim/macro_r3_tab45.py`; mind round 2's caution that schematic comparators carry a +3..+8 mV reset-code bias
+  hot at a high common mode), and at the extracted points the codes of `sar_macro_zg3` / `sar_macro_zg2`.
+- **The kick and conversion-window excursions at the four skewed corners** on the extracted cell against
+  `sar_macro_zg2`'s (round 0's `x5` runs): not run (the comparator is not in that path; its larger kick shows
+  only on the top plates, measured above).
+- **Two extracted macros on one reference pad**: only the schematic pair was run (equal to `sar_macro_zg2`).
+- **The macro's noise at macro level**: one coarse run (18 decisions) at most; the comparator-level figure
+  stands. Monte Carlo of the arrays or of the whole macro; mismatch at corners other than tt (the floor: fs
+  −40 °C and 27 °C). The floors at 3.2 µs extrapolate each die's own slope below the lowest common mode run.
+- The low-threshold pair's model at L 0.3 µm interpolates the PDK's 0.25 and 0.5 µm characterisations, as the
+  standard pair's does; neither card models gate tunnelling (the oxide is the standard device's).
+- The chip side's changes (the law above, the kind `sar_macro_zg4`); silicon.
 
 ## Regenerate
 

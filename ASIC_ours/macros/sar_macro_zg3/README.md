@@ -13,7 +13,7 @@ place, the pair, (225.3, 283.6)-(226.7, 285.9) µm in the unmirrored cell. It dr
 independently reviewed by round 3: PASS WITH CONDITIONS (section "Round 3's review" below).** What it buys: the comparator's common-mode floor about 0.12 V lower
 (the plain converter's limit for single-ended sensors), faster decisions everywhere, 18 % less noise, a 29 %
 wider trim range at a calibration common mode of 0.9 V. What it costs: more offset sigma before a calibration
-(about +14 % over 90 dies, round 3; round 2's first 60 dies said +23 %; the same coverage after one), steps of the trim 29 % larger at 0.9 V, 10 % more common-mode
+(+12 %: 15.5 against 13.9 mV, 90 and 91 dies, round 3; round 2's first 60 / 61 dies said +23 %; the same coverage after one), steps of the trim 29 % larger at 0.9 V, 10 % more common-mode
 kick charge, a new trim law for the chip side. The table below is the trade.
 
 | Cell | Analog inputs | Digital pins |
@@ -44,7 +44,7 @@ macros. Monte Carlo: all of the PDK's mismatch multipliers of the device types p
 | ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns |
 | ss −40 °C 1.6 V | 4.61 / 1.15 / 0.73 ns | 1.91 / 0.90 / 0.70 ns |
 | Input-referred noise (transient noise, tt, CM 0.9 V) | 516 µV rms | 424 µV rms |
-| Offset sigma at the reset code, CM 0.89 / 1.20 V | 13.5 / 14.7 mV (61 dies; 90 %: 11.7-15.9 at 0.89 V) | 16.6 / 18.0 mV (60 dies; 90 %: 14.5-19.6); round 3's 30 more dies (seed 311): 11.97 / 12.84 mV; pooled over 90 dies about 15.3 mV at 0.89 V. The three 30-die samples spread 12.0..17.9 mV |
+| Offset sigma at the reset code, CM 0.89 / 1.20 V | 13.5 / 14.7 mV (61 dies; 90 %: 11.7-15.9 at 0.89 V) | 16.6 / 18.0 mV (60 dies; 90 %: 14.5-19.6); round 3's 30 more dies (seed 311): 11.97 / 12.84 mV; pooled over 90 dies 15.5 / 16.8 mV (`comparator_bin` over 91 dies with round 3's 30: 13.9 / 14.8 mV). The 30-die samples spread about ±25 % |
 | Trim span (K = 0 .. 31), CM 0.9 / 1.2 V | ±34.9 / ±69.6 mV | ±45.3 / ±81.6 mV |
 | Dies beyond the span (a calibration ends at 0 or 31), CM 0.89 / 1.20 V | 1 of 61 (Gaussian tails 0.98 %) / 0 (0.000 %) | 1 of 60 (0.65 %) / 0 (0.000 %) |
 | Trim steps at CM 0.9 V / 1.2 V (a calibration ends within one step below) | 1.31-3.19, mean 2.33 / 2.54-5.88 mV | 1.69-4.06, mean 3.02 / 3.00-7.06, mean 5.29 mV |
@@ -132,7 +132,7 @@ The conditions:
    `sar_macro_zg2` reads 134; the hybrid with `sar_macro_zg2`'s netlist reads the same 135: it is the pair. So a
    plain lane converting near the top rail takes its (dithered, BOARD U5) zero at the operating common mode; a
    calibration at 1.2 V does not hold there (as round 2 found for the lifted common mode).
-2. The trade table's sigma row reads with round 3's 30 more dies (above): about +14 %, uncertain by about that.
+2. The trade table's sigma row reads with round 3's 30 more dies of each comparator (above): +12 %, not +23 %.
 3. The chip side as round 2's offer lists it; the law checked by the calibration above (and the lifted lanes'
    rule: after that calibration the lifted 49 mV reads one code LOW, the mirror of round 2's lifted +1).
 
