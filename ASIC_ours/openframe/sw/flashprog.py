@@ -19,7 +19,8 @@ What it does, in order (the W25Q32JV's datasheet):
      pin (J10.6 or J10.27, above);
   2. release from deep power-down (0xAB), then the JEDEC identity (0x9F) must be EF 40 16: anything else means
      FLASH_PROG, ACBUS0 or the wiring is wrong, and the tool stops before it writes anything;
-  3. status registers 1-3; block-protect bits (and CMP) cleared if set; a status-register lock stops the tool;
+  3. status registers 1-3; block-protect bits (and CMP) and WPS (SR3 bit 2: with it set every block powers up
+     locked) cleared if set; a status-register lock stops the tool;
   4. 4 kbyte sector erases (0x20) over the image, each after a write enable whose latch is checked, waiting on
      the busy bit (up to 1 s each; the datasheet's maximum is 400 ms);
   5. 256-byte page programs (0x02), the page holding the header LAST: a session that stops half way leaves no
@@ -153,6 +154,15 @@ class Flash:
             self.wait_ready(T_WSR, "write status 2")
             if self.status(1) & 0x7C or self.status(2) & 0x40:
                 raise FlashError("the block protection did not clear")
+        sr3 = self.status(3)
+        if sr3 & 0x04:                                       # WPS: the individual block locks, all set at power-up
+            self.log("clearing WPS (SR3 0x%02x): the individual block locks no longer apply" % sr3)
+            self.write_enable()
+            self.cmd([0x11, sr3 & ~0x04 & 0xFF])             # Write Status Register-3, the other bits (DRV) kept
+            self.wait_ready(T_WSR, "write status 3")
+            sr3 = self.status(3)
+            if sr3 & 0x04:
+                raise FlashError("WPS did not clear (SR3 0x%02x)" % sr3)
 
     def erase_sector(self, addr):
         self.write_enable()
@@ -260,13 +270,15 @@ class FtdiPort:
 
 class FlashModel:
     """A W25Q32JV as the tool sees it, for the tests: identity, status registers 1-3, write-enable latch, block
-    protection (any BP bit set protects the whole array: simpler than the part, stricter for a test), deep
-    power-down, busy times, 4 kbyte erase, page program with the page wrap, read."""
+    protection (any BP bit set protects the whole array: simpler than the part, stricter for a test), WPS (SR3 bit
+    2: the individual block locks, all set at power-up, so the whole array ignores erase and program; the block
+    unlock commands are not modelled), deep power-down, busy times, 4 kbyte erase, page program with the page wrap,
+    read."""
 
-    def __init__(self, ident=JEDEC_W25Q32JV, powered_down=False, sr1=0, sr2=0x02, t_erase=0.045, t_page=0.0007,
-                 t_wsr=0.010, size=4 << 20):
+    def __init__(self, ident=JEDEC_W25Q32JV, powered_down=False, sr1=0, sr2=0x02, sr3=0x60, t_erase=0.045,
+                 t_page=0.0007, t_wsr=0.010, size=4 << 20):
         self.mem = bytearray(b"\xff" * size)
-        self.ident, self.dpd, self.sr1, self.sr2, self.sr3 = bytes(ident), powered_down, sr1, sr2, 0x60
+        self.ident, self.dpd, self.sr1, self.sr2, self.sr3 = bytes(ident), powered_down, sr1, sr2, sr3
         self.t_erase, self.t_page, self.t_wsr = t_erase, t_page, t_wsr
         self.wel, self.busy_until, self.t = False, 0.0, 0.0
         self.log = []                                        # ("erase"|"program", address)
@@ -294,15 +306,17 @@ class FlashModel:
             self.wel = True
         elif op == 0x04:
             self.wel = False
-        elif op in (0x01, 0x31) and self.wel:
+        elif op in (0x01, 0x31, 0x11) and self.wel:
             if self.sr2 & 0x01:
                 pass                                         # locked: the write is ignored
             elif op == 0x01:
                 self.sr1 = out[1] & 0xFC
                 if len(out) > 2:
                     self.sr2 = out[2]
-            else:
+            elif op == 0x31:
                 self.sr2 = out[1]
+            else:
+                self.sr3 = out[1]
             self.wel, self.busy_until = False, self.t + self.t_wsr
         elif op == 0x20 and self.wel:
             a = (out[1] << 16 | out[2] << 8 | out[3]) & ~(SECTOR - 1)
@@ -324,7 +338,7 @@ class FlashModel:
         return b"\xff" * n_in
 
     def protected(self):
-        return bool(self.sr1 & 0x1C)
+        return bool(self.sr1 & 0x1C or self.sr3 & 0x04)
 
 
 class ModelPort:
@@ -422,6 +436,13 @@ def selftest():
     m = FlashModel(sr1=0x1C, sr2=0x42)
     program(ModelPort(m), img, log=lambda s: None)
     case("block protection set: cleared, written", m.mem[:len(img)] == img and m.sr1 & 0x7C == 0 and not m.sr2 & 0x40)
+    m = FlashModel(sr3=0x64)
+    try:
+        program(ModelPort(m), img, log=lambda s: None)
+        case("WPS set (the individual block locks): cleared, DRV bits kept, written", m.mem[:len(img)] == img and
+             m.sr3 == 0x60, "SR3 0x%02x" % m.sr3)
+    except FlashError as e:
+        case("WPS set (the individual block locks): cleared, DRV bits kept, written", False, str(e)[:60])
     for ident, why in ((b"\xff\xff\xff", "FLASH_PROG low or the buffer on"), (b"\x00\x00\x00", "a short")):
         m = FlashModel(ident=ident)
         try:
