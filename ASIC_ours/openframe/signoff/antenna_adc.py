@@ -111,8 +111,11 @@ KNOWN = [
          # (sar_macro_z and sar_macro_g, 8 Dec: sar_macro_hv's arrays with, for z, three more
          # switches on the input side and, for g, the lift on the control lines; nothing
          # added on the arrays' termination, so the same item with the same numbers)
-         kinds={"sar_macro": _XI9, "sar_macro_hv": _XI9, "sar_macro_r": _XI9, "sar_macro_hv_r": _XI9,
-                "sar_macro_z": _XI9, "sar_macro_z_r": _XI9, "sar_macro_g": _XI9, "sar_macro_g_r": _XI9,
+         # NOT sar_macro / sar_macro_hv (and their _r layouts) since 9 Dec: each array of theirs now carries
+         # the p-tap of sar_macro_zg2 on the plate's net (a cell <kind>__xi9_tap placed twice in the top cell),
+         # which cures this item (each macro alone: no XI9 row over the limit). Unlisted, an XI9 row of theirs
+         # fails: the check passes only with the tapped layouts.
+         kinds={"sar_macro_z": _XI9, "sar_macro_z_r": _XI9, "sar_macro_g": _XI9, "sar_macro_g_r": _XI9,
                 "sar_macro_zb": _XI9, "sar_macro_zb_r": _XI9,       # (zb: sar_macro_z with a boosted comparator clock)
                 # (zs, zbs: sar_macro_z and sar_macro_zb with substrate tie strips inside the left and right edges)
                 "sar_macro_zs": _XI9, "sar_macro_zs_r": _XI9, "sar_macro_zbs": _XI9, "sar_macro_zbs_r": _XI9,

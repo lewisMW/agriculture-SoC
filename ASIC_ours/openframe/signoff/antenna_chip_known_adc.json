@@ -335,5 +335,6 @@
   34368.79,
   34368.79,
   34368.79
- ]
+ ],
+ "_sar_macro_tapped": "no record, on purpose: sar_macro, sar_macro_hv and their _r layouts carry since 9 Dec the p-tap of sar_macro_zg2 on each array's plate net (cell <kind>__xi9_tap, twice in the top cell), which cures the XI9 item they had recorded in antenna_chip_known.json (four macro entries, removed with this line); a block without a record must show no item"
 }
