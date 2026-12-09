@@ -73,9 +73,16 @@ module sar_ams_shim #(
     // ideal code of its pair's input at the instant the sampling switch
     // opened, |code + 0.5 - ideal| <= AMS_TOL_LSB, or an "AMSMON FAIL" line
     // (and amsmon_fail counts it). 1.0 LSB at tt on the schematic macros (the
-    // review measured -0.56..+0.41 without offsets); about 2.5 for the
-    // extraction (its +1.5 % gain). 0 switches the check off (lines still printed).
-    parameter real AMS_TOL_LSB = 1.0
+    // review measured -0.56..+0.41 without offsets). 0 switches the check off
+    // (lines still printed). For an extraction keep 1.0 and give AMS_GAIN.
+    parameter real AMS_TOL_LSB = 1.0,
+    // The known gain of the macros' arrays in the ideal code, 128 + 128 (1 +
+    // AMS_GAIN) (vp - vn) / VREF: 0 for the schematic netlists; 0.0146 for the
+    // extracted ones (BOARD U2: the top-plate parasitic, the gain firmware
+    // converts with), so that a run on extracted netlists fails for a real
+    // error and not for the documented gain (9 Dec: build 7's four extracted
+    // macros read the ideal code x 1.0146 within half a code).
+    parameter real AMS_GAIN = 0.0
 )(
     input  wire                    clk,
     input  wire                    rstn,      // active-low
@@ -181,7 +188,7 @@ module sar_ams_shim #(
 
     // ── AMSMON: every conversion against the ideal code (after the ams review's monitor)
     // For each converter: the instant its sampling switch opened (sample falls),
-    // the ideal code of its pair's input then, 128 + 128 (vp - vn) / VREF_V (real),
+    // the ideal code of its pair's input then, 128 + 128 (1 + AMS_GAIN) (vp - vn) / VREF_V (real),
     // and at every rising edge of valid its code, the error code + 0.5 - ideal
     // (LSB) and its trims. A calibration is reported (CAL) but not checked.
     integer amsmon_n = 0, amsmon_fail = 0;
@@ -197,7 +204,7 @@ module sar_ams_shim #(
                 vd = 2.0 * (in_zero ? 0.0 : VAMP_V) * $sin(2.0 * 3.141592653589793 * FIN_HZ * ts * 1.0e-9) + (in_dc ? vdc_0 : 0.0);
             else
                 vd = 2.0 * (in_zero ? 0.0 : VAMP1_V) * $sin(2.0 * 3.141592653589793 * FIN1_HZ * ts * 1.0e-9) + (in_dc ? vdc_1 : 0.0);
-            xi = 128.0 + 128.0 * vd / VREF_V;
+            xi = 128.0 + 128.0 * (1.0 + AMS_GAIN) * vd / VREF_V;
         end
         always @(posedge valid) if (inst_en[mi] && !inst_rst[mi]) begin
             er = result[8*mi +: 8] + 0.5 - xi;

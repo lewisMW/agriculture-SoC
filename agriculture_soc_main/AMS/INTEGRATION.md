@@ -71,6 +71,65 @@ digital model in place of the macro.
   `lane 1 CONV` 127, then `lane 1 ZERO` 184 and `lane 0 CONV` 127;
   converter 0's `samplep` never raised (`+neg_samplep`): `lane 0 CONV` 63
   and 192. The untouched converter reads right in every control.
+- **The wrapper over its bus** (`run_ams_next_wrapper.sh`, both macros
+  schematic unless said): register 0x100 (bit 0 / [3:2] converter 0's zero /
+  lift, bit 10 / [9:8] converter 1's), a trigger (0x108), the FIFO (0x00C):
+  every sample right (plain 200 / 60; zero bit 0: 127; zero bit 10 with
+  converter 0 lifted 1x: 131 / 127; both lifts 01: 160 / 110; both zeros with
+  lifts: 127 / 127). The dither of the firmware header (`sw/sensing_adc.h`
+  on comparator_bin: trima_ovr = 31 - k, trimb_ovr = k, k = 16 - 3 .. 16 + 3
+  through 0x138 / 0x13C / 0x140), both converters with the extracted
+  comparator and no added offset, inputs a quarter code apart at a common
+  mode of 0.9 V: converter 0's seven codes are exactly the codes the fitted
+  law of `comparator_bin` (the model's TRIM_LAW 2) predicts, its decision
+  flipping between k 15 and 16 where the law says; converter 1 one code off
+  at one k (0.4 mV from the law's threshold, the fit's own error); the means
+  differ by 0.286 code for the 0.25 code step (30/0, 887 s).
+- **The ADC clock dividers through the registers** (`+div_slow`,
+  `+div_odd`: 0x110 / 0x114 written while the ADC is idle, a trigger at each
+  setting, both converters on different inputs; a monitor measures the ADC
+  clock at the divider's flop and classifies its half periods by
+  `sarlogic`'s state register): (16, 0), (32, 32), (5, 9), (4, 8): the
+  sampling state 2 x `adc_samplediv` (or `adc_clkdiv`) PCLK cycles to 1 ns,
+  every bit-decision half period `adc_clkdiv` cycles, every pulse of each
+  macro's comparator clock the half period in force (none shorter), every
+  code the ideal, every control edge on its clock edge. The slowest setting,
+  (32, 32), costs about 95 s of wall time a trigger (140 us simulated).
+  Characterisation (`+div_mid`, not a check: the rule forbids it):
+  `adc_clkdiv` written from 16 to 4 during a conversion ends the half period
+  in progress when its count reaches 4 (never earlier: the divider compares
+  with >=), so the shortest half period is the smaller setting (400 ns), no
+  runt or glitch on the ADC clock or the comparator clocks; the codes were
+  right (bits 7..4 decided at 1600 ns, bits 3..0 at 400 ns).
+- **A trigger with 0x10C set runs two calibrations**, and the status bits
+  read idle after the first: the wrapper's state machine holds `en` until
+  `valid`, so `sarlogic` restarts at its done edge (the same for every
+  conversion: "two conversions per trigger"). The second calibration
+  re-searches the trim from its first trial for 42 ADC clock periods (41 at
+  `adc_samplediv`: 66.4 us at the reset values). Read in that window (as "read
+  with the converter idle" lets firmware do once status [3:2] is 0), 0x134
+  gave 16 / 16 where both calibrations end on 22 / 15; the conversion after
+  it reads right (the state machine waits for the stray calibration). The
+  benches wait for both converters back in `sWait` (`W_IDLE`); `+cal` keeps
+  the early read as a labelled characterisation. The firmware and document
+  rule is the integration agent's (the coordinator's decision of 13:00).
+- **Build 7's macros extracted, in the committed pair bench: the first run of
+  build 7's extracted macros under the real logic (`sar_adc.v`, `sarlogic`).**
+  `run_macro_pair_ams.sh` unchanged with an amsd file binding `sar_macro`
+  and `sar_macro_hv` to their Quantus extractions of the layout whose GDS
+  build 7 carries (md5 9380a21c / e4801eff): tt, 300 ns half period
+  (`CLK_DIV=10`), `NCONV=3`, no calibration, APS 8 threads, 622 s (2524
+  bsim4, 178,758 capacitors). 21 PASSED, 1 FAILED: A1, A2 (the two kinds read
+  the same code on each pair, all six pairs) and A3 pass; A4 fails on the
+  third conversion, all four converters +1.04 / +1.06 LSB at 42 codes above
+  mid-scale: the arrays' known +1.5 % gain (BOARD U2). The same AMSMON lines
+  with U2's +1.46 % in the ideal code (`ams_next_amsmon.py e0.out 0.0146`,
+  the tolerance unchanged): 0 of 12 beyond 1.0 LSB, -0.45 .. +0.48 LSB. Not
+  run on the extraction: `+cal`, corners. The runner's exit status is
+  xrun's, not the verdict (the verdict line is the criterion). Hence the
+  shim's check takes the gain as a parameter, `AMS_GAIN` (default 0: the
+  check as before; `AMS_GAIN=0.0146 run_macro_pair_ams.sh` for extracted
+  netlists), so that a run on extracted netlists fails for a real error.
 - **Cost under the round's load (load 20 to 30, 32 cores).** About 20 s of
   wall time a conversion of both schematic macros (a1a: 10 conversions and
   the reset one in 397 s with elaboration); the lock waits (5 to 9 min) are

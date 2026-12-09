@@ -179,7 +179,7 @@ module tb_ams_next_pair;
         if ($test$plusargs("zero")) begin
             $display("SEGMENT zero");
             setaux(0, 1'b1, 2'b00); pads(0, 0.30, 1.20); cen(1, 150, 0.80); convert(2);
-            setaux(0, 1'b0, 2'b00); setaux(1, 1'b1, 2'b00); cen(0, 110, 1.00); pads(1, 1.70, 0.90); convert(2);
+            setaux(0, 1'b0, 2'b00); setaux(1, 1'b1, 2'b00); cen(0, 110, 1.00); pads(1, VDDA - 0.10, 0.90); convert(2);
             if (!shortrun) begin
             setaux(0, 1'b1, 2'b00); setaux(1, 1'b1, 2'b00); pads(0, 1.60, 0.80); pads(1, 0.20, 1.40); convert(2);
             z0 = c0; z1 = c1;
