@@ -37,8 +37,9 @@
  * The second sensing peripheral (a chip built with OF_HARDEN_ADC2ND): the same register map at
  * SENSING_ADC_2ND_BASE, so every function here and in sensing_trim.h works on it with that base. What differs:
  *   - two converters, each on an input pair of its own (converter 0: pads 22 (VINP) / 23 (VINN), converter 1:
- *     pads 10 (VINP) / 11 (VINN)). Those pads cost port 1 bits 6 and 12 (no pad: they read 0) and the host link's
- *     HOSTIO4 mode (the mode strap is tied high inside the chip: FT1248 + UART2 only);
+ *     pads 10 (VINP) / 11 (VINN)). Those pads cost port 1 bit 12 (no pad: it reads 0); port 1 bits 6 and 7, the
+ *     host link's HOSTIO4 data 3 and its mode strap, move from pads 10 and 11 to pads 32 and 33 (header J10.9 and
+ *     J10.8), which costs port 0 bits 8 and 9 (no pad: they read 0);
  *   - on a chip from this tree, a reference of its own: pad 14 (header J10.27) is the reference of its two
  *     converters, pad 15 stays the first peripheral's four's. The flash-programming strap FLASH_PROG is then
  *     pad 35 (header J10.6) and port 0 bit 11 has no pad (it reads 0). (Build 10 and the builds before this

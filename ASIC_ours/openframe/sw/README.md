@@ -45,9 +45,11 @@ A chip built with `OF_HARDEN_ADC2ND` has a second sensing peripheral at `SENSING
 defined in `sensing_adc.h`): the first one's register map again, 0x1000 above it. Every helper in `sensing_trim.h`
 and `sensing_adc.h` takes a base address and works on either. What differs:
 
-- **such a chip has no HOSTIO4 host link, and port 1 bits 6 and 12 read 0.** Its converters' inputs take pads 22/23
-  and 10/11 (`../BOARD.md` section 2), so the host-link mode strap is tied high inside the chip (FT1248 + UART2
-  always), and port 1 bits 6 and 12 have no pad: as inputs they read 0, and writes to them reach no pin;
+- **on such a chip port 1 bit 12 and port 0 bits 8 and 9 read 0.** Its converters' inputs take pads 22/23 and
+  10/11 (`../BOARD.md` section 2): port 1 bit 12 has no pad, and the host link's HOSTIO4 data 3 and mode strap
+  (port 1 bits 6 and 7), which were pads 10 and 11, are pads 32 and 33 (J10.9, J10.8), so port 0 bits 8 and 9
+  have no pad. As inputs those three bits read 0, and writes to them reach no pin. The strap works as before: open
+  (the pad's pull-up) FT1248 + UART2, tied low HOSTIO4;
 - it has two converters, each on an input pair of its own (converter 0: pads 22 (VINP) and 23 (VINN); converter 1:
   pads 10 (VINP) and 11 (VINN)): `adc_inst_num` (0x120) reads 2, a sample word has two lanes (bits 15:0), instance
   masks are 0x1 to 0x3;
@@ -167,8 +169,8 @@ without the second peripheral, where it must fail; `AUXNEG=zero` (`zero1`) gives
 fail too. In an RTL run the frame model also stands in for the power plan's reference connections: a converter
 clocked while its peripheral's reference pad is undriven (`OF_NO_ADC_VREF`: pad 15, `OF_NO_ADC_VREF2`: pad 14) is
 an error. Such a chip
-has no HOSTIO4 host link (its mode strap is tied high and pad 10 is an analog input), so the runner sets
-`BOARD=1`.
+runs, unless `HOSTIO4=1`, with the mode strap high (FT1248 + UART2, its pad 33 open as on the board): the runner
+sets `BOARD=1`. (Builds before the strap moved to pad 33 had it tied high inside the chip.)
 
 ## sensing_adc.h: more accuracy and a lower common mode, in firmware
 

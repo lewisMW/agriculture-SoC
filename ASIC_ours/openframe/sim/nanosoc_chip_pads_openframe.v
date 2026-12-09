@@ -313,6 +313,13 @@ module nanosoc_chip_pads (
 
   // ------------------------------------------------------------- the pads
   // pad map: ../README.md
+  // the host link's mode strap P1[7]: GPIO 11, or GPIO 33 on a chip with the second
+  // sensing peripheral (whose converter 1 has GPIO 10 and 11)
+`ifdef OF_HARDEN_ADC2ND
+  `define OF_STRAP_PAD 33
+`else
+  `define OF_STRAP_PAD 11
+`endif
   `define OF_PAD(inst, n, net) \
     openframe_gpio_pad_model inst ( .PAD(net), .enh(porb), .out(gpio_out[n]), .oeb(gpio_oeb[n]), \
       .inp_dis(gpio_inp_dis[n]), .dm2(gpio_dm2[n]), .dm1(gpio_dm1[n]), .dm0(gpio_dm0[n]), .in(gpio_in[n]) );
@@ -360,7 +367,12 @@ module nanosoc_chip_pads (
   always @(of_nh[2] or porb) #2 if (porb === 1'b1 && of_nh[2] === 1'bz)
     $display("[OPENFRAME] ERROR: the host link's data line (GPIO 8) floats at %0t", $time);
   `OF_PAD(u_pad0, 0, of_nh[0])  `OF_PAD(u_pad7, 7, of_nh[1])  `OF_PAD(u_pad8, 8, of_nh[2])  `OF_PAD(u_pad9, 9, of_nh[3])
+`ifdef OF_HARDEN_ADC2ND
+  // (the second peripheral: data 3 and the mode strap on GPIO 32 and 33, below)
+  `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])
+`else
   `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])    `OF_PAD(u_pad10, 10, of_nh[6])  `OF_PAD(u_pad11, 11, of_nh[7])
+`endif
   // the program has started when the processor reads word 0 of the instruction
   // memory after the boot ROM's dealings with the flash are over
   initial begin
@@ -377,14 +389,20 @@ module nanosoc_chip_pads (
 `else
     wait (0);                   // only written for the pre-hardened DFFRAM blocks
 `endif
-    $display("[OPENFRAME] no host: the program started at %0t (mode strap reads %b, flash reads %0d)", $time, gpio_in[11], u_flash.reads);
+    $display("[OPENFRAME] no host: the program started at %0t (mode strap reads %b, flash reads %0d)", $time, gpio_in[`OF_STRAP_PAD], u_flash.reads);
     if (of_nh[2] === 1'b1) $display("[OPENFRAME] no host: the data line (GPIO 8) reads 1 with nothing attached");
     else                   $display("[OPENFRAME] ERROR: no host: the data line (GPIO 8) is %b with nothing attached", of_nh[2]);
     #2000 $finish;
   end
 `else
   `OF_PAD(u_pad0, 0, P1[ 0])    `OF_PAD(u_pad7, 7, P1[ 1])    `OF_PAD(u_pad8, 8, P1[ 2])    `OF_PAD(u_pad9, 9, P1[ 3])
+`ifdef OF_HARDEN_ADC2ND
+  // the second peripheral's converter 1 is on GPIO 10 and 11 (analog, with the other
+  // pads the testbench does not reach, below); data 3 and the strap are on 32 and 33
+  `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])
+`else
   `OF_PAD(u_pad5, 5, P1[ 4])    `OF_PAD(u_pad6, 6, P1[ 5])    `OF_PAD(u_pad10, 10, P1[ 6])  `OF_PAD(u_pad11, 11, P1[ 7])
+`endif
 `endif
   // the board's flash: P1[8..11] on GPIO 39-42 (CSB, CLK, IO0, IO1), P1[13], P1[14] on 36, 37 (IO2, IO3)
   `OF_PAD(u_pad39, 39, P1[ 8])  `OF_PAD(u_pad40, 40, P1[ 9])  `OF_PAD(u_pad41, 41, P1[10])  `OF_PAD(u_pad42, 42, P1[11])
@@ -392,7 +410,19 @@ module nanosoc_chip_pads (
 
   `OF_PAD(u_pad24, 24, P0[ 0])  `OF_PAD(u_pad25, 25, P0[ 1])  `OF_PAD(u_pad26, 26, P0[ 2])  `OF_PAD(u_pad27, 27, P0[ 3])
   `OF_PAD(u_pad28, 28, P0[ 4])  `OF_PAD(u_pad29, 29, P0[ 5])  `OF_PAD(u_pad30, 30, P0[ 6])  `OF_PAD(u_pad31, 31, P0[ 7])
-  `OF_PAD(u_pad32, 32, P0[ 8])  `OF_PAD(u_pad33, 33, P0[ 9])  `OF_PAD(u_pad34, 34, P0[10])
+`ifdef OF_HARDEN_ADC2ND
+  // GPIO 32 and 33: the host link's data 3 (P1[6]) and its mode strap (P1[7]), moved from
+  // GPIO 10 and 11; P0[8] and P0[9] reach no pad. Pads 10 and 11 are analog (pad[]).
+`ifdef OF_NO_HOST
+  `OF_PAD(u_pad32, 32, of_nh[6])  `OF_PAD(u_pad33, 33, of_nh[7])
+`else
+  `OF_PAD(u_pad32, 32, P1[ 6])  `OF_PAD(u_pad33, 33, P1[ 7])
+`endif
+  `OF_PAD(u_pad10, 10, pad[10])  `OF_PAD(u_pad11, 11, pad[11])
+`else
+  `OF_PAD(u_pad32, 32, P0[ 8])  `OF_PAD(u_pad33, 33, P0[ 9])
+`endif
+  `OF_PAD(u_pad34, 34, P0[10])
 `ifndef OF_HARDEN_ADC2ND
   `OF_PAD(u_pad35, 35, P0[11])
 `endif
@@ -975,17 +1005,15 @@ module nanosoc_chip_pads (
 `ifdef OF_HARDEN_ADC2ND
       // the second sensing peripheral: its inputs, pads 22/23 and 10/11, and its
       // reference, pad 14, are analog; the programming strap is pad 35; the mode
-      // strap (pad 11) is tied high inside the chip, so GPIO 5 is as it is with the
-      // strap high
+      // strap is pad 33 (and HOSTIO4 data 3 pad 32, a bidirectional pad)
       else if ((p >= 18 && p <= 20) || p == 35)              kind = 3;
       else if (p == 10 || p == 11 || p == 22 || p == 23 || p == 14) kind = 2;
-      else if (p == 5)                                       kind = 5;
 `else
       else if ((p >= 18 && p <= 20) || p == 14)              kind = 3;
 `endif
-      else if (p == 11)                                      kind = 4;
+      else if (p == `OF_STRAP_PAD)                           kind = 4;
       else if (p == 0 || p == 3 || p == 8 || p == 39)        kind = 5;
-      else if (p == 5)                                       kind = (gpio_in[11] === 1'b1) ? 5 : 0;
+      else if (p == 5)                                       kind = (gpio_in[`OF_STRAP_PAD] === 1'b1) ? 5 : 0;
       else if ((p >= 15 && p <= 17) || p == 12 || p == 13 || p == 22) kind = 2;
       else                                                   kind = 0;
       if (!of_cfg_ok(p, kind)) begin

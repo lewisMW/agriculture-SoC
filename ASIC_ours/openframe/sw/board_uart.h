@@ -35,8 +35,8 @@
  * or BOARD_UART_BAUD before the include (the boot ROM's own messages stay at
  * 38,400 baud for the clock it was built for).
  *
- * The mode strap (GPIO 11) must be high, which it is with nothing on its
- * header pin. With the strap low GPIO 6 is a host-link pin: the program still
+ * The mode strap (GPIO 11; GPIO 33 on a chip with the second sensing
+ * peripheral) must be high, which it is with nothing on its header pin. With the strap low GPIO 6 is a host-link pin: the program still
  * runs, and what it prints goes nowhere.
  *
  * sensing_print.h prints through this file when SENSING_PRINT_BOARD_UART is

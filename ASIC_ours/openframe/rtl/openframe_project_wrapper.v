@@ -76,13 +76,18 @@
 //                   for an unused OpenFrame pad)
 // With OF_HARDEN_ADC2ND (a second sensing peripheral with two more converters,
 // each on an input pair of its own, and a reference pad of its own; see the
-// switch below) six pads change:
+// switch below) eight pads change:
 //   22, 23  top     ADC_VINP[2], ADC_VINN[2] (analog_io): input pair 2, the second
 //                   peripheral's converter 0. P1[12] then has no pad (it reads 0).
 //   10, 11  right   ADC_VINP[3], ADC_VINN[3] (analog_io): input pair 3, the second
-//                   peripheral's converter 1. P1[6] then has no pad (it reads 0),
-//                   and the host-link mode strap P1[7] is tied high in here: FT1248 +
-//                   UART2 always, no HOSTIO4 mode.
+//                   peripheral's converter 1. P1[6] and P1[7] move to 32 and 33.
+//   32      left    P1[6], HOSTIO4 data 3 (moved here from 10), bidirectional as it
+//                   was there. P0[8] then has no pad (it reads 0).
+//   33      left    P1[7], the host-link mode strap (moved here from 11), the same
+//                   setting: an input with the pad's pull-up, FT1248 + UART2 unless
+//                   the pin is tied low (HOSTIO4). P0[9] then has no pad (it reads 0).
+//                   32 and 33 are header pins outside the range the board's revisions
+//                   wire differently, and not next to FLASH_PROG (35).
 //   14      right   ADC_VREF2 (analog_io): the second peripheral's reference, for its
 //                   two converters only (the first peripheral's four keep pad 15).
 //                   Analog mode, input buffer off, as 15-17. Like ADC_VREF it is a
@@ -536,15 +541,12 @@ wire u2_rxd_pu = pad_gpio_port1_i[7] & pad_gpio_port1_z[4];
 `OF_P1(9, 3)
 `ifdef OF_HARDEN_ADC2ND
 // GPIO 10 and 11: ADC input pair 3 (the second sensing peripheral's converter 1):
-// analog pads as 12 and 13 below. P1[6] (HOSTIO4 data 3 only) has no pad and reads
-// 0; the host-link mode strap P1[7] is tied high, the level its pull-up gave it
-// with nothing connected: FT1248 + UART2, and no HOSTIO4 mode any more.
+// analog pads as 12 and 13 below. P1[6] (HOSTIO4 data 3) and the host-link mode
+// strap P1[7] are on GPIO 32 and 33 (left edge), set as they were here.
 `OF_GPIO(10, 3'd0, 1'b0, , 1'b1)
 `OF_GPIO(11, 3'd0, 1'b0, , 1'b1)
 assign pad_adc_vinp[3] = analog_io[10];
 assign pad_adc_vinn[3] = analog_io[11];
-assign pad_gpio_port1_i[6] = 1'b0;
-assign pad_gpio_port1_i[7] = 1'b1;
 `else
 `OF_P1(10, 6)
 // the host-link mode strap: an input with the pad's pull-up, so that it reads 1
@@ -606,8 +608,20 @@ assign pad_gpio_port1_i[12] = 1'b0;
 `OF_P0(29, 5)
 `OF_P0(30, 6)
 `OF_P0(31, 7)
+`ifdef OF_HARDEN_ADC2ND
+// GPIO 32 and 33: the host link's HOSTIO4 data 3 (P1[6]) and its mode strap (P1[7]),
+// moved here from GPIO 10 and 11 (the second peripheral's converter 1), set as they
+// were there: 32 bidirectional, 33 an input with the pad's pull-up, so that it reads
+// 1 (FT1248 + UART2, the mode the board's USB UART needs) with nothing connected.
+// P0[8] and P0[9] have no pad and read 0; what a program writes to them reaches no pin.
+`OF_P1(32, 6)
+`OF_GPIO(33, 3'd3, 1'b1, pad_gpio_port1_i[7], 1'b1)
+assign pad_gpio_port0_i[8] = 1'b0;
+assign pad_gpio_port0_i[9] = 1'b0;
+`else
 `OF_P0(32, 8)
 `OF_P0(33, 9)
+`endif
 `OF_P0(34, 10)
 `ifdef OF_HARDEN_ADC2ND
 // GPIO 35: the programming strap FLASH_PROG (moved from GPIO 14, which is the second
