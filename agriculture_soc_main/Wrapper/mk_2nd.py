@@ -424,8 +424,35 @@ def make_sar_adc():
                  "end\n"
                  "assign aux_pend[@I@] = inst_act[@I@] & ((afe@I@_selz ^ afe@I@_zero) | ~(afe@I@_selp ^ afe@I@_zero)\n"
                  "                                     | (afe@I@_lift != aux[@LH@:@LB@]));\n")
-            pins = ("    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
-                    + ind + "    .lift      (afe@I@_lift),\n")
+            # (the mixed-signal flow, Xcelium AMS, binds the macros to SPICE: a SPICE port takes a net
+            # declared at module level, not a reg (afe0_lift) nor a net declared inside a generate block
+            # (converter 1's): there the pins take module-level wires _m; all of it under `ifdef SAR_AMS,
+            # so synthesis and plain simulation read the same text as before)
+            if i == 0:
+                t += ("`ifdef SAR_AMS\n"
+                      "// (the mixed-signal flow binds the macros to SPICE: their control pins take\n"
+                      "// module-level nets, not a reg or a net declared in a generate block; simulation only)\n"
+                      "wire       afe0_samplep_m = afe0_samplep, afe0_samplez_m = afe0_samplez;\n"
+                      "wire [1:0] afe0_lift_m = afe0_lift;\n")
+                if EXTRA[k1] == "zerolift":
+                    t += ("wire       afe1_samplep_m, afe1_samplez_m;   // driven in converter 1's block\n"
+                          "wire [1:0] afe1_lift_m;\n")
+                t += "`endif\n"
+            elif EXTRA[k0] == "zerolift":
+                t += ("`ifdef SAR_AMS\n"
+                      "assign afe1_samplep_m = afe1_samplep;   // the module-level nets of the mixed-signal flow\n"
+                      "assign afe1_samplez_m = afe1_samplez;\n"
+                      "assign afe1_lift_m = afe1_lift;\n"
+                      "`endif\n")
+            if i == 0 or EXTRA[k0] == "zerolift":
+                pins = ("`ifdef SAR_AMS\n"
+                        + ind + "    .samplep   (afe@I@_samplep_m),\n" + ind + "    .samplez   (afe@I@_samplez_m),\n"
+                        + ind + "    .lift      (afe@I@_lift_m),\n" + ind + "`else\n"
+                        + ind + "    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
+                        + ind + "    .lift      (afe@I@_lift),\n" + ind + "`endif\n")
+            else:
+                pins = ("    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
+                        + ind + "    .lift      (afe@I@_lift),\n")
             what.append(["converter %d's macro has the pins samplep, samplez and lift[1:0]: aux[%d] is" % (i, zb),
                          "its zero bit, taken into the flops afe%d_selp / afe%d_selz (samplep = sample &" % (i, i),
                          "selp, samplez = sample & selz; never both), aux[%d:%d] its lift, taken into the" % (lh, lb),
@@ -507,6 +534,21 @@ def make_wrapper():
                      "        // sar_macro_z / sar_macro_g had that converter's zero / lift\n"
                      "        .aux    ({pll_reg[9:8], pll_reg[10], pll_reg[3:2], pll_reg[0]})\n"
                      "    );\n", 1))
+        # (the mixed-signal flow: a shim of its own, holding sar_adc_2nd and taking aux, in place of
+        # the first peripheral's sar_ams_shim, which holds sar_adc: simulation-only text)
+        subs.append(("    sar_ams_shim #(\n", "    sar_ams_shim_2nd #(\n", 1))
+        subs.append(("        .valid     (adc_raw_valid),\n"
+                     "        .result    (adc_result)\n"
+                     "    );\n",
+                     "        .valid     (adc_raw_valid),\n"
+                     "        .result    (adc_result),\n"
+                     "        .aux       ({pll_reg[9:8], pll_reg[10], pll_reg[3:2], pll_reg[0]})\n"
+                     "    );\n", 1))
+        what[[w[0] for w in what].index("(with SAR_AMS defined the shim below still holds the first peripheral's")] = [
+                   "with SAR_AMS defined (the mixed-signal flow) the shim is sar_ams_shim_2nd,",
+                   "which must hold sar_adc_2nd and take aux (agriculture_soc_main/AMS); without it",
+                   "the elaboration stops on the missing module instead of building the first",
+                   "peripheral's sar_adc here;"]
         subs.append(("//   0x100 pll_control   (RW)\n",
                      "//   0x100 pll_control   (RW)\n"
                      "//                            [this copy: the improved macros' control bits:\n"

@@ -17,8 +17,10 @@
 //   - its RTC control u_rtc is rtc_control_2nd (RTC/rtc_control_2nd.v): the first
 //     team's RTC of 2025 (RTC/rtc_control.v) with its adapter, no licensed block.
 //     At 0x200-0x21C a program sees that RTC's registers (the adapter's header);
-//   - (with SAR_AMS defined the shim below still holds the first peripheral's
-//     sar_adc: the mixed-signal flow is not set up for this module.)
+//   - with SAR_AMS defined (the mixed-signal flow) the shim is sar_ams_shim_2nd,
+//     which must hold sar_adc_2nd and take aux (agriculture_soc_main/AMS); without it
+//     the elaboration stops on the missing module instead of building the first
+//     peripheral's sar_adc here;
 // Everything the text below says of the source's module holds for this one,
 // read with those differences.
 // -----------------------------------------------------------------------------
@@ -783,7 +785,7 @@ module adc_apb_wrapper_2nd #(
     // instantiates this same sar_adc, whose macros the amsd file binds to a
     // SPICE netlist (or leaves on its Verilog-AMS view).
 `ifdef SAR_AMS
-    sar_ams_shim #(
+    sar_ams_shim_2nd #(
         .RESULT_WIDTH(SAMPLE_WIDTH),
         .CLK_DIV(ADC_CLK_DIV),
         .NUM_ADC_INSTANCES(NUM_ADC_INSTANCES)
@@ -803,7 +805,8 @@ module adc_apb_wrapper_2nd #(
         .mac_trimb (adc_mac_trimb),
         .ANALOG_IN (analog_passthrough),
         .valid     (adc_raw_valid),
-        .result    (adc_result)
+        .result    (adc_result),
+        .aux       ({pll_reg[9:8], pll_reg[10], pll_reg[3:2], pll_reg[0]})
     );
 `else
     sar_adc_2nd #(

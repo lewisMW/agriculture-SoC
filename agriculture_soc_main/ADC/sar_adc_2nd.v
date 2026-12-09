@@ -444,6 +444,14 @@ module sar_adc_2nd #(
     end
     assign aux_pend[0] = inst_act[0] & ((afe0_selz ^ afe0_zero) | ~(afe0_selp ^ afe0_zero)
                                          | (afe0_lift != aux[2:1]));
+    `ifdef SAR_AMS
+    // (the mixed-signal flow binds the macros to SPICE: their control pins take
+    // module-level nets, not a reg or a net declared in a generate block; simulation only)
+    wire       afe0_samplep_m = afe0_samplep, afe0_samplez_m = afe0_samplez;
+    wire [1:0] afe0_lift_m = afe0_lift;
+    wire       afe1_samplep_m, afe1_samplez_m;   // driven in converter 1's block
+    wire [1:0] afe1_lift_m;
+    `endif
 `ifdef SAR_ADC_2ND_MIRROR_0
     sar_macro_zg2_r u_afe (
 `else
@@ -457,9 +465,15 @@ module sar_adc_2nd #(
         .vp        (vinp[0]),            // pair 0
         .vn        (vinn[0]),
         .sample    (inst_sample[0]),
+    `ifdef SAR_AMS
+        .samplep   (afe0_samplep_m),
+        .samplez   (afe0_samplez_m),
+        .lift      (afe0_lift_m),
+    `else
         .samplep   (afe0_samplep),
         .samplez   (afe0_samplez),
         .lift      (afe0_lift),
+    `endif
         .clk       (inst_clkc[0]),
         .ctlp      (inst_ctlp[7:0]),
         .ctln      (inst_ctln[7:0]),
@@ -548,6 +562,11 @@ module sar_adc_2nd #(
             end
             assign aux_pend[1] = inst_act[1] & ((afe1_selz ^ afe1_zero) | ~(afe1_selp ^ afe1_zero)
                                                  | (afe1_lift != aux[5:4]));
+            `ifdef SAR_AMS
+            assign afe1_samplep_m = afe1_samplep;   // the module-level nets of the mixed-signal flow
+            assign afe1_samplez_m = afe1_samplez;
+            assign afe1_lift_m = afe1_lift;
+            `endif
 `ifdef SAR_ADC_2ND_MIRROR_1
             sar_macro_zg2_r u_afe (
 `else
@@ -561,9 +580,15 @@ module sar_adc_2nd #(
                 .vp        (vinp[1]),            // pair 1: a pair of its own
                 .vn        (vinn[1]),
                 .sample    (inst_sample[1]),
+            `ifdef SAR_AMS
+                .samplep   (afe1_samplep_m),
+                .samplez   (afe1_samplez_m),
+                .lift      (afe1_lift_m),
+            `else
                 .samplep   (afe1_samplep),
                 .samplez   (afe1_samplez),
                 .lift      (afe1_lift),
+            `endif
                 .clk       (inst_clkc[1]),
                 .ctlp      (inst_ctlp[15:8]),
                 .ctln      (inst_ctln[15:8]),
