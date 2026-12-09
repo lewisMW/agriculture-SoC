@@ -24,12 +24,17 @@ package apb_uvm_pkg;
         // SETUP is driven on the edge this transfer completes). Only set by
         // apb_base_seq::burst, which supplies the next item in zero time.
         bit                           b2b;
+        // byte-lane strobes of a write and the protection type (not randomised: the helpers set them)
+        bit [3:0]                     strb = 4'hF;
+        bit [2:0]                     prot = 3'b000;
+        // a misaligned address (addr[1:0] != 0) only when the sequence asks for one
+        bit                           misaligned_ok = 0;
         // response
         bit [31:0]   rdata;
         bit          slverr;
         int unsigned waits;
 
-        constraint c_word   { addr[1:0] == 2'b00; }
+        constraint c_word   { !misaligned_ok -> addr[1:0] == 2'b00; }
         // A plain range, not `dist`: in Verilator 5.052 this dist combined with
         // an inline `idle_cycles == x` (as the wr/rd helpers do) is reported
         // unsatisfiable even when x is inside the distribution.
@@ -39,9 +44,9 @@ package apb_uvm_pkg;
         function new(string name = "apb_item"); super.new(name); endfunction
 
         function string convert2string();
-            return $sformatf("%s addr=0x%03h %s=0x%08h waits=%0d slverr=%0b",
+            return $sformatf("%s addr=0x%03h %s=0x%08h strb=%h prot=%0d waits=%0d slverr=%0b",
                              write ? "WR" : "RD", addr, write ? "wdata" : "rdata",
-                             write ? wdata : rdata, waits, slverr);
+                             write ? wdata : rdata, strb, prot, waits, slverr);
         endfunction
     endclass
 
@@ -61,7 +66,7 @@ package apb_uvm_pkg;
         task run_phase(uvm_phase phase);
             bit chained = 0;
             vif.PSEL <= 0; vif.PENABLE <= 0; vif.PWRITE <= 0;
-            vif.PADDR <= '0; vif.PWDATA <= '0;
+            vif.PADDR <= '0; vif.PWDATA <= '0; vif.PSTRB <= 4'hF; vif.PPROT <= 3'b000;
             forever begin
                 seq_item_port.get_next_item(req);
                 if (!vif.PRESETn) chained = 0;
@@ -87,6 +92,8 @@ package apb_uvm_pkg;
             vif.PWRITE  <= t.write;
             vif.PADDR   <= t.addr;
             vif.PWDATA  <= t.write ? t.wdata : 32'h0;
+            vif.PSTRB   <= t.write ? t.strb : 4'h0;     // APB: PSTRB is 0 on a read
+            vif.PPROT   <= t.prot;
             // ACCESS
             @(posedge vif.PCLK);
             vif.PENABLE <= 1;
@@ -131,6 +138,8 @@ package apb_uvm_pkg;
                         t.addr   = vif.PADDR;
                         t.write  = vif.PWRITE;
                         t.wdata  = vif.PWDATA;
+                        t.strb   = vif.PSTRB;
+                        t.prot   = vif.PPROT;
                         t.rdata  = vif.PRDATA;
                         t.slverr = vif.PSLVERR;
                         t.waits  = waits;
@@ -169,6 +178,26 @@ package apb_uvm_pkg;
             if (!t.randomize() with { addr == local::addr; write == 1; wdata == local::data; idle_cycles == local::idle; })
                 `uvm_fatal("RAND", "apb wr randomize failed")
             finish_item(t);
+        endtask
+
+        // a write with byte-lane strobes and a protection type; a read with a protection type; either at a
+        // misaligned address when misaligned is set
+        task wrs(bit [APB_ADDR_WIDTH-1:0] addr, bit [31:0] data, bit [3:0] strb, bit [2:0] prot = 0, bit misaligned = 0);
+            apb_item t = apb_item::type_id::create("wrs");
+            t.strb = strb; t.prot = prot; t.misaligned_ok = misaligned;
+            start_item(t);
+            if (!t.randomize() with { addr == local::addr; write == 1; wdata == local::data; idle_cycles == 0; })
+                `uvm_fatal("RAND", "apb wrs randomize failed")
+            finish_item(t);
+        endtask
+        task rdp(bit [APB_ADDR_WIDTH-1:0] addr, output bit [31:0] data, input bit [2:0] prot = 0, input bit misaligned = 0);
+            apb_item t = apb_item::type_id::create("rdp");
+            t.prot = prot; t.misaligned_ok = misaligned;
+            start_item(t);
+            if (!t.randomize() with { addr == local::addr; write == 0; idle_cycles == 0; })
+                `uvm_fatal("RAND", "apb rdp randomize failed")
+            finish_item(t);
+            data = t.rdata;
         endtask
 
         // Back-to-back burst: n transfers with no idle cycle between them
