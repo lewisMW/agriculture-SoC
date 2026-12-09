@@ -6,8 +6,13 @@ converted at that capture.
 The macros' behavioural model prints each conversion's code with +sar_macro_report
 ("sar_macro_model: <time> <instance> conversion <n> code 0x<cc>"; the instance is
 ...u_adc/u_afe for converter 0 and ...g_adc[<i>]... for the others). The active
-converters convert in lock step, so the conversions printed with one time stamp
-form one capture candidate. The firmware prints sample words as "sample 0x<8 hex>",
+converters convert in lock step, so the conversions of one peripheral printed
+within WINDOW_NS of the first of them form one capture candidate (at RTL they
+carry one time stamp; in a netlist with delays each converter's last clock edge
+arrives a little apart, a nanosecond or so, and an exact match of the stamps
+then split one capture into candidates none of which had every lane; conversions
+of one converter are microseconds apart, and a converter's second conversion
+always starts a new candidate). The firmware prints sample words as "sample 0x<8 hex>",
 "calibration sample 0x<8 hex>" or a "before:"/"after:" list (it may print them
 long after the capture, from a buffer). A word passes when some earlier capture
 candidate gives, for every converter that has converted at all in the run, its
@@ -43,6 +48,9 @@ WORD = re.compile(r'0x([0-9A-Fa-f]{8})\b')
 # the first peripheral's instance at the end of the key (RTL: "...sensor_wrapper."; a netlist's
 # flattened name: "..._sensor_wrapper_" or ".../sensor_wrapper/")
 FIRST = re.compile(r'sensor_wrapper[._/\\ ]*$')
+# conversions of one peripheral this close to a candidate's first one belong to it (well under the
+# converters' clock period, the shortest time between two conversions of one converter is many of them)
+WINDOW_NS = 50
 
 
 def conv_of(path):
@@ -55,8 +63,8 @@ def conv_of(path):
 
 
 def main(path):
-    caps = {}           # peripheral key -> capture candidates: {lane: code}, one per time stamp
-    cur = {}            # peripheral key -> (time, candidate)
+    caps = {}           # peripheral key -> capture candidates: {lane: code}, one per group of time stamps
+    cur = {}            # peripheral key -> (time of its first conversion, candidate)
     lanes = {}          # peripheral key -> lanes that have converted so far
     words = []          # (peripheral 1|2, calibration?, word, candidates so far per key, lanes so far per key)
     for line in open(path, errors='replace'):
@@ -67,7 +75,7 @@ def main(path):
                 continue
             key, i = c
             t = int(m.group(1))
-            if key not in cur or cur[key][0] != t:
+            if key not in cur or not 0 <= t - cur[key][0] <= WINDOW_NS or i in cur[key][1]:
                 cur[key] = (t, {})
                 caps.setdefault(key, []).append(cur[key][1])
             cur[key][1][i] = int(m.group(3), 16)
