@@ -113,7 +113,7 @@ ADC_DIVS  ?= 1 2 8 255
 ADC_NUMS  ?= 1 2 3 4
 X_SEEDS   ?= 1 2 3 4 5
 
-.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim lec equiv equiv-prep clean \
+.PHONY: all rand sva gap clo soak params adcdiv multi rob xsafe trim quiet quiet2nd lec equiv equiv-prep clean \
         check2nd second second-neg second-sva multi2nd equiv2nd lec2nd acc2nd \
         aux2nd aux2nd-src aux2nd-run aux2nd-neg aux2nd-model aux2nd-model-neg
 
@@ -160,6 +160,17 @@ rob:
 
 trim:
 	$(call tb_run,wrap_trim,sens_trim_tb,$(TRIM_FILES),$(RTC_INC) --assert,)
+
+# "Idle by the status bits" against "the converters have stopped" (sens_quiet_tb.sv): the second conversion
+# (calibration) the state machine's held enable starts runs on after status[3:2] reads 0. quiet: the first
+# peripheral at four converters; quiet2nd: the second peripheral as mk_2nd.py writes it (two converters).
+# Pass: "=== QUIET: ... 0 FAILED ===" / "=== QUIET[2nd]: ... 0 FAILED ===".
+QUIET_FILES = ./sens_quiet_tb.sv $(SENS_DUT)
+QUIET2_RTC  = $(if $(filter 1,$(SEC_RTC_FT)),$(AGRI)/RTC/rtc_control_2nd.v $(filter-out $(SENS_DUT),$(AGRI)/RTC/rtc_control.v))
+quiet:
+	$(call tb_run,wrap_quiet,sens_quiet_tb,$(QUIET_FILES),$(RTC_INC),)
+quiet2nd:
+	$(call tb_run,wrap_quiet2nd,sens_quiet_tb,$(QUIET_FILES) ./adc_apb_wrapper_2nd.v ../ADC/sar_adc_2nd.v $(QUIET2_RTC),$(RTC_INC) -DQUIET_2ND,)
 
 # ---- the second sensing peripheral ---------------------------------------------
 # Pass: "=== MK-2ND: 3 PASSED, 0 FAILED ===" (a step of "make verify": signoff.py, second_src).
