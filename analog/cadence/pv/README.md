@@ -1557,3 +1557,18 @@ another core): its comparator fill block is the box of every core cell that
 is not named `cdac_8b`; an array copy under another name widens that box over
 the whole strip right of the arrays, lift gates included. `sar_macro_zg2.il`
 treats every cell named `cdac_8b*` as an array.
+
+## `sar_macro_zg3`: `sar_macro_zg2` with a low-threshold comparator input pair (9 Dec 2026, an option)
+
+`sar_macro_zg3` is `sar_macro_zg2` with ONE change, the comparator's input pair on the PDK's `nfet_01v8_lvt`
+(`ASIC_ours/macros/sar_macro_zg3/README.md`: the trade against `sar_macro_zg2`, the proofs). No cell of the
+analog team and no existing cell or generator of ours is edited (`export_macro.py` gets one table line).
+
+| Cell | What | Made by |
+|---|---|---|
+| `comparator_binl` | a COPY of `comparator_bin` (layout, schematic, symbol) whose NM2 / NM3 (gates `vn` / `vp`, W 1 um L 0.3 um) are re-mastered to `sky130_fd_pr_main/nfet_01v8_lvt` at the same place, orientation and parameters; the pcell differs from `nfet_01v8`'s by its lvtn rectangle only (0.18 um round the diffusion, 0.365 um from the neighbouring standard gates) | `macro/sar_macro_zg3.il` (`R2_NEG=1`: the scratch control `comparator_binlx`, lvt in the layout only) |
+| `sar_zg3` | a COPY of `sar_zg2` with `I2` re-pointed to `comparator_binl` (17 connections kept) | the same |
+| `sar_macro_zg3`, `sar_macro_zg3_r` | COPIES of `sar_macro_zg2` / `_r` with the core `XCORE` re-pointed to `sar_zg3` (36 connections kept) | the same |
+
+The copies keep every other shape and instance of the zg2 cells as committed: the flattened XOR of the GDS
+against `sar_macro_zg2`'s is the lvtn layer at the pair alone. Regenerate after `sar_macro_zg2`; LVS as for it.

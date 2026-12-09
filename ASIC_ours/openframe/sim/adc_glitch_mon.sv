@@ -227,6 +227,117 @@ module adc_glitch_mon (
     return (t > 1.0e17 || t < 0) ? "-" : $sformatf("%.3f", t);
   endfunction
 
+  // ---------------- per conversion (+glitch_conv_log; off by default, so other runs print what they did) -------
+  // One line per conversion, printed when the next sampling begins (and at the end for the last), from this
+  // monitor's own time stamps (sim/run_adc_clkdiv.sh reads them): the sampling's length (sample high); the
+  // comparator clock's pulses that rose while sample was high (the sampling phase: the logic clocks the
+  // comparator there at the sampling's half period); those that rose after it fell (the conversion's trials),
+  // their high widths without the last one, and the last one apart (a setting written as soon as the converter
+  // is idle can end that pulse early); the low widths of the conversion. The peripheral: "1st", or "2nd" for an
+  // instance path with sensor2. Also per conversion: the shortest clk high and low pulse of the whole record
+  // (sampling phase included), and for three classes of input, ctl (ctlp, ctln: the control words), sample, trim
+  // (trima, trimb): the changes, their least distance after the clk fall before them and before the clk rise after
+  // them (both in the low phase), and how many came while clk was high.
+  reg      conv_log = 1'b0;
+  string   periph;
+  integer  n_conv = 0, cv_sn = 0, cv_cn = 0;
+  realtime cv_start = -1.0, cv_sw = -1.0, cv_smin = 1.0e18, cv_smax = -1.0, cv_cmin = 1.0e18, cv_cmax = -1.0;
+  realtime cv_last = -1.0, cv_lmin = 1.0e18, cv_lmax = -1.0, cv_rise = -1.0, cv_fall = -1.0;
+  reg      cv_rise_s = 1'b0;                         // the pulse under way rose while sample was high
+  realtime cv_hmin = 1.0e18, cv_lomin = 1.0e18, cv_t_r = -1.0, cv_t_f = -1.0;
+  integer  cd_n [3], cd_hi [3];                       // classes: 0 ctl, 1 sample, 2 trim
+  realtime cd_af [3], cd_br [3], cd_lo [3];           // after fall (min), before rise (min), last change in the low phase
+  string   cd_name [3] = '{"ctl", "sample", "trim"};
+  function automatic void cd_clear();
+    for (int k = 0; k < 3; k++) begin cd_n[k] = 0; cd_hi[k] = 0; cd_af[k] = 1.0e18; cd_br[k] = 1.0e18; cd_lo[k] = -1.0; end
+    cv_hmin = 1.0e18; cv_lomin = 1.0e18;
+  endfunction
+  initial cd_clear();
+  function automatic string cd_text();
+    string t;
+    t = $sformatf("; shortest clk high %s low %s ns", ns(cv_hmin), ns(cv_lomin));
+    for (int k = 0; k < 3; k++)
+      t = {t, $sformatf("; %s %0d changes, after clk fall >= %s ns, before clk rise >= %s ns, while clk high %0d",
+                        cd_name[k], cd_n[k], ns(cd_af[k]), ns(cd_br[k]), cd_hi[k])};
+    return t;
+  endfunction
+  function automatic void cd_chg(input int k);       // an input of class k changed
+    realtime now;
+    now = $realtime;
+    if (!(conv_log && armed && cv_start >= 0)) return;
+    cd_n[k]++;
+    if (clk === 1'b1) cd_hi[k]++;
+    else if (clk === 1'b0) begin
+      if (cv_t_f >= 0 && now - cv_t_f < cd_af[k]) cd_af[k] = now - cv_t_f;
+      cd_lo[k] = now;
+    end
+  endfunction
+  initial begin
+    string s;
+    s = $sformatf("%m");
+    conv_log = $test$plusargs("glitch_conv_log");
+    periph = "1st";
+    for (int k = 0; k + 7 <= s.len(); k++) if (s.substr(k, k + 6) == "sensor2") periph = "2nd";
+  end
+  function automatic void conv_report();     // (a function: a final block may not enable a task)
+    if (conv_log && cv_start >= 0)
+      $display("GLITCH_MON: %s CONV %s %0d from %0.3f ns: sample high %s ns; sampling clk %0d pulses %s..%s ns; conversion clk %0d pulses %s..%s ns, the last %s ns; low %s..%s ns%s",
+               me, periph, n_conv, cv_start, ns(cv_sw), cv_sn, ns(cv_smin), ns(cv_smax), cv_cn,
+               ns(cv_cmin), ns(cv_cmax), ns(cv_last), ns(cv_lmin), ns(cv_lmax), cd_text());
+  endfunction
+  always @(sample) if (conv_log) begin
+    try_arm;                                          // (in whatever order the processes run)
+    if (armed)
+    if (sample === 1'b1) begin                        // a sampling begins: the previous conversion is complete
+      conv_report();
+      n_conv++;
+      cv_start = $realtime; cv_sw = -1.0; cv_sn = 0; cv_cn = 0;
+      cv_smin = 1.0e18; cv_smax = -1.0; cv_cmin = 1.0e18; cv_cmax = -1.0; cv_last = -1.0;
+      cv_lmin = 1.0e18; cv_lmax = -1.0;
+      cd_clear();
+      cd_chg(1);                                      // the sampling's start belongs to the new record
+    end else if (sample === 1'b0 && cv_start >= 0) begin
+      if (cv_sw < 0) cv_sw = $realtime - cv_start;
+      cd_chg(1);
+    end
+  end
+  always @(ctlp or ctln) cd_chg(0);
+  always @(trima or trimb) cd_chg(2);
+  always @(negedge clk) if (clk === 1'b0) cv_t_f = $realtime;   // every fall (the record's own pulses or not)
+  always @(clk) if (conv_log && armed && cv_start >= 0) begin
+    realtime w;
+    if (clk === 1'b1) begin
+      if (cv_t_f >= cv_start && $realtime - cv_t_f < cv_lomin) cv_lomin = $realtime - cv_t_f;
+      for (int k = 0; k < 3; k++) if (cd_lo[k] >= 0) begin
+        if ($realtime - cd_lo[k] < cd_br[k]) cd_br[k] = $realtime - cd_lo[k];
+        cd_lo[k] = -1.0;
+      end
+      cv_t_r = $realtime;
+      if (cv_fall >= cv_start && cv_sw >= 0 && !cv_rise_s) begin
+        if ($realtime - cv_fall < cv_lmin) cv_lmin = $realtime - cv_fall;
+        if ($realtime - cv_fall > cv_lmax) cv_lmax = $realtime - cv_fall;
+      end
+      cv_rise = $realtime;
+      cv_rise_s = (sample === 1'b1);
+    end else if (clk === 1'b0 && cv_rise >= cv_start) begin
+      w = $realtime - cv_rise;
+      if (w < cv_hmin) cv_hmin = w;
+      if (cv_rise_s) begin
+        cv_sn++;
+        if (w < cv_smin) cv_smin = w;
+        if (w > cv_smax) cv_smax = w;
+      end else begin
+        cv_cn++;
+        if (cv_last >= 0) begin                       // the previous pulse was not the last
+          if (cv_last < cv_cmin) cv_cmin = cv_last;
+          if (cv_last > cv_cmax) cv_cmax = cv_last;
+        end
+        cv_last = w;
+      end
+      cv_fall = $realtime;
+    end
+  end
+
   function automatic void report(input int ph);
     string s;
     $display("GLITCH_MON: ===== %s summary of phase %0d, ending at %0.3f ns =====", me, ph, $realtime);
@@ -254,7 +365,7 @@ module adc_glitch_mon (
                me, gname[g], runt_ns, n_dg[g], ns(dg_min[g]), ns(dg_min_at[g]));
   endfunction
 
-  final report(0);
+  final begin conv_report(); report(0); end
 endmodule
 
 // The two enables of a macro with the on-chip zero (see the header).
