@@ -208,9 +208,38 @@ proc of_view_slacks {side} {
 # instruction memory's data outputs (do_lo[...]: driven by the block itself over
 # 1.4 to 1.6 mm with no buffer), while the route stage had ended with none; the
 # sign-off stage did not look.
-proc of_max_transition {rpt} {
+# An antenna diode's pin is not counted (it is printed, in the report and on a log line):
+# sky130_fd_sc_hd__diode_2 is a junction with no input stage and no timing arc, and its
+# 1.5 ns is only the limit the library gives every input pin. It is counted after all
+# when any other load on its net is above 90 % of its own max_transition, so a slow net
+# still fails through its real receivers. (10 Dec: a build ended with one violation,
+# the diode that route_design put at the only receiver of the pad input gpio_in[27],
+# 2.65 mm from the pad: 2.197 ns at the diode against 1.5, at the receiver, a buf_8 1.6
+# um away, the same 2.197 ns against that pin's 5.0; the optimiser may not buffer
+# between an input port and a diode.)
+proc of_diode_exempt {{frac 0.9}} {
+    set ex {}
+    foreach p [get_db [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}] .pins -if {.base_name == DIODE}] {
+        set ok 1; set worst ""
+        foreach q [get_db [get_db $p .net] .loads] {
+            if {$q eq $p || [get_db $q .obj_type] ne "pin"} continue
+            if {[get_db $q .inst.base_cell.name] eq "sky130_fd_sc_hd__diode_2"} continue
+            set lim ""; catch {set lim [get_db $q .max_transition]}
+            if {![string is double -strict $lim] || $lim <= 0} continue
+            set sl 0.0
+            foreach a {slew_max_rise slew_max_fall} { set v ""; catch {set v [get_db $q .$a]}; if {[string is double -strict $v] && $v > $sl} { set sl $v } }
+            set r [expr {$sl / $lim}]
+            if {$worst eq "" || $r > [lindex $worst 0]} { set worst [list $r $sl $lim [get_db $q .inst.base_cell.name]] }
+            if {$r > $frac} { set ok 0 }
+        }
+        if {$ok} { dict set ex [get_db $p .name] $worst }
+    }
+    return $ex
+}
+proc of_max_transition {rpt {frac 0.9}} {
     set fh [open $rpt w]; close $fh
     set out {}; set all 0
+    set exempt [of_diode_exempt $frac]
     foreach v [get_db [get_db analysis_views -if {.is_setup}] .name] {
         set tmp $rpt.$v
         file delete -force $tmp
@@ -226,9 +255,20 @@ proc of_max_transition {rpt} {
             puts "timing_margins.tcl: max_transition in $v not checked: the view times no path"
             lappend out $v -1; set all -1; continue
         }
-        # one violation = one "<pin> <required> <actual> <slack> <view>" line, slack negative
-        set n [regexp -all -line {^\s*\S+\s+[-0-9.]+\s+[-0-9.]+\s+-[0-9.]+\s+\S+\s*$} $txt]
-        set fh [open $rpt a]; puts $fh "## view $v: $n pins over max_transition\n$txt"; close $fh
+        # one violation = one "<pin> <required> <actual> <slack> <view>" line, slack negative;
+        # an antenna diode's pin is not counted when of_diode_exempt clears it (above)
+        set n 0; set dl {}
+        foreach {line pin} [regexp -all -inline -line {^\s*(\S+)\s+[-0-9.]+\s+[-0-9.]+\s+-[0-9.]+\s+\S+\s*$} $txt] {
+            if {[dict exists $exempt $pin]} {
+                lassign [dict get $exempt $pin] _r _s _l _c
+                lappend dl [format "%s (%s; the net's other loads at most %.0f %% of their limit: %s at %s ns against %s)" $pin [string trim $line] [expr {100.0 * ($_r eq "" ? 0 : $_r)}] $_c $_s $_l]
+            } else { incr n }
+        }
+        set fh [open $rpt a]
+        puts $fh "## view $v: $n pins over max_transition[expr {[llength $dl] ? ", and [llength $dl] antenna-diode pin(s) not counted" : ""}]"
+        foreach d $dl { puts $fh "## not counted: antenna diode $d" }
+        puts $fh $txt; close $fh
+        if {[llength $dl]} { puts "timing_margins.tcl: max_transition in $v: [llength $dl] antenna-diode pin(s) not counted: [join $dl {; }]" }
         lappend out $v $n
         if {$all >= 0} { incr all $n }
     }
