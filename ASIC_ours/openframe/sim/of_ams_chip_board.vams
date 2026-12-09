@@ -51,9 +51,10 @@ module of_ams_chip_alias (a, b);
   analog V(a, b) <+ 0.0;
 endmodule
 
-module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1);
+module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, phase);
   inout  a12, a13, a15, a16, a17, vccd2, vssd2;
   input  zsw0, zsw1;
+  input  [3:0] phase;                      // a test fixture: the program's phase on P0[5:2] (header pins), for the scenario
   electrical a12, a13, a15, a16, a17, vccd2, vssd2;
   // RTL: the macros have no supply pins in RTL; their supplies are SPICE globals, joined here
   parameter integer RTL = 0;
@@ -81,6 +82,7 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1);
   real    eb [0:3], es [0:3], et0 [0:3];   // EMF base (V), slope (V/s), ramp start (s)
   integer er [0:3];                        // 1: the ramp term on
   integer lopen [0:3];                     // 1: the sensor's line is open (the sensor still says its EMF)
+  real    sa [0:3], sf [0:3], st0 [0:3];   // a sine on the EMF: amplitude (V), frequency (Hz), its time origin (s)
   real    ge [0:3], gt [0:3], gb [0:3];    // the sensor: EMF's own conductance, to the reference pin, to ground
   real    ga1 [0:3], ga9 [0:3];            // A1's series resistor, A9's resistor (as conductances)
   real    gtie [0:1];                      // A6: VINP's pin to VINN's pin of pair k (0 = not tied)
@@ -103,6 +105,10 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1);
   always @(zon0) begin gsw0 = zon0 ? 1.0 / RON : 1.0 / ROFF; $display("AMSC ZSW t=%0.1f pair 0 %s", $realtime, zon0 ? "closed" : "open"); end
   always @(zon1) begin gsw1 = zon1 ? 1.0 / RON : 1.0 / ROFF; $display("AMSC ZSW t=%0.1f pair 1 %s", $realtime, zon1 ? "closed" : "open"); end
   initial begin gsw0 = 1.0 / ROFF; gsw1 = 1.0 / ROFF; end
+  // the pins the board reads (the zero switches' controls, the phase pins): X or Z after 1 ms is an error
+  always @(zsw0 or zsw1 or phase)
+    if ($realtime > 1.0e6 && ((zsw0 !== 1'b0 && zsw0 !== 1'b1) || (zsw1 !== 1'b0 && zsw1 !== 1'b1) || (^phase === 1'bx)))
+      $display("AMSC ERROR t=%0.1f a pin the board reads is X or Z: P0[0] %b P0[1] %b P0[5:2] %b", $realtime, zsw0, zsw1, phase);
 
   // ------------------------------------------------------------------ the circuit
   analog begin
@@ -120,7 +126,8 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1);
     I(vrefp, a15) <+ V(vrefp, a15) / RPAD;
     // the four inputs
     for (j = 0; j < 4; j = j + 1) begin
-      V(e[j]) <+ transition(eb[j], 0, 1.0e-6) + er[j] * es[j] * ($abstime - et0[j]);
+      V(e[j]) <+ transition(eb[j], 0, 1.0e-6) + er[j] * es[j] * ($abstime - et0[j])
+                 + transition(sa[j], 0, 1.0e-6) * sin(2.0 * `M_PI * sf[j] * ($abstime - st0[j]));
       I(e[j], s[j])   <+ V(e[j], s[j]) * transition(ge[j] * (1 - lopen[j]), 0, 1.0e-6);
       I(vrefp, s[j])  <+ V(vrefp, s[j]) * transition(gt[j], 0, 1.0e-6);
       I(s[j], gnd)    <+ V(s[j]) * transition(gb[j], 0, 1.0e-6) + 1.0e-12 * V(s[j]);
@@ -160,7 +167,7 @@ module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1);
   function real voc (input integer kk);
     real emf, gs;
     begin
-      emf = eb[kk] + er[kk] * es[kk] * ($realtime * 1.0e-9 - et0[kk]);
+      emf = eb[kk] + er[kk] * es[kk] * ($realtime * 1.0e-9 - et0[kk]) + sa[kk] * $sin(2.0 * 3.141592653589793 * sf[kk] * ($realtime * 1.0e-9 - st0[kk]));
       gs  = ge[kk] + gt[kk] + gb[kk];
       voc = (gs > 0.0) ? (ge[kk] * emf + gt[kk] * V(vrefp)) / gs : 0.0;
     end

@@ -187,7 +187,10 @@ elif [ -n "${XIP_TEST:-}" ] && case " ${DEADMEM:-} " in *" imem_lo "*) true;; *)
     export FLASH=boot; INPLACE=1        # both programs in the flash, the instruction memory's lower block dead
     ROM_LINES="${ROM_LINES:-nanosoc OpenFrame boot|memory: BAD SUM|flash: in place}"
 else
-    export FLASH=boot
+    export FLASH="${BOARD_FLASH:-boot}"
+    # BOARD_FLASH=skip: the program preloaded and the host's skip word in the data memory, so that the ROM skips
+    # the flash: a shortened boot (the mixed-signal runs with the layout's delays, run_ams_chip.sh)
+    [ "${BOARD_FLASH:-}" = skip ] && ROM_LINES="${ROM_LINES:-nanosoc OpenFrame boot|flash: skipped, host|REMAP->IMEM0}"
     # a program for a chip whose data blocks do not work keeps its data and stack out of them
     case " ${DEADMEM:-} " in *" dmem "*|*" dlo "*|*" dhi "*)
         [ -z "${EXPECT_DEAD:-}" ] && export OF_LD="${OF_LD:-$SD/../sw/openframe_expram.ld}";;

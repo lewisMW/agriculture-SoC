@@ -21,6 +21,7 @@
 #      AMS_ERRPRESET, AMS_RELTOL  Spectre's error control (default conservative, its own reltol)
 #      AMS_TOL      the check's tolerance in LSB (default 1.0); AMS_GAIN the converters' gain error taken
 #                   out (default 0 for sch, 0.0146 for pex: BOARD.md U2)
+#      AMS_WALL     stop the simulation after this many seconds of wall time and check what it printed
 #      BOARD_LINES, TIMEOUT_NS, BOARD_SILENT_MS: as run_board_sim.sh (BOARD_LINES default: the program's
 #      sample lines + its other lines, given by AMS_LINES; default 5)
 # Exit: 0 when run_board_sim.sh passed and ams_chip_check.py passed; 1 otherwise; 2 nothing simulated.
@@ -52,6 +53,8 @@ A="$A $SD/of_ams_chip_board.vams $OUT/ams_chip_amsd.scs +define+OF_AMS_CHIP"
 A="$A -ieinfo -ieinfo_log $OUT/ams_chip_ieinfo.log"
 [ -n "${AMS_SWAP:-}" ] && A="$A +define+OF_AMS_CHIP_SWAP"
 [ "$MODE" = sdf ] && A="-nonotifier $A"
+# gate level: adc_glitch_mon.sv on every macro's pin nets (a SPICE cell takes no bind): ams_chip_glitch.sv
+[ "$M" = gl ] && A="$A $SD/adc_glitch_mon.sv $OUT/ams_chip_glitch.sv -top ams_chip_glitch"
 export XRUN_OPTS="$A ${AMS_XRUN_EXTRA:-}"
 export NO_GLITCH_MON=1
 export BOARD_LINES="${BOARD_LINES:-${AMS_LINES:-5}}"
@@ -65,20 +68,44 @@ if [ -d "$SD/ams_chip_sw/$TEST" ]; then
 fi
 
 echo "=== run_ams_chip: $TEST ($M${MODE:+, $MODE ${SDF_CORNER:-slow}}), macros ${AMS_MACROS:-sch} ${AMS_CORNER:-tt} ${AMS_TEMP:-27} C, scenario ${AMS_SCN:-plumb} ($(date '+%F %T'))"
-"$SD/run_board_sim.sh" "$NETDIR" "$RUN" "$TEST" $MODE > "$RUN/board_$TEST.ams.out" 2>&1
+# AMS_WALL=<s>: the simulation is stopped after that many seconds of wall time (its process group), so that
+# what it printed is still checked below (a run segment that has to fit a time limit)
+set -m
+"$SD/run_board_sim.sh" "$NETDIR" "$RUN" "$TEST" $MODE > "$RUN/board_$TEST.ams.out" 2>&1 &
+BP=$!
+set +m
+if [ -n "${AMS_WALL:-}" ]; then
+    ( sleep "$AMS_WALL"; kill -0 $BP 2> /dev/null && { echo "run_ams_chip: AMS_WALL $AMS_WALL s reached: stopping the simulation (process group $BP)"; kill -TERM -- -$BP; } ) &
+    WD=$!
+fi
+wait $BP
 BRC=$?
+[ -n "${WD:-}" ] && kill $WD 2> /dev/null
 # run_board_sim.sh's own lines that are ours (its verdict, the ROM's and the program's lines)
-grep -a -E "^RESULT|^=== board mode|^\[BOARD\] (UART2|end|ERROR)|^\[OPENFRAME\] (ERROR|pad configuration)|BOARD VALUES|^    (make exit|ERROR)" "$RUN/board_$TEST.ams.out" | head -60
+grep -a -E "^RESULT|^=== board mode|^\[BOARD\] (UART2|end|ERROR)|^\[OPENFRAME\] (ERROR|pad configuration)|BOARD VALUES|^    (make exit|ERROR|SDF path delays|timing violations reported)" "$RUN/board_$TEST.ams.out" | head -60
 RL="$OUT/logs/run_$TEST.log"
 [ -f "$RL" ] || { echo "run_ams_chip: no run log"; exit 2; }
 # our own lines only: the monitor, the board's serial port, the simulator's analog summary
 # (an AMS run's progress dots can come first on a line: taken off before matching)
 sed -E 's/^[. 0-9]*(AMSC |\[BOARD\] )/\1/' "$RL" | grep -a -E "^AMSC |^\[BOARD\] UART2|^\[BOARD\] end|spectre completes with|Simulation (stopped|complete)" > "$RUN/ams_chip_$TEST.txt"
 grep -a -A6 "Circuit inventory" "$RL" | grep -a -o -E "(bsim4|capacitor|resistor|vsource|diode) +[0-9]+" | tr -s ' ' | paste -sd, - | sed 's/^/inventory: /' >> "$RUN/ams_chip_$TEST.txt"
+# the simulator's timing checks (runs with delays): how many, and in which part, by count only
+if [ "$MODE" = sdf ]; then
+    grep -a -A3 "Warning!  Timing violation" "$RL" | grep -a -o "Scope: [^ ]*" | awk '{s=$2; c="other logic";
+        if (s ~ /sensor_wrapper|u_adc/) c="the sensing peripheral"; else if (s ~ /region_imem|region_dmem|expram|DFFRAM|u_ram/) c="the memory blocks";
+        else if (s ~ /hostio|ft1248|u_ss_cpu.*adp|stream|host/) c="the host link"; n[c]++} END {for (c in n) printf "timing checks: %d in %s\n", n[c], c}' | tee -a "$RUN/ams_chip_$TEST.txt"
+fi
+# the glitch monitor on the macros' pins (gate level)
+if [ "$M" = gl ]; then
+    sed -E 's/^[. 0-9]*GLITCH_MON:/GLITCH_MON:/' "$RL" | grep -a "^GLITCH_MON:" > "$RUN/glitch_$TEST.txt"
+    python3 "$SD/adc_glitch_check.py" "$RUN/glitch_$TEST.txt" > "$RUN/glitch_$TEST.verdict" 2>&1; GRC=$?
+    echo "glitch monitor (adc_glitch_check.py, exit $GRC): $(tail -1 "$RUN/glitch_$TEST.verdict")" | tee -a "$RUN/ams_chip_$TEST.txt"
+fi
 G="${AMS_GAIN:-}"; [ -z "$G" ] && { case "${AMS_MACROS:-sch}" in *pex*) G=0.0146;; *) G=0;; esac; }
 python3 "$SD/ams_chip_check.py" "$RUN/ams_chip_$TEST.txt" --tol "${AMS_TOL:-1.0}" --gain "$G" ${AMS_CHECK_ARGS:-} | tee "$RUN/ams_chip_$TEST.verdict"
 CRC=${PIPESTATUS[0]}
 echo "run_ams_chip: run_board_sim.sh exit $BRC, ams_chip_check.py exit $CRC"
 [ $BRC = 2 ] && exit 2
+[ "$M" = gl ] && [ "${GRC:-1}" != 0 ] && { echo "run_ams_chip: the glitch monitor counted a fault (above)"; exit 1; }
 [ $BRC = 0 ] && [ $CRC = 0 ] && exit 0
 exit 1

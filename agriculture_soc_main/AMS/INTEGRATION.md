@@ -1,5 +1,50 @@
 # Executive Summary
 
+**9 Dec 2026: the chip end to end, mixed-signal: a program from the board's flash, the converters at
+transistor level, sensors at the pads (`ASIC_ours/openframe/sim/run_ams_chip.sh`).** Every earlier bench here
+stops at the converter or runs a host-loaded program; this one runs the whole chain the board runs: the boot ROM
+copies the program from the SPI flash, the program starts the converters as `BOARD.md` F1 says and prints on
+UART2, and every code it prints is checked against the voltage its conversion sampled.
+
+- **How it is put together.** `run_ams_chip.sh` is `run_board_sim.sh` (the board run: flash boot, UART2 decoder,
+  the board's pins) in Xcelium's mixed-signal mode. The AMS options go in through `XRUN_OPTS` WITHOUT `-ams`
+  (that flag forces every file to Verilog-AMS and breaks the `.sv` sources; with `.vams` sources, an analog
+  control file and connect rules, xrun runs AMS and keeps SystemVerilog). The macros are bound to their Spectre
+  netlists (schematic: `spice/`; extracted: the layout's, given by `AMS_CHIP_PEX_DIR`). At RTL the macros have
+  no supply pins: `ams_chip_prep.py` wraps each netlist so its supplies are SPICE globals, joined to the board's
+  `vccd2` and pad 15's core node by a tap; and the wrapper's four `assign`s from the analog pads are replaced, in
+  a generated copy, by 0-V aliases (`of_ams_chip_alias`): an assign is a digital driver and would carry logic,
+  not a voltage. At gate level the netlist's own connections are used: `vp`/`vn` on `analog_io[16/17/12/13]`,
+  `vref` on `analog_io[15]`, `vdda`/`vssa` on `vccd2`/`vssd2`. The elaborator's connect-module report
+  (`-ieinfo`) shows none on the analog path at gate level (RTL: one on pad 15's unused port, 0.18 uA).
+- **The board** (`of_ams_chip_board.vams`, in the frame model under `OF_AMS_CHIP`) on the core side of the
+  pads: the pads' 150 ohm, A1's series resistor and clamp diodes, A9's 10 kohm, A2's 100 nF, A3's reference
+  network, A5's VINN bias, A6's tie, A7's zero switch driven by the chip's own GPIO (P0[0], P0[1], a pull-down
+  on the board), S1's vccd2; sensors as sources (a differential driver, single-ended sources of any resistance,
+  a ratiometric divider from the reference pin, ramps, steps, sines, an open line), scenarios in
+  `ams_chip_prep.py --list`. Its monitor prints each sampling instant's voltages (pads, pins, sensors,
+  reference) and each conversion's result word.
+- **The check** (`ams_chip_check.py`): each printed code is tied, digit for digit, to the first conversion of
+  a trigger (the one the FIFO keeps), in order; then |code + 0.5 - ideal| <= 1 LSB against the pads
+  (the chip) and against the sensors (the board), the extraction's gain (U2) taken out.
+- **Results, 9 Dec (build 7's tree, tt 27 C; each run a board run from the flash):** RTL with schematic
+  macros, two differential drivers and a step: 12 codes within 0.29 LSB of their pads; RTL, the documented
+  sequence (calibration through the zero switches by GPIO, the second calibration waited out, the zero, RTC
+  polling) with a ramping 10 kohm sensor and a stepped ratiometric divider: trims 15/15, zero 128/128, 14 codes
+  within 0.61 LSB of their sensors, the ramp's codes monotonic; the routed netlist at unit delay with schematic
+  macros: the same 12 codes; the routed netlist with ALL FOUR macros EXTRACTED: 12 codes within 0.45 LSB with
+  U2's gain taken out. Spectre X (`-spectre_args +preset=cx`) gives the extracted macros' codes of APS digit for
+  digit, about four times faster.
+- **Cost (9 Dec, a loaded machine):** RTL about 1 to 1.5 s of wall time a simulated ms plus about 20 s a
+  trigger of four schematic macros (a calibration, 66 us held, about 2 min); the routed netlist at unit delay
+  about 5 s a ms; extracted macros 6 to 8 min a conversion of four with APS; the routed netlist with its SDF
+  and the memories as gate netlists about 6 min a simulated ms. Save and restart work for these runs
+  (`save -simulation`, `xrun -r`): a long run is continued from snapshot to snapshot.
+- **Not applied, and why:** the SDF's interconnect delays into the macros' pins (the pins are SPICE ports):
+  at most 0.23 ns (trimb), 0.21 ns (sample), 0.11 ns (ctln); `sim/ams_chip_net.py` puts them back as
+  continuous-assignment delays in a copy of the netlist.
+
+
 **9 Dec 2026: the second sensing peripheral's logic with its real macros
 (`sar_macro_zg2`) at transistor level.** Until now the macro had been proven
 in Spectre with a controller model in place of the logic, and the logic with a

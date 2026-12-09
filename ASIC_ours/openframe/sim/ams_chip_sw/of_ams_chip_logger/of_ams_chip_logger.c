@@ -38,6 +38,7 @@
  *   OFAC_PRESCALE    rtc_prescale (default 5000: an RTC "second" is 1 ms at 10 MHz; simulation only)
  *   OFAC_PERIOD      RTC seconds between samples (default 15)
  *   OFAC_N           samples printed (default 6)
+ *   OFAC_TINY        no first line (a shorter program and run: the runs with the layout's delays)
  *   OFAC_RESTORE_B   (with OFAC_CAL 0) BOARD.md C4's other way: the calibration's codes stored once (trimb, a byte a
  *                    converter, e.g. 0x0F0F0F0F) restored through the override at boot: adc_trima_ovr = 31 - code,
  *                    adc_trimb_ovr = code, then the converters' bits in adc_trim_ovr (0x138-0x140)
@@ -101,6 +102,18 @@
 
 static uint32_t fails;
 
+/* a decimal number without a division (the C library's would add about 270 bytes to the image, and every byte of
+ * the image is 42 us of the boot ROM's copy from the flash: simulation time at gate level) */
+static void put_dec(uint32_t v)
+{
+    static const uint32_t p10[5] = {10000u, 1000u, 100u, 10u, 1u};
+    uint32_t i, d, lead = 1;
+    for (i = 0; i < 5u; i++) {
+        for (d = 0; v >= p10[i]; d++) v -= p10[i];
+        if (d || !lead || i == 4u) { board_uart_putc((char)('0' + d)); lead = 0; }
+    }
+}
+
 /* status bits [3:2] = 0, then the converters' second conversion (cal 0) or calibration (cal 1) waited out:
  * sw/README.md's adc_wait_stopped() for build 7 (the bound in status reads, each at least 2 PCLK cycles) */
 static void adc_wait_stopped(int cal)
@@ -134,8 +147,8 @@ static void put_lanes(uint32_t v)
     uint32_t i;
     for (i = 0; i < 4u; i++) {
         if (!(OFAC_MASK & (1u << i))) continue;
-        board_uart_puts(" c"); board_uart_dec(i); board_uart_putc('=');
-        board_uart_dec((v >> (8u * i)) & 0xFFu);
+        board_uart_puts(" c"); put_dec(i); board_uart_putc('=');
+        put_dec((v >> (8u * i)) & 0xFFu);
     }
 }
 
@@ -152,13 +165,15 @@ int main(void)
     board_uart_init();
     zsw(0);
     CMSDK_GPIO0->OUTENABLESET = ZSW_PINS;
+#ifndef OFAC_TINY
     board_uart_puts("ams_chip: mask "); board_uart_hex(OFAC_MASK);
-    board_uart_puts(" cal "); board_uart_dec(OFAC_CAL);
-    board_uart_puts(" clkdiv "); board_uart_dec(OFAC_CLKDIV);
-    board_uart_puts(" samplediv "); board_uart_dec(OFAC_SAMPLEDIV);
-    board_uart_puts(" period "); board_uart_dec(OFAC_PERIOD);
-    board_uart_puts(" early "); board_uart_dec(OFAC_EARLY_OPEN);
+    board_uart_puts(" cal "); put_dec(OFAC_CAL);
+    board_uart_puts(" clkdiv "); put_dec(OFAC_CLKDIV);
+    board_uart_puts(" samplediv "); put_dec(OFAC_SAMPLEDIV);
+    board_uart_puts(" period "); put_dec(OFAC_PERIOD);
+    board_uart_puts(" early "); put_dec(OFAC_EARLY_OPEN);
     board_uart_putc('\n');
+#endif
 
     /* F1: polling off, the ADC idle, the converters in use, the FIFO empty, the dividers */
     REG(R_RTCCTRL) = 0u;
@@ -194,7 +209,7 @@ int main(void)
     board_uart_puts("trim a "); board_uart_hex(a); board_uart_puts(" b "); board_uart_hex(b);
     for (i = 0; i < 4u; i++)
         if ((OFAC_MASK & (1u << i)) && (((b >> (8u * i)) & 0x1Fu) == 0u || ((b >> (8u * i)) & 0x1Fu) == 31u)) {
-            board_uart_puts(" END-STOP c"); board_uart_dec(i); fails++;
+            board_uart_puts(" END-STOP c"); put_dec(i); fails++;
         }
     board_uart_putc('\n');
     REG(R_TRIGGER) = 1u;
@@ -210,10 +225,10 @@ int main(void)
     REG(R_RTCCTRL)  = 1u;
     for (k = 0; k < OFAC_N; k++) {
         if (!take(&v)) break;
-        board_uart_putc('s'); board_uart_dec(k); board_uart_puts(" t="); board_uart_dec(REG(R_TIME));
+        board_uart_putc('s'); put_dec(k); board_uart_puts(" t="); put_dec(REG(R_TIME));
         put_lanes(v); board_uart_putc('\n');
     }
     REG(R_RTCCTRL) = 0u;
-    board_uart_puts("ams_chip: end, "); board_uart_dec(fails); board_uart_puts(" faults\n");
+    board_uart_puts("ams_chip: end, "); put_dec(fails); board_uart_puts(" faults\n");
     for (;;) ;
 }

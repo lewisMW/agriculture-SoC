@@ -423,7 +423,8 @@ module nanosoc_chip_pads (
 `ifdef OF_AMS_CHIP
   // The board's analog side and its sensors (of_ams_chip_board.vams), on the core side of pads 12, 13,
   // 15, 16 and 17 (the pad's 150 ohm is in the board model), on vccd2/vssd2, and the zero switches on
-  // P0[0] and P0[1] as the board monitor (of_board_mon.sv) has those pins.
+  // P0[0] and P0[1] as the board monitor (of_board_mon.sv) has those pins; P0[5:2] tell a scenario the
+  // program's phase (a test fixture on header pins, ams_chip_sw/of_ams_chip_campaign).
   wire of_ams_vccd2, of_ams_vssd2;
 `ifdef OF_RTL_SIM
   localparam integer OF_AMS_RTL = 1;
@@ -432,10 +433,12 @@ module nanosoc_chip_pads (
 `endif
 `ifdef OF_AMS_CHIP_SWAP
   of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[12]), .a17(analog_io[13]), .a12(analog_io[16]),
-    .a13(analog_io[17]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]));
+    .a13(analog_io[17]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
+    .phase(P0[5:2]));
 `else
   of_ams_chip_board #(.RTL(OF_AMS_RTL)) u_ams_board (.a16(analog_io[16]), .a17(analog_io[17]), .a12(analog_io[12]),
-    .a13(analog_io[13]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]));
+    .a13(analog_io[13]), .a15(analog_io[15]), .vccd2(of_ams_vccd2), .vssd2(of_ams_vssd2), .zsw0(P0[0]), .zsw1(P0[1]),
+    .phase(P0[5:2]));
 `endif
 `endif
 
