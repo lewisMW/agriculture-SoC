@@ -478,7 +478,11 @@ if {[info exists ::env(OF_ADC_KEEPOUT_CLOCKED)]} { set ADC_KEEPOUT_CLOCKED $::en
 # 9.6) or 9.6 gives the second row the first row's 9.6 um, the layout before this
 # variable. postplace.tcl checks after placement that no cell stands inside the halo's
 # box of a second-row macro (adc_row2_halo_check, below).
-set ADC_ROW2_CELL_HALO 50.0
+# DEFAULT 9.6 (10 Dec, the project lead: no wider halo in the final build): the same placement halo as the
+# first row, i.e. the layout as it was before the switch existed. The placement trials of 9 Dec on one
+# netlist: 9.6 reproduces the build without the switch exactly; 30 um costs +0.5 % wire and a congestion
+# hotspot about twice as high, 50 um +1.3 % and about three times; neither was shown to buy a code.
+set ADC_ROW2_CELL_HALO 9.6
 if {[info exists ::env(OF_ADC_ROW2_CELL_HALO)]} { set ADC_ROW2_CELL_HALO $::env(OF_ADC_ROW2_CELL_HALO) }
 if {![string is double -strict $ADC_ROW2_CELL_HALO]} { error "floorplan.tcl: ADC_ROW2_CELL_HALO is '$ADC_ROW2_CELL_HALO', not a number of um" }
 if {$ADC_ROW2_CELL_HALO < 9.6} { set ADC_ROW2_CELL_HALO 9.6 }
