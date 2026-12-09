@@ -144,8 +144,30 @@ B_rob_TOP     = sens_rob_tb
 B_rob_SRC     = $(ROOT)/Wrapper/sens_rob_tb.sv $(SENS_DUT)
 B_rob_FLG     = $(RTC_INC)
 
+# ---- the newer benches, added to the merges: the multi-converter bench at the chip's four converters
+# (the ADC instance registers 0x11C-0x140, the instance resets, enables dropped during a capture), and the
+# acceptance bench (verif/acceptance/acc_tb.sv: every register, byte strobes, aliases, warm and power-on resets,
+# reset storms), one run per test as acceptance.sh runs it, at the chip's PADDR width and four converters
+B_multi_TOP   = sens_multi_adc_tb
+B_multi_SRC   = $(ROOT)/Wrapper/sens_multi_adc_tb.sv $(SENS_DUT)
+B_multi_COV   = $(WRAP_COV) $(SVA)
+B_multi_FLG   = $(RTC_INC) -GN=4
+B_multi_FFLG  = --assert
+B_acc_TOP     = acc_tb
+B_acc_SRC     = ../acceptance/acc_tb.sv $(SENS_DUT)
+# (no assertion binds: as acceptance.sh runs it; several of its tests force faults, e.g. bug_fix2 holds the
+# ADC's valid low to prove the conversion timeout, which sensing_assertions.sv's a_valid_all_enabled flags)
+B_acc_COV     = $(WRAP_COV)
+B_acc_FLG     = $(RTC_INC) -GAW=16 -GNADC=4
+# (acceptance.sh's ACC_TESTS, in its order)
+ACC_TESTS = regmap_reset regmap_rw strobes addr_alias poll_sequence alarm_change \
+            poll_enable manual fifo irq clock_regs calibration reset_sys reset_por \
+            rtc_time rtc_pl031 rtc_stall bug_rtc_npor bug_rtc_npor2 bug_rtc_rstrel \
+            bug_fix4 bug_fix2 bug_fsm_stale bug_fsm_stale2 bug_fix1 bug_fix3 bug_tmo_div \
+            bug_clk_strb bug_f5 bug_f6 bug_f8 bug_rtclr_fwd bug_f18 soak reset_storm
+
 FREE_BENCHES = fifo fsm adc adccal
-IP_BENCHES   = rtc rtcdir rtcclo wrapper wrapdir gap clo
+IP_BENCHES   = rtc rtcdir rtcclo wrapper wrapdir gap clo multi
 BENCHES      = $(FREE_BENCHES) $(IP_BENCHES)
 CODE_BENCHES = $(BENCHES) soak rob
 
@@ -154,7 +176,7 @@ CODE_BENCHES = $(BENCHES) soak rob
 SEEDS     ?= 3
 SEED_LIST  = $(shell seq 1 $(SEEDS))
 
-.PHONY: $(BENCHES) soak $(addprefix code_,$(CODE_BENCHES)) free all code report gate holes code_report clean
+.PHONY: $(BENCHES) soak acc $(addprefix code_,$(CODE_BENCHES)) free all code report gate holes code_report clean
 .NOTPARALLEL:
 
 # ---- functional (covergroups + SVA) -----------------------------------------
@@ -181,6 +203,14 @@ soak:
 	    test -s coverage_soak_$$s.dat || { echo "ERROR: soak seed $$s wrote no coverage file"; exit 1; }; \
 	done
 
+acc:
+	$(call func_build,acc)
+	@for t in $(ACC_TESTS); do \
+	    $(OBJ)/obj_acc/Vacc +test=$$t +verilator+coverage+file+coverage_acc_$$t.dat > run_acc_$$t.log 2>&1; \
+	    grep -E "^FAIL|TIMEOUT|%Error|Assertion|=== " run_acc_$$t.log | tail -5; \
+	    test -s coverage_acc_$$t.dat || { echo "ERROR: acc test $$t wrote no coverage file"; exit 1; }; \
+	done
+
 # ---- code coverage (line / branch / toggle; no covergroup models) -----------
 $(addprefix code_,$(CODE_BENCHES)): code_%:
 	@echo "===== CODE COVERAGE: $* ====="
@@ -201,6 +231,7 @@ free:
 all:
 	$(foreach b,$(BENCHES),$(MAKE) $(b) &&) true
 	$(MAKE) soak
+	$(MAKE) acc
 	$(MAKE) report
 
 code:

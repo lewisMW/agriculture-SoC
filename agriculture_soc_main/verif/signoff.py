@@ -99,6 +99,9 @@ STEPS = [
     ("soc_check",   "cm0",  "make check",              []),
     ("soc_reset",   "cm0",  "make reset_rand",         []),
     ("lint",        "cov",  "python3 verif/lint_check.py", []),
+    # the same lint at the chip's four converters, and on the second sensing peripheral (LINT_TARGET)
+    ("lint4",       "cov",  "LINT_TARGET=first4 python3 verif/lint_check.py", []),
+    ("lint2nd",     "cov",  "LINT_TARGET=second python3 verif/lint_check.py", []),
     ("sva_mut",     "cov",  "python3 verif/sva_mut/run_mutations.py", []),
     ("cov_func",    "cov",  "make -C verif/cov all && make -C verif/cov gate", []),
     ("cov_code",    "cov",  "make -C verif/cov code",  []),

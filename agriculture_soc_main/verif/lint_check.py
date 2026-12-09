@@ -29,6 +29,13 @@ else:
     print("lint_check: SENS_CFG must be present or ref2026, not %s" % CFG); sys.exit(2)
 GATED = {os.path.basename(WRAP), "rtc_control_2.v", os.path.basename(FSM), "fifo_apb_adc.v",
          "sar_adc.v", "sarlogic.v"}
+# LINT_TARGET: first (default: the first peripheral at the module's default of ONE converter, as always), first4
+# (the same at the chip's FOUR converters), second (the second sensing peripheral: adc_apb_wrapper_2nd with its
+# two converters, sar_adc_2nd, rtc_control_2nd and the first team's rtc_control core; no licensed RTC)
+TARGET = os.environ.get("LINT_TARGET", "first")
+if TARGET not in ("first", "first4", "second"):
+    print("lint_check: LINT_TARGET must be first, first4 or second, not %s" % TARGET); sys.exit(2)
+TOP = "adc_apb_wrapper_2nd" if TARGET == "second" else "adc_apb_wrapper_rev2"
 
 def short(path):
     return "sarlogic.v" if os.path.abspath(path) == os.path.abspath(SARLOGIC) else os.path.basename(path)
@@ -37,16 +44,26 @@ files = [WRAP, "RTC/rtc_control_2.v", "FIFO/fifo_apb_adc.v", FSM,
          "ADC/sar_adc.v", SARLOGIC,
          "ADC/sim/sar_macro_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
 extra = []
-if os.environ.get("STUB_RTC") == "1":
+if TARGET == "second":
+    files = ["Wrapper/adc_apb_wrapper_2nd.v", "RTC/rtc_control_2nd.v", "RTC/rtc_control.v", "FIFO/fifo_apb_adc.v",
+             "FSM/wrapper_control_2.v", "ADC/sar_adc_2nd.v", SARLOGIC,
+             "ADC/sim/sar_macro_model.v", "Dummy/dummy_amux.v", "Dummy/dummy_pll.v"]
+    GATED = {"adc_apb_wrapper_2nd.v", "rtc_control_2nd.v", "rtc_control.v", "wrapper_control_2.v", "fifo_apb_adc.v",
+             "sar_adc_2nd.v", "sarlogic.v"}
+    extra = ["-GNUM_ADC_INSTANCES=2"]
+elif TARGET == "first4":
+    extra = ["-GNUM_ADC_INSTANCES=4"]
+if TARGET != "second" and os.environ.get("STUB_RTC") == "1":
     sys.exit("lint_check: STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open")
-arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
-ip = os.path.join(arm, "PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source")
-if not os.path.isdir(ip):
-    print("lint_check: no PL031 at %s (set ARM_IP_LIBRARY_PATH)" % ip); sys.exit(2)
-files += sorted(glob.glob(os.path.join(ip, "*.v")))
-extra = ["-I" + ip]
+if TARGET != "second":
+    arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
+    ip = os.path.join(arm, "PL031/PL031-r1p3-00rel0/PL031-BU-00000-r1p3-00rel0/PL031_VC/rtc_pl031/verilog/rtl_source")
+    if not os.path.isdir(ip):
+        print("lint_check: no PL031 at %s (set ARM_IP_LIBRARY_PATH)" % ip); sys.exit(2)
+    files += sorted(glob.glob(os.path.join(ip, "*.v")))
+    extra += ["-I" + ip]
 
-cmd = ["verilator", "--lint-only", "-Wall", "-Wno-fatal", "--top-module", "adc_apb_wrapper_rev2"] + extra + files
+cmd = ["verilator", "--lint-only", "-Wall", "-Wno-fatal", "--top-module", TOP] + extra + files
 out = subprocess.run(cmd, cwd=AGRI, capture_output=True, text=True)
 text = out.stdout + out.stderr
 warns = []
@@ -80,8 +97,10 @@ for w in warns:
     else:
         info.append(w)
 
-print("===== LINT (verilator -Wall, top adc_apb_wrapper_rev2, %s, %s: %s %s) =====" % (
-    "real PL031", CFG, WRAP, FSM))
+print("===== LINT (verilator -Wall, top %s%s, %s, %s: %s %s) =====" % (
+    TOP, (" " + " ".join(x for x in extra if x.startswith("-G"))) if any(x.startswith("-G") for x in extra) else "",
+    "no licensed RTC" if TARGET == "second" else "real PL031", CFG,
+    "Wrapper/adc_apb_wrapper_2nd.v" if TARGET == "second" else WRAP, "FSM/wrapper_control_2.v" if TARGET == "second" else FSM))
 for e in errors: print("ERROR  " + e)
 for w in hole:   print("HOLE   %s:%d %s %s" % (w[0], w[1], w[2], w[4]))
 for i, w in waived: print("WAIVED %-5s %s:%d %s %s" % (i, w[0], w[1], w[2], w[3]))

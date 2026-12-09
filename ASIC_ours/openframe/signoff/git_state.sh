@@ -61,6 +61,10 @@
 #                                     simulation list top_qs.flist includes), no
 #                                     flow script reads them, and synthesis read
 #                                     none of them (8 Dec, 01_synth.log's read_hdl)
+#   nanosoc/system/verif/             the system's coverage code (the covergroups and
+#                                     binds the peripheral's coverage runs and benches
+#                                     load); no ASIC file list, flow stage or sign-off
+#                                     script names it (10 Dec, searched)
 # Anything else counts, on purpose: a file wrongly taken for an input costs a
 # rebuild, one wrongly left out would let a changed design pass for the built one.
 # Untracked files never count: every build leaves some, and a new source file
@@ -91,7 +95,8 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)agriculture_soc_main/Wrapper/equiv'
          ':(exclude)analog/cadence/pv'
          ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
-         ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS' )
+         ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS'
+         ':(exclude)nanosoc/system/verif' )
 
 new_enough () {   # is "$1" a git of version 2.5 or later?
     local v maj min
