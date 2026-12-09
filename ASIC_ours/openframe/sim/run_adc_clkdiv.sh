@@ -22,13 +22,15 @@
 # A chip with the second sensing peripheral (OF_ADC2ND=1, RTL; the runner then sets
 # BOARD=1 and the define, as run_adc2nd.sh): its divider is set to OTHER values than
 # the first's, (5, 9) against (16, 8), and each peripheral's clock must follow its own.
-# With delays (sdf): the program's short list, (4, 8) (16, 0) (5, 9) (2, 2) (the two
+# With delays (sdf): the program's short list, of_adc_clkdiv_short (the same program
+# with OF_ADC_CLKDIV_SHORT: build 7's run_gl_sim.sh passes no defines), (4, 8) (16, 0) (5, 9) (2, 2) (the two
 # longest, (32, 32) and (255, 255), are left to the runs without delays: a run with
 # delays simulates about 1 us of chip time a second), and the pulse widths judged
 # within TOL_NS = 2 ns (a routed clock's rise and fall delays differ); the checker
 # also reports per setting the shortest comparator-clock pulse and the least distance
 # of the control words, sample and the trims to the clock's edges (the monitor's
 # per-conversion fields).
+# CLKDIV_TEST=<program>: of_adc_clkdiv or of_adc_clkdiv_short in place of the default.
 # RUNT_NS=<ns>: the glitch monitor's runt limit (the control: above the fastest
 # setting's half period the run must FAIL on runts).
 # Exits 0 when the program passed, the lanes and the glitch monitor passed and the
@@ -40,14 +42,14 @@ NET="$1"; RD="$2"; shift 2
 if [ "$NET" = - ]; then export RTL=1; else unset RTL; fi
 export SMALL_SW=1
 export MAKE_ARGS="PROJ_SW_DIR=$(cd "$SD/../sw/testcodes" && pwd) ${MAKE_ARGS:-}"
-case " $* " in *" sdf "*) export SW_DEFS="${SW_DEFS:-} OF_ADC_CLKDIV_SHORT" TOL_NS="${TOL_NS:-2}";; esac
+T=${CLKDIV_TEST:-of_adc_clkdiv}; case " $* " in *" sdf "*) T=${CLKDIV_TEST:-of_adc_clkdiv_short}; export TOL_NS="${TOL_NS:-2}";; esac
 XO="+sar_macro_mode=2 +sar_macro_vdc=${VDC:-0.25} +glitch_conv_log"
 [ -n "${RUNT_NS:-}" ] && XO="$XO +glitch_runt_ns=$RUNT_NS"
 if [ "${OF_ADC2ND:-0}" = 1 ]; then export BOARD=1; XO="$XO +define+OF_HARDEN_ADC2ND"; fi
 case " $* " in *" sdf "*) export XRUN_OPTS="${XRUN_OPTS:--nonotifier} $XO";; *) export XRUN_OPTS="${XRUN_OPTS:-} $XO";; esac
-"$SD/run_gl_sim.sh" "$NET" "$RD" of_adc_clkdiv "$@"
+"$SD/run_gl_sim.sh" "$NET" "$RD" $T "$@"
 rc=$?
-RL="$(cd "$RD" 2>/dev/null && pwd)/of_adc_clkdiv/logs/run_of_adc_clkdiv.log"
+RL="$(cd "$RD" 2>/dev/null && pwd)/$T/logs/run_$T.log"
 [ -f "$RL" ] || { echo "    no run log: nothing ran"; exit 2; }
 PER=20; case " $* " in *" sdf "*) PER=$(( 2 * ${CLK_HALF_NS:-25} ));; *) [ -n "${CLK_HALF_NS:-}" ] && PER=$(( 2 * CLK_HALF_NS ));; esac
 grep -a -E "^(clkdiv |sample2? 0x)" "$RL" | sed 's/^/    fw: /'
