@@ -302,11 +302,14 @@ xsafe:
 	$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) --x-initial unique --x-assign unique \
 	    --Mdir $(OBJ)/obj_wrap_x --top adc_apb_wrapper_rev2_tb -o Vwrap_x $(DIR_FILES) > build_wrap_x.log 2>&1 \
 	    || { tail -30 build_wrap_x.log; false; }
-	@for s in $(X_SEEDS); do \
+	@nbad=0; for s in $(X_SEEDS); do \
 	    echo "--- xsafe seed $$s ---"; \
-	    $(OBJ)/obj_wrap_x/Vwrap_x +verilator+rand+reset+2 +verilator+seed+$$s | grep -E "FAIL|TIMEOUT|===" \
-	        | sed "s/=== WRAPPER:/=== WRAPPER-XSAFE[seed$$s]:/"; \
-	done
+	    $(OBJ)/obj_wrap_x/Vwrap_x +verilator+rand+reset+2 +verilator+seed+$$s > $(OBJ)/xsafe_seed$$s.log 2>&1; rc=$$?; \
+	    grep -E "FAIL|TIMEOUT|===" $(OBJ)/xsafe_seed$$s.log | sed "s/=== WRAPPER:/=== WRAPPER-XSAFE[seed$$s]:/"; \
+	    if [ $$rc -ne 0 ] || ! grep -q -E "^=== WRAPPER: [0-9]+ PASSED, 0 FAILED ===$$" $(OBJ)/xsafe_seed$$s.log; then \
+	        echo "xsafe seed $$s: FAILED (exit $$rc)"; nbad=$$((nbad + 1)); fi; \
+	done; \
+	[ $$nbad -eq 0 ] || { echo "xsafe: $$nbad of the seeds failed"; exit 1; }
 
 # ---- the two wrappers against each other ------------------------------------
 # adc_apb_wrapper_rev2.v (uut) and adc_apb_wrapper_rev1.v (uut_x; a copy with
