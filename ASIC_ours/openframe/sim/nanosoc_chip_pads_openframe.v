@@ -34,7 +34,8 @@
 //                 memory is reached through openframe_ff_preload.vh
 //                 (ffram_gl_preload.py: of_dep_<name>, of_peek_<name>,
 //                 of_aq_<name>, of_ffclk_<name>),
-//                 OF_EXPRAM_L and OF_EXPRAM_H (128 each);
+//                 OF_EXPRAM_L and OF_EXPRAM_H (128 each; 512 each, DFFRAM512x32,
+//                 when OF_EXPRAM_2K is defined: config.tcl's of_expram_2k);
 //   OF_MEM_COMPILER defined: blocks from the DFFRAM compiler (same file), OF_IMEM
 //                 (1024 words), OF_DMEM, OF_EXPRAM_L and OF_EXPRAM_H (512 each);
 //   otherwise:    the OpenRAM macro, OF_IMEM, OF_DMEM, OF_EXPRAM_L, OF_EXPRAM_H
@@ -86,6 +87,15 @@
 // =====================================================================
 `timescale 1ns/1ps
 `include "openframe_gl_paths.vh"
+// the expansion memories' words and, with OF_MEM_GATES, their SDF (OF_EXPRAM_2K: a
+// DFFRAM512x32 each in place of a DFFRAM128x32)
+`ifdef OF_EXPRAM_2K
+`define OF_EXPRAM_WORDS 512
+`define OF_SDF_EXPRAM `OF_SDF_512
+`else
+`define OF_EXPRAM_WORDS 128
+`define OF_SDF_EXPRAM `OF_SDF_128
+`endif
 
 // One frame pad, reduced to what the wrapper uses of sky130_fd_io gpiov2:
 // drive modes 000 (analog, output off), 001 (input only), 110 (strong
@@ -700,10 +710,10 @@ module nanosoc_chip_pads (
     $sdf_annotate(`OF_SDF_256, `OF_DMEM , , "sdf_dmem.log", "MAXIMUM");
 `endif
 `ifndef OF_EXPRAM_L_FLOPS
-    $sdf_annotate(`OF_SDF_128, `OF_EXPRAM_L , , "sdf_expram_l.log", "MAXIMUM");
+    $sdf_annotate(`OF_SDF_EXPRAM, `OF_EXPRAM_L , , "sdf_expram_l.log", "MAXIMUM");
 `endif
 `ifndef OF_EXPRAM_H_FLOPS
-    $sdf_annotate(`OF_SDF_128, `OF_EXPRAM_H , , "sdf_expram_h.log", "MAXIMUM");
+    $sdf_annotate(`OF_SDF_EXPRAM, `OF_EXPRAM_H , , "sdf_expram_h.log", "MAXIMUM");
 `endif
   end
 `endif
@@ -923,7 +933,7 @@ module nanosoc_chip_pads (
 `else
     for (k = 0; k < 256; k = k + 1) of_dep_OF_DMEM(k, 32'h0);
 `endif
-    for (k = 0; k < 128; k = k + 1) begin
+    for (k = 0; k < `OF_EXPRAM_WORDS; k = k + 1) begin
       of_dep_OF_EXPRAM_L(k, 32'h0);
       of_dep_OF_EXPRAM_H(k, 32'h0);
     end
@@ -946,7 +956,7 @@ module nanosoc_chip_pads (
 `endif
     end
 `endif
-    for (k = 0; k < 128; k = k + 1) begin
+    for (k = 0; k < `OF_EXPRAM_WORDS; k = k + 1) begin
       `OF_EXPRAM_L .m.RAM[k] = 32'h0;
       `OF_EXPRAM_H .m.RAM[k] = 32'h0;
     end

@@ -185,6 +185,10 @@
 #      (every memory flip-flops); without it the file's own values are
 #      simulated. A netlist has what it was built with: its blocks are found
 #      by name.
+#      OF_EXPRAM_2K=0|1 (RTL only): the expansion memories at 512 byte or 2 kbyte
+#      each for this run; without it config.tcl's of_expram_2k is simulated. A
+#      netlist has the blocks it was built with (DFFRAM512x32 in the expansion
+#      regions: 2 kbyte).
 #
 # The testbench is SoC Labs' nanosoc_tb_GATE.v, unchanged. The design under
 # test is the module in nanosoc_chip_pads_openframe.v: the gate netlist inside a
@@ -248,8 +252,15 @@ elif grep -q -E "^ *DFFRAM(512|256|128)x32 |g_(4k|1k|512)\\.u_ff[^ ]*RAM_reg\\[0
     }
     mem OF_IMEM_LO  DFFRAM512x32 'region_imem_0[^ ]*ram_lo' 'region_imem_0[^ ]*g_4k\.u_ff_lo' 512
     mem OF_IMEM_HI  DFFRAM512x32 'region_imem_0[^ ]*ram_hi' 'region_imem_0[^ ]*g_4k\.u_ff_hi' 512
-    mem OF_EXPRAM_L DFFRAM128x32 'region_expram_l'          'region_expram_l[^ ]*g_512\.u_ff'  128
-    mem OF_EXPRAM_H DFFRAM128x32 'region_expram_h'          'region_expram_h[^ ]*g_512\.u_ff'  128
+    # the expansion memories: a 512 byte block each, or its flip-flops; or a 2 kbyte
+    # block each (DFFRAM512x32 g_2k.u_ram: config.tcl's of_expram_2k)
+    if has DFFRAM512x32 'region_expram_l'; then
+        has DFFRAM512x32 'region_expram_h' || { echo "the netlist has a DFFRAM512x32 in expansion region L and none in H"; exit 2; }
+        PAIRS+=("OF_EXPRAM_L:DFFRAM512x32:region_expram_l" "OF_EXPRAM_H:DFFRAM512x32:region_expram_h"); X2K=1
+    else
+        mem OF_EXPRAM_L DFFRAM128x32 'region_expram_l'          'region_expram_l[^ ]*g_512\.u_ff'  128
+        mem OF_EXPRAM_H DFFRAM128x32 'region_expram_h'          'region_expram_h[^ ]*g_512\.u_ff'  128
+    fi
     # the data memory: one 256-word block; two of 128 words (OF_HARDEN_DMEM_128), or
     # only the lower one under 128 words of flip-flops; or all flip-flops. (Flip-flops
     # at the top of a memory that still has a block are not reached by the frame model.)
@@ -263,6 +274,17 @@ else
     PAIRS=("OF_IMEM:$SRAM:region_imem_0" "OF_DMEM:$SRAM:region_dmem_0" "OF_EXPRAM_L:$SRAM:region_expram_l" "OF_EXPRAM_H:$SRAM:region_expram_h")
 fi
 [ -f "$MEMMODEL" ] || { echo "no memory model $MEMMODEL"; exit 2; }
+# The expansion memories' size: an RTL run takes it from config.tcl's of_expram_2k, or
+# from OF_EXPRAM_2K=0|1 for this run; a netlist has the blocks it was built with (above).
+if [ -n "${RTL:-}" ]; then
+    X2K="${OF_EXPRAM_2K:-$(sed -n 's/^set of_expram_2k \([01]\)$/\1/p' "$SD/../Cadence/scripts/config.tcl" | head -1)}"
+    case "$X2K" in 0|1) ;; *) echo "the expansion memories' size: OF_EXPRAM_2K or config.tcl's of_expram_2k must be 0 or 1 (got '$X2K')"; exit 2;; esac
+else
+    [ -n "${OF_EXPRAM_2K:-}" ] && { echo "OF_EXPRAM_2K needs RTL=1 (a netlist has the memories it was built with)"; exit 2; }
+fi
+[ "${X2K:-0}" = 1 ] || X2K=0
+XAW=9; [ "$X2K" = 1 ] && XAW=11
+echo "    expansion memories: $([ "$X2K" = 1 ] && echo "2 kbyte each (DFFRAM512x32 g_2k.u_ram)" || echo "512 byte each")"
 # The second sensing peripheral (two converters of its own on pads 22/23 and
 # 10/11; the switch OF_HARDEN_ADC2ND): a netlist has it or not; an RTL run takes
 # it from config.tcl's adc_2nd, or from OF_ADC2ND=0|1 for this run.
@@ -381,6 +403,8 @@ fi
   # a memory that is flops in the netlist: no instance to name; the frame model
   # uses the tasks and wires of openframe_ff_preload.vh (written below)
   for t in ${FFMEM[@]+"${FFMEM[@]}"}; do printf '`define %s_FLOPS\n' "${t%%:*}"; done
+  # the expansion memories' size (the frame model's word counts and SDF for them)
+  [ "$X2K" = 1 ] && echo '`define OF_EXPRAM_2K'
   [ ${#FFMEM[@]} -gt 0 ] 2>/dev/null && echo '`define OF_FF_PRELOAD'
   # the ADC macros' models (the plain sar_macro is the model itself; sar_macro_hv,
   # the improved macros and the mirrored cells are wrappers around it, as u_core):
@@ -442,13 +466,15 @@ fi
           0:*)          echo "\`define OF_DMEM_LO $DM.u_ram_lo "; echo "\`define OF_DMEM_HI $DM.u_ram_hi ";;
           *) echo "OF_HARDEN_DMEM_FF: 0, 256, 512 or 1024" >&2; exit 2;;
       esac
-      case "$(hsw EXPRAM_FF)" in
-          0)   X=u_ram;;
-          512) X=u_ff; echo "\`define OF_EXPRAM_L_FF"; echo "\`define OF_EXPRAM_H_FF";;
+      case "$(hsw EXPRAM_FF):$X2K" in
+          0:0)   X=g_512.u_ram;;
+          512:0) X=g_512.u_ff; echo "\`define OF_EXPRAM_L_FF"; echo "\`define OF_EXPRAM_H_FF";;
+          0:1)   X=g_2k.u_ram;;
+          *:1) echo "OF_HARDEN_EXPRAM_FF must be 0 with 2 kbyte expansion memories (of_expram_2k 1: a DFFRAM512x32 each, no flip-flop variant)" >&2; exit 2;;
           *) echo "OF_HARDEN_EXPRAM_FF: 0 or 512" >&2; exit 2;;
       esac
-      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.g_512.$X "
-      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.g_512.$X "
+      echo "\`define OF_EXPRAM_L $S.u_ss_expansion.u_region_expram_l.u_expram_l.u_sram.$X "
+      echo "\`define OF_EXPRAM_H $S.u_ss_expansion.u_region_expram_h.u_expram_h.u_sram.$X "
   fi
 } > "$OPENFRAME_GL_RUN/openframe_gl_paths.vh" || exit 2
 if [ -n "${MEM_GATES:-}" ]; then
@@ -495,7 +521,7 @@ if [ -n "${RTL:-}" ]; then
     # (the ADC instances as the build has them: config.tcl's adc_instances)
     NADC=$(sed -n 's/^set adc_instances \([0-9]*\).*/\1/p' "$SD/../Cadence/scripts/config.tcl")
     [ -n "$NADC" ] || { echo "no adc_instances in Cadence/scripts/config.tcl"; exit 2; }
-    printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW 9\n`define OF_EXPRAM_H_AW 9\n`define OF_ADC_INSTANCES %s\n' "$NADC" > "$OPENFRAME_GL_RUN/of_mem_config.vh"
+    printf '`define OF_IMEM_AW 12\n`define OF_DMEM_AW 10\n`define OF_EXPRAM_L_AW %s\n`define OF_EXPRAM_H_AW %s\n`define OF_ADC_INSTANCES %s\n' "$XAW" "$XAW" "$NADC" > "$OPENFRAME_GL_RUN/of_mem_config.vh"
     # (as config.tcl writes it for the flow when adc_2nd is 1)
     [ "$A2ND" = 1 ] && echo '`define OF_HARDEN_ADC2ND' >> "$OPENFRAME_GL_RUN/of_mem_config.vh"
     ROMT=check; [ -n "${BOOTROM_UNCHECKED:-}" ] && ROMT=all

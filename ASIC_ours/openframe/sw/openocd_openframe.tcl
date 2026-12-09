@@ -33,9 +33,14 @@ proc of_rd {a} { return [lindex [read_memory $a 32 1] 0] }
 proc of_wr {a v} { write_memory $a 32 [list $v] }
 
 # ------------------------------------------------------------------------------------------- memories
+# The expansion memories' size: 2 kbyte each on a chip built with config.tcl's of_expram_2k 1 (the default here),
+# 512 bytes on one built without it: give -c "set OF_EXPRAM_SIZE 0x200" before -f for such a chip (each region
+# repeats its memory, so a 2 kbyte screen of a 512 byte memory fails its address pass).
+if {![info exists OF_EXPRAM_SIZE]} { set OF_EXPRAM_SIZE 0x800 }
 proc of_blocks {} {
-    return {{imem_lo 0x20000000 0x800} {imem_hi 0x20000800 0x800} {dmem 0x30000000 0x400}
-            {expram_l 0x80000000 0x200} {expram_h 0x90000000 0x200}}
+    global OF_EXPRAM_SIZE
+    return [list {imem_lo 0x20000000 0x800} {imem_hi 0x20000800 0x800} {dmem 0x30000000 0x400} \
+            [list expram_l 0x80000000 $OF_EXPRAM_SIZE] [list expram_h 0x90000000 $OF_EXPRAM_SIZE]]
 }
 
 # one march element over a block: for each word (up or down) read and compare with r (unless r is ""), then write w

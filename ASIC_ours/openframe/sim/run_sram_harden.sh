@@ -15,6 +15,11 @@
 #            imemff2048    AW 12  flip-flops for the lower half + one DFFRAM512x32
 #            imemff4096    AW 12  all flip-flops
 #            expramff512   AW  9  all flip-flops
+#            expram2k      AW 11  the 2 kbyte expansion memory (config.tcl's of_expram_2k 1:
+#                                 one DFFRAM512x32, g_2k.u_ram): the only arrangement of that
+#                                 width, so REF and DUT are the same wrapper and the test is the
+#                                 bench's own array model ("reference errors": every word written
+#                                 and read back, random traffic, the cycle after a write)
 #          add _en for flops with a write enable in place of the clock gates
 #          (OF_HARDEN_FF_CG 0), e.g. imemff4096_en.
 #          The cases with DFFRAM128x32 in the data memory are marked IDLE=differ
@@ -39,7 +44,9 @@
 #          report mismatches, and this script exits 0 only if it does.
 # Env: OPS=<n> random operations (default 20000), SEED=<n>,
 #      DUT_PARAMS / REF_PARAMS replace the case's parameter overrides,
-#      DFFRAM_ROOT (default ../ip/OL-DFFRAM),
+#      DFFRAM_ROOT (default ../ip/OL-DFFRAM), DFFRAM512_ROOT: the 512-word block's
+#      gate netlist from there (the released block, config.tcl's of_dffram512 release)
+#      in place of DFFRAM_ROOT's,
 #      WRAPPER=<file> another copy of the wrapper for both sides (a mutated one:
 #      does the bench see the change?),
 #      SIMULATOR=iverilog runs Icarus Verilog in place of xrun (slow: minutes).
@@ -66,7 +73,8 @@ case "$BASE" in
     expramff512)  AW=9;  DUT=", .OF_HARDEN_EXPRAM_FF(512)"
                   # (the flip-flops return 0 after an idle cycle as the 128-word block's NETLIST does; its source and its model hold)
                   [ "$MODEL" = gl ] || IDLE=differ;;
-    *) echo "case: dmem128 dmemff256 dmemff512 dmem128ff256 dmem128ff512 dmemff1024 imemff2048 imemff4096 expramff512 (each also with _en)"; exit 2;;
+    expram2k)     AW=11; DUT="$REF";;
+    *) echo "case: dmem128 dmemff256 dmemff512 dmem128ff256 dmem128ff512 dmemff1024 imemff2048 imemff4096 expramff512 (each also with _en), expram2k"; exit 2;;
 esac
 DUT="$DUT, .OF_HARDEN_FF_CG($CGV)"
 DUT="${DUT_PARAMS-$DUT}"; REF="${REF_PARAMS-$REF}"
@@ -80,7 +88,10 @@ SRC=(); DEFS=(+define+FUNCTIONAL "+define+UNIT_DELAY=#1")
 case "$MODEL" in
     gl)  # the netlists' modules renamed <block>_gl (copies, removed after the run)
          for n in 128 256 512; do
-             f="$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"; [ -f "$f" ] || { echo "no $f (../fetch_dffram.sh --sim)"; exit 2; }
+             f="$DFFRAM_DIR/hdl/gl/DFFRAM${n}x32.v"
+             [ "$n" = 512 ] && [ -n "${DFFRAM512_ROOT:-}" ] && f="$DFFRAM512_ROOT/hdl/gl/DFFRAM512x32.v"
+             [ -f "$f" ] || { echo "no $f (../fetch_dffram.sh --sim)"; exit 2; }
+             echo "    DFFRAM${n}x32: $f"
              sed "1,3s/^module DFFRAM${n}x32 /module DFFRAM${n}x32_gl /" "$f" > "gl_DFFRAM${n}x32.v"
              grep -q "^module DFFRAM${n}x32_gl " "gl_DFFRAM${n}x32.v" || { echo "could not rename the module of $f"; exit 2; }
              SRC+=("$W/gl_DFFRAM${n}x32.v")

@@ -102,7 +102,16 @@ if {$of_mem eq "prebuilt"} {
     #                       lower so that the channel between the two rows (their top
     #                       pins, the expansion pair's bottom pins) is as wide as the
     #                       one the 1 kbyte block left; or none
-    #   expansion memories  a 512 byte block each, or none
+    #   expansion memories  a 512 byte block each, or none; or a 2 kbyte block each
+    #                       (config.tcl's of_expram_2k: DFFRAM512x32 g_2k.u_ram), in a
+    #                       column of their own right of the logic channel, built as the
+    #                       instruction memory's is: the same 140 um channel between the
+    #                       two (the lower block's top pins, the upper one's bottom pins),
+    #                       the lower block 100.6 um above the core's bottom edge, the
+    #                       upper one's halo 223 um below the second ADC row's keep-out
+    #                       box (y 2557); they take the places of the data memory's
+    #                       blocks and of the 512 byte pair (a netlist with both stops at
+    #                       the overlap check below)
     set col_1 190.0
     set col_2 1789.0
     set col_3 [expr {$col_2 + 551.115 + 110.0}]
@@ -114,7 +123,9 @@ if {$of_mem eq "prebuilt"} {
         DFFRAM128x32 *dmem*ram_lo*      $col_2   1072.0 \
         DFFRAM128x32 *dmem*ram_hi*      $col_3   1072.0 \
         DFFRAM128x32 *expram_h*         $col_2   1760.0 \
-        DFFRAM128x32 *expram_l*         $col_3   1760.0]
+        DFFRAM128x32 *expram_l*         $col_3   1760.0 \
+        DFFRAM512x32 *expram_h*         $col_2   1302.88 \
+        DFFRAM512x32 *expram_l*         $col_2   141.44]
     set of_mem_place {}
     set _have {}
     set _absent {}

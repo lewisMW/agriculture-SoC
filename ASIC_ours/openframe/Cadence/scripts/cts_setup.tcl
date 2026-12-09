@@ -54,10 +54,23 @@ set_db opt_hold_target_slack 0.10
 ### figures, 0 leaves the pins as ordinary sinks.
 set _pid_scale 1.0
 if {[info exists ::env(OF_MEM_PID_SCALE)]} { set _pid_scale $::env(OF_MEM_PID_SCALE) }
+### The 2 kbyte expansion memories (config.tcl's of_expram_2k 1: a DFFRAM512x32 in each
+### expansion region) are 512-word blocks in a column of their own, whose address pins
+### (the block's top right corner) are about 1 mm further from the processor than the
+### instruction blocks' are; their address and enable paths are half-cycle paths like
+### the instruction blocks'. They keep the clock the 512 byte blocks they replace had:
+### 2.6 ns of advance in place of the cell's 3.0 (0.4 ns more for those paths, taken
+### from the hold margin at their inputs, which the hold repair restores where needed).
+### OF_EXPRAM_PID (environment) overrides the figure for these two blocks only.
+set _expram_pid 2.6
+if {[info exists ::env(OF_EXPRAM_PID)]} { set _expram_pid $::env(OF_EXPRAM_PID) }
 foreach {_cell _delay} {DFFRAM512x32 3.0 DFFRAM256x32 2.9 DFFRAM128x32 2.6} {
-    set _delay [format %.2f [expr {$_delay * $_pid_scale}]]
-    if {$_delay <= 0} { continue }
+    set _delay0 $_delay
     foreach _i [get_db insts -if ".base_cell.name == $_cell"] {
+        set _delay $_delay0
+        if {$_cell eq "DFFRAM512x32" && [string match "*expram_*" [get_db $_i .name]]} { set _delay $_expram_pid }
+        set _delay [format %.2f [expr {$_delay * $_pid_scale}]]
+        if {$_delay <= 0} { continue }
         foreach _p [get_db $_i .pins -if {.base_name == CLK}] {
             set_db $_p .cts_pin_insertion_delay ${_delay}ns
             puts "cts_setup.tcl: pin insertion delay $_delay ns on [get_db $_p .name] ($_cell)"
