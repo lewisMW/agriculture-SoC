@@ -21,7 +21,13 @@
 // Nothing works unless the supplies are connected, as with the powered
 // standard-cell models. RAM is the array the frame model preloads.
 // IDLE0: 0 hold, 1 zero, 2 unknown (X) after a rising edge with EN0 low.
-module dffram_pg_model #(parameter AW = 9, parameter IDLE0 = 0) (
+//
+// +OF_DEAD_DFFRAM=<kind> (DFFRAM512x32, DFFRAM256x32 or DFFRAM128x32): every
+// block of that kind is dead from time 0: its read data is 0 whatever is
+// written (a block that does not work on silicon). Each such block prints one
+// "[DEADMEM] a <kind> block reads 0" line, so a bench can count them. Without
+// the plusarg nothing changes. (tb_swd.v: +KILL_DMEM, +EXPECT_IMEM_DEAD.)
+module dffram_pg_model #(parameter AW = 9, parameter IDLE0 = 0, parameter KIND = "") (
     inout  wire          VPWR,
     inout  wire          VGND,
     input  wire          CLK,
@@ -33,6 +39,15 @@ module dffram_pg_model #(parameter AW = 9, parameter IDLE0 = 0) (
 );
     reg [31:0] RAM [0:(1<<AW)-1];
     reg [31:0] do_q;
+    reg [8*16-1:0] dead_kind;
+    reg        dead;
+    initial begin
+        dead = 1'b0;
+        if ($value$plusargs("OF_DEAD_DFFRAM=%s", dead_kind) && dead_kind == KIND) begin
+            dead = 1'b1;
+            $display("[DEADMEM] a %0s block reads 0", KIND);
+        end
+    end
 `ifdef OF_RTL_SIM
     wire       powered = 1'b1;      // RTL has no supply pins: the ports are left open
 `else
@@ -57,7 +72,7 @@ module dffram_pg_model #(parameter AW = 9, parameter IDLE0 = 0) (
             else if (IDLE0 == 2) do_q <= 32'bx;
         end else
             do_q <= 32'bx;
-    assign Do0 = powered ? do_q : 32'bx;
+    assign Do0 = !powered ? 32'bx : dead ? 32'h0 : do_q;
 endmodule
 
 // Which hardening of the 512-word block (see the top): OF_DFFRAM512_IDLE0 from the runner.
@@ -68,19 +83,19 @@ endmodule
 `endif
 module DFFRAM512x32 (inout wire VPWR, inout wire VGND, input wire CLK, input wire [3:0] WE0, input wire EN0,
                      input wire [8:0] A0, input wire [31:0] Di0, output wire [31:0] Do0);
-    dffram_pg_model #(.AW(9), .IDLE0(`DFFRAM_PG_IDLE0_512)) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
+    dffram_pg_model #(.AW(9), .IDLE0(`DFFRAM_PG_IDLE0_512), .KIND("DFFRAM512x32")) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
     initial if (`DFFRAM_PG_IDLE0_512 == 2)
         $display("dffram_pg_models: %m: which DFFRAM512x32 (the repository's holds Do0 after an edge with EN0 low, the released one gives 0) is not known: OF_DFFRAM512_IDLE0 is not defined; Do0 is X after such an edge");
 endmodule
 
 module DFFRAM256x32 (inout wire VPWR, inout wire VGND, input wire CLK, input wire [3:0] WE0, input wire EN0,
                      input wire [7:0] A0, input wire [31:0] Di0, output wire [31:0] Do0);
-    dffram_pg_model #(.AW(8), .IDLE0(0)) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
+    dffram_pg_model #(.AW(8), .IDLE0(0), .KIND("DFFRAM256x32")) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
 endmodule
 
 module DFFRAM128x32 (inout wire VPWR, inout wire VGND, input wire CLK, input wire [3:0] WE0, input wire EN0,
                      input wire [6:0] A0, input wire [31:0] Di0, output wire [31:0] Do0);
-    dffram_pg_model #(.AW(7), .IDLE0(1)) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
+    dffram_pg_model #(.AW(7), .IDLE0(1), .KIND("DFFRAM128x32")) m (.VPWR(VPWR), .VGND(VGND), .CLK(CLK), .WE0(WE0), .EN0(EN0), .A0(A0), .Di0(Di0), .Do0(Do0));
 endmodule
 
 // -----------------------------------------------------------------------------
