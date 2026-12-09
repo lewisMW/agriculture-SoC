@@ -17,12 +17,12 @@ proof (part C: the 9 main corners extracted, the 45-corner schematic table, the 
 corners) is completing this file.** What it buys against `sar_macro_zg2`: the comparator's common-mode floor
 about 0.16 V lower at the worst corner over mismatch (0.526 against 0.683 V at the reset clock: a single-ended
 sensor that reaches 0 V needs VINN 1.05 V instead of 1.37 V), every decision 1.2 to 3.7 times faster, about 25 %
-less noise, the same offset sigma (13.1 against 13.5 mV) and better trim coverage at 0.9 V. What it costs: a
+less noise, about 15 % less offset sigma (11.8 against 13.9 mV, 90 dies each) and better trim coverage at both calibration common modes. What it costs: a
 common-mode kick about 1.9 times `sar_macro_zg2`'s (no code moved anywhere it was measured), an offset near the
 top rail about twice `sar_macro_zg2`'s (about half an LSB at CM 1.85 to 1.9 V hot, removed by a zero taken at
-the operating common mode), a 9 % narrower trim span at 1.2 V (still 4.5 sigma), a new trim law for the chip
-side. Against `sar_macro_zg3`: 0.04 V lower floor and 16 % less offset sigma, for twice the kick and a narrower
-span at 1.2 V.
+the operating common mode), a trim span 9 % narrower in mV at 1.2 V (5.0 sigma, wider than zg2's 4.7 sigma), a new trim law for the chip
+side. Against `sar_macro_zg3`: 0.04 V lower floor and 24 % less offset sigma, for twice the kick and a narrower
+span at 1.2 V in mV.
 
 | Cell | Analog inputs | Digital pins |
 |---|---|---|
@@ -51,9 +51,9 @@ Negative thresholds read high.
 | ff 125 °C 1.95 V | 1.62 / 0.77 / 0.48 ns | 1.12 / 0.64 / 0.44 ns | 0.80 / 0.49 / 0.37 ns |
 | ss −40 °C 1.6 V | 4.61 / 1.16 / 0.73 ns | 1.91 / 0.90 / 0.70 ns | 1.24 / 0.70 / 0.65 ns |
 | Input-referred noise (transient noise, tt, CM 0.9 V, comparator alone) | 516 / 562 µV rms (rounds 2 / 3) | 424 / 384 µV | 403 µV |
-| Offset sigma at the reset code, CM 0.89 / 1.20 V (pooled dies) | 13.5 / 14.7 mV (61) | 15.5 / 16.8 mV (90) | **13.1 / 14.0 mV (60)** |
-| Trim span half, CM 0.89 V (K = 0 .. 31, mean over the dies), in sigma; Gaussian tails beyond | 34.9 mV, 2.59 σ; 0.98 % | 45.4 mV, 2.92 σ; 0.37 % | 38.2 mV, 2.92 σ; 0.41 % |
-| The same at CM 1.20 V | 69.6 mV, 4.74 σ; 0.000 % | 81.6 mV, 4.86 σ; 0.000 % | 63.2 mV, 4.53 σ; 0.001 % (narrower: a named cost) |
+| Offset sigma at the reset code, CM 0.89 / 1.20 V (pooled dies; 30-die samples spread about ±25 %) | 13.9 / 14.8 mV (91) | 15.5 / 16.8 mV (90) | **11.8 / 12.6 mV (90)** |
+| Trim span half, CM 0.89 V (K = 0 .. 31, mean over the dies), in sigma; Gaussian tails beyond | 35.0 mV, 2.52 σ; 1.21 % (2 of 91 dies beyond) | 45.4 mV, 2.92 σ; 0.37 % (1 of 90) | 38.3 mV, 3.25 σ; 0.17 % (0 of 90) |
+| The same at CM 1.20 V | 69.6 mV, 4.71 σ; 0.000 % | 81.6 mV, 4.86 σ; 0.000 % | 63.2 mV, 5.03 σ; 0.000 % (9 % narrower in mV than zg2's, wider in sigma) |
 | Trim law, nominal (32 thresholds): span at CM 0.9 / 1.2 V; mean step | 72.2 / 139.8 mV; 2.33 / 4.51 mV | 93.5 / 164.1 mV; 3.02 / 5.29 mV | 78.4 / 126.8 mV; 2.53 / 4.09 mV |
 | The reset code's threshold, worst over 9 corners × CM 0.9 / 1.2 / 1.4 V | 2.1 mV (round 2) | 2.5 mV (round 2) | 2.6 mV |
 | The same near the top rail, comparator alone, CM 1.85 / 1.90 V: fs 125 °C 1.95 V; ff 125 °C; tt | −2.28 / −2.53; −4.16 / −4.59; −3.22 / −3.59 mV | −3.09 / −3.47; −5.22 / −5.72; −4.41 / −4.97 mV | −4.53 / −5.09; −6.22 / −6.84; −5.97 / −6.72 mV (a named cost) |
