@@ -36,6 +36,16 @@ package sensing_uvm_pkg;
     localparam bit [11:0] REG_CLKDIV    = 12'h110;
     localparam bit [11:0] REG_SAMPLEDIV = 12'h114;
     localparam bit [11:0] REG_IRQ_EN    = 12'h118;
+    // the ADC instance registers (the wrapper's map, Wrapper/adc_apb_wrapper_rev1.v; added after this bench was
+    // written): the bench's DUT has the module's default, ONE instance (NUM_ADC_INSTANCES = 1)
+    localparam bit [11:0] REG_INST_EN   = 12'h11C;   // RW [0], reset 1
+    localparam bit [11:0] REG_INST_NUM  = 12'h120;   // RO, 1
+    localparam bit [11:0] REG_INST_RST  = 12'h124;   // RW [0], reset 0
+    localparam bit [11:0] REG_TRIMA     = 12'h130;   // RO, the converter's trim codes: not modelled here
+    localparam bit [11:0] REG_TRIMB     = 12'h134;
+    localparam bit [11:0] REG_TRIMA_OVR = 12'h138;   // RW trim overrides: not modelled here
+    localparam bit [11:0] REG_TRIMB_OVR = 12'h13C;
+    localparam bit [11:0] REG_TRIM_OVR  = 12'h140;
     localparam bit [11:0] REG_RTCDR     = 12'h200;
     localparam bit [11:0] REG_RTCMR     = 12'h204;
     localparam bit [11:0] REG_RTCLR     = 12'h208;
@@ -145,6 +155,9 @@ package sensing_uvm_pkg;
             mirror[REG_SAMPLEDIV] = 32'd8;     // ADC_SAMPLE_DIV
             mirror[REG_IRQ_EN]    = 32'h0;
             mirror[REG_PRESCALE]  = 32'd5_000_000;   // RTC_PRESCALE_RESET
+            mirror[REG_INST_EN]   = 32'h1;     // every instance enabled (one here)
+            mirror[REG_INST_NUM]  = 32'h1;     // read-only: the write case below leaves it
+            mirror[REG_INST_RST]  = 32'h0;
             fifo_model.delete();
         endfunction
 
@@ -159,7 +172,8 @@ package sensing_uvm_pkg;
             return a inside {REG_STATUS, REG_MEAS_HI, REG_MEAS_LO, REG_PLL, REG_AMUX,
                              REG_ADC_TRIG, REG_ADC_CAL, REG_FIFO_CLR, REG_ALARM_OFF,
                              REG_RTC_CTRL, REG_CLKDIV, REG_SAMPLEDIV, REG_IRQ_EN,
-                             REG_PRESCALE} || (a >= 12'h200 && a <= 12'h21C);
+                             REG_PRESCALE, REG_INST_EN, REG_INST_NUM, REG_INST_RST, REG_TRIMA, REG_TRIMB,
+                             REG_TRIMA_OVR, REG_TRIMB_OVR, REG_TRIM_OVR} || (a >= 12'h200 && a <= 12'h21C);
         endfunction
 
         // FSM -> FIFO pushes
@@ -183,6 +197,7 @@ package sensing_uvm_pkg;
                     REG_ADC_CAL, REG_RTC_CTRL:        mirror[t.addr] = {31'h0, t.wdata[0]};
                     REG_CLKDIV, REG_SAMPLEDIV:        mirror[t.addr] = {24'h0, t.wdata[7:0]};
                     REG_IRQ_EN:                       mirror[t.addr] = {30'h0, t.wdata[1:0]};
+                    REG_INST_EN, REG_INST_RST:        mirror[t.addr] = {31'h0, t.wdata[0]};
                     default: ;
                 endcase
                 return;
@@ -353,7 +368,9 @@ package sensing_uvm_pkg;
             rd(REG_MEAS_HI, d);
             rd(REG_ADC_TRIG, d);
             rd(REG_FIFO_CLR, d);
-            rd(12'h010, d); rd(12'h0FC, d); rd(12'h11C, d); rd(12'h230, d); rd(12'h300, d); rd(12'hFFC, d);
+            // the instance registers' reset values (0x11C was read here as unmapped: it is adc_inst_en)
+            rd(REG_INST_EN, d); rd(REG_INST_NUM, d); rd(REG_INST_RST, d);
+            rd(12'h010, d); rd(12'h0FC, d); rd(12'h128, d); rd(12'h144, d); rd(12'h230, d); rd(12'h300, d); rd(12'hFFC, d);
             wr(12'h300, 32'hDEAD_BEEF);       rd(12'h300, d);
             wr(REG_ADC_CAL, 0);
             wr(REG_AMUX, 0);
