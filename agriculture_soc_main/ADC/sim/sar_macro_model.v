@@ -156,6 +156,25 @@
 //     +sar_macro_bin_law=<n> gives these cells TRIM_LAW n instead (the negative
 //     control: 1 is sar_macro_zg's law). The helper drivers are not modelled (they
 //     change settling, which the model does not have).
+//   sar_macro_zg4 (and sar_macro_zg4_r): sar_macro_zg2 with the comparator's input pair
+//     at low threshold and W 2 um, comparator_binw (ASIC_ours/macros/sar_macro_zg4/
+//     README.md): the same pins and rules, the same law form (TRIM_LAW 2, the same five
+//     weights), ITS OWN figures, fitted the same way to comparator_binw's 32 extracted
+//     thresholds at tt 27 C (its builder's table law32_binw_tt27, ends +37.1 / -41.3 mV at
+//     0.9 V, +59.8 / -67.0 mV at 1.2 V): unit 2.228 mV and own offset +2.18 mV at 0.9 V,
+//     3.600 mV and +3.75 mV at 1.2 V (largest error 0.34 / 0.60 mV); with them the logic's
+//     calibration against +28.1 mV ends on 23 at 1.2 V and 27 at 0.9 V, against -40 mV on 6
+//     at 1.2 V (the extracted macro's own calibration: 6).
+// THE FIGURES PER KIND sit in ONE place each, the block "TRIM-LAW FIGURES BY MACRO KIND"
+// just above module sar_macro (one `define a kind; the core's VTRIM2_* defaults are
+// sar_macro_zg2's figures, kept equal to that block's for a TRIM_LAW 2 core made without a kind;
+// both kinds pass theirs from the block). Two switches for the benches' controls, both for
+// every TRIM_LAW 2 cell whatever its kind: compiled with SAR_MACRO_LAW_SWAP each kind
+// takes the OTHER kind's figures (sar_macro_zg2 sar_macro_zg4's and the reverse: a bench
+// that checks a kind's measured figures must then fail on that kind, by name); the
+// run-time +sar_macro_law_cmflat holds each cell's 1.2 V figures at every common mode
+// (no common-mode dependence: the lifted conversions after a calibration at 1.2 V then
+// read as if calibrated at their own common mode).
 // The comparator and the common mode (CM_LAW, +sar_macro_cm_law=1; default 0 =
 // off, as the model was until this round): the core's comparator takes longer to
 // decide the lower the common mode of its inputs (study adc-cm: 13 ns at 0.70 V,
@@ -175,6 +194,20 @@
 // simulation (+sar_macro_supply_nofatal: report and carry on with X).
 // -----------------------------------------------------------------------------
 `ifndef SAR_AMS
+// ---- TRIM-LAW FIGURES BY MACRO KIND (TRIM_LAW 2 cells): the ONE place of each kind's figures.
+// unit and own offset (vp side) at a comparator common mode of 0.9 V and of 1.2 V, in V; the
+// weights 9.09 / 4.49 / 2.21 / 1 / 0.69 are the law's form (bin_units below), common to both.
+//   sar_macro_zg2: comparator_bin, fitted to macro-trim's extracted thresholds (tt 27 C)
+`define SAR_MACRO_LAW_ZG2  .VTRIM2_U09(2.048e-3), .VTRIM2_VOS09(2.03e-3), .VTRIM2_U12(3.957e-3), .VTRIM2_VOS12(3.68e-3)
+//   sar_macro_zg4: comparator_binw, fitted to its builder's extracted thresholds (tt 27 C)
+`define SAR_MACRO_LAW_ZG4  .VTRIM2_U09(2.228e-3), .VTRIM2_VOS09(2.18e-3), .VTRIM2_U12(3.600e-3), .VTRIM2_VOS12(3.75e-3)
+`ifdef SAR_MACRO_LAW_SWAP      // a bench's negative control: each kind takes the OTHER kind's figures
+`define SAR_MACRO_LAW_OF_ZG2 `SAR_MACRO_LAW_ZG4
+`define SAR_MACRO_LAW_OF_ZG4 `SAR_MACRO_LAW_ZG2
+`else
+`define SAR_MACRO_LAW_OF_ZG2 `SAR_MACRO_LAW_ZG2
+`define SAR_MACRO_LAW_OF_ZG4 `SAR_MACRO_LAW_ZG4
+`endif
 module sar_macro #(
     parameter integer MODE      = 0,
     parameter real    VREF      = 1.8,
@@ -232,6 +265,7 @@ module sar_macro #(
     integer   mode, n_samples, n_decisions, n_sup_err, gen, trim_law;
     real      vref_v, vcm, vamp, fin_hz, vdc, vos, vtrim_lsb, vtrim_unit;
     real      vt2_u09, vt2_u12, vt2_vos09, vt2_vos12, cm_trim;   // TRIM_LAW 2; cm_trim: the common mode it is taken at
+    reg       law_cmflat;        // +sar_macro_law_cmflat: TRIM_LAW 2's 1.2 V figures at every common mode (a control)
     real      ramp_lo, ramp_hi, ramp_t, ramp_t0, cpar;
     real      vext_p, vext_n, vsp, vsn, vtp, vtn;
     reg [7:0] csp, csn;
@@ -285,6 +319,7 @@ module sar_macro #(
         if ($value$plusargs("sar_macro_vtrim2_u12=%f", vt2_u12)) ;
         if ($value$plusargs("sar_macro_vtrim2_vos09=%f", vt2_vos09)) ;
         if ($value$plusargs("sar_macro_vtrim2_vos12=%f", vt2_vos12)) ;
+        law_cmflat  = $test$plusargs("sar_macro_law_cmflat");
         sp_seen = 1'b0; sz_seen = 1'b0; p_bad = 1'b0; z_err_none = 1'b0; z_err_both = 1'b0;
         n_cm_miss = 0; n_zero = 0; ideal_code = 0;
         n_znorm = 0; n_zneither = 0; n_zmixed = 0; n_zboth = 0;
@@ -306,6 +341,7 @@ module sar_macro #(
             x = (cm_trim - 0.9) / 0.3;
             if (x < 0.0) x = 0.0;
             if (x > 1.0) x = 1.0;
+            if (law_cmflat) x = 1.0;
             at_cm = f09 + (f12 - f09) * x;
         end
     endfunction
@@ -951,7 +987,7 @@ module sar_macro_zg2 #(
     input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
     input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
 );
-    sar_macro #(.TRIM_LAW(2)) u_core (
+    sar_macro #(.TRIM_LAW(2), `SAR_MACRO_LAW_OF_ZG2) u_core (
 `ifdef USE_POWER_PINS
         .vdda(vdda), .vref(vref), .vssa(vssa),
 `endif
@@ -993,7 +1029,93 @@ module sar_macro_zg2_r #(
     input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
     input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
 );
-    sar_macro #(.TRIM_LAW(2)) u_core (
+    sar_macro #(.TRIM_LAW(2), `SAR_MACRO_LAW_OF_ZG2) u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+// sar_macro_zg4 / sar_macro_zg4_r: sar_macro_zg2's text on comparator_binw (TRIM_LAW 2 with ITS OWN figures: the
+// block "TRIM-LAW FIGURES BY MACRO KIND" above module sar_macro; see the header).
+module sar_macro_zg4 #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro #(.TRIM_LAW(2), `SAR_MACRO_LAW_OF_ZG4) u_core (
+`ifdef USE_POWER_PINS
+        .vdda(vdda), .vref(vref), .vssa(vssa),
+`endif
+        .vp(vp), .vn(vn), .sample(sample), .clk(clk), .ctlp(ctlp), .ctln(ctln),
+        .trima(trima), .trimb(trimb), .latch_out(latch_out));
+    reg zdead, ldead;
+    initial begin
+        zdead = (ZERO_DEAD != 0) || $test$plusargs("sar_macro_zero_dead");
+        ldead = (LIFT_DEAD != 0) || $test$plusargs("sar_macro_lift_dead");
+        u_core.zvar = 1'b1; u_core.zdead = zdead;
+        u_core.gvar = 1'b1;
+    end
+    always @(samplep) u_core.sp_c = samplep;
+    always @(samplez) u_core.sz_c = zdead ? 1'b0 : samplez;
+    always @(lift)    u_core.lift_c = ldead ? 2'b00 : lift;
+    wire [31:0] n_norm = u_core.n_znorm, n_zero = u_core.n_zero, n_neither = u_core.n_zneither,
+                n_mixed = u_core.n_zmixed, n_both = u_core.n_zboth, n_lift_bad = u_core.n_glift_bad;
+endmodule
+
+module sar_macro_zg4_r #(
+    parameter integer ZERO_DEAD = 0,       // 1: samplez ignored (the pin stuck at 0): a bench's negative control
+    parameter integer LIFT_DEAD = 0        // 1: lift ignored (the pins stuck at 00): a bench's negative control
+)(
+`ifdef USE_POWER_PINS
+    inout  wire       vdda,
+    inout  wire       vref,
+    inout  wire       vssa,
+`endif
+    input  wire       vp,
+    input  wire       vn,
+    input  wire       sample,
+    input  wire       clk,
+    input  wire [7:0] ctlp,
+    input  wire [7:0] ctln,
+    input  wire [4:0] trima,
+    input  wire [4:0] trimb,
+    output wire       latch_out,
+    input  wire [1:0] lift,     // common-mode lift once sample has fallen: 01 VREF/4, 1x VREF/2 (taken at the sampling)
+    input  wire       samplep,  // with sample: the P array samples the vp pad (a normal conversion)
+    input  wire       samplez   // with sample: the P array samples the vn pad instead (the zero)
+);
+    sar_macro #(.TRIM_LAW(2), `SAR_MACRO_LAW_OF_ZG4) u_core (
 `ifdef USE_POWER_PINS
         .vdda(vdda), .vref(vref), .vssa(vssa),
 `endif

@@ -47,6 +47,11 @@
 //      measured ones, 32 distinct and strictly monotonic, where sar_macro_zg's
 //      trim has 17 levels. Control: +sar_macro_bin_law=1 (sar_macro_zg's law in
 //      the new cell) fails ZG2-2.
+//   ZG4 sar_macro_zg4 and sar_macro_zg4_r (comparator_binw): as ZG2, against
+//      comparator_binw's measured thresholds (its own figures); ZG4-3 the
+//      mirrored cell's law is the cell's. Controls: compiled with
+//      SAR_MACRO_LAW_SWAP (each kind takes the other kind's figures) ZG2-2 and
+//      ZG4-2 must both fail (make macro-var-lawneg); +sar_macro_bin_law=1 fails both.
 // make -C ADC macro-var (Icarus). Ends with
 //   "=== SAR_MACRO_VAR: <p> PASSED, <f> FAILED ===".
 // -----------------------------------------------------------------------------
@@ -121,6 +126,36 @@ module sar_macro_var_tb;
         th12[30] = -67.8589; th12[31] = -73.7183;
     end
     always @(negedge clk) if (qzg2 !== qz) nzg2_diff = nzg2_diff + 1;
+    // sar_macro_zg4 and its mirrored cell (comparator_binw, the low-threshold pair at W 2 um): section ZG4
+    wire qzg4, qzg4r;
+    sar_macro_zg4   uzg4  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
+                           .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzg4));
+    sar_macro_zg4_r uzg4r (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .samplep(samplep), .samplez(samplez), .lift(2'b00),
+                           .clk(clk), .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qzg4r));
+    integer nzg4_diff = 0, nl4, nmono4, k3;
+    real    lv4 [0:31], th4_09 [0:31], th4_12 [0:31], err4_09, err4_12, err4r;
+    always @(negedge clk) if (qzg4 !== qz || qzg4r !== qz) nzg4_diff = nzg4_diff + 1;
+    // comparator_binw's thresholds as measured (the extracted comparator alone, tt 27 C 1.8 V, trima = a and
+    // trimb = 31 - a at its pins, a = 0..31; threshold on vp - vn in mV): its builder's table
+    // (round 3, mc/runs/law32_binw_tt27/law32_table.txt, macro-trim's row form), copied value for value
+    initial begin
+        th4_09[ 0] =   37.0938; th4_09[ 1] =   33.8438; th4_09[ 2] =   32.3438; th4_09[ 3] =   29.3438;
+        th4_09[ 4] =   26.8438; th4_09[ 5] =   23.7812; th4_09[ 6] =   22.2812; th4_09[ 7] =   19.3438;
+        th4_09[ 8] =   16.4688; th4_09[ 9] =   13.4688; th4_09[10] =   11.9688; th4_09[11] =    9.0938;
+        th4_09[12] =    6.9062; th4_09[13] =    3.9062; th4_09[14] =    2.4688; th4_09[15] =   -0.4688;
+        th4_09[16] =   -3.8438; th4_09[17] =   -6.7812; th4_09[18] =   -8.2812; th4_09[19] =  -11.2188;
+        th4_09[20] =  -13.4062; th4_09[21] =  -16.3438; th4_09[22] =  -17.7812; th4_09[23] =  -20.7812;
+        th4_09[24] =  -23.7812; th4_09[25] =  -26.7188; th4_09[26] =  -28.1562; th4_09[27] =  -31.2188;
+        th4_09[28] =  -33.7188; th4_09[29] =  -36.7188; th4_09[30] =  -38.2188; th4_09[31] =  -41.3438;
+        th4_12[ 0] =   59.7812; th4_12[ 1] =   54.5312; th4_12[ 2] =   52.0938; th4_12[ 3] =   47.1562;
+        th4_12[ 4] =   43.1562; th4_12[ 5] =   38.1562; th4_12[ 6] =   35.7812; th4_12[ 7] =   30.9688;
+        th4_12[ 8] =   26.3438; th4_12[ 9] =   21.4688; th4_12[10] =   19.0938; th4_12[11] =   14.4062;
+        th4_12[12] =   10.8438; th4_12[13] =    6.0938; th4_12[14] =    3.7188; th4_12[15] =   -1.0312;
+        th4_12[16] =   -6.4062; th4_12[17] =  -11.1562; th4_12[18] =  -13.5312; th4_12[19] =  -18.2812;
+        th4_12[20] =  -21.9062; th4_12[21] =  -26.5938; th4_12[22] =  -28.9688; th4_12[23] =  -33.8438;
+        th4_12[24] =  -38.5938; th4_12[25] =  -43.4062; th4_12[26] =  -45.7812; th4_12[27] =  -50.7188;
+        th4_12[28] =  -54.7812; th4_12[29] =  -59.6562; th4_12[30] =  -61.9688; th4_12[31] =  -66.9688;
+    end
     always @(negedge clk) begin
         nzg_cmp = nzg_cmp + 1;
         if (qzg !== qz || qzgr !== qz) nzg_diff = nzg_diff + 1;
@@ -128,7 +163,7 @@ module sar_macro_var_tb;
         if (qzgld !== ql) nzgld_diff = nzgld_diff + 1;
     end
     // the common-mode law as the bench sets it on sar_macro_z and on sar_macro_g
-    always @(uz.u_core.cm_law) begin uzg.u_core.cm_law = uz.u_core.cm_law; uzgr.u_core.cm_law = uz.u_core.cm_law; uzg2.u_core.cm_law = uz.u_core.cm_law; end
+    always @(uz.u_core.cm_law) begin uzg.u_core.cm_law = uz.u_core.cm_law; uzgr.u_core.cm_law = uz.u_core.cm_law; uzg2.u_core.cm_law = uz.u_core.cm_law; uzg4.u_core.cm_law = uz.u_core.cm_law; uzg4r.u_core.cm_law = uz.u_core.cm_law; end
     always @(ul.u_core.cm_law) begin uzgl.u_core.cm_law = ul.u_core.cm_law; uzgld.u_core.cm_law = ul.u_core.cm_law; end
     sar_macro_hv uh  (`SUP .vp(1'b0), .vn(1'b0), .sample(sample), .clk(clk),
                       .ctlp(ctlp), .ctln(ctln), .trima(ta), .trimb(tb), .latch_out(qh));
@@ -142,12 +177,12 @@ module sar_macro_var_tb;
             uh.u_core.vext_p = p;  uh.u_core.vext_n = n;  ul.u_core.vext_p = p;  ul.u_core.vext_n = n;
             uzg.u_core.vext_p = p; uzg.u_core.vext_n = n; uzgr.u_core.vext_p = p; uzgr.u_core.vext_n = n;
             uzgl.u_core.vext_p = p; uzgl.u_core.vext_n = n; uzgld.u_core.vext_p = p; uzgld.u_core.vext_n = n;
-            uzgc.u_core.vext_p = p; uzgc.u_core.vext_n = n; uzg2.u_core.vext_p = p; uzg2.u_core.vext_n = n;
+            uzgc.u_core.vext_p = p; uzgc.u_core.vext_n = n; uzg2.u_core.vext_p = p; uzg4.u_core.vext_p = p; uzg4r.u_core.vext_p = p; uzg2.u_core.vext_n = n; uzg4.u_core.vext_n = n; uzg4r.u_core.vext_n = n;
         end
     endtask
     task set_vos(input real v);
         begin uz.u_core.vos = v; uzd.u_core.vos = v; uh.u_core.vos = v; ul.u_core.vos = v; uzb.u_core.vos = v; uzbr.u_core.vos = v;
-              uzg.u_core.vos = v; uzgr.u_core.vos = v; uzgl.u_core.vos = v; uzgld.u_core.vos = v; uzgc.u_core.vos = v; uzg2.u_core.vos = v; end
+              uzg.u_core.vos = v; uzgr.u_core.vos = v; uzgl.u_core.vos = v; uzgld.u_core.vos = v; uzgc.u_core.vos = v; uzg2.u_core.vos = v; uzg4.u_core.vos = v; uzg4r.u_core.vos = v; end
     endtask
     task take_sample;                      // a normal sampling: sample and samplep together
         begin sample = 1'b1; samplep = 1'b1; #50; sample = 1'b0; samplep = 1'b0; #50; end
@@ -168,7 +203,7 @@ module sar_macro_var_tb;
     initial begin
         #1;
         uz.u_core.mode = 3; uzd.u_core.mode = 3; uh.u_core.mode = 3; ul.u_core.mode = 3; uzb.u_core.mode = 3; uzbr.u_core.mode = 3;
-        uzg.u_core.mode = 3; uzgr.u_core.mode = 3; uzgl.u_core.mode = 3; uzgld.u_core.mode = 3; uzgc.u_core.mode = 3; uzg2.u_core.mode = 3;
+        uzg.u_core.mode = 3; uzgr.u_core.mode = 3; uzgl.u_core.mode = 3; uzgld.u_core.mode = 3; uzgc.u_core.mode = 3; uzg2.u_core.mode = 3; uzg4.u_core.mode = 3; uzg4r.u_core.mode = 3;
         set_vos(-0.005);
         // ---------------------------------------------------------------- Z
         set_in(1.05, 0.75); take_sample;                       // +0.3 V held on every cell
@@ -191,10 +226,10 @@ module sar_macro_var_tb;
         check(uz.u_core.z_err_none === 1'b0 && uz.u_core.z_err_both === 1'b0 && uzd.u_core.z_err_none === 1'b0,
               "Z3 no ERROR so far (the cell with the dead pin prints none: its bench must find it)");
         uz.u_core.vz_res = 0.020; uzb.u_core.vz_res = 0.020; uzbr.u_core.vz_res = 0.020;                               // what the zero's switches leave: +20 mV
-        uzg.u_core.vz_res = 0.020; uzgr.u_core.vz_res = 0.020; uzg2.u_core.vz_res = 0.020;
+        uzg.u_core.vz_res = 0.020; uzgr.u_core.vz_res = 0.020; uzg2.u_core.vz_res = 0.020; uzg4.u_core.vz_res = 0.020; uzg4r.u_core.vz_res = 0.020;
         take_zero; clk = 1'b1; #10;
         check(qz === 1'b1, "Z5 VZ_RES +20 mV on the zero beats the -5 mV offset: the residue is in the held zero");
-        clk = 1'b0; #40; uz.u_core.vz_res = 0.0; uzb.u_core.vz_res = 0.0; uzbr.u_core.vz_res = 0.0; uzg.u_core.vz_res = 0.0; uzgr.u_core.vz_res = 0.0; uzg2.u_core.vz_res = 0.0;
+        clk = 1'b0; #40; uz.u_core.vz_res = 0.0; uzb.u_core.vz_res = 0.0; uzbr.u_core.vz_res = 0.0; uzg.u_core.vz_res = 0.0; uzgr.u_core.vz_res = 0.0; uzg2.u_core.vz_res = 0.0; uzg4.u_core.vz_res = 0.0; uzg4r.u_core.vz_res = 0.0;
         set_in(0.75, 1.05); take_sample;                        // a normal sample after a zero: -0.3 V
         clk = 1'b1; #10;
         check(qz === 1'b0 && qzd === 1'b0 && qh === 1'b0, "Z6 a normal sample after the zero: -0.3 V, the vn side wins on every cell");
@@ -381,6 +416,31 @@ module sar_macro_var_tb;
               "ZG2-2 sar_macro_zg2 trim = comparator_bin: 32 levels, monotonic, within 1 mV of the measured thresholds at CM 0.9/1.2 V");
         $display("INFO ZG2 trim: sar_macro_zg %0d levels; sar_macro_zg2 (law %0d) %0d levels, %0d steps not falling, largest error against the measured thresholds %0.2f mV at CM 0.9 V, %0.2f mV at 1.2 V",
                  nl1, uzg2.u_core.trim_law, nl2, nmono, err09, err12);
+        // ---------------------------------------------------------------- ZG4
+        check(nzg4_diff == 0, "ZG4-1 sar_macro_zg4 and sar_macro_zg4_r with lift 00 decided as sar_macro_z at every clock of this bench");
+        // ZG4-2: its trim law against comparator_binw's measured thresholds, as ZG2-2 (the same form, its own
+        // figures). Controls: compiled with SAR_MACRO_LAW_SWAP (sar_macro_zg2's figures in this cell) it must fail
+        // (make macro-var-lawneg); +sar_macro_bin_law=1 too.
+        nl4 = 0; nmono4 = 0; err4_09 = 0.0; err4_12 = 0.0; err4r = 0.0;
+        for (k2 = 0; k2 < 2; k2 = k2 + 1) begin
+            uzg4.u_core.cm_trim = (k2 == 0) ? 0.9 : 1.2; uzg4r.u_core.cm_trim = uzg4.u_core.cm_trim;
+            for (k1 = 0; k1 < 32; k1 = k1 + 1) begin
+                th_m = 1000.0 * (uzg4.u_core.vt(31 - k1) - uzg4.u_core.vt(k1) - uzg4.u_core.vos_own(uzg4.u_core.trim_law));
+                if (absr(th_m - 1000.0 * (uzg4r.u_core.vt(31 - k1) - uzg4r.u_core.vt(k1) - uzg4r.u_core.vos_own(uzg4r.u_core.trim_law))) > err4r)
+                    err4r = absr(th_m - 1000.0 * (uzg4r.u_core.vt(31 - k1) - uzg4r.u_core.vt(k1) - uzg4r.u_core.vos_own(uzg4r.u_core.trim_law)));
+                if (k2 == 0) begin lv4[k1] = th_m; if (absr(th_m - th4_09[k1]) > err4_09) err4_09 = absr(th_m - th4_09[k1]); end
+                else if (absr(th_m - th4_12[k1]) > err4_12) err4_12 = absr(th_m - th4_12[k1]);
+                if (k2 == 0 && k1 > 0 && !(lv4[k1] < lv4[k1 - 1])) nmono4 = nmono4 + 1;
+            end
+        end
+        for (k1 = 0; k1 < 32; k1 = k1 + 1) begin
+            k3 = 0; while (k3 < k1 && absr(lv4[k3] - lv4[k1]) > 0.05) k3 = k3 + 1; if (k3 == k1) nl4 = nl4 + 1;
+        end
+        check(nl4 == 32 && nmono4 == 0 && err4_09 <= 1.0 && err4_12 <= 1.0,
+              "ZG4-2 sar_macro_zg4 trim = comparator_binw: 32 levels, monotonic, within 1 mV of the measured thresholds at CM 0.9/1.2 V");
+        check(err4r == 0.0 && uzg4r.u_core.trim_law == uzg4.u_core.trim_law, "ZG4-3 sar_macro_zg4_r has sar_macro_zg4's law exactly");
+        $display("INFO ZG4 trim: sar_macro_zg4 (law %0d) %0d levels, %0d steps not falling, largest error against comparator_binw's measured thresholds %0.2f mV at CM 0.9 V, %0.2f mV at 1.2 V; _r differs by %0.3f mV at most",
+                 uzg4.u_core.trim_law, nl4, nmono4, err4_09, err4_12, err4r);
         $display("=== SAR_MACRO_VAR: %0d PASSED, %0d FAILED ===", np, nf);
         $finish;
     end

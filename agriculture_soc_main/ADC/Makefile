@@ -45,7 +45,7 @@ QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div quad model macro-model macro-var powerup cal2nd cal2nd-neg cal2nd-cmneg clean
+.PHONY: all cal div quad model macro-model macro-var macro-var-lawneg powerup cal2nd cal2nd-neg cal2nd-cmneg cal2nd-lawneg cal2nd-swapneg clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -81,29 +81,63 @@ macro-var:
 	$(VVP) -n $(OBJ)/sar_macro_var_tb.vvp | grep -v '^sar_macro_model: behavioural'
 	$(IVERILOG) -g2012 -DUSE_POWER_PINS -s sar_macro_var_tb -o $(OBJ)/sar_macro_var_pg_tb.vvp ./tb/sar_macro_var_tb.v ./sim/sar_macro_model.v
 	$(VVP) -n $(OBJ)/sar_macro_var_pg_tb.vvp | grep -v '^sar_macro_model: behavioural' | sed 's/=== SAR_MACRO_VAR:/=== SAR_MACRO_VAR[pg]:/'
+# macro-var-lawneg, the control of the trim-law figures by macro kind: the model compiled with
+# SAR_MACRO_LAW_SWAP (sar_macro_zg2 takes sar_macro_zg4's figures and the reverse) must fail
+# BOTH kinds' checks against their measured thresholds, by name (ZG2-2 and ZG4-2).
+macro-var-lawneg:
+	@mkdir -p $(OBJ)
+	@$(IVERILOG) -g2012 -DSAR_MACRO_LAW_SWAP -s sar_macro_var_tb -o $(OBJ)/sar_macro_var_lawneg_tb.vvp ./tb/sar_macro_var_tb.v ./sim/sar_macro_model.v
+	@$(VVP) -n $(OBJ)/sar_macro_var_lawneg_tb.vvp > $(OBJ)/macro_var_lawneg.log 2>&1; \
+	 if grep -q '^FAIL.*ZG2-2 ' $(OBJ)/macro_var_lawneg.log && grep -q '^FAIL.*ZG4-2 ' $(OBJ)/macro_var_lawneg.log; then \
+	   echo "macro-var-lawneg: each kind with the other kind's figures FAILS as it must: $$(grep -c '^FAIL' $(OBJ)/macro_var_lawneg.log) checks, ZG2-2 and ZG4-2 among them"; \
+	 else echo "macro-var-lawneg: the bench did not fail ZG2-2 and ZG4-2 with the figures exchanged (see $(OBJ)/macro_var_lawneg.log)"; false; fi
 
 # The second peripheral's ADC logic (sar_adc_2nd.v, as mk_2nd.py wrote it) on the
-# macros' model: the logic's calibration on comparator_bin's trim law (sar_macro_zg2)
-# ends on the codes the macro's builders measured (ZC0-ZC3). cal2nd-neg, the control:
-# the same build with sar_macro_zg's law in those cells (+sar_macro_bin_law=1) must
-# fail ZC1. Pass: "=== SAR_ADC_2ND_CAL: <n> PASSED, 0 FAILED ===", and
-# "cal2nd-neg: ... FAILS as it must".
-CAL2_FILES = $(ADC_FILES) ./sar_adc_2nd.v ./tb/sar_adc_2nd_cal_tb.sv
+# macros' model: the logic's calibration on each converter's trim law ends on the codes
+# measured for ITS macro kind (the bench's table "THE EXPECTATIONS BY MACRO KIND"; the
+# kind of each converter read from sar_adc_2nd.v's u_afe lines, as sim/run_adc2nd.sh
+# reads it). Pass: "=== SAR_ADC_2ND_CAL: <n> PASSED, 0 FAILED ===". The controls, each
+# must fail by name ("cal2nd-...: ... FAILS as it must"):
+#   cal2nd-neg      sar_macro_zg's law in these cells (+sar_macro_bin_law=1): ZC1 converter 0
+#   cal2nd-cmneg    each cell's 1.2 V figures at every common mode (+sar_macro_law_cmflat):
+#                   the lifted conversions after a calibration at 1.2 V (ZC4 / ZC6)
+#   cal2nd-lawneg   the model compiled with SAR_MACRO_LAW_SWAP (each kind with the other
+#                   kind's figures): ZC1 on EVERY converter
+#   cal2nd-swapneg  the two converters' kinds exchanged in the bench only: ZC1 on every
+#                   converter whose kind differs from the other's (with one kind on both:
+#                   nothing to exchange; it says so and passes)
+CAL2_FILES  = $(ADC_FILES) ./sar_adc_2nd.v ./tb/sar_adc_2nd_cal_tb.sv
+CAL2_KIND0 := $(shell sed -n 's/^    \(sar_macro[a-z0-9_]*\) u_afe .$$/\1/p' ./sar_adc_2nd.v | head -1 | sed 's/_r$$//')
+CAL2_KIND1 := $(shell sed -n 's/^            \(sar_macro[a-z0-9_]*\) u_afe .$$/\1/p' ./sar_adc_2nd.v | head -1 | sed 's/_r$$//')
+CAL2_KINDS  = +cal2nd_kind0=$(CAL2_KIND0) +cal2nd_kind1=$(CAL2_KIND1)
+CAL2_BIN    = $(OBJ)/obj_sar_adc_2nd_cal/Vsar_adc_2nd_cal
 cal2nd:
-	$(call tb_run,sar_adc_2nd_cal,sar_adc_2nd_cal_tb,$(CAL2_FILES),,)
+	$(call tb_run,sar_adc_2nd_cal,sar_adc_2nd_cal_tb,$(CAL2_FILES),,$(CAL2_KINDS))
 cal2nd-neg: cal2nd
-	@$(OBJ)/obj_sar_adc_2nd_cal/Vsar_adc_2nd_cal +sar_macro_bin_law=1 > $(OBJ)/cal2nd_neg.log 2>&1; \
+	@$(CAL2_BIN) $(CAL2_KINDS) +sar_macro_bin_law=1 > $(OBJ)/cal2nd_neg.log 2>&1; \
 	 if grep -q '^FAIL .*ZC1 converter 0' $(OBJ)/cal2nd_neg.log && ! grep -q ' 0 FAILED ===' $(OBJ)/cal2nd_neg.log; then \
-	   echo "cal2nd-neg: sar_macro_zg's trim law in sar_macro_zg2 FAILS as it must: $$(grep -m1 '^FAIL .*ZC1 converter 0' $(OBJ)/cal2nd_neg.log)"; \
+	   echo "cal2nd-neg: sar_macro_zg's trim law in these cells FAILS as it must: $$(grep -m1 '^FAIL .*ZC1 converter 0' $(OBJ)/cal2nd_neg.log)"; \
 	 else echo "cal2nd-neg: the bench did not fail on ZC1 with the old law (see $(OBJ)/cal2nd_neg.log)"; false; fi
-# cal2nd-cmneg, the control of the law's common-mode dependence: the unit and the own offset
-# held at their 1.2 V figures at 0.9 V too; the lifted conversions after a calibration at 1.2 V
-# then read mid-scale, not one code high as measured in the macro: ZC4 must fail.
 cal2nd-cmneg: cal2nd
-	@$(OBJ)/obj_sar_adc_2nd_cal/Vsar_adc_2nd_cal +sar_macro_vtrim2_u09=3.957e-3 +sar_macro_vtrim2_vos09=3.68e-3 > $(OBJ)/cal2nd_cmneg.log 2>&1; \
-	 if grep -q '^FAIL .*ZC4 converter 0' $(OBJ)/cal2nd_cmneg.log && ! grep -q ' 0 FAILED ===' $(OBJ)/cal2nd_cmneg.log; then \
-	   echo "cal2nd-cmneg: the law without its common-mode dependence FAILS as it must: $$(grep -m1 '^FAIL .*ZC4 converter 0' $(OBJ)/cal2nd_cmneg.log)"; \
-	 else echo "cal2nd-cmneg: the bench did not fail on ZC4 (see $(OBJ)/cal2nd_cmneg.log)"; false; fi
+	@$(CAL2_BIN) $(CAL2_KINDS) +sar_macro_law_cmflat > $(OBJ)/cal2nd_cmneg.log 2>&1; \
+	 if grep -q '^FAIL .*ZC[46] converter' $(OBJ)/cal2nd_cmneg.log && ! grep -q ' 0 FAILED ===' $(OBJ)/cal2nd_cmneg.log; then \
+	   echo "cal2nd-cmneg: the law without its common-mode dependence FAILS as it must: $$(grep -m1 '^FAIL .*ZC[46] converter' $(OBJ)/cal2nd_cmneg.log)"; \
+	 else echo "cal2nd-cmneg: the bench did not fail on ZC4 / ZC6 (see $(OBJ)/cal2nd_cmneg.log)"; false; fi
+cal2nd-lawneg:
+	@mkdir -p $(OBJ)
+	@$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) -DSAR_MACRO_LAW_SWAP --Mdir $(OBJ)/obj_sar_adc_2nd_cal_lawneg --top sar_adc_2nd_cal_tb \
+	    -o Vsar_adc_2nd_cal_lawneg $(CAL2_FILES) > $(OBJ)/build_cal2nd_lawneg.log 2>&1 || { tail -30 $(OBJ)/build_cal2nd_lawneg.log; false; }
+	@$(OBJ)/obj_sar_adc_2nd_cal_lawneg/Vsar_adc_2nd_cal_lawneg $(CAL2_KINDS) > $(OBJ)/cal2nd_lawneg.log 2>&1; \
+	 if grep -q '^FAIL .*ZC1 converter 0 ' $(OBJ)/cal2nd_lawneg.log && grep -q '^FAIL .*ZC1 converter 1 ' $(OBJ)/cal2nd_lawneg.log; then \
+	   echo "cal2nd-lawneg: each kind with the other kind's figures FAILS as it must: $$(grep '^FAIL .*ZC1 converter' $(OBJ)/cal2nd_lawneg.log | sed 's/ (.*: / /' | tr '\n' ';')"; \
+	 else echo "cal2nd-lawneg: the bench did not fail ZC1 on both converters with the figures exchanged (see $(OBJ)/cal2nd_lawneg.log)"; false; fi
+cal2nd-swapneg: cal2nd
+	@if [ "$(CAL2_KIND0)" = "$(CAL2_KIND1)" ]; then \
+	   echo "cal2nd-swapneg: both converters are $(CAL2_KIND0): exchanging their kinds changes nothing (no control in this configuration)"; \
+	 else $(CAL2_BIN) +cal2nd_kind0=$(CAL2_KIND1) +cal2nd_kind1=$(CAL2_KIND0) > $(OBJ)/cal2nd_swapneg.log 2>&1; \
+	   if grep -q '^FAIL .*ZC1 converter 0 ' $(OBJ)/cal2nd_swapneg.log && grep -q '^FAIL .*ZC1 converter 1 ' $(OBJ)/cal2nd_swapneg.log; then \
+	     echo "cal2nd-swapneg: the kinds exchanged in the bench FAIL as they must: $$(grep '^FAIL .*ZC1 converter' $(OBJ)/cal2nd_swapneg.log | sed 's/ (.*: / /' | tr '\n' ';')"; \
+	   else echo "cal2nd-swapneg: the bench did not fail ZC1 on both converters with the kinds exchanged (see $(OBJ)/cal2nd_swapneg.log)"; false; fi; fi
 
 # Power-up and reset with every flop and latch starting X: sarlogic without its
 # initial block (stripped into the build directory; the RTL keeps it), the
