@@ -12,7 +12,11 @@
 #                 the rule's layers: an interaction between our routing and IP
 #   top-level     centred outside IP instances, touching top-level routing/vias
 #   std-cell      outside IP instances, touching no top-level shape on the
-#                 rule's layers (std-cell internals or cell abutment)
+#                 rule's layers (std-cell internals or cell abutment); also a
+#                 result that a routing via touches but that is the library
+#                 cell's own: an untouched result of the same rule lies at the
+#                 same place in another placement of the same cell (said in
+#                 breakdown.txt for each such result)
 # "Top-level" = shapes in the top cell, in Innovus via cells, or in the fill
 # cell <top>_FILL added by run_fill.sh. Rules on front-end layers (well,
 # diff, poly, licon, implants...) involve the top level only through diff/poly
@@ -152,6 +156,18 @@ def rule_layers(r):
 
 def um(p): return "(%.2f,%.2f)" % (p.x * ly.dbu, p.y * ly.dbu)
 
+def cell_place(p):
+    """(library cell's name, x, y) of point p in the standard cell placed over it, to 5 nm
+    in the cell's own coordinates; None if no single standard cell is placed there."""
+    probe = pya.Box(p.x - 1, p.y - 1, p.x + 1, p.y + 1)
+    for inst in top.each_touching_inst(probe):
+        c = ly.cell(inst.cell_index)
+        if not is_std(c.name) or inst.is_regular_array() or not inst.bbox().contains(p):
+            continue
+        q = inst.trans.inverted() * p
+        return (c.name, int(round(q.x * ly.dbu * 1000.0 / 5.0)) * 5, int(round(q.y * ly.dbu * 1000.0 / 5.0)) * 5)
+    return None
+
 out = []; summary = []
 real_bad = 0
 CLASSES = ["top-level", "std-cell", "ip+top", "ip-internal"]
@@ -199,6 +215,8 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         hr = mreg.interacting(toplev)
         for p in hr.each(): hit.add(p.bbox().to_s())
     cls = dict((c, []) for c in CLASSES); ipnames = {}
+    cand = []                         # results that touch a top-level shape outside every IP instance
+    own = {}                          # (library cell, x, y in the cell) -> untouched results there
     for m in markers:
         b = m.bbox(); touched = m.sized(5).bbox().to_s() in hit
         ip = None
@@ -212,9 +230,27 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         if ip:
             c = "ip+top" if touched else "ip-internal"
             ipnames.setdefault(c, {}); ipnames[c][ip] = ipnames[c].get(ip, 0) + 1
+            cls[c].append(b.center())
+        elif touched:
+            cand.append(b.center())
         else:
-            c = "top-level" if touched else "std-cell"
-        cls[c].append(b.center())
+            cls["std-cell"].append(b.center())
+            key = cell_place(b.center())
+            if key: own[key] = own.get(key, 0) + 1
+    # A library cell's own result under a routing via. A result is "touched" when a via's
+    # patch on the rule's layers reaches it, and a via can land on a cell's own result (10
+    # Dec: the one CDR.li.5 of a21oi_4 with an li-to-met1 via on it, while the 14 other
+    # placements of that cell showed the same result untouched). Such a result is the
+    # cell's own if an untouched result of the same rule lies at the same place in another
+    # placement of the same library cell; it is then counted std-cell and said so. A result
+    # with no such twin stays top-level.
+    twins = []
+    for p in cand:
+        key = cell_place(p)
+        if key and own.get(key, 0) > 0:
+            cls["std-cell"].append(p); twins.append((p, key))
+        else:
+            cls["top-level"].append(p)
     n_bad = len(cls["top-level"]) + len(cls["std-cell"]) + len(cls["ip+top"])
     if n_bad: real_bad += 1
     capnote = "" if cur >= tot else "  (classified %d of %d; raise --max-results for all)" % (cur, tot)
@@ -225,6 +261,9 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         if c in ipnames:
             extra = " [" + ", ".join("%s %d" % (n, v) for n, v in sorted(ipnames[c].items(), key=lambda kv: -kv[1])) + "]"
         out.append("    %-12s %7d%s  e.g. %s" % (c, len(cls[c]), extra, " ".join(um(p) for p in cls[c][:3])))
+    for p, key in twins:
+        out.append("    (std-cell: the result at %s touches a top-level via; it is %s's own: an untouched result of this rule lies at the same place, (%d,%d) nm in the cell, in %d other placement(s))"
+                   % (um(p), key[0], key[1], key[2], own[key]))
     summary.append(("R", r, (tot, flat), dict((c, len(cls[c])) for c in CLASSES), ipnames, cur))
 
 with open(os.path.join(OUTD, "breakdown.txt"), "w") as fh:
