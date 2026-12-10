@@ -18,11 +18,24 @@ module accelerator_subsystem #(
   parameter IRQ_NUM    = 4,
   // 1: the board's SPI flash is read-only memory at 0x70000000 (of_xip_flash.v), for a program run straight from
   // the flash. 0: this subsystem is exactly what it was. Set by the OpenFrame wrapper (its OF_HARDEN_XIP).
-  parameter OF_HARDEN_XIP = 0,
   // 1: a second sensing peripheral beside the first (two more ADC converters,
   // each on an input pair of its own): block g_adc2nd at the end of this
   // file. 0: this subsystem as it was before that block existed.
+  //
+  // FPGA builds of the taped-out configuration (FPGA_TAPEOUT_CFG, from
+  // fpga/makefile.targets, in gen_defines.v for that build only): on the chip the
+  // OpenFrame wrapper sets these two and the first peripheral's converter count
+  // with defparam, and that wrapper is not in an FPGA build, so the chip's values
+  // are the defaults there: the flash block and the second peripheral present,
+  // four converters in the first peripheral (at its instance below).
+  // Without the define this file is, after the preprocessor, what it was.
+`ifdef FPGA_TAPEOUT_CFG
+  parameter OF_HARDEN_XIP = 1,
+  parameter ADC2ND     = 1
+`else
+  parameter OF_HARDEN_XIP = 0,
   parameter ADC2ND     = 0
+`endif
 ) (
   input  wire                      HCLK,       // Clock
   input  wire                      HRESETn,    // Reset
@@ -245,6 +258,9 @@ localparam [31:0] SENSING_RTC_PRESCALE_RESET = 32'd5_000_000;   // 10 MHz HCLK
 adc_apb_wrapper_rev2 #(
    .ADDR_WIDTH(ACC_ADDR_W),
    .DATA_WIDTH(SYS_DATA_W),
+`ifdef FPGA_TAPEOUT_CFG
+   .NUM_ADC_INSTANCES(4),          // the chip's count (the OpenFrame wrapper's OF_ADC_INSTANCES)
+`endif
    .RTC_PRESCALE_RESET(SENSING_RTC_PRESCALE_RESET)
 ) sensor_wrapper (
    // Clock and Reset

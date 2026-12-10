@@ -33,8 +33,18 @@ else ifeq ($(FPGA),zybo_z7_10)
 	XILINX_PART  := xc7z010clg400-1
 	BOARD_NAME   := zybo_z7_10
 	PLATFORM     := jtag
-	# HCLK is 25 MHz: sets the RTC prescale reset value
-	FPGA_DEFINES := SENSING_HCLK_25MHZ
+	# HCLK is 25 MHz: sets the RTC prescale reset value (SENSING_HCLK_25MHZ).
+	# FPGA_CFG=tapeout (the default) is the taped-out configuration: the second
+	# sensing peripheral, four converters in the first, and the flash read
+	# block, which the OpenFrame wrapper sets on the chip (FPGA_TAPEOUT_CFG in
+	# system/src/accelerator_subsystem.v). FPGA_CFG=first builds the first
+	# peripheral alone with one converter and no flash block: the
+	# configuration of this target's first hardware run.
+	# (SENSING_HCLK_25MHZ stays the last define: the file list's Tcl sets
+	# verilog_define once per define, each call replacing the one before; every
+	# define is in gen_defines.v as well, which is how the RTL gets them.)
+	FPGA_CFG ?= tapeout
+	FPGA_DEFINES := $(if $(filter tapeout,$(FPGA_CFG)),FPGA_TAPEOUT_CFG,$(if $(filter first,$(FPGA_CFG)),,$(error FPGA_CFG is '$(FPGA_CFG)': tapeout or first))) SENSING_HCLK_25MHZ
 else ifeq ($(FPGA),z2)
 	XILINX_PART  := xc7z020clg400-1
 	BOARD_NAME   := pynq_z2

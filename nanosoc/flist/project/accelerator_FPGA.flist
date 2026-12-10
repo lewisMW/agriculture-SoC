@@ -19,6 +19,17 @@
 // SAR ADC stand-in: module sar_adc, timed like the real converter
 $(ACCELERATOR_DIR)/ADC/fpga/sar_adc_fpga.v
 
+// The second sensing peripheral (accelerator_subsystem's ADC2ND; elaborated only
+// in a build with FPGA_TAPEOUT_CFG, the taped-out configuration): its wrapper,
+// the bus split in front of the two peripherals, its RTC control with the RTC
+// core that control wraps, and the stand-in for its converter block (module
+// sar_adc_2nd around the stand-in above).
+$(ACCELERATOR_DIR)/Wrapper/sens_apb_split.v
+$(ACCELERATOR_DIR)/Wrapper/adc_apb_wrapper_2nd.v
+$(ACCELERATOR_DIR)/RTC/rtc_control_2nd.v
+$(ACCELERATOR_DIR)/RTC/rtc_control.v
+$(ACCELERATOR_DIR)/ADC/fpga/sar_adc_2nd_fpga.v
+
 // dummy_amux / dummy_pll with bodies (the originals are empty outside
 // SIMULATION, which Vivado keeps as black boxes: DRC INBB-3 in opt_design)
 $(ACCELERATOR_DIR)/Dummy/fpga/dummy_amux.v

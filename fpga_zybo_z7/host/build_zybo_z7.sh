@@ -17,6 +17,11 @@
 #   IMPLEMENTATION_DIR=/mnt/d/nsimp \
 #       fpga_zybo_z7/host/build_zybo_z7.sh
 #   VIVADO_JOBS=4 ...   parallel synth/impl jobs (default 2)
+#   FPGA_CFG=first ...  the first sensing peripheral alone with one converter and
+#                       no flash read block. Default: tapeout, the taped-out
+#                       configuration (both peripherals, four converters in the
+#                       first, the flash read block): fpga/makefile.targets.
+#                       Build the firmware with the same FPGA_CFG.
 #
 # Output: $IMPLEMENTATION_DIR/output/zybo_z7_10/nanosoc_design.bit
 # See fpga_zybo_z7/README.md.
@@ -99,7 +104,9 @@ if [ -z "${SOCLABS_NANOSOC_TECH_DIR:-}" ]; then
     exit 1
 fi
 
-echo "== Building bitstream (Vivado package + synth + impl; expect 30-90 min) =="
+FPGA_CFG="${FPGA_CFG:-tapeout}"
+case "$FPGA_CFG" in tapeout|first) ;; *) echo "ERROR: FPGA_CFG is '$FPGA_CFG': tapeout or first"; exit 1 ;; esac
+echo "== Building bitstream, FPGA_CFG=$FPGA_CFG (Vivado package + synth + impl; expect 30-90 min) =="
 # ACCELERATOR=yes    -> include the sensing peripheral (ACCELERATOR_SUBSYSTEM define)
 # TOOL_CHAIN=gcc     -> testcodes with arm-none-eabi-gcc (the boot ROM keeps its
 #                       committed prebuilt image, BOOTROM_TOOL_CHAIN)
@@ -112,12 +119,14 @@ make -C "$SOCLABS_NANOSOC_TECH_DIR" build_fpga \
     VIVIADO_VERSION="${VIVIADO_VERSION:-2021_1}" \
     VIVADO_JOBS="${VIVADO_JOBS:-2}" \
     IMPLEMENTATION_DIR="$IMPLEMENTATION_DIR" \
+    FPGA_CFG="$FPGA_CFG" \
     ${VIVADO_WIN:+VIVADO_WIN="$VIVADO_WIN"}
 rc=$?
 
 OUT="$IMPLEMENTATION_DIR/output/zybo_z7_10"
 if [ $rc -eq 0 ] && [ -f "$OUT/nanosoc_design.bit" ]; then
     echo "== SUCCESS =="
+    echo "$FPGA_CFG" > "$OUT/FPGA_CFG.bit.txt"
     ls -l "$OUT/nanosoc_design.bit"
     UTIL="$IMPLEMENTATION_DIR/targets/zybo_z7_10/zybo_z7_10.runs/impl_1/nanosoc_design_wrapper_utilization_placed.rpt"
     [ -f "$UTIL" ] && grep -E "^\| (Slice LUTs|Block RAM Tile)" "$UTIL"

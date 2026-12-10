@@ -65,12 +65,17 @@
 
 static uint32_t rails(uint32_t s, uint32_t lanes)        /* lanes of s that sit at 0x00 or 0xFF */
 {
+#ifdef SENSING_ADC_STANDIN                               /* an FPGA build: pseudo-random codes, no rails */
+    (void)s; (void)lanes;
+    return 0u;
+#else
     uint32_t i, n = 0;
     for (i = 0; i < lanes; i++) {
         uint32_t c = (s >> (8u * i)) & 0xFFu;
         if (c == 0u || c == 0xFFu) n++;
     }
     return n;
+#endif
 }
 
 static void fire(uintptr_t base)                         /* one trigger; returns with its sample in the FIFO */

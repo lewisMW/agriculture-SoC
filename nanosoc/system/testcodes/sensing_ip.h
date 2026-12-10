@@ -87,6 +87,17 @@ typedef struct
 #ifndef SENSING_RTC_PRESCALE_FAST
 #define SENSING_RTC_PRESCALE_FAST 50u
 #endif
+/* The hardware configuration a test is built for, where a check depends on it (-D on the compiler's
+ * command line; the defaults are the peripheral's own, as the simulations build it):
+ *   SENSING_ADC_INSTANCES  the converters of this peripheral (its NUM_ADC_INSTANCES), 1 to 4;
+ *   SENSING_HAS_2ND        defined: a second sensing peripheral 0x1000 above this one (the chip, and an
+ *                          FPGA build of the taped-out configuration: fpga_zybo_z7/host/build_firmware.sh);
+ *   SENSING_ADC_STANDIN    defined: the converters are an FPGA build's stand-ins, whose codes are
+ *                          pseudo-random: 0x00 and 0xFF are codes like any other there. */
+#ifndef SENSING_ADC_INSTANCES
+#define SENSING_ADC_INSTANCES 1u
+#endif
+
 // The register's reset value: 1 Hz from 10 MHz. A build for a board with a
 // different clock passes its value with -D (e.g. 12500000u at 25 MHz).
 #ifndef SENSING_RTC_PRESCALE_RESET

@@ -128,7 +128,8 @@ int main(void)
     for (i = 0; i < 7; i++) {
         R32(BASE + 0x10C) = 0;
         store(BASE + 0x10C, ACC_OFF[i], ACC_SIZE[i], 0xFFFFFFFFu);
-        if (R32(BASE + 0x10C) != (ACC_OFF[i] == 0 ? 1u : 0u)) ok = 0;
+        /* ADC_CAL holds one bit a converter (SENSING_ADC_INSTANCES of them): all in lane 0 */
+        if (R32(BASE + 0x10C) != (ACC_OFF[i] == 0 ? ((1u << SENSING_ADC_INSTANCES) - 1u) : 0u)) ok = 0;
     }
     R32(BASE + 0x10C) = 0;
     SC_CHECK(ok, "ADC_CAL: bit0 set only by a store that includes lane 0");
@@ -196,9 +197,22 @@ int main(void)
         uint32_t mr0;
         SENSING_IP_REGS->rtc_mr = 0x12345678u;
         mr0 = SENSING_IP_REGS->rtc_mr;
+#ifdef SENSING_HAS_2ND
+        /* with a second peripheral 0x6000_1000 is ITS base, the first's register map again: a
+           register written there is its own, and the first's keeps its value (ADC_CLKDIV, 0x110,
+           a plain register in both; the second's RTC registers are driven by its own control) */
+        {
+            uint32_t d1 = SENSING_IP_REGS->adc_clkdiv, d2 = R32(0x60001110u);
+            R32(0x60001110u) = d2 ^ 0x5u;
+            SC_CHECK(SENSING_IP_REGS->adc_clkdiv == d1, "write to 0x6000_1110 does not change ADC_CLKDIV");
+            SC_CHECK(R32(0x60001110u) == (d2 ^ 0x5u), "0x6000_1110 is the second peripheral's ADC_CLKDIV");
+            R32(0x60001110u) = d2;
+        }
+#else
         R32(0x60001204u) = 0x5A5A5A5Au;
         SC_CHECK(SENSING_IP_REGS->rtc_mr == mr0, "write to 0x6000_1204 does not change RTCMR");
         SC_CHECK(R32(0x60001200u) == 0, "read of 0x6000_1200 reads 0, not RTCDR");
+#endif
         /* RTC sub-word writes are dropped */
         R8(BASE + 0x204) = 0x00; R16(BASE + 0x206) = 0x0000;
         SC_CHECK(SENSING_IP_REGS->rtc_mr == mr0, "byte/half stores to RTCMR are dropped");

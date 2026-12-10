@@ -1,0 +1,35 @@
+//-----------------------------------------------------------------------------
+// The FPGA build's design files in the simulation bench
+//-----------------------------------------------------------------------------
+// Abstract : top.flist with the FPGA build's system list (system_FPGA.flist:
+//            the sensing peripheral with the FPGA stand-ins of the converters,
+//            accelerator_FPGA.flist) in place of the simulation's. For checking
+//            the logic an FPGA bitstream is built from, with the firmware tests,
+//            before the build (fpga_zybo_z7/README.md, "Check in simulation"):
+//              make -C $SOCLABS_NANOSOC_TECH_DIR run_xr ACCELERATOR=yes \
+//                TBENCH_VC=$SOCLABS_PROJECT_DIR/flist/project/top_FPGA_sim.flist \
+//                EXTRA_DEFINES=+define+FPGA_TAPEOUT_CFG TESTNAME=<test> ...
+//            The board's wrapper, the block design and the debug socket are not
+//            in it: the bench drives the SoC at its pads as in every simulation.
+//-----------------------------------------------------------------------------
+
+// DESIGN_TOP nanosoc_chip_pads
+
+// ============= Verilog library extensions ===========
++libext+.v+.vlib
+
+// =============    NanoSoC Defines Search Path    =============
++incdir+$(SOCLABS_PROJECT_DIR)/system/src/defines
+
+// =============    System and accelerator, FPGA lists    ============
+-f $(SOCLABS_PROJECT_DIR)/flist/project/system_FPGA.flist
+
+// =============    NanoSoC Testbench Filelist    ================
+-f $(SOCLABS_NANOSOC_TECH_DIR)/flist/nanosoc_tb.flist
+
+// =============    NanoSoC Filelist    ================
+-f $(SOCLABS_NANOSOC_TECH_DIR)/flist/nanosoc.flist
+
+// =============    Bus IP    ================
+-f $(SOCLABS_PROJECT_DIR)/flist/ahb/ahb_ip.flist
+-f $(SOCLABS_PROJECT_DIR)/flist/apb/apb_ip.flist

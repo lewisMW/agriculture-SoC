@@ -1,8 +1,11 @@
 # Running the agriculture SoC on the Zybo Z7-10 over JTAG
 
-This kit puts the NanoSoC with the sensing peripheral (Cortex-M0, plus the
-ADC/FIFO/FSM/RTC wrapper in `accelerator_subsystem.v`) onto a **Digilent Zybo Z7-10**
+This kit puts the NanoSoC with the sensing peripherals (Cortex-M0, plus the
+ADC/FIFO/FSM/RTC wrappers in `accelerator_subsystem.v`) onto a **Digilent Zybo Z7-10**
 (`xc7z010clg400-1`), and runs the firmware tests on it from a Windows PC.
+
+It builds one of two configurations (`FPGA_CFG`, section "Configurations"): by
+default the taped-out one, with both sensing peripherals.
 
 It uses the NanoSoC FPGA flow (`make build_fpga`) with a new board target,
 `FPGA=zybo_z7_10`. The NanoSoC's PYNQ targets reach the SoC from software on the
@@ -33,6 +36,24 @@ The flow-side pieces are:
 - the board target `nanosoc/nanosoc_tech/fpga/targets/zybo_z7_10/`;
 - `nanosoc/nanosoc_tech/flows/vivado_windows.sh`, which runs Windows Vivado from WSL.
 
+## Configurations
+
+`FPGA_CFG` chooses what the bitstream holds. The firmware must be built with the same value: `build_firmware.sh` takes the same variable and writes it into `firmware/FPGA_CFG`.
+
+| `FPGA_CFG` | Sensing logic | Proven |
+|---|---|---|
+| `tapeout` (default) | As taped out: the first peripheral with four converters, the second peripheral (two converters, `0x6000_1000`) with its own FIFO, RTC and interrupt, and the flash read block at `0x7000_0000`. | In simulation: the 21 tests of the board suite and the chip's `of_adc2nd_test`, on this build's design files (section "Check in simulation"). Not yet on a board. |
+| `first` | The first peripheral alone with one converter, no flash read block. | On a board: 20 of 20 firmware tests on the design of 5 December (the target's first hardware run). In simulation on today's design: 21 of 21. |
+
+On the chip the OpenFrame wrapper sets these choices with `defparam`. That wrapper is not in an FPGA build, so `FPGA_CFG=tapeout` sets a define, `FPGA_TAPEOUT_CFG`, which makes them the defaults in `accelerator_subsystem.v` (`fpga/makefile.targets`).
+
+What an FPGA build is **not**, in either configuration:
+- **The converters** are digital stand-ins (below): nothing analog is tested.
+- **The memories** are block RAMs of 16 kbyte each, not the chip's 4 + 1 + 2 + 2 kbyte blocks.
+- **The boot ROM** is the NanoSoC boot loader, not the chip's (`ASIC_ours/openframe/sw/bootrom`), which reads the board's flash through port pins.
+- **No flash** is connected: the flash read block's data input is 0, so its region reads as an absent flash does.
+- **The pads, the pad ring's wiring and the scan chains** are not in the build; the host link is the debug socket over JTAG, not FT1248 or the UART.
+
 ## What is specific to this target
 
 - **Clock:** the board's 125 MHz PL clock (pin K17) goes through an MMCM in
@@ -54,12 +75,15 @@ The flow-side pieces are:
   - Conversions take as long as on the real converter: `adc_clkdiv` and `adc_samplediv` set the time, and a conversion that ends with the enable still high is followed straight away by another, as in `sarlogic`.
   - A calibration returns `0x00` and does no trim search.
   - Simulation, AMS and ASIC synthesis still use the real converter (`accelerator.flist`).
+  - Several converters in one peripheral (`FPGA_CFG=tapeout`: four) share one engine, as the real ones run in step; each has its own lane in the sample word, its own enable, reset and trim registers.
+  - The second peripheral's converter block is the same stand-in under its module name (`ADC/fpga/sar_adc_2nd_fpga.v`) with another LFSR seed. The control bits of its improved macros (zero, lift) are stored and read back but change nothing: those are analog functions.
 - **Address map seen from JTAG:** the same as the pynq_z2 target.
   - ADP debug link: `0x43C0_0000`
   - second stream: `0x43C1_0000`
   - GPIO: `0x4120_0000` and `0x4121_0000`
 - **Size:** the xc7z010 has 17,600 LUTs and 60 block RAMs.
   - The SoC memories use about 20 block RAMs.
+  - The first hardware run (`FPGA_CFG=first`) used 9,370 LUTs (53 %) and 19 block RAMs, with a worst set-up slack of +18.0 ns. `FPGA_CFG=tapeout` adds the second peripheral, three more converter lanes and the flash read block; its fit has not been measured yet.
   - The DMA controllers are off in `nanosoc.config`.
   - `build_zybo_z7.sh` prints LUT and block-RAM use and the timing summary when it finishes.
 - **Speed of the link:** every byte to the SoC takes JTAG transactions, so uploading an 11 KB test takes roughly one to a few minutes. This is unmeasured.
@@ -85,9 +109,19 @@ drives (`/mnt/<d>/...`) so that Windows Vivado can reach them.
 ```
 export VIVADO_WIN=/mnt/d/Vivado/2026.1/Vivado/bin/vivado.bat
 export IMPLEMENTATION_DIR=/mnt/d/nsimp
+export FPGA_CFG=tapeout                 # the default; "first" for the first peripheral alone
 fpga_zybo_z7/host/build_zybo_z7.sh      # -> /mnt/d/nsimp/output/zybo_z7_10/nanosoc_design.bit
 fpga_zybo_z7/host/build_firmware.sh     # -> /mnt/d/nsimp/output/zybo_z7_10/firmware/*.bin
 ```
+
+With no test names `build_firmware.sh` builds the tests of `testcodes/software_list.txt` (and `of_adc2nd_test` with `FPGA_CFG=tapeout`). The board suite also has three tests that are not in that list; to build all 22:
+
+```
+fpga_zybo_z7/host/build_firmware.sh $(cat nanosoc/system/testcodes/software_list.txt) \
+    pslverr_test fault_recovery_test sensing_driver_test of_adc2nd_test
+```
+
+A bitstream and firmware of different configurations do not go together: `sensing_regmap_test` and `of_adc2nd_test` fail on the other one.
 
 - Vivado runs 2 parallel jobs by default (`VIVADO_JOBS=N` to change it).
 - A full build takes about 30–90 minutes.
@@ -166,11 +200,21 @@ Notes:
 | `sensing_regmap_test` / `clock_ctrl_test` fail on the prescale reset value | Firmware built for simulation instead of with `host/build_firmware.sh` |
 | Build fails in `vivado_windows.sh` | The message names the path that is not on a Windows drive, or the missing `cmd.exe` |
 
-## Not yet tried on hardware
+## Check in simulation
 
-None of this has been run on a Zybo Z7-10 or with Vivado 2026.1 yet. These parts have only been checked against documentation and by reading the scripts:
-- the block design on 2026.1;
-- the fit on the xc7z010;
-- the Windows Vivado path conversion;
-- the JTAG-to-AXI driver;
-- the pin assignments.
+The design files of an FPGA build can be run in the simulation bench before the build (`nanosoc/flist/project/top_FPGA_sim.flist`: `top.flist` with the FPGA build's system list). The board's wrapper, the block design and the debug socket are not in it; the bench drives the SoC at its pads. From `nanosoc/`, with the environment set (`source set_env.sh` twice):
+
+```
+make -C $SOCLABS_NANOSOC_TECH_DIR run_xr ACCELERATOR=yes TOOL_CHAIN=gcc XRUN_EXTRA_SRC=-exit \
+    TBENCH_VC=$SOCLABS_PROJECT_DIR/flist/project/top_FPGA_sim.flist \
+    EXTRA_DEFINES=+define+FPGA_TAPEOUT_CFG \
+    USER_DEFINE="-DCORTEX_M0 -DSENSING_ADC_STANDIN -DSENSING_ADC_INSTANCES=4u -DSENSING_HAS_2ND" \
+    TESTNAME=sensing_regmap_test SIM_DIR=$SOCLABS_PROJECT_DIR/simulate/sim/sensing_regmap_test
+```
+
+Leave out `EXTRA_DEFINES` and the last two `-D` for `FPGA_CFG=first`. For `of_adc2nd_test` add `PROJ_SW_DIR=<checkout>/ASIC_ours/openframe/sw/testcodes`.
+
+## What has been tried on hardware
+
+- `FPGA_CFG=first`, on the design of 5 December, with Vivado 2026.1 on Windows: the block design, the fit, the Windows path conversion, the JTAG-to-AXI driver and the pin assignments all worked, and 20 of 20 firmware tests passed on the board.
+- `FPGA_CFG=tapeout` has not been built or run on a board yet. It changes no file of the board target (wrapper, block design, pin map, driver): only the sensing logic inside the SoC grows.
