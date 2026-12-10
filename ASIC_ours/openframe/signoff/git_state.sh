@@ -65,6 +65,14 @@
 #                                     binds the peripheral's coverage runs and benches
 #                                     load); no ASIC file list, flow stage or sign-off
 #                                     script names it (10 Dec, searched)
+#   sw/sensing_adc.h,                 the sensing peripherals' firmware library: C headers that
+#   nanosoc/system/testcodes/         only the test programs and a user's firmware include. The
+#     sensing_driver.h, sensing_ip.h  boot ROM, the one program the flow builds, includes
+#                                     <stdint.h> and the processor's device headers only, its
+#                                     Makefile's include path is the device library's, and no
+#                                     flow script, RTL file, file list or ROM source names these
+#                                     three (11 Dec, searched; the other headers beside the ROM
+#                                     stay inputs)
 # Anything else counts, on purpose: a file wrongly taken for an input costs a
 # rebuild, one wrongly left out would let a changed design pass for the built one.
 # Untracked files never count: every build leaves some, and a new source file
@@ -96,7 +104,9 @@ INPUTS=( . ':(exclude)*.md'
          ':(exclude)analog/cadence/pv'
          ':(exclude)agriculture_soc_main/ADC/sim' ':(exclude)agriculture_soc_main/ADC/tb'
          ':(exclude)agriculture_soc_main/verif' ':(exclude)agriculture_soc_main/AMS'
-         ':(exclude)nanosoc/system/verif' )
+         ':(exclude)nanosoc/system/verif'
+         ':(exclude)ASIC_ours/openframe/sw/sensing_adc.h'
+         ':(exclude)nanosoc/system/testcodes/sensing_driver.h' ':(exclude)nanosoc/system/testcodes/sensing_ip.h' )
 
 new_enough () {   # is "$1" a git of version 2.5 or later?
     local v maj min
