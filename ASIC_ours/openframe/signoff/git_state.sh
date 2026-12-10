@@ -66,13 +66,21 @@
 #                                     load); no ASIC file list, flow stage or sign-off
 #                                     script names it (10 Dec, searched)
 #   sw/sensing_adc.h,                 the sensing peripherals' firmware library: C headers that
-#   nanosoc/system/testcodes/         only the test programs and a user's firmware include. The
-#     sensing_driver.h, sensing_ip.h  boot ROM, the one program the flow builds, includes
-#                                     <stdint.h> and the processor's device headers only, its
-#                                     Makefile's include path is the device library's, and no
-#                                     flow script, RTL file, file list or ROM source names these
-#                                     three (11 Dec, searched; the other headers beside the ROM
-#                                     stay inputs)
+#   nanosoc/system/testcodes/         only the test programs and a user's firmware include.
+#     sensing_driver.h, sensing_ip.h  Nothing built depends on them: the boot ROM, the one
+#                                     program the flow builds, includes <stdint.h> and the
+#                                     processor's device headers only (its Makefile's include
+#                                     path is the device library's), and no file list names
+#                                     them. sw/sensing_adc.h IS read by the flow's inputs stage,
+#                                     through mk_2nd.py --check, which compares its two
+#                                     SENSING_ADC_2ND_KIND lines with the configured macro
+#                                     kinds: a check that can stop the flow, not an input of
+#                                     what it builds (a commit that changed only those lines
+#                                     would count as the same build, and a rebuild of it would
+#                                     stop at that check). The RTL names sensing_ip.h in
+#                                     comments only. (11 Dec; corrected the same day: the first
+#                                     wording said no flow script names the three.) The other
+#                                     headers beside the ROM stay inputs
 # Anything else counts, on purpose: a file wrongly taken for an input costs a
 # rebuild, one wrongly left out would let a changed design pass for the built one.
 # Untracked files never count: every build leaves some, and a new source file

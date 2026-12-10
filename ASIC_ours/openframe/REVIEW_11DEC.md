@@ -201,8 +201,15 @@ Still running when this was written (11 Dec): a program upload over the host lin
     power-on reset holds the pads disabled while 3.3 V rises, an analog pad stays high-impedance with 1.8 V absent,
     late, removed or sagging (leakage of nanoamperes); only a 3.3 V interruption that the power-on reset misses
     while 1.8 V is off leaves the pad's latches undefined (simulated: high impedance, a pull-up to 3.3 V or a
-    strong drive, by a pre-bias either way). The rule: both supplies on and off together; never cycle 3.3 V with
-    1.8 V off.
+    strong drive, by a pre-bias either way). The power-on reset's own circuit, simulated from the frame's public
+    schematic netlist, fires again after any drop of 3.3 V to 0.5 V or below, however short, and never after a sag
+    that stays at 1.0 V or above; its release delay spreads from 58 us to about 0.4 s over the corners (15 ms is the
+    nominal figure). The rule: both supplies on and off together; after any dip of 3.3 V, both off until 3.3 V is
+    below 0.5 V; never cycle 3.3 V with 1.8 V off.
+  - **The clock's high phase after the pad** (the tightest set-up check at 10 MHz is a half-cycle one): the pad's
+    input buffer, simulated at three corners with source edges of 1-5 ns and a source duty of 45-55 %, makes the
+    high phase 0.06-0.30 ns LONGER than the source's (worst 45.06 ns from a 45 % oscillator; no double switching):
+    the margin stands (+15.9 ns at the slow corner's 1.60 V).
   - **Hold under unequal supply on the clock branches, checked a second time** (own scripts, both rail runs): no
     reason to resubmit. Every register hold check keeps at least +0.156 ns with every pessimism stacked (+0.278 ns
     in the central estimate). The thin spot is the 8 reset-synchroniser removal checks: +0.20 ns in the central
