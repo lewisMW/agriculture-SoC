@@ -501,8 +501,13 @@ write_vectors -inexperiment $EXP -testmode FULLSCAN -language verilog -scanforma
 EOF
     modus "$W" seq || return 1
     f=$(ls -t "$L"/log_report_faults_FULLSCAN_${EXP}_* | head -1)
-    # status letters: T tested, R redundant; anything else is still open
-    local open; open=$(awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") && $2 !~ /^(T|R)/' "$f" | sort -u)
+    # status letters: T tested, R redundant; anything else is still open. A leading "c" marks a
+    # collapsed fault: one the tool found logically equivalent to another, its representative,
+    # whose status follows the "c" and is by definition the collapsed fault's own (Modus user
+    # guide, faults, "Fault Attributes": "cT", "cR", "cP", "cu", ...). So cT and cR are closed;
+    # cA, cP, cu stay open. (Build 17m: an o211ai's two OR inputs stuck-at-1, both aborted by
+    # the single-capture run; the second pass tested one and reported the other as cT.)
+    local open; open=$(awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") && $2 !~ /^c?(T|R)/' "$f" | sort -u)
     awk -v ids=" $(echo $ids) " '$1 ~ /^[0-9]+$/ && index(ids, " "$1" ") {print "  fault "$1": "$2" "$3" "$NF}' "$f" | sort -u | tee -a "$SUM"
     local V="$W/testresults/verilog"
     simulate "$W" "$NET" "$PSDF" "$V/adcseq.mainsim.v" "$W/patsim_seq.log" \
