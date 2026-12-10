@@ -22,7 +22,7 @@ change ("Open", below); a fix for it is prepared.
 | A dead data memory on 17m's netlist | The ROM prints its banner and stops; the debug probe still attaches; a ROM-free start (the sequence of the OpenOCD procedure `of_start_romless`, driven by the bench's own probe model, not by OpenOCD) runs a program. |
 | Crosstalk glitches in the fast corners | 133 (ff -40 C) and 44 (ff 100 C) violations; none can be stored: a circuit simulation of the memory blocks' input cells passes 0-1 mV of the worst glitches, and the aggressors switch outside the capture windows. |
 | Functions never simulated on 17m | Pass at unit delay: both sensing interrupts taken; the timer, dual-timer, GPIO and UART2-receive interrupts; both 2 kbyte expansion RAMs over their whole range; the watchdog, lockup and software resets; FIFO full and overflow; the RTC registers, `adc_inst_rst`, the trim overrides and the time-out bit; a program upload over the host link, and one with the skip word after the ROM had stopped on a bad flash image (`flash: skipped, host`); the ROM's flash faults; the FIFO drain loop with the real bus bridge. SWD: 10 of 11 debug checks (the 11th fails on the test image's stack, not on the debug port). |
-| The converters' oxide stress | Quantified per device on the final-GDS extractions: the largest thin-oxide stress is `sar_macro`'s bootstrap PMOS for the whole sampling phase (converters 0 and 2), not the start-of-sampling kick; what its breakdown would do to the converter sharing its pins (`BOARD.md` U1, U1a). |
+| The converters' oxide stress | Quantified per device on the final-GDS extractions: the largest thin-oxide stress is `sar_macro`'s bootstrap PMOS for the whole sampling phase (converters 0 and 2), not the start-of-sampling kick; what its breakdown would do to the converter sharing its pins (`BOARD.md` U1, U1a). Confirmed in a transient of both extracted macros on one pin pair behind the rules' board network: with a 1 kohm drain-side fault in converter 0's switch the healthy converter 1 reads 32 codes low; each `sar_macro` has the same switch on VINN, stressed at every sampling under A5's bias (so U1 gives no input-level allowance), whose breakdown would make converter 1 read 45-85 codes high. |
 | Hold with the corrected supply loss on unequal clock branches | Positive in every consistent estimate over all 14,460 hold-critical paths; negative only in the cold scan views at 1.5 times the loss (rule S11: scan at room temperature). |
 | The shuttle's 27 tape-out checks (as run on the first submission) | 26 pass or cannot fail on 17m; one ("special created layers" rule 1) will show markers ("Open"). |
 | The converters' features at chip level (`sar_macro_zg4`'s zero and lifts, the written trims, both peripherals' calibration, the automatic path to interrupts 11 and 12) | On 17m's routed netlist with the six macros extracted from the final GDS every one of these works (run D: 71 checks pass). The first peripheral's calibration, which that run's test program set up wrongly, passes when redone (run G: 25 of 25 checks; run H, schematic macros: the same); run D's other failures follow from that error or are an invalid reading ("Runs made during the review", below). |
@@ -90,7 +90,7 @@ change ("Open", below); a fix for it is prepared.
    sample) and a trim unit of 2.1 mV (2.29 mV at 0.9 V, 4.42 mV at 1.2 V). The "source of 1 kohm or less" that this
    review first proposed (U1a) had been simulated with 1 ohm and is withdrawn. All corrected on 11 Dec.
 
-## Runs made during the review (five were still going when this was written)
+## Runs made during the review (four were still going when this was written)
 
 - The feature-level mixed-signal runs (`sar_macro_zg4`'s zero and lifts through the routed logic, written trims and
   calibration of both peripherals, the automatic path from the RTC alarm to interrupts 11 and 12; 17m's routed
@@ -125,9 +125,13 @@ calibrating 127 or 128).
 
 **The debug port with delays, fast corner, debug clock about 3.8 MHz: PASS:** 870 transactions, 0 faults, 0
 miscompares, 27 checks ok, 352 words read back, 0 simulator errors; the chip's debug data line changes 1.6-2.1 ns
-after the debug clock's rising edge.
+after the debug clock's rising edge. One hold-check message in the whole run, at a flop inside the processor
+(counted, not inspected: licensed); no transaction was disturbed.
 
-Still running when this was written (11 Dec): the debug port with delays, slow corner, debug clock about 1 MHz.
+**The debug port with delays, slow corner, debug clock about 1 MHz: PASS:** 870 transactions, 0 faults, 0
+miscompares, 27 checks ok, 352 words read back, 0 simulator errors; the chip's debug data line changes 4.5-6.1 ns
+after the debug clock's rising edge. Two set-up-check messages in the whole run, at a flop inside the processor
+(counted, not inspected: licensed); no transaction was disturbed.
 
 Still running when this was written (11 Dec): the data-memory check with delays, slow corner, memories as gates.
 
@@ -138,7 +142,8 @@ Still running when this was written (11 Dec): the interrupts with delays, slow c
 Still running when this was written (11 Dec): the UART2 receive interrupt with delays, fast corner.
 
 **A program upload over the host link with delays, slow corner: PASS:** the host's stream completes over the link,
-`flash: no image`, the uploaded program passes; no timing violation.
+`flash: no image`, the uploaded program passes; no timing violation (98.04 % of path delays annotated: this run
+takes the memory blocks as models).
 
 - The rescue path (an upload over the host link with the skip word after the ROM stopped on a bad flash image): PASS
   on 17m's routed netlist (`flash: skipped, host`, then the program), unit delay.
@@ -178,13 +183,15 @@ Still running when this was written (11 Dec): the UART2 receive interrupt with d
   exclude coincident edges, and the PDK's own reference low-threshold p-FET cells draw the two layers as one
   rectangle. If the operator still asks for a change, a fix is prepared and checked on copies (the n-well grown in
   four p-FET cells, a small notch in one; no place and route; about four hours of checks and the precheck).
-- **The high-voltage implant** of the thick-oxide n-FETs (drawn without `hvntm`): whether it is generated at mask
-  making is the operator's answer.
+- **The high-voltage implant** of the thick-oxide n-FETs (drawn without `hvntm`): the foundry's public tables say
+  it is generated at mask making ("The last round's reviews", below); the operator's answer is the formal
+  confirmation.
 - **The precheck's LVS takes the six converter macros and the four memory blocks as abstracts.** Our LVS compares the
   macros at transistor level (MATCH) and the memory block was compared at block level (MATCH); whether to say so in
   the submission notes or rerun the precheck's LVS with the netlists is to be decided.
-- **Not simulated:** with delays, the RTC tick crossings and the watchdog (the debug port, UART2 receive, the
-  host-link upload and the interrupts with delays: "Runs made during the review", above); ESD at the analog pads (estimated: a
+- **Not simulated:** with delays, the RTC tick crossings and the watchdog (with delays the debug port at both
+  corners and the host-link upload have passed; UART2 receive, the interrupts and the data-memory checks were still
+  running: "Runs made during the review", above); ESD at the analog pads (estimated: a
   2 kV body discharge is marginal for the thin-oxide devices behind pads 12, 13, 16, 17, 14 and 15); digital noise
   reaching the converters (estimated at 0.15-0.35 LSB); the converters' linearity and calibration at chip level at
   corners with real pads and supplies; whether a real FTDI adapter restarts the host link after the chip stops its
@@ -205,12 +212,18 @@ Still running when this was written (11 Dec): the UART2 receive interrupt with d
     strong drive, by a pre-bias either way). The power-on reset's own circuit, simulated from the frame's public
     schematic netlist, fires again after any drop of 3.3 V to 0.5 V or below, however short, and never after a sag
     that stays at 1.0 V or above; its release delay spreads from 58 us to about 0.4 s over the corners (15 ms is the
-    nominal figure). That cell is the one on the die (its layout in the frame matches the public netlist device
-    for device). Joined in one more simulation: the pad's latches keep "driver off" through sags of 3.3 V down to
-    0.8 V with 1.8 V off and can be lost only at about 0.5-0.6 V, where the reset has already fired again: in the
-    model no sag both escapes the reset and upsets a latch (tt 27 C and ff 100 C; not the slow-cold corner). The
-    rule: both supplies on and off together; after any dip of 3.3 V, both off until 3.3 V is below 0.5 V (this
-    also resets the processor, which a shallow sag does not); the RESET pad never reaches the pads.
+    nominal figure). That is the cell in the frame (the frame layout the shuttle returned for the first submission
+    holds it, device for device; 17m goes into the same frame, inferred). Simulated once more, the pad and the reset in
+    separate decks (the pad's with the reset taken as not firing): the pad's latches keep "driver off" through sags
+    of 3.3 V down to 0.8 V with 1.8 V off and can be lost only at about 0.5-0.6 V, a depth at which the reset fires
+    again (it re-arms between a 0.8 V and a 1.0 V bottom): in the model no sag both escapes the reset and upsets a
+    latch at tt 27 C and ff 100 C. At the slow-cold corner (ss -40 C) the margin is nearly gone: the latches are lost
+    at a 0.8 V sag under the largest imbalance assumed, where the reset fires again for sags of 1 ms or longer but
+    not for 10 us (0 to 0.25 V between the two bands: not resolved by the models); both supplies sagging together
+    stays safe there too. So: never leave the 1.8 V off while 3.3 V is on. The rule: both supplies on and off
+    together; after
+    any dip of 3.3 V, both off until 3.3 V is below 0.5 V (this also resets the processor, which a shallow sag does
+    not); the RESET pad never reaches the pads.
   - **The clock's high phase after the pad** (the tightest set-up check at 10 MHz is a half-cycle one): the pad's
     input buffer, simulated at three corners with source edges of 1-5 ns and a source duty of 45-55 %, makes the
     high phase 0.06-0.30 ns LONGER than the source's (worst 45.06 ns from a 45 % oscillator; no double switching):
