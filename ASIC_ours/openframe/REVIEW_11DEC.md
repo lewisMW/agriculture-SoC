@@ -90,7 +90,7 @@ change ("Open", below); a fix for it is prepared.
    sample) and a trim unit of 2.1 mV (2.29 mV at 0.9 V, 4.42 mV at 1.2 V). The "source of 1 kohm or less" that this
    review first proposed (U1a) had been simulated with 1 ohm and is withdrawn. All corrected on 11 Dec.
 
-## Runs made during the review (six were still going when this was written)
+## Runs made during the review (five were still going when this was written)
 
 - The feature-level mixed-signal runs (`sar_macro_zg4`'s zero and lifts through the routed logic, written trims and
   calibration of both peripherals, the automatic path from the RTC alarm to interrupts 11 and 12; 17m's routed
@@ -137,7 +137,8 @@ Still running when this was written (11 Dec): the interrupts with delays, slow c
 
 Still running when this was written (11 Dec): the UART2 receive interrupt with delays, fast corner.
 
-Still running when this was written (11 Dec): a program upload over the host link with delays, slow corner.
+**A program upload over the host link with delays, slow corner: PASS:** the host's stream completes over the link,
+`flash: no image`, the uploaded program passes; no timing violation.
 
 - The rescue path (an upload over the host link with the skip word after the ROM stopped on a bad flash image): PASS
   on 17m's routed netlist (`flash: skipped, host`, then the program), unit delay.
@@ -204,8 +205,12 @@ Still running when this was written (11 Dec): a program upload over the host lin
     strong drive, by a pre-bias either way). The power-on reset's own circuit, simulated from the frame's public
     schematic netlist, fires again after any drop of 3.3 V to 0.5 V or below, however short, and never after a sag
     that stays at 1.0 V or above; its release delay spreads from 58 us to about 0.4 s over the corners (15 ms is the
-    nominal figure). The rule: both supplies on and off together; after any dip of 3.3 V, both off until 3.3 V is
-    below 0.5 V; never cycle 3.3 V with 1.8 V off.
+    nominal figure). That cell is the one on the die (its layout in the frame matches the public netlist device
+    for device). Joined in one more simulation: the pad's latches keep "driver off" through sags of 3.3 V down to
+    0.8 V with 1.8 V off and can be lost only at about 0.5-0.6 V, where the reset has already fired again: in the
+    model no sag both escapes the reset and upsets a latch (tt 27 C and ff 100 C; not the slow-cold corner). The
+    rule: both supplies on and off together; after any dip of 3.3 V, both off until 3.3 V is below 0.5 V (this
+    also resets the processor, which a shallow sag does not); the RESET pad never reaches the pads.
   - **The clock's high phase after the pad** (the tightest set-up check at 10 MHz is a half-cycle one): the pad's
     input buffer, simulated at three corners with source edges of 1-5 ns and a source duty of 45-55 %, makes the
     high phase 0.06-0.30 ns LONGER than the source's (worst 45.06 ns from a 45 % oscillator; no double switching):
