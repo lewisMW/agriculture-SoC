@@ -4,9 +4,17 @@
 #   openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; halt; of_memscreen; shutdown"
 #
 # Needs OpenOCD 0.12 or later (read_memory / write_memory) and a 3.3 V SWD probe on J10.21 (SWDCK) and J10.20
-# (SWDIO, the probe pulls it up), ground J10.28, at 1 MHz or slower. Run only in plain Tcl against a stand-in for
-# OpenOCD's memory commands (README.md): NOT in OpenOCD, not with a probe, and the SWD path is not simulated (the same
-# register accesses over the host link were simulated at gate level).
+# (SWDIO, the probe pulls it up), ground J10.28, at 1 MHz or slower. A CMSIS-DAP or J-Link probe; an ST-Link only
+# with interface/stlink-dap.cfg (dapdirect_swd), not interface/stlink.cfg (hla) (OpenOCD parses the file with each;
+# no probe has been tried). Run in OpenOCD 0.12.0 against build
+# 17m's routed netlist in simulation (unit delay; OpenOCD's remote_bitbang adapter with SWD, 11 Dec): connect, halt,
+# memory, of_start_romless, of_screen_block on the data memory (and its stuck-bit control), of_adc_inst_reset, step,
+# breakpoints, watchpoint, reset halt. NOT with a probe on silicon.
+#
+# Hardware breakpoints: the processor's breakpoint unit matches only addresses below 0x20000000, i.e. the boot ROM
+# (0x10000000) and the instruction memory at its address-0 alias (REMAP 0; openframe.ld links there). Code run at
+# 0x20000000, from the expansion RAMs or from the flash at 0x70000000 cannot take a hardware breakpoint: use a soft
+# breakpoint (bp addr 2, without hw) in RAM; none is possible in the flash (single step still works).
 #
 #   of_memscreen                 march test (March C-) plus address and checkerboard passes over the five memory
 #                                blocks; prints one line a block and returns the number of bad blocks
@@ -18,17 +26,25 @@
 #                                takes it only on an ADC clock edge: >= 52 us), 0; returns {0x130 0x134} read while
 #                                held (31 / 0 in each lane reset); then recalibrate or restore (BOARD.md C4, F4)
 #   of_adc_drain                 read the FIFO until it is empty; returns the samples
-#   of_start_romless image.bin   start a program without the boot ROM: load at 0x20000000, REMAP 0, SP and PC from
-#                                the image's first two words, resume
+#   of_start_romless image.bin   start a program without the boot ROM: reset halt (the ROM runs no instruction), load
+#                                at 0x20000000, REMAP 0, SP and PC from the image's first two words, resume
 #   of_start_xip                 start the program that stands in the flash to be run from there (mkflashimg.py
-#                                --xip): the flash read block's hand-over on, header checked, SP and PC from the
+#                                --xip): reset halt (as of_start_romless), the flash read block's hand-over on,
+#                                header checked, SP and PC from the
 #                                program's first two words, resume. Needs no memory block (a chip with the block)
 
-transport select swd
+if {[catch {transport select swd}]} {
+    # an ST-Link through interface/stlink-dap.cfg has no plain SWD transport
+    transport select dapdirect_swd
+}
 adapter speed 1000
 swd newdap chip cpu -enable
 dap create chip.dap -chain-position chip.cpu
 target create chip.cpu cortex_m -dap chip.dap
+# The only system reset the chip takes from a probe is the processor's SYSRESETREQ (it resets the system, not the
+# debug port); RESET is not on the probe header and the port is off while it is held (no connect-under-reset).
+# ARMv6-M has no VECTRESET: without this line every reset prints a warning and falls back to SYSRESETREQ anyway.
+chip.cpu cortex_m reset_config sysresetreq
 
 set OF_SENS 0x60000000
 
@@ -46,6 +62,15 @@ proc of_blocks {} {
             [list expram_l 0x80000000 $OF_EXPRAM_SIZE] [list expram_h 0x90000000 $OF_EXPRAM_SIZE]]
 }
 
+# the first 8 mismatches of a block are printed: address, expected, read, and the bits that differ
+set OF_NMISS 0
+proc of_miss {a e v} {
+    global OF_NMISS
+    if {[incr OF_NMISS] <= 8} {
+        echo [format "  mismatch at 0x%08x: expected 0x%08x read 0x%08x (bits 0x%08x)" $a $e $v [expr {($e ^ $v) & 0xFFFFFFFF}]]
+    }
+}
+
 # one march element over a block: for each word (up or down) read and compare with r (unless r is ""), then write w
 proc of_march_el {base n dir r w} {
     set bad 0
@@ -53,13 +78,15 @@ proc of_march_el {base n dir r w} {
     for {set k 0} {$k < $words} {incr k} {
         set i [expr {$dir eq "up" ? $k : $words - 1 - $k}]
         set a [expr {$base + 4 * $i}]
-        if {$r ne ""} { if {[of_rd $a] != $r} { incr bad } }
+        if {$r ne ""} { set v [of_rd $a]; if {$v != $r} { incr bad; of_miss $a $r $v } }
         if {$w ne ""} { of_wr $a $w }
     }
     return $bad
 }
 
 proc of_screen_block {name base n} {
+    global OF_NMISS
+    set OF_NMISS 0
     set z 0x00000000; set o 0xFFFFFFFF
     set bad 0
     incr bad [of_march_el $base $n up   ""  $z]
@@ -74,10 +101,16 @@ proc of_screen_block {name base n} {
     for {set i 0} {$i < $words} {incr i} { lappend data [expr {$base + 4 * $i}] }
     write_memory $base 32 $data
     set back [read_memory $base 32 $words]
-    for {set i 0} {$i < $words} {incr i} { if {[lindex $back $i] != [lindex $data $i]} { incr bad } }
+    for {set i 0} {$i < $words} {incr i} {
+        if {[lindex $back $i] != [lindex $data $i]} { incr bad; of_miss [lindex $data $i] [lindex $data $i] [lindex $back $i] }
+    }
     foreach p {0x55555555 0xAAAAAAAA} {
         write_memory $base 32 [lrepeat $words $p]
-        foreach v [read_memory $base 32 $words] { if {$v != $p} { incr bad } }
+        set i 0
+        foreach v [read_memory $base 32 $words] {
+            if {$v != $p} { incr bad; of_miss [expr {$base + 4 * $i}] $p $v }
+            incr i
+        }
     }
     echo [format "memscreen %-9s 0x%08x %5d bytes: %s" $name $base $n [expr {$bad ? "BAD ($bad mismatches)" : "ok"}]]
     return [expr {$bad != 0}]
@@ -92,9 +125,12 @@ proc of_memscreen {} {
 }
 
 # ------------------------------------------------------------------------------------------- converters
+# Status [3:2] reads 0 while a trigger's second conversion (with adc_cal: a second calibration) still runs (README,
+# "The ADC idle"): after it, wait the longest run's bound, 82 x s + 4 x c PCLK cycles = 2.2 ms at the largest
+# dividers (255), before 0x130 / 0x134 are read or adc_cal, the dividers or adc_inst_en are written.
 proc of_adc_wait_idle {} {
     global OF_SENS
-    for {set n 0} {$n < 1000} {incr n} { if {([of_rd [expr {$OF_SENS + 0x004}]] & 0x0C) == 0} { return 0 } }
+    for {set n 0} {$n < 1000} {incr n} { if {([of_rd [expr {$OF_SENS + 0x004}]] & 0x0C) == 0} { sleep 3; return 0 } }
     echo "ADC busy"; return -1
 }
 
@@ -141,7 +177,7 @@ proc of_adc_inst_reset {mask {base ""}} {
     if {$base eq ""} { set base $OF_SENS }
     of_wr [expr {$base + 0x228}] 0
     for {set n 0} {$n < 1000} {incr n} { if {([of_rd [expr {$base + 0x004}]] & 0x0C) == 0} { break } }
-    sleep 1
+    sleep 3
     of_wr [expr {$base + 0x124}] $mask
     sleep 1
     set held [list [of_rd [expr {$base + 0x130}]] [of_rd [expr {$base + 0x134}]]]
@@ -158,8 +194,15 @@ proc of_adc_drain {} {
 }
 
 # ------------------------------------------------------------------------------------------- start without the ROM
+# A system reset with the reset-vector catch first (reset halt: SYSRESETREQ, DEMCR.VC_CORERESET; the debug port
+# survives it): the processor then starts the image as from reset. A plain halt is NOT enough: on a chip whose data
+# memory is dead the ROM ends in its HardFault handler, and an image started from there runs with HardFault still
+# active, so no interrupt is ever taken (a WFI never wakes) and its first SVC or fault locks the processor up
+# (simulated on 17m's netlist with OpenOCD, 11 Dec). verify_image prints "Error: No working memory available" (this
+# file gives the target no work area, so that it works with every memory dead): it then reads the memory back
+# instead, and only a "verify failed" or "contents differ" line means a mismatch.
 proc of_start_romless {image} {
-    halt
+    reset halt
     load_image $image 0x20000000 bin
     verify_image $image 0x20000000 bin
     of_wr 0x4001F000 0
@@ -180,7 +223,7 @@ proc of_start_romless {image} {
 # loop (if the register does not take the write, address 0 stays the instruction memory: the same for a program
 # that takes no exception). Such a program uses no interrupts.
 proc of_start_xip {} {
-    halt
+    reset halt
     of_wr 0x4001F000 1
     of_wr 0x78000000 0x58495001
     if {[of_rd 0x78000000] != 1} {

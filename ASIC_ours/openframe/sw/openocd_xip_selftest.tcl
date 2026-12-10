@@ -4,7 +4,7 @@
 # when the hand-over was switched on (its first read command is not heard: the procedure's first read is a dummy).
 # Not OpenOCD, not a probe: it shows the sequence of accesses and the refusals, nothing about the SWD path.
 # stand-in for OpenOCD: a memory array, the commands the procedures use
-foreach c {transport adapter swd dap target} { proc $c {args} {} }
+foreach c {transport adapter swd dap target chip.cpu} { proc $c {args} {} }
 array set M {}; set LOG {}
 set ASLEEP 0; set LASTA -1
 proc read_memory {a w n} { global M ASLEEP LASTA LOG
@@ -21,6 +21,7 @@ proc write_memory {a w v} { global M LOG XIPBLOCK
     if {$a == 0x78000000} { if {$XIPBLOCK && ([lindex $v 0] >> 8) == 0x584950} { set M(2013265920) [expr {[lindex $v 0] & 1}] }; return }
     set M($a) [lindex $v 0] }
 proc halt {} { global LOG; lappend LOG halt }
+proc reset {args} { global LOG; lappend LOG [concat reset $args] }
 proc resume {} { global LOG; lappend LOG resume }
 proc reg {r v} { global LOG; lappend LOG [format "reg %s %08x" $r $v] }
 source [file join [file dirname [info script]] openocd_openframe.tcl]

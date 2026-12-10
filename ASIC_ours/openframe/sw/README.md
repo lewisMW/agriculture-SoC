@@ -360,16 +360,44 @@ trima pin, `b` to trimb; complementary codes `a = 31 - b` keep the trim's total)
 every memory repeats through its region with no bus error: `../BOARD.md`, F5),
 REMAP 0x4001F000, the sensing peripheral 0x60000000.
 
-`of_start_romless` loads at 0x20000000 (the instruction memory's own address, valid whatever REMAP holds), writes 0
+`of_start_romless` first resets the system with the reset-vector catch (`reset halt`: SYSRESETREQ, which the debug
+port survives, and the processor halts before the ROM's first instruction), loads at 0x20000000 (the instruction
+memory's own address, valid whatever REMAP holds), writes 0
 to REMAP so that address 0 is the instruction memory and the image's vector table is the processor's, sets MSP and PC
 from the image's first two words and xPSR's Thumb bit, and resumes. The ROM never runs; a reset runs it again.
+(Before 11 Dec it only halted the processor. On a chip whose data memory is dead the ROM ends in its HardFault
+handler, and a program started from there by a halt and new registers runs with HardFault still active: no
+interrupt is ever taken, a WFI never wakes, and its first SVC or fault locks the processor up. Simulated with
+OpenOCD on 17m's netlist: the old procedure from the HardFault handler locked up at the program's first SVC; the
+new one ran it.) `verify_image` prints `Error: No working memory available`: the file gives the target no work
+area, so that it works with every memory dead, and OpenOCD then reads the image back instead; only a `verify failed`
+or `contents differ` line is a mismatch.
+
+**Hardware breakpoints** work only below 0x20000000 (the Cortex-M0's breakpoint unit; OpenOCD says "cannot handle
+HW breakpoint above address 0x1FFFFFFE"): in the ROM, and in the instruction memory at its address-0 alias, where
+`openframe.ld` and `openframe_expram.ld` link programs. A program linked at 0x20000000, code in the expansion RAMs
+(`.ramfunc`) and a program run from the flash (`openframe_xip.ld`, 0x70002010) cannot take one: `bp addr 2` without
+`hw` sets a soft breakpoint in RAM; in the flash there is none (single step and the two watchpoints still work).
+
+**Probes:** CMSIS-DAP (`interface/cmsis-dap.cfg`) and J-Link (`interface/jlink.cfg`) take the file as it is; an
+ST-Link only through `interface/stlink-dap.cfg` (the file then selects `dapdirect_swd`), not `interface/stlink.cfg`
+(OpenOCD 0.12.0 parsed the file with each of these interface files and no probe attached; no probe of any kind has
+been tried).
+`of_start_xip` also starts with `reset halt` (changed 11 Dec; checked only against the stand-in below).
+Do not wire the probe's reset line to the chip's RESET: the debug port is off while RESET is held, and the file's
+resets are the processor's SYSRESETREQ.
 
 **Tested how:** the procedures ran in plain Tcl 8.5 (OpenOCD uses Jim Tcl) against a stand-in for OpenOCD's
 `read_memory`, `write_memory`, `reg` and `load_image`: the screen passes five healthy blocks and fails exactly the
 block with a fault (a dead data memory, one stuck bit in one word of expansion RAM H, an address bit stuck in the
 instruction memory's upper block, all five dead); the converter procedures write the register sequence above to a
-stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself and a
-probe. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
+stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **With OpenOCD (11 Dec):**
+OpenOCD 0.12.0 (its remote_bitbang adapter with SWD) drove build 17m's routed netlist in simulation (unit delay, the
+memory blocks' models, a 4 MHz SWCLK in simulated time): connect (DPIDR 0x0bb11477, a Cortex-M0 with 4 breakpoints
+and 2 watchpoints), halt, registers, memory in all five regions, `of_start_romless`, `of_screen_block` on the data
+memory (ok; with one flop held at 1, BAD with 4 mismatches), `of_adc_inst_reset 0xF` (0x1f1f1f1f / 0 while held),
+single step, a hardware and a soft breakpoint, a watchpoint, a lockup seen and cleared, `reset halt`. The screen
+takes about 24,000 SWD transactions a kbyte. **Not tested:** a probe on silicon. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
 the 11th, the lockup sub-test, fails on the prebuilt test's stack, which lies above the 1 kbyte data memory and wraps
 onto the test's own variables, not on the debug port; with every data-memory flop dead the probe still attaches and
 a ROM-free start runs a program (`../BOARD.md`, section 4).
