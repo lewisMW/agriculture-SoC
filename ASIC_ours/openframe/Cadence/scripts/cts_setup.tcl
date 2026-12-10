@@ -11,9 +11,17 @@ of_timing_margins cts
 
 ### Hold target for the repair after clock-tree synthesis (3_pnr_clock.tcl's
 ### opt_design -post_cts -hold): 0.10 ns above the hold requirement in every hold
-### view, as route_setup.tcl sets for the routed design (the reasons are there).
-### Until 8 Dec this stage repaired to the tool's default target.
+### view. Until 8 Dec this stage repaired to the tool's default target. It stays at
+### 0.10 when the routed design's target is 0.30 (route_setup.tcl, 10 Dec): hold cells
+### put in before routing are routed later around the cells that came first, and with
+### 0.30 here (about 6,900 cells against 394) the route stage's ECO routing took 0.56 ns
+### from the memory blocks' half-cycle paths. The margin is bought after routing.
 set_db opt_hold_target_slack 0.10
+### Set-up target, 10 Dec: 0.30 ns, as in the route and sign-off stages. It is also
+### the floor the hold repair keeps (the tool inserts no hold cell that takes set-up
+### below it); unset here it was 0, and the hold cells could take the half-cycle paths'
+### slack down to +0.005 ns.
+set_db opt_setup_target_slack 0.30
 
 ### The memory blocks' clock pins: tell clock-tree synthesis how much clock path
 ### there is INSIDE each block, so that it brings the clock to the block's CLK
@@ -52,9 +60,15 @@ set_db opt_hold_target_slack 0.10
 ### The price is paid by the half-cycle paths into the same blocks' address pins,
 ### which lose what the clock is advanced by: at the 40 ns of constraints.sdc
 ### the 19 Nov address path is about 2 ns short with the full advance, and fits
-### with none. OF_MEM_PID_SCALE (environment; default 1.0) scales all three
-### figures, 0 leaves the pins as ordinary sinks.
-set _pid_scale 1.0
+### with none. OF_MEM_PID_SCALE (environment) scales all three figures, 0 leaves
+### the pins as ordinary sinks. The default is 0.6 since 10 Dec: the half-cycle
+### checks of the blocks' address, enable and write-enable pins set the design's
+### set-up slack (+0.055 ns at sign-off) and gain the advance back ns for ns, while
+### the data-in pins' hold, which the smaller advance costs, is repaired by delay
+### cells on paths with 25-30 ns of set-up slack (the hold targets, above and in
+### route_setup.tcl). 3.0 -> 1.8 ns on the instruction blocks, 2.6 -> 1.56 ns on the
+### expansion blocks.
+set _pid_scale 0.6
 if {[info exists ::env(OF_MEM_PID_SCALE)]} { set _pid_scale $::env(OF_MEM_PID_SCALE) }
 ### The 2 kbyte expansion memories (config.tcl's of_expram_2k 1: a DFFRAM512x32 in each
 ### expansion region) are 512-word blocks in a column of their own, whose address pins

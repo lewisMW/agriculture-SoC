@@ -34,11 +34,18 @@ if {[catch {report_pin_insertion_delays -out_file $REPORT_DIR/pin_insertion_dela
 ### the PDK's Quantus deck (../../signoff/timing_margins.tcl), and a race at the
 ### fast-cold corner is the failure a board cannot work around. The cost is hold
 ### buffers on the short paths that sit between 0.05 and 0.10 ns.
-set_db opt_hold_target_slack 0.10
+### 10 Dec: 0.30 ns. With 0.10 the last hold pass reached +0.100 by its own estimate
+### and the ECO routing of its 185 cells brought that to +0.056; the sign-off margin
+### also fell 2-4 times faster with derate than an older design's (its 10 % derate /
+### 0.1 ns row at -0.051, its 8 % / 0.25 ns row at -0.037). With 0.30 every row of
+### that variation ladder passed (cold +0.178 / +0.151 / +0.131 / +0.132).
+set_db opt_hold_target_slack 0.30
 ### Setup margin, for the same reason: three builds ended at +18, +3 and -11 ps
 ### on the half-cycle path into a memory block's address pins (the blocks take the
-### address on the falling edge too).
-set_db opt_setup_target_slack 0.1
+### address on the falling edge too). 10 Dec: 0.30 ns, in all three stages, which is
+### also the floor the hold repair keeps (it inserts no cell that would take set-up
+### below the set-up target).
+set_db opt_setup_target_slack 0.30
 
 ### Design-rule margin: the optimiser repairs max_transition with a 25 % margin
 ### (it aims at 1.125 ns where the libraries' limit is 1.5 ns; the sign-off check
