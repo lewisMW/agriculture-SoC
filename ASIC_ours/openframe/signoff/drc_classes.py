@@ -26,9 +26,18 @@ it expects:
      standard-cell layout (the fill cells) and in the ADC macros (as on build 6).
   --density <file>: run_fill.sh's density_before_after.txt: after the fill every windowed
      rule (*.local.*) must pass; a global rule still failing is listed with its value and
-     accepted only if it is in GLOBAL_KNOWN (met1 and met3 global minimum: 32.1 % and
-     30.3 % of 33 % on build 6; the shuttle fills the chip itself, and its own density
-     check is the precheck's), any other fails.
+     accepted only if it is in GLOBAL_KNOWN and not under the floor given there (met1 and
+     met3 global minimum: 32.1 % and 30.3 % of 33 % on build 6; the shuttle fills the chip
+     itself, and its own density check is the precheck's), any other fails.
+     met2 joined the list with the chip of four 512-word memory blocks (10 Dec): 32.2 %.
+     Our fill generator puts nothing inside a memory block, and the four blocks are 32 %
+     of the area; the shuttle's fill does go inside them (on the chip it filled for us:
+     16.8 % of a block's area on met2, 38.3 % on met3). Its own figure for this layout,
+     predicted by a model that reproduces its figures for that chip on all six layers to
+     0.01 point, is 42.4 % on met2 (met1 39.7, met3 44.1), and its precheck's metal density
+     check passes on the layout. The floors are 2 points under the lowest value measured
+     with our own fill (met1 32.1, met2 32.2, met3 29.9): a layout that falls further is
+     another case and fails here until it has been looked at.
 Density windows before the fill are listed by run_chip_drc.sh, not judged here.
 Prints DRC_CLASSES: PASS or FAIL; exit 0 only on PASS.
 """
@@ -48,7 +57,8 @@ IP_KNOWN = {            # rule -> kinds of block it is known in
 }
 FILLED_STD = {"x.prBndry"}
 FILLED_IP = {"x.prBndry": {"ADC"}}
-GLOBAL_KNOWN = {"CDRW.m1.global.min", "CDRW.m3.global.min"}
+GLOBAL_KNOWN = {"CDRW.m1.global.min": 30.1, "CDRW.m2.global.min": 30.2,     # rule -> floor, % (see --density above)
+                "CDRW.m3.global.min": 27.9}
 
 
 def kind(cell):
@@ -135,9 +145,14 @@ def main(argv):
                     fails.append("%s after the fill: %s (limit %s)" % (rule, after, limit))
                     print("  %-22s after the fill: %s (limit %s): FAIL" % (rule, after, limit))
             elif after != "pass":
-                known = rule in GLOBAL_KNOWN
-                print("  %-22s after the fill: %s (limit %s): %s" % (rule, after, limit,
-                      "noted (a known global shortfall; the shuttle's own density check is the precheck's)" if known else "FAIL"))
+                vm = re.search(r"min\s+([0-9.]+)\s*%", after)
+                value = float(vm.group(1)) if vm else None
+                floor = GLOBAL_KNOWN.get(rule)
+                known = floor is not None and value is not None and value >= floor
+                why = ("noted (a known global shortfall, floor %.1f %%; the shuttle's own density check is the precheck's)" % floor if known
+                       else "FAIL (a known global shortfall, but under its floor of %.1f %%)" % floor if floor is not None and value is not None
+                       else "FAIL")
+                print("  %-22s after the fill: %s (limit %s): %s" % (rule, after, limit, why))
                 if not known:
                     fails.append("%s after the fill: %s (limit %s)" % (rule, after, limit))
         print("  density after the fill: %d windowed rule(s) and %d global rule(s) read" % (nloc, len(drows) - nloc))

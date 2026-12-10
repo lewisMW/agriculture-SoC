@@ -23,6 +23,8 @@
 #     D  as A with every floating pin at a weak 0 (prints, and no pad unknown at
 #        any sample)
 # Env:
+#   FRAME_XRUN_OPTS  more simulator options for every run (a control: -define FRAME_W0=32'h50494B53 deposits the
+#                 boot ROM's skip word as a flip-flop data memory's word 0, which must change the ROM's path)
 #   OF_FRAME_RTL  ChipFoundry's frame RTL: the directory holding defines.v,
 #                 pads.v, caravel_openframe.v, chip_io_openframe.v, simple_por.v,
 #                 xres_buf.v, constant_block.v, user_id_programming.v. It is not
@@ -69,9 +71,21 @@ python3 "$SD/../sw/mkflashimg.py" "$RUN/sw/of_logger_sim/image.hex" --hex "$RUN/
 # set at time 0): the one 256-word block, or the lower of two 128-word blocks
 DMEM="$(grep -o -E '^ *DFFRAM256x32 +\\[^ ]*region_dmem_0[^ ]* ' "$NET/$TOP.sim.v" | head -1 | awk '{print $2}')"
 [ -n "$DMEM" ] || DMEM="$(grep -o -E '^ *DFFRAM128x32 +\\[^ ]*region_dmem_0[^ ]*ram_lo[^ ]* ' "$NET/$TOP.sim.v" | head -1 | awk '{print $2}')"
-[ -n "$DMEM" ] || echo "    note: no data-memory block with word 0 in this netlist (flip-flops?): the word is not set at time 0"
+# A data memory of flip-flops (the memory wrapper's sl_sram_ff: OF_HARDEN_DMEM_FF) has no block: its word 0
+# goes in through the flops' back door (ffram_gl_preload.py, as run_gl_sim.sh does), once their clock has run
+# (tb_frame.v, FRAME_DMEM_FF). Without it the boot ROM reads word 0 as unknown in simulation and the run is lost.
+DMEMFF=
+if [ -z "$DMEM" ] && grep -q -E "^ *sky130_fd_sc_hd__[a-z0-9_]+ +\\\\[^ ]*region_dmem_0[^ ]*g_1k\.u_ff[^ ]*RAM_reg\[0\]\[0\] " "$NET/$TOP.sim.v"; then
+    python3 "$SD/ffram_gl_preload.py" "$RUN/frame_ff_preload.vh" "$NET/$TOP.sim.v" \
+        'FRAME_DMEM_FF=u_frame.user_project:region_dmem_0[^ ]*g_1k\.u_ff:256' > "$RUN/frame_ff_preload.out" 2>&1 \
+        || { echo "ERROR: not every flop of the data memory found (see $RUN/frame_ff_preload.out)"; exit 2; }
+    DMEMFF=1
+    echo "    data memory of flip-flops: word 0 set through the flops' back door (frame_ff_preload.vh)"
+fi
+[ -n "$DMEM$DMEMFF" ] || echo "    note: no data-memory block with word 0 in this netlist, and no flip-flops: the word is not set at time 0"
 { echo "\`default_nettype wire"
-  [ -n "$DMEM" ] && printf '`define FRAME_DMEM u_frame.user_project.%s \n' "$DMEM"; } > "$RUN/frame_defs.v"
+  [ -n "$DMEM" ] && printf '`define FRAME_DMEM u_frame.user_project.%s \n' "$DMEM"
+  [ -n "$DMEMFF" ] && printf '`define FRAME_DMEM_FF\n'; } > "$RUN/frame_defs.v"
 # which DFFRAM512x32 the netlist has, for dffram_pg_models.v (the released block's read data
 # is 0 after an edge with EN0 low, the repository's holds): the database SIM_NETLIST_OK names
 # (its own LEF), else DFFRAM512_KIND / OF_DFFRAM512; none of them with such a block: stop
@@ -99,7 +113,7 @@ one () {   # tag, xrun defines
         "$F/user_id_programming.v" "$F/chip_io_openframe.v" "$F/constant_block.v" "$F/xres_buf.v" \
         "$F/caravel_openframe.v" "$F/simple_por.v" \
         "$RUN/frame_defs.v" "$NET/$TOP.sim.v" "$SD/dffram_pg_models.v" "$AGRI/ADC/sim/sar_macro_model.v" \
-        "$SD/spiflash_model.v" "$SD/tb_frame.v" -top tb_frame "$@" -l "$R/xrun.log" < /dev/null > /dev/null 2>&1 )
+        "$SD/spiflash_model.v" "$SD/tb_frame.v" -top tb_frame "$@" ${FRAME_XRUN_OPTS:-} -l "$R/xrun.log" < /dev/null > /dev/null 2>&1 )
     local rc=$?
     [ -n "${KEEP:-}" ] || find "$R" -maxdepth 1 -name xcelium.d -type d -exec rm -rf {} + 2>/dev/null
     grep -a -E "^\[TB\]|\*E,|\*F,|sar_macro_model: ERROR" "$R/xrun.log" > "$R/tb.txt"

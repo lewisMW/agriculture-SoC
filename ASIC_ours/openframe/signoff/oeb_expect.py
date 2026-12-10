@@ -28,6 +28,15 @@ resolved it):
     the strap on pad 33 pad 5 is as on the four-converter chip, "5: dm", and pads 32 (a
     bidirectional pad) and 33 (an input with the pull-up, as pad 11 was) have no warning.
     Both values of pad 5 are accepted; the line says which was found.
+    With the timer tap (the wrapper's localparam OF_TIMER_TAP 1: port 1's inputs 8 and 9
+    are taken from pads 30 and 31, and nothing in the chip reads the flash's select and
+    clock pads back) the inputs of pads 39 and 40 have no connection, so the list is
+        39: dm   40: noin
+    (noin = "missing input connection to bidirectional gpio": pad 40 is the flash's
+    clock, an output whose driver is released while nothing drives it; pad 39 loses
+    "output always drives input" because no input is left to drive). The wrapper beside
+    this script says which holds (rtl/openframe_project_wrapper.v), as config.tcl does
+    for the converters; measured on the first build with the tap, 10 Dec.
     --pad N=KINDS[/KINDS...] replaces the expectation of digital pad N (e.g. --pad
     39=dm,drv/dm for a build whose flash pads behave differently; KINDS "none" = no
     warning), for a feature whose pads this table does not know yet.
@@ -45,9 +54,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adc_macros  # noqa: E402
 
 KINDS = [("dm", "unrecognized dm configuration"), ("drv", "output always drives input"),
-         ("low", "bidirectional oeb is always low"), ("analog", "missing analog connection")]
+         ("low", "bidirectional oeb is always low"), ("analog", "missing analog connection"),
+         ("noin", "missing input connection to bidirectional gpio")]
 DIGITAL = {0: [("dm", "drv")], 3: [("dm", "drv")], 5: [("dm",)], 7: [("low",)], 8: [("dm", "drv")], 39: [("dm", "drv")]}
+TIMER_TAP = {39: [("dm",)], 40: [("noin",)]}       # replaces DIGITAL's entries when the wrapper has the tap
 REFERENCE_PAD, PARKED_ANALOG, REFERENCE2_PAD = 15, 22, 14
+WRAPPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rtl", "openframe_project_wrapper.v")
+
+
+def timer_tap():
+    """The wrapper's localparam OF_TIMER_TAP (0 if the wrapper has none)."""
+    try:
+        m = re.search(r"^\s*localparam\s+OF_TIMER_TAP\s*=\s*(\d+)\s*;", open(WRAPPER, errors="replace").read(), re.M)
+    except OSError:
+        return 0
+    return int(m.group(1)) if m else 0
 
 
 def kind_of(text):
@@ -59,6 +80,9 @@ def kind_of(text):
 
 def main(argv):
     total, files, digital = None, [], {p: list(v) for p, v in DIGITAL.items()}
+    tap = timer_tap()
+    if tap:
+        digital.update({p: list(v) for p, v in TIMER_TAP.items()})
     it = iter(argv)
     for a in it:
         if a == "--total":
@@ -83,8 +107,8 @@ def main(argv):
     if len(pads) > 4:
         digital[5] = [("dm",), ("dm", "drv")]      # the strap on pad 33 first; then the tied strap of earlier builds
     print("oeb_expect.py: %s" % files[0])
-    print("expected (%d converter(s), %s): analog pads %s, one 'missing analog connection' each; digital pads %s; no error" % (
-        len(pads), adc_macros.source(), " ".join(map(str, analog_want)),
+    print("expected (%d converter(s), %s; timer tap %d): analog pads %s, one 'missing analog connection' each; digital pads %s; no error" % (
+        len(pads), adc_macros.source(), tap, " ".join(map(str, analog_want)),
         "  ".join("%d: %s" % (p, " or ".join(" ".join(a) or "none" for a in alts)) for p, alts in sorted(digital.items()))))
     fails = []
     # the table: pad -> configuration name
