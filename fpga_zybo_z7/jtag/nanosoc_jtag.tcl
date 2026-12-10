@@ -618,7 +618,8 @@ proc nj::drain {{max 64}} {
     nj::monitor_enter
     set n 0
     while {([nj::srd $::nj::STATUS] & 3) != 0 && $n < $max} {
-        puts [format "sample\[%d\] = 0x%02X" $n [expr {[nj::srd $::nj::MEAS_LO] & 0xFF}]]
+        # the whole word: one byte lane a converter (four in the taped-out configuration)
+        puts [format "sample\[%d\] = 0x%08X" $n [expr {[nj::srd $::nj::MEAS_LO] & 0xFFFFFFFF}]]
         incr n
     }
     nj::monitor_exit
