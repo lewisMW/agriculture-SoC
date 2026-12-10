@@ -318,12 +318,14 @@ static inline void sensing_adc_inst_reset_release(uintptr_t base, uint32_t mask)
  * override (0x138-0x140) is kept. Call after sensing_adc_quiet() (polling paused, converters stopped: T4); after
  * it, recalibrate or restore the trims through the override (C4), then resume polling.
  * Returns 0, or bit i for a converter whose read-back did not show the reset (31 / 0 while held, 15 / 16 after);
- * a converter with its trim override on is not checked (its read-back shows the override). */
+ * a converter with its trim override on is not checked (its read-back shows the override). When adc_inst_num
+ * reads 0 (a wrong base, a bus that returns 0) nothing is done and mask (0xFFFFFFFF for mask 0) is returned. */
 static uint32_t sensing_adc_inst_reset(uintptr_t base, uint32_t mask) __attribute__((noinline, unused));
 static uint32_t sensing_adc_inst_reset(uintptr_t base, uint32_t mask)
 {
-    uint32_t chk, bad = 0u, a, b, i;
-    mask &= (1u << (SENSING_ADC_REG(base, SENSING_ADC_R_INST_NUM) & 7u)) - 1u;
+    uint32_t chk, bad = 0u, a, b, i, num = SENSING_ADC_REG(base, SENSING_ADC_R_INST_NUM) & 7u;
+    if (num == 0u) return mask ? mask : ~0u;    /* no converter reads present (wrong base, dead bus): all bad */
+    mask &= (1u << num) - 1u;
     chk = mask & ~SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
     sensing_adc_inst_reset_hold(base, mask);
     a = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);

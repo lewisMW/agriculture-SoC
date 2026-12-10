@@ -73,14 +73,18 @@ static int sensing_wait_stopped(void)
 }
 
 /* One manual trigger and its sample (popped and dropped), then the converters
- * stopped. 0, or -1 when no sample came (a time-out, STATUS[6]). */
+ * stopped, on a time-out too. 0, or -1 when no sample came (a time-out,
+ * STATUS[6]). */
 static int sensing_trigger_drop(void) __attribute__((noinline, unused));
+#ifndef SENSING_FIFO_POLLS
+#define SENSING_FIFO_POLLS 400000u   /* polls of the FIFO before a trigger is given up (a test may lower it) */
+#endif
 static int sensing_trigger_drop(void)
 {
-    uint32_t n = 400000u;
+    uint32_t n = SENSING_FIFO_POLLS;
     SENSING_IP_REGS->adc_trigger = ADC_TRIGGER_ONESHOT;
     while (GET_FIFO_STATUS(SENSING_IP_REGS->status_reg) == STATUS_FIFO_EMPTY)
-        if (--n == 0u) return -1;
+        if (--n == 0u) { (void)sensing_wait_stopped(); return -1; }   /* even then, wait for the converters to stop (within that wait's own bound) */
     (void)SENSING_IP_REGS->measurement_low;
     return sensing_wait_stopped();
 }
@@ -99,12 +103,14 @@ static int sensing_trigger_drop(void)
  *   - one conversion taken and dropped (C2), the FIFO cleared.
  * Leaves polling paused, adc_inst_en = mask and adc_cal = 0. Returns 0, or bit
  * i for a converter whose code (adc_trimb, 0x134) sits at an end stop, 0 or 31
- * (C3: reject it), or mask on a time-out. After a reset of the chip or of a converter the
+ * (C3: reject it), or mask on a time-out. A mask with no converter (0) or a bit above 3 is
+ * refused: nothing is written and 0xFFFFFFFF is returned. After a reset of the chip or of a converter the
  * calibration is gone: calibrate again or restore the codes (C4). */
 static uint32_t sensing_calibrate(uint32_t mask) __attribute__((noinline, unused));
 static uint32_t sensing_calibrate(uint32_t mask)
 {
     uint32_t code, bad = 0u, i;
+    if (mask == 0u || mask > 0x0Fu) return ~0u;  /* no converter of this peripheral: write nothing */
     SENSING_IP_REGS->rtc_ctrl = 0u;
     if (sensing_wait_stopped()) return mask;
     SENSING_IP_REGS->adc_inst_en = mask;
@@ -134,7 +140,8 @@ static uint32_t sensing_calibrate(uint32_t mask)
  * calibrate: 0 = no calibration (adc_cal written 0, adc_inst_en untouched);
  * 1 = sensing_calibrate(SENSING_INST_THICK): converters 1 and 3 only, and
  * adc_inst_en left at 0b1010; any other value = the mask of converters to
- * calibrate (and leave enabled), as given. Calibration is not a mode:
+ * calibrate (and leave enabled), as given (above 0xF: refused, 0xFFFFFFFF
+ * returned, polling still switched on). Calibration is not a mode:
  * adc_cal is a level and is never left set. Hold the inputs of the pairs being
  * calibrated equal before the call (sensing_calibrate). Returns
  * sensing_calibrate()'s result (0 without a calibration). */
@@ -142,7 +149,7 @@ static inline uint32_t sensing_init(uint32_t period_s, uint32_t calibrate)
 {
     uint32_t bad = 0u;
     if (calibrate)
-        bad = sensing_calibrate(calibrate == 1u ? SENSING_INST_THICK : (calibrate & 0x0Fu));
+        bad = sensing_calibrate(calibrate == 1u ? SENSING_INST_THICK : calibrate);
     SENSING_IP_REGS->rtc_alarm_offset = period_s;
     SENSING_IP_REGS->adc_cal          = 0u;
     SENSING_IP_REGS->rtc_ctrl         = RTC_CTRL_POLL_ENABLE;
