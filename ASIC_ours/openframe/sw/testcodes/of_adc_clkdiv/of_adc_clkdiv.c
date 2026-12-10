@@ -1,4 +1,8 @@
 /*
+ * SIMULATION ONLY, NOT A BOARD PROGRAM: it prints on the host link's stream port (on the board, with nothing
+ * on the header, it stops at its first line), and it converts or calibrates converters 0 and 2, which on 17m
+ * breaks BOARD.md U1 (their 1.8 V sampling switch). Copy no sequence from it into a board program.
+ *
  * of_adc_clkdiv.c -- the ADC clock divider at run-time settings other than the reset values: sim/run_adc_clkdiv.sh
  * runs it (RTL, the routed netlist at unit delay, and with the netlist's delays).
  *

@@ -1,4 +1,8 @@
 /*
+ * SIMULATION ONLY, NOT A BOARD PROGRAM: it prints on the host link's stream port (on the board, with nothing
+ * on the header, it stops at its first line), and it converts or calibrates converters 0 and 2, which on 17m
+ * breaks BOARD.md U1 (their 1.8 V sampling switch). Copy no sequence from it into a board program.
+ *
  * of_adc2nd_test.c -- the second sensing peripheral beside the first, on the chip (sim/run_adc2nd.sh runs it
  * on the RTL; it needs a chip built with OF_HARDEN_ADC2ND).
  *

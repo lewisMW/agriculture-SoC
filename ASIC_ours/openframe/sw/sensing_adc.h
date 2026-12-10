@@ -1,5 +1,6 @@
 /*
- * sensing_adc.h -- more accuracy and a lower input common mode from the chip's four SAR converters, in firmware:
+ * sensing_adc.h -- more accuracy and a lower input common mode from the chip's six SAR converters (four on the
+ * first sensing peripheral, two on the second), in firmware:
  * the "easy wins" of the 8 Dec 2026 ADC studies (../BOARD.md, rules A5, A7, T2, U2, U5). Header only, fixed point,
  * no floating point and no 64-bit arithmetic; needs <stdint.h> and ./sensing_trim.h (the trim registers).
  *
@@ -7,6 +8,8 @@
  *                              expects
  *   sensing_adc_wait_quiet()   the converters REALLY stopped: status[3:2] reading 0 is not that (see below)
  *   sensing_adc_select()       which converters convert (0x11C), written only while they are stopped (BOARD.md T4)
+ *   sensing_adc_inst_reset()   reset converters through adc_inst_rst (0x124): the bits HELD long enough to be seen
+ *                              (a write of the bits and then 0 back to back is usually missed), then released
  *   sensing_adc_convert()      one manual trigger, the sample word (all lanes)
  *   sensing_adc_dither_mean()  dithered average (U5): N conversions with each selected converter's comparator trim
  *                              stepped symmetrically about its centre through the override registers (0x138-0x140),
@@ -80,11 +83,14 @@
 #define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
 #define SENSING_ADC_R_AUX        0x100u   /* second peripheral: control bits of its improved macros */
 #define SENSING_ADC_R_TRIGGER    0x108u
-#define SENSING_ADC_R_CAL        0x10Cu   /* bit i: converter i's next conversions calibrate */
+#define SENSING_ADC_R_CAL        0x10Cu   /* bit i: a LEVEL: while set, EVERY conversion converter i starts
+                                           * calibrates (its lane reads 0x00); set, trigger once, clear (C2) */
 #define SENSING_ADC_R_CLKDIV     0x110u
 #define SENSING_ADC_R_SAMPLEDIV  0x114u
 #define SENSING_ADC_R_INST_EN    0x11Cu
 #define SENSING_ADC_R_INST_NUM   0x120u
+#define SENSING_ADC_R_INST_RST   0x124u   /* bit i holds converter i in reset: a level sampled on the ADC clock;
+                                           * hold it with sensing_adc_inst_reset(), never write it and 0 back to back */
 #define SENSING_ADC_R_FIFO_CLEAR 0x220u
 #define SENSING_ADC_R_RTC_CTRL   0x228u   /* bit 0: autonomous polling */
 /* rtc_prescale: clock cycles per half period of the RTC's 1 Hz tick (reset 5,000,000 at 10 MHz). The FIRST
@@ -268,6 +274,70 @@ static inline void sensing_adc_select(uintptr_t base, uint32_t mask)
 {
     (void)sensing_adc_wait_quiet(base, 1);
     SENSING_ADC_REG(base, SENSING_ADC_R_INST_EN) = mask;
+}
+
+/* adc_inst_rst (0x124) reaches each converter's logic as its SYNCHRONOUS reset, sampled on a rising edge of the
+ * divided ADC clock (period 2 x adc_clkdiv system clocks, a sampling half period adc_samplediv): a bit written
+ * and cleared again in a few clocks is usually missed (review round 3, RTL2-1: 4 tries in 16 took effect). A bit
+ * must stay set for at least 2 x max(c, s) + 4 system clocks (c = adc_clkdiv 0x110, 4 when it reads 0;
+ * s = adc_samplediv 0x114, c when it reads 0): 52 us at 10 MHz covers every setting.
+ * sensing_adc_rst_wait() waits that long by READING THE STATUS REGISTER max(c, s) + 3 times: each read is an APB
+ * transfer of 2 system clocks or more, so the wait is at least 2 x max(c, s) + 6 clocks whatever the compiler's
+ * optimisation and the processor clock (a nop loop is not: its length depends on the code the compiler makes).
+ * One copy, not inlined (the small test programs have little room). */
+static void sensing_adc_rst_wait(uintptr_t base) __attribute__((noinline, unused));
+static void sensing_adc_rst_wait(uintptr_t base)
+{
+    uint32_t c = SENSING_ADC_REG(base, SENSING_ADC_R_CLKDIV) & 0xFFu;
+    uint32_t s = SENSING_ADC_REG(base, SENSING_ADC_R_SAMPLEDIV) & 0xFFu, n;
+    if (c == 0u) c = 4u;
+    if (s == 0u) s = c;
+    for (n = (c > s ? c : s) + 3u; n; n--)
+        (void)SENSING_ADC_REG(base, SENSING_ADC_R_STATUS);
+}
+
+/* The two halves of sensing_adc_inst_reset(), for a program that must do something while the converters are
+ * held (a test reading the trims, BOARD.md C5). _hold returns when the converters in mask ARE in reset (their
+ * trims read 31 / 0 at 0x130 / 0x134 unless overridden); _release returns when they have LEFT it (trims 15 / 16,
+ * the reset calibration). Other bits of 0x124 are kept. */
+static inline void sensing_adc_inst_reset_hold(uintptr_t base, uint32_t mask)
+{
+    SENSING_ADC_REG(base, SENSING_ADC_R_INST_RST) |= mask;
+    sensing_adc_rst_wait(base);
+}
+
+static inline void sensing_adc_inst_reset_release(uintptr_t base, uint32_t mask)
+{
+    SENSING_ADC_REG(base, SENSING_ADC_R_INST_RST) &= ~mask;
+    sensing_adc_rst_wait(base);                 /* one ADC clock edge: the converters leave reset on it */
+}
+
+/* Reset the converters in mask (bit i: converter i; the first peripheral 0xF, the second 0x3; bits above
+ * adc_inst_num are dropped): the bits set, HELD for one ADC clock period and more, cleared, and the converters
+ * seen to leave reset. Each converter's state, result and CALIBRATION go back to their reset values; the trim
+ * override (0x138-0x140) is kept. Call after sensing_adc_quiet() (polling paused, converters stopped: T4); after
+ * it, recalibrate or restore the trims through the override (C4), then resume polling.
+ * Returns 0, or bit i for a converter whose read-back did not show the reset (31 / 0 while held, 15 / 16 after);
+ * a converter with its trim override on is not checked (its read-back shows the override). */
+static uint32_t sensing_adc_inst_reset(uintptr_t base, uint32_t mask) __attribute__((noinline, unused));
+static uint32_t sensing_adc_inst_reset(uintptr_t base, uint32_t mask)
+{
+    uint32_t chk, bad = 0u, a, b, i;
+    mask &= (1u << (SENSING_ADC_REG(base, SENSING_ADC_R_INST_NUM) & 7u)) - 1u;
+    chk = mask & ~SENSING_ADC_REG(base, SENSING_ADC_TRIM_OVR_EN_OFFSET);
+    sensing_adc_inst_reset_hold(base, mask);
+    a = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);
+    b = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
+    sensing_adc_inst_reset_release(base, mask);
+    for (i = 0u; i < 4u; i++)
+        if (((chk >> i) & 1u) && (SENSING_ADC_TRIM_LANE(a, i) != SENSING_ADC_TRIM_END_HI ||
+                                  SENSING_ADC_TRIM_LANE(b, i) != SENSING_ADC_TRIM_END_LO)) bad |= 1u << i;
+    a = SENSING_ADC_REG(base, SENSING_ADC_TRIM_A_OFFSET);
+    b = SENSING_ADC_REG(base, SENSING_ADC_TRIM_B_OFFSET);
+    for (i = 0u; i < 4u; i++)
+        if (((chk >> i) & 1u) && (SENSING_ADC_TRIM_LANE(a, i) != 31u - SENSING_ADC_TRIM_RESET ||
+                                  SENSING_ADC_TRIM_LANE(b, i) != SENSING_ADC_TRIM_RESET)) bad |= 1u << i;
+    return bad;
 }
 
 /* One manual trigger; *sample gets the word (every lane). 0 on success, -1 on a time-out. Each trigger runs two

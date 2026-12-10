@@ -5,18 +5,18 @@ With FLASH_PROG high the chip holds itself in reset and passes the board's USB c
 to the flash (pads 2, 3, 4 to the flash's IO0, CSB, CLK on pads 41, 39, 40, and the flash's IO1 on pad 42 back to
 pad 1). This tool drives that USB chip (an FT232H, through pyftdi) as an SPI master and writes the flash image the
 boot ROM loads (mkflashimg.py's format). BOARD.md, "Bringing the chip up", step 5, has the wiring.
-FLASH_PROG's pad, and so its header pin, depends on the chip: pad 35, header J10.6, on a chip whose second sensing
-peripheral has its own reference (pad 14; built from the tree of 9 Dec on); pad 14, header J10.27, on every chip
-before that (build 10 and earlier). Below, "FLASH_PROG's pin" is that pin. The tool cannot ask the chip which it is,
-and ADBUS5 drives 3.3 V on whatever J12.2 is wired to: on a chip of the first kind J10.27 is the second reference,
-which 3.3 V breaks (BOARD.md, A1). So with --prog-pin ad5 it raises FLASH_PROG only when told which chip the board
-carries, --strap-pin J10.6 or --strap-pin J10.27 (there is no default), and refuses otherwise, before it opens the
-USB chip.
+FLASH_PROG is pad 35, header J10.6, on the chip that was made (17m, whose second sensing peripheral has its own
+reference on pad 14). Below, "FLASH_PROG's pin" is that pin. ADBUS5 drives 3.3 V on whatever J12.2 is wired to, and
+J10.27 is pad 14, the reference of converters 4 and 5, which 3.3 V breaks (BOARD.md, A1). So with --prog-pin ad5 it
+raises FLASH_PROG only when told the pin, --strap-pin J10.6 (there is no default), and refuses otherwise, before it
+opens the USB chip. --strap-pin J10.27 (FLASH_PROG on build 10 and earlier, which were never made) is refused with
+the reason, whatever --prog-pin says: no pin of pads 10-17, 22 or 23 (the converters' inputs and references) is ever
+named as a strap.
 
 What it does, in order (the W25Q32JV's datasheet):
   1. the USB chip's ACBUS0 high (the board's UART buffers off: one of them drives the same data line), ACBUS1 left
      an input (it is the chip's reset), and, with --prog-pin ad5, ADBUS5 high: FLASH_PROG, wired J12.2 -> FLASH_PROG's
-     pin (J10.6 or J10.27, above);
+     pin (J10.6, above);
   2. release from deep power-down (0xAB), then the JEDEC identity (0x9F) must be EF 40 16: anything else means
      FLASH_PROG, ACBUS0 or the wiring is wrong, and the tool stops before it writes anything;
   3. status registers 1-3; block-protect bits (and CMP) and WPS (SR3 bit 2: with it set every block powers up
@@ -38,7 +38,7 @@ sector of its header, so that the ROM finds none. After writing a flash that hol
 off and on: through FLASH_PROG the instruction memory keeps its old program, which the ROM would otherwise start.
 
 Usage:
-  flashprog.py [PROGRAM] [--xip XIPPROGRAM | --erase-xip] --strap-pin J10.6|J10.27 [--url ftdi://ftdi:232h/1]
+  flashprog.py [PROGRAM] [--xip XIPPROGRAM | --erase-xip] --strap-pin J10.6 [--url ftdi://ftdi:232h/1]
               [--freq 1e6] [--verify]
   flashprog.py [PROGRAM] ... --prog-pin none  FLASH_PROG set by hand; the tool drives no strap (no --strap-pin needed)
   flashprog.py PROGRAM --trace TRACE.txt     no hardware: against the flash model below; writes the SPI
@@ -215,21 +215,28 @@ class Flash:
 # --------------------------------------------------------------------------------------------- the strap's pin
 # FLASH_PROG's header pin, as the user states it (--strap-pin): the tool raises the strap (ADBUS5 -> J12.2) only then.
 STRAP_PINS = {
-    "J10.6": "a chip whose second sensing peripheral has its own reference: FLASH_PROG is pad 35; J10.27 is that "
-             "reference (pad 14), never to be wired to J12.2",
-    "J10.27": "a chip without the second reference (build 10 and earlier): FLASH_PROG is pad 14",
+    "J10.6": "the chip that was made (17m): FLASH_PROG is pad 35; J10.27 is the reference of converters 4 and 5 "
+             "(pad 14), never to be wired to J12.2",
+}
+# Pins that must never carry the strap: refused by name, whatever --prog-pin says, so that an old wiring note or
+# command line cannot drive 3.3 V into an analog pad (17m's pads 10-17, 22 and 23).
+REFUSED_STRAP_PINS = {
+    "J10.27": "J10.27 is pad 14 on 17m, the reference of converters 4 and 5: 3.3 V from ADBUS5 there breaks it "
+              "(BOARD.md, A1). It was FLASH_PROG's pin only on build 10 and earlier, which were never made. "
+              "Wire J12.2 to J10.6 (pad 35) and give --strap-pin J10.6",
 }
 
 
 def strap_refusal(prog_pin, strap_pin):
     """None if the tool may go on; else why it must not raise FLASH_PROG"""
+    if strap_pin in REFUSED_STRAP_PINS:
+        return "refusing --strap-pin %s: %s" % (strap_pin, REFUSED_STRAP_PINS[strap_pin])
     if prog_pin != "ad5" or strap_pin in STRAP_PINS:
         return None
-    return ("refusing to raise FLASH_PROG: say which chip the board carries. ADBUS5 (J12.2) drives 3.3 V on whatever "
-            "J12.2 is wired to, and the strap's pin depends on the chip: --strap-pin J10.6 for %s; --strap-pin J10.27 "
-            "for %s. On a chip with the second reference, 3.3 V on J10.27 breaks the reference of converters 4 and 5 "
+    return ("refusing to raise FLASH_PROG: name its pin. ADBUS5 (J12.2) drives 3.3 V on whatever J12.2 is wired to: "
+            "--strap-pin J10.6 for %s. 3.3 V on J10.27 breaks the reference of converters 4 and 5 "
             "(BOARD.md, A1). Wire J12.2 to the pin you name; or --prog-pin none and FLASH_PROG high by hand"
-            % (STRAP_PINS["J10.6"], STRAP_PINS["J10.27"]))
+            % STRAP_PINS["J10.6"])
 
 
 # --------------------------------------------------------------------------------------------- ports
@@ -539,13 +546,19 @@ def selftest():
     case("--prog-pin ad5 without --strap-pin: refused, and the message says why (J10.27 the reference on a chip "
          "with its own second reference)", strap_refusal("ad5", None) is not None and "J10.27" in strap_refusal("ad5", None)
          and "reference" in strap_refusal("ad5", None))
-    case("--strap-pin J10.6 or J10.27 with ad5, or --prog-pin none alone: allowed",
-         strap_refusal("ad5", "J10.6") is None and strap_refusal("ad5", "J10.27") is None and strap_refusal("none", None) is None)
+    case("--strap-pin J10.6 with ad5, or --prog-pin none alone: allowed",
+         strap_refusal("ad5", "J10.6") is None and strap_refusal("none", None) is None)
+    case("--strap-pin J10.27 (the reference of converters 4 and 5 on 17m): refused with ad5 and with --prog-pin none, "
+         "and the message names the reference", all(strap_refusal(p, "J10.27") is not None
+         and "reference" in strap_refusal(p, "J10.27") for p in ("ad5", "none")))
     opened = []
     real_port, real_argv = globals()["FtdiPort"], sys.argv
     globals()["FtdiPort"] = lambda *x, **k: opened.append(x)
     try:
         for argv, want in ((["flashprog.py", "/nonexistent/PROGRAM.bin"], "refusing to raise FLASH_PROG"),
+                           (["flashprog.py", "/nonexistent/PROGRAM.bin", "--strap-pin", "J10.27"], "refusing --strap-pin J10.27"),
+                           (["flashprog.py", "/nonexistent/PROGRAM.bin", "--strap-pin", "J10.27", "--prog-pin", "none"],
+                            "refusing --strap-pin J10.27"),
                            (["flashprog.py", "/nonexistent/PROGRAM.bin", "--strap-pin", "J10.6"], "No such file")):
             sys.argv = argv
             try:
@@ -574,10 +587,10 @@ def main():
     ap.add_argument("--prog-pin", choices=("ad5", "none"), default="ad5",
                     help="ad5: drive FLASH_PROG from ADBUS5 (J12.2 wired to FLASH_PROG's pin, which --strap-pin names); "
                          "none: set it by hand")
-    ap.add_argument("--strap-pin", choices=sorted(STRAP_PINS),
-                    help="FLASH_PROG's header pin on the board's chip, which J12.2 is wired to (required with "
-                         "--prog-pin ad5; no default): J10.6 on a chip whose second sensing peripheral has its own "
-                         "reference (J10.27 is then that reference), J10.27 on build 10 and earlier")
+    ap.add_argument("--strap-pin", choices=sorted(STRAP_PINS) + sorted(REFUSED_STRAP_PINS),
+                    help="FLASH_PROG's header pin, which J12.2 is wired to (required with --prog-pin ad5; no "
+                         "default): J10.6 (pad 35) on 17m. J10.27 is refused: on 17m it is the reference of "
+                         "converters 4 and 5")
     ap.add_argument("--verify", action="store_true", help="only read back and check")
     ap.add_argument("--force-id", action="store_true", help="go on whatever the JEDEC identity")
     ap.add_argument("--trace", help="no hardware: run against the flash model and write the transfers here")
@@ -589,6 +602,9 @@ def main():
         ap.error("a program or a flash image is needed (or --xip with a program to run from the flash)")
     if a.erase_xip and (a.xip or a.verify):
         ap.error("--erase-xip goes with neither --xip nor --verify")
+    # a pin that must never carry the strap is refused even with --trace or --prog-pin none (it is a wiring error)
+    if a.strap_pin in REFUSED_STRAP_PINS:
+        sys.exit("flashprog: " + strap_refusal(a.prog_pin, a.strap_pin))
     # (the board: before anything is read or opened; --trace drives no hardware)
     if not a.trace:
         why = strap_refusal(a.prog_pin, a.strap_pin)

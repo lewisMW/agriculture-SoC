@@ -1,4 +1,8 @@
 /*
+ * SIMULATION ONLY, NOT A BOARD PROGRAM: it prints on the host link's stream port (on the board, with nothing
+ * on the header, it stops at its first line), and it converts or calibrates converters 0 and 2, which on 17m
+ * breaks BOARD.md U1 (their 1.8 V sampling switch). Copy no sequence from it into a board program.
+ *
  * of_adc_dither.c -- the firmware accuracy helpers of ../../sensing_adc.h on the four-converter chip, in
  * simulation: sim/run_adc_dither.sh runs it (RTL, the macros' behavioural model in its external-input mode,
  * driven by sim/of_adc_input_mon.sv from the peripheral's input-select register, amux 0x104, as a board's

@@ -1,7 +1,8 @@
 /*
  * of_memcheck.c -- a test of every word of the chip's memories that a program
  * can test without destroying itself: the two expansion RAMs (0x80000000 and
- * 0x90000000, 128 words each), the whole data memory (0x30000000, 256 words,
+ * 0x90000000, 512 words each: the whole 2 kbyte of 17m's; on a chip with
+ * 512-byte RAMs define OF_MEMCHECK_X_WORDS=128), the whole data memory (0x30000000, 256 words,
  * this program's own data and stack included), and the instruction memory's
  * words above this program's image (0x20000000 + the image's end to 0x20000FFF:
  * see below). Build it small: sim/run_gl_sim.sh SMALL_SW=1 MAKE_ARGS=PROJ_SW_DIR=<the
@@ -56,7 +57,8 @@
  * every step 1 to 9, but on the first and the last 4 words of each region only
  * (step 8 on the first 4 words of each expansion RAM), and no step 10 (the
  * image's sum: 650 word reads that test no access pattern of their own). About
- * 30,000 clock cycles in place of 690,000. What it leaves out is the words
+ * 30,000 clock cycles in place of 690,000 (the full test with 128-word expansion
+ * RAMs; the 512 words of 17m's add more). What it leaves out is the words
  * between: their address decoding and their cells, which the full test checks
  * at RTL and at unit delay; every kind of access the full test makes, in every
  * block, at both ends of every region, is in it.
@@ -85,7 +87,10 @@
 #define DMEM_WORDS 256u
 #define XL_BASE    0x80000000u
 #define XH_BASE    0x90000000u
-#define X_WORDS    128u
+#ifndef OF_MEMCHECK_X_WORDS
+#define OF_MEMCHECK_X_WORDS 512u   /* 17m: 2 kbyte each (until 11 Dec: 128, a quarter of them) */
+#endif
+#define X_WORDS    OF_MEMCHECK_X_WORDS
 #define SAVE_BASE  0x20000C00u      /* the data memory's copy: the instruction memory's top 1 kbyte */
 #define RES_BASE   0x20000BE0u      /* a result written while the data memory is under test */
 

@@ -14,6 +14,9 @@
 #   of_adc_convert               one manual trigger; returns the sample word (converter i in [8i+7:8i])
 #   of_adc_calibrate mask        calibrate the converters in mask (their pair's inputs held equal!); returns 0x134
 #   of_adc_override i a b        give converter i the trim codes a (trima pin) and b (trimb pin)
+#   of_adc_inst_reset mask [base] reset the converters in mask: polling off, adc_inst_rst HELD 1 ms (a converter
+#                                takes it only on an ADC clock edge: >= 52 us), 0; returns {0x130 0x134} read while
+#                                held (31 / 0 in each lane reset); then recalibrate or restore (BOARD.md C4, F4)
 #   of_adc_drain                 read the FIFO until it is empty; returns the samples
 #   of_start_romless image.bin   start a program without the boot ROM: load at 0x20000000, REMAP 0, SP and PC from
 #                                the image's first two words, resume
@@ -131,6 +134,20 @@ proc of_adc_override {i a b} {
     of_wr [expr {$OF_SENS + 0x138}] [expr {([of_rd [expr {$OF_SENS + 0x138}]] & $m) | (($a & 0x1F) << $sh)}]
     of_wr [expr {$OF_SENS + 0x13C}] [expr {([of_rd [expr {$OF_SENS + 0x13C}]] & $m) | (($b & 0x1F) << $sh)}]
     of_wr [expr {$OF_SENS + 0x140}] [expr {[of_rd [expr {$OF_SENS + 0x140}]] | (1 << $i)}]
+}
+
+proc of_adc_inst_reset {mask {base ""}} {
+    global OF_SENS
+    if {$base eq ""} { set base $OF_SENS }
+    of_wr [expr {$base + 0x228}] 0
+    for {set n 0} {$n < 1000} {incr n} { if {([of_rd [expr {$base + 0x004}]] & 0x0C) == 0} { break } }
+    sleep 1
+    of_wr [expr {$base + 0x124}] $mask
+    sleep 1
+    set held [list [of_rd [expr {$base + 0x130}]] [of_rd [expr {$base + 0x134}]]]
+    of_wr [expr {$base + 0x124}] 0
+    sleep 1
+    return $held
 }
 
 proc of_adc_drain {} {

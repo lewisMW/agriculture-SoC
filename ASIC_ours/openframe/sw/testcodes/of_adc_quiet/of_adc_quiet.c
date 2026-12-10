@@ -1,4 +1,8 @@
 /*
+ * SIMULATION ONLY, NOT A BOARD PROGRAM: it prints on the host link's stream port (on the board, with nothing
+ * on the header, it stops at its first line), and it converts or calibrates converters 0 and 2, which on 17m
+ * breaks BOARD.md U1 (their 1.8 V sampling switch). Copy no sequence from it into a board program.
+ *
  * of_adc_quiet.c -- "idle by the status bits" is not "the converters have stopped": sim/run_adc_quiet.sh runs it
  * on the chip's RTL, the macros' models with equal inputs (dc 0) and a comparator offset, so that a calibration
  * ends on a code other than the reset 16.
