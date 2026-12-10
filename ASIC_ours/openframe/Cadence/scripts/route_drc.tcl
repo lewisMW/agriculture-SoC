@@ -132,6 +132,28 @@ set trans [of_max_transition $REPORT_DIR/max_transition_06_route_in.rpt]
 puts "route_drc.tcl: setup slack per view (ns): [slack_line $setup_slacks]"
 puts "route_drc.tcl: hold slack per view (ns):  [slack_line $hold_slacks]"
 puts "route_drc.tcl: pins over max_transition: $trans"
+# ---- room for the design-rule repair (10 Dec) ------------------------------------
+# When the first check finds pins over max_transition (an antenna diode's pin is
+# already left out by of_max_transition), the passes below may have to put buffers
+# into rows the fill has closed: one trial's stage 5 left a 5.8 ns net unrepaired,
+# "could not be fixed because of exceeding max local density". The fill (the cells
+# of_is_fill_cell names: decap and filler masters only, never a tap, a hold cell or
+# logic) is then taken out before the passes and put back after them with
+# filler.tcl's own recipe. A stage whose first check is clean never enters this.
+set _fill_out 0
+if {[dict get $trans ALL] > 0} {
+    set _fill_masters {}
+    foreach _c [lsort -unique [get_db [get_db insts] .base_cell.name]] { if {[of_is_fill_cell $_c]} { lappend _fill_masters $_c } }
+    set _nfill 0; set _ndecap 0
+    foreach _c $_fill_masters {
+        set _is [get_db insts -if ".base_cell.name == $_c"]
+        if {$_c eq "sky130_ef_sc_hd__decap_40_12"} { set _ndecap [llength $_is] }
+        incr _nfill [llength $_is]
+        if {[llength $_is]} { delete_inst -inst [get_db $_is .name] }
+    }
+    set _fill_out 1
+    puts "route_drc.tcl: pins over max_transition at the start: the fill taken out before the passes ($_nfill instances of [llength $_fill_masters] masters, $_ndecap of them sky130_ef_sc_hd__decap_40_12)"
+}
 # (opt_design repairs design-rule violations, max_transition among them, with setup)
 for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $hold_slacks ALL] < 0 || [dict get $trans ALL] != 0)} {incr pass} {
     opt_design -post_route -setup -hold
@@ -143,7 +165,7 @@ for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $
     # The fillers are already in, and the pass leaves the sites free where it
     # made a cell smaller: a gap of one or two sites between n-wells, which
     # check_drc does not look at and ChipFoundry's deck does (MR_nwell.SP.1).
-    of_add_fill FILLOPT$pass
+    if {!$_fill_out} { of_add_fill FILLOPT$pass }
     set signoff_effort [of_extract]
     set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
     set trans [of_max_transition $REPORT_DIR/max_transition_06_post_opt$pass.rpt]
@@ -152,6 +174,22 @@ for {set pass 1} {$pass <= 2 && ([dict get $setup_slacks ALL] < 0 || [dict get $
     puts "route_drc.tcl: after optimisation pass $pass: pins over max_transition $trans"
 }
 
+if {$_fill_out} {
+    # the fill back, as filler.tcl puts it in after routing
+    of_add_fill REFILL
+    check_filler > $REPORT_DIR/check_filler_06_refill.rpt
+    of_add_fill REFILLX -fix_drc
+    set _ndecap2 [llength [get_db insts -if {.base_cell.name == sky130_ef_sc_hd__decap_40_12}]]
+    set _fh [open $REPORT_DIR/check_filler_06_refill.rpt r]; set _cf [read $_fh]; close $_fh
+    set _gaps "?"; regexp {Total number of gaps found: (\d+)} $_cf -> _gaps
+    puts "route_drc.tcl: the fill put back after the passes: sky130_ef_sc_hd__decap_40_12 $_ndecap -> $_ndecap2; check_filler: $_gaps gap(s)"
+    set signoff_effort [of_extract]
+    set setup_slacks [of_view_slacks late]; set hold_slacks [of_view_slacks early]
+    set trans [of_max_transition $REPORT_DIR/max_transition_06_refilled.rpt]
+    puts "route_drc.tcl: after the refill: setup [slack_line $setup_slacks]"
+    puts "route_drc.tcl: after the refill: hold  [slack_line $hold_slacks]"
+    puts "route_drc.tcl: after the refill: pins over max_transition $trans"
+}
 # ---- max_transition left on a net a memory block drives ----------------------------
 # opt_design does not buffer them: the instruction memory's data outputs (do_lo[...])
 # reach their loads over 1.4 to 1.6 mm with no buffer, and in the typical view their
