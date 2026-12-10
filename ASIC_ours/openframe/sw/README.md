@@ -89,7 +89,7 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
     WITH the same lift and subtract its code (`sensing_adc_offset_q8()` on a dithered mean taken with
     `SENSING_ADC_AUX_ZERO(c) | SENSING_ADC_AUX_LIFT(c, n)` set); take that zero at the normal clock
     (`adc_clkdiv` 4);
-- converter 0's zero (`sar_macro_z` on the earlier build; `sar_macro_zg2` here, with converter 1's zero the same
+- converter 0's zero (`sar_macro_z` on the earlier build; `sar_macro_zg4` here (changed 11 Dec: this said `sar_macro_zg2`), with converter 1's zero the same
   through `SENSING_ADC_AUX_ZERO1`): `SENSING_ADC_AUX_ZERO0` in register 0x100 (`SENSING_ADC_R_AUX`) makes its
   conversions convert the vn input against itself, so lane 0 of the word is the converter's own offset about
   mid-scale (127.5) whatever the sensor does: read it to know the offset, or run the calibration with the bit set
@@ -106,7 +106,7 @@ and `sensing_adc.h` takes a base address and works on either. What differs:
   stay closed 80 us at 125 C (350 us at 85 C): a conversion's sampling is 2 x `adc_samplediv` clock cycles (51 us
   at most at 10 MHz; under about 6 MHz with the register near 255 it would pass 80 us), a calibration's is
   82 x `adc_samplediv` (65.6 us at reset);
-- converter 1's lift (`sar_macro_g` on the earlier build; `sar_macro_zg2` here, with converter 0's lift the same
+- converter 1's lift (`sar_macro_g` on the earlier build; `sar_macro_zg4` here, with converter 0's lift the same
   through `SENSING_ADC_AUX_LIFT0(n)`), for a sensor whose outputs sit near ground: `SENSING_ADC_AUX_LIFT1(n)` in
   register 0x100 lifts both top plates after the sampling, by a quarter of vref (n = 1) or by half of it (n = 2
   or 3), so that the comparator can decide with inputs down to ground; 0, the reset value, is the plain
@@ -187,9 +187,13 @@ sets `BOARD=1`. (Builds before the strap moved to pad 33 had it tied high inside
 (`../BOARD.md` A5, A7, T2, U2, U5): `sensing_adc_quiet` / `_resume` (polling off and back), `_select` (0x11C),
 `_convert` (one manual trigger), `_dither_mean` (U5: 2h + 1 conversions with each selected converter's trim stepped
 symmetrically about its centre through the override registers, which are put back exactly; the mean of each lane in
-1/256 code), `_offset_q8` (the offset from a dithered mean with the zero switch closed, A7: also for a converter whose
+1/256 code), `_offset_q8` (the offset from a dithered mean with the zero switch at the bias, A7: also for a converter whose
 offset is beyond the trim), `_uv` (a mean to microvolts of VINP - VINN, offset subtracted and the +1.46 % gain taken
 out, U2) and `_set_timing` (`adc_clkdiv` and `adc_samplediv` for the lowest common mode a sensor reaches, A5/T2).
+(New, 11 Dec) `sensing_adc_inst_reset(base, mask)` holds the converters' `adc_inst_rst` bits (0x124) for at least
+2 x max(`adc_clkdiv`, `adc_samplediv`) + 4 clock cycles, releases them and returns 0 when the read-back showed the
+reset (trims 31 / 0 while held); call it after `sensing_adc_quiet()` and recalibrate or restore the codes after it
+(`../BOARD.md` F4). Passed on 17m's routed netlist on both peripherals at 16 phases and at the largest divider.
 Fixed point only. Each function's comment says what it expects. **"The ADC idle" in these functions means the converters have STOPPED:** status [3:2] (0x004) reads 0 while the second conversion of a trigger (with `adc_cal` set: a second calibration, which searches the trims again) still runs, and no register shows it. `sensing_adc_wait_quiet(base, cal)` waits for status idle and then that run's bound from the two divider registers (2 x s + 20 x c PCLK cycles after a conversion, 82 x s + 4 x c after a calibration; c = `adc_clkdiv`, s = `adc_samplediv` or c when 0), as half as many status reads (each at least 2 PCLK cycles); `sensing_adc_convert` returns only then, `sensing_adc_quiet`, `_select`, `_set_timing` and `_dither_mean` wait for it, and `sensing_trim.h`'s read, override and release do too (`sensing_adc_trim_wait_quiet`, the calibration bound). A program of its own must do the same before it reads 0x130 / 0x134, writes the trim override, the dividers or `adc_inst_en`, or gives up a calibration's equal inputs. **Tested:** `../sim/run_adc_quiet.sh` (`testcodes/of_adc_quiet`: a calibration, then 0x134 read 32 times at once: all the result; built the old way, waiting for status idle only, the run fails), on the four-converter chip and with both peripherals; the block-level facts in `agriculture_soc_main/Wrapper/sens_quiet_tb.sv` (`make quiet`, `make quiet2nd`).
 
     uint32_t was = sensing_adc_quiet(BASE);
@@ -230,6 +234,16 @@ before including the header). The reset code 16 and "0 or 31 = at the end of the
 `../sim/run_adc2nd.sh` (above). Not tested: silicon,
 where the trim unit's size and uniformity are open (`../BOARD.md` section 5).
 
+## The first program on a new chip: `of_bringup` (new, 11 Dec)
+
+`testcodes/of_bringup` prints the chip's identity, the second peripheral's presence and one conversion of
+converters 1 and 3 and of 4 and 5, blinks the LED and ends `bringup ok`; its first store writes 0b1010 to 0x11C
+(`../BOARD.md` U1). To build it, copy a sibling test's makefile into its directory:
+`cp testcodes/of_timer_tap/makefile testcodes/of_bringup/`. Load it at 0 after the ROM's `stopped` line (or write it to
+the flash, below) and open the serial port at 38,400. It passed on 17m's routed netlist at unit delay; not run with
+delays or on a board. `of_memcheck` now tests the whole 2 kbyte of each expansion RAM (512 words;
+`-DOF_MEMCHECK_X_WORDS=128` gives the old quarter); it passed on the same netlist.
+
 ## Writing the board's flash, and the debug-probe fallback
 
 The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
@@ -240,18 +254,19 @@ the image). Three ways to get a program in; `../BOARD.md` has the pins and the r
 With FLASH_PROG high the chip holds itself in reset and passes the board's FT232H's SPI lines straight to the flash.
 `flashprog.py` drives the FT232H (pyftdi) and writes the image. **FLASH_PROG's pin depends on the chip: pad 35,
 J10.6, on a chip whose second sensing peripheral has its own reference (built from this tree); pad 14, J10.27, on
-build 10 and every chip before.** J10.6 is revision B's pin: revision A of the board wires J10.1-J10.7 differently,
+build 10 and every chip before, which this tool no longer serves: it refuses `--strap-pin J10.27` (changed 11 Dec,
+with the software of that day).** J10.6 is revision B's pin: revision A of the board wires J10.1-J10.7 differently,
 so find pad 35 on the board in hand first. **A BOARD WIRED FOR AN EARLIER CHIP HAS THE TOOL'S WIRE ON J10.27: ON A
 CHIP FROM THIS TREE THAT PIN IS THE SECOND REFERENCE, AND THE TOOL DRIVES 3.3 V ON WHATEVER J12.2 IS WIRED TO (RULE
 A1 OF `../BOARD.md`). MOVE THE WIRE BEFORE THE CHIP IS POWERED.**
 
-1. Wire J12.2 (the FT232H's ADBUS5) to FLASH_PROG's pin (J10.6, or J10.27 on an earlier chip), so that the tool
+1. Wire J12.2 (the FT232H's ADBUS5) to FLASH_PROG's pin (J10.6 on revision B, J10.3 on revision A), so that the tool
    drives FLASH_PROG cleanly. On a chip from this tree J10.27 is the second reference: never wire the tool to it. Never
    J12.1: it is the serial port's DTR#, which would hold the chip in reset whenever a terminal is open. Without the
    wire: `--prog-pin none`, and FLASH_PROG high by hand from a clean source (BOARD.md, S5).
 2. Close any terminal on the board's serial port: the FT232H has one channel, serial port or SPI.
-3. `pip install pyftdi`, then `python3 flashprog.py PROGRAM.bin --strap-pin J10.6` (or `--strap-pin J10.27` on
-   build 10 and earlier: the pin J12.2 is wired to; a raw binary or a `.hex`, linked for address 0 with
+3. `pip install pyftdi`, then `python3 flashprog.py PROGRAM.bin --strap-pin J10.6` (on revision A as well;
+   `--strap-pin J10.27` is refused: on a chip from this tree J10.27 is the reference of converters 4 and 5; changed 11 Dec; a raw binary or a `.hex`, linked for address 0 with
    `openframe.ld`; or an image `mkflashimg.py` made). 1 MHz by default (`--freq`). Without `--strap-pin` the tool
    refuses to raise FLASH_PROG (there is no default: it cannot tell the chip, and the wrong pin is the reference).
 4. The tool: ACBUS0 high (the board's UART buffers off, because one of them drives the same data line) and FLASH_PROG
@@ -290,10 +305,10 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
 
 ### What has been tested, and what has not
 
-- Tested without a board: `flashprog.py --selftest`, the tool against its flash model (25 cases: blank flash, deep
+- Tested without a board: `flashprog.py --selftest`, the tool against its flash model (29 cases since 11 Dec: blank flash, deep
   power-down, block protection, a locked status register, two wrong identities, a slow and a stuck erase, a session
   stopped at 40 points never leaving a header over a partial program, an oversized program, verify only, the
-  program to run from the flash, and four for the refusal to raise FLASH_PROG without `--strap-pin`).
+  program to run from the flash, four for the refusal to raise FLASH_PROG without `--strap-pin`, and three for `--strap-pin J10.27` refused).
 - Tested without a board: the tool's own SPI transfers replayed byte for byte through the chip's FLASH_PROG
   pass-through into the simulation's flash model, after which the chip boots from it
   (`FLASH=prog FLASH_TOOL=1 sim/run_gl_sim.sh ...`, at RTL and on the layout's gate-level netlist).
@@ -302,19 +317,29 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
 - **Not tested until there is a board:** the FT232H itself (its USB access, ACBUS0 overpowering the board's 500 ohm
   pull-down on the buffers' enable), the pass-through at 1 MHz on the real wiring, the W25Q32JV's real timings and
   status bits, the OpenOCD commands with a real probe, and the J7 path.
+- **(new, 11 Dec) Fit J2 while the tool runs (revision B).** The FT232H's data sheet guarantees its output high
+  (2.4 V) at 2 mA only, and holding the board's 500 ohm pull-down above the buffers' 2.0 V threshold takes about
+  4 mA: with J2 fitted the buffers are off whatever ACBUS0 manages (without it the identity check stops before
+  anything is written if ACBUS0 loses). Take J2 off afterwards to see UART2; on revision A the buffers are off
+  unless J2 is fitted (`../BOARD.md`, section 2). **The PC needs pyftdi's USB access:** on Linux a udev rule for
+  0403:6014 and membership of `plugdev`; on Windows Zadig's libusb-win32 driver, which replaces the serial port's
+  driver for the board's one USB device until it is put back (the SWD path is simpler there). The board's flash is
+  a W25Q32FV on revision 5B's schematic (W25Q32JV on newer boards; both answer EF 40 16). A program can also come in over
+  the host link, but only through an FT1248 slave adapter, never the board's USB chip (`../BOARD.md`, section 2 and F12).
 
 ## A chip whose memories do not work: `openocd_openframe.tcl`
 
 `../BOARD.md` (section 4, "A chip whose memories do not work") has the failure signatures and the reasoning; this is
 how to run the checks. Every procedure is in `openocd_openframe.tcl`, which also sets up the SWD target (a 3.3 V
 CMSIS-DAP probe on J10.21 SWDCK, J10.20 SWDIO, ground J10.28, 1 MHz; OpenOCD 0.12 or later). The debug port needs no
-memory: these work with all five memory blocks dead.
+memory: these work with all five memory regions dead (on build 17m four memory blocks and the flip-flop data
+memory).
 
     # the memory screen, on every chip at bring-up (it overwrites the instruction memory)
     openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_memscreen; shutdown"
 
     # the four converters by register: polling off, one conversion, then calibrate the thick-oxide pair (0b1010)
-    # with each pair's inputs joined, and read the codes
+    # with each pair's zero switch at the bias (../BOARD.md A7, C1), and read the codes
     openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl \
       -c "init; halt; of_adc_quiet; echo [format 0x%08x [of_adc_convert]]" \
       -c "echo [format 0x%08x [of_adc_calibrate 0xa]]; shutdown"
@@ -322,13 +347,17 @@ memory: these work with all five memory blocks dead.
     # start a program without the boot ROM
     openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_start_romless PROGRAM.bin; shutdown"
 
+    # hold a converter's reset long enough (new, 11 Dec; ../BOARD.md F4): mask 0x2 = converter 1, base optional
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; halt; of_adc_inst_reset 0x2; shutdown"
+
 `of_memscreen` prints one line a block (`ok` or `BAD (n mismatches)`) and returns the number of bad blocks. Its test:
 March C- (write 0 up; read 0 write 1 up; read 1 write 0 up; read 0 write 1 down; read 1 write 0 down; read 0), then
 each word written with its own address and read back, then 0x55555555 and 0xAAAAAAAA. At 1 MHz with a USB probe
-expect tens of seconds for the 6 kbyte. `of_adc_override i a b` writes converter i's two trim codes (`a` to the
+expect tens of seconds for the 9 kbyte of build 17m (2 + 2 + 1 + 2 + 2 kbyte). `of_adc_override i a b` writes converter i's two trim codes (`a` to the
 trima pin, `b` to trimb; complementary codes `a = 31 - b` keep the trim's total) and enables the override;
 `of_adc_drain` returns the FIFO's samples. The memory map: instruction memory 0x20000000 (lower 2 kbyte) and
-0x20000800 (upper), data memory 0x30000000 (1 kbyte), expansion RAMs 0x80000000 and 0x90000000 (512 bytes each),
+0x20000800 (upper), data memory 0x30000000 (1 kbyte), expansion RAMs 0x80000000 and 0x90000000 (2 kbyte each on build 17m; 512 bytes on the builds before; changed 11 Dec;
+every memory repeats through its region with no bus error: `../BOARD.md`, F5),
 REMAP 0x4001F000, the sensing peripheral 0x60000000.
 
 `of_start_romless` loads at 0x20000000 (the instruction memory's own address, valid whatever REMAP holds), writes 0
@@ -339,16 +368,20 @@ from the image's first two words and xPSR's Thumb bit, and resumes. The ROM neve
 `read_memory`, `write_memory`, `reg` and `load_image`: the screen passes five healthy blocks and fails exactly the
 block with a fault (a dead data memory, one stuck bit in one word of expansion RAM H, an address bit stuck in the
 instruction memory's upper block, all five dead); the converter procedures write the register sequence above to a
-stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself, a
-probe, and SWD on this layout (not simulated; the host link was, see `../BOARD.md`).
+stand-in peripheral; the ROM-free start sets REMAP 0, MSP and PC from the image. **Not tested:** OpenOCD itself and a
+probe. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
+the 11th, the lockup sub-test, fails on the prebuilt test's stack, which lies above the 1 kbyte data memory and wraps
+onto the test's own variables, not on the debug port; with every data-memory flop dead the probe still attaches and
+a ROM-free start runs a program (`../BOARD.md`, section 4).
 
 ### A program for a chip whose data memory does not work: `openframe_expram.ld`
 
 The boot ROM keeps its stack in the data memory, so a chip whose data memory does not work never starts a program by
 itself; a debug probe can (`of_start_romless`). The program must then keep out of the data memory: link it with
 `openframe_expram.ld` (`LINKER_SCRIPT=` in the test's make variables; `OF_LD=` for `../sim/run_gl_sim.sh` and
-`../sim/run_board_sim.sh`). Its data and bss go to expansion RAM L (0x80000000, 512 bytes), its stack to expansion
-RAM H (0x90000000, all 512 bytes), and its code, constants and initialised data must fit the instruction memory's
+`../sim/run_board_sim.sh`). Its data and bss go to expansion RAM L (0x80000000, its first 512 bytes), its stack to expansion
+RAM H (0x90000000, its first 512 bytes; the script was written for the 512-byte RAMs of the builds before 17m: on
+17m, whose RAMs are 2 kbyte, it uses a quarter of each; `openframe_expram2k.ld` uses all 2 kbyte of each; changed 11 Dec), and its code, constants and initialised data must fit the instruction memory's
 lower 2 kbyte, so it also runs with the upper block dead.
 
 `testcodes/of_logger_expram` is the logger so built (`testcodes/of_logger_expram_sim` with the simulation's RTC
@@ -537,7 +570,7 @@ through the real ports; runs of `../sim/run_board_sim.sh` unless said):**
 - Both programs in the flash on a healthy chip: the ordinary one starts as ever (`flash: loaded`, `REMAP->IMEM0`).
 - The existing boot scenarios of `../sim/run_gl_sim.sh` with the new ROM: see `../README.md`'s list; the stop path
   (bad sums, no image, the host's rescue) ends as before when the flash holds no second program.
-- The tools: `flashprog.py --selftest` (25 cases: four for `--strap-pin`, five for `--xip`, two for the note on a program left at 0x2000,
+- The tools: `flashprog.py --selftest` (29 cases: seven for `--strap-pin` (four for the refusal without it, three for J10.27 refused; changed 11 Dec), five for `--xip`, two for the note on a program left at 0x2000,
   one for `--erase-xip`; each of the last three fails on a mutant of the tool); both tools on the two loggers' real
   images;
   `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, four cases: with the

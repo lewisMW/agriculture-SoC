@@ -11,10 +11,16 @@ ring, its gate contacts and every gate wire where they were. A flattened XOR of 
 comparator's NMOS row): the pair's longer diffusion, poly, contacts and implants, its lvtn, and three li1
 patches on nets the pair already met. It drops into the place of `sar_macro_zg2`.
 
-**Status (9 December 2026): offered by round 3 of the macro series as the RECOMMENDED cell of the family for a
-lower common-mode floor (the project lead's question); merged into the next build's branch as an option (no
-build input until a converter kind names it); NOT YET independently reviewed; round 3's whole-corner proof was
-stopped part way (section "Not proven").** What it buys against `sar_macro_zg2`: the comparator's common-mode floor
+**Status (11 December 2026): both converters of the second sensing peripheral of build 17m, the layout submitted.**
+The review of 11 Dec found the cell in the chip identical to this directory's GDS (a per-layer XOR: 44 layers, none
+differing), traced every pin's meaning in the transistor netlist against the RTL, the behavioural model and the
+routed netlist, and ran the chip's routed netlist with this macro, schematic and extracted from the final GDS, in
+both of the second peripheral's places: each converter reads its own pad pair against pad 14's reference (codes
+exact; the macros' known gain taken out for the extracted run). Its independent review before the build gave a
+final pass with conditions (10 Dec), which `../../openframe/BOARD.md` carries (A5, T2, C1, C3, U5). What was not checked at chip level:
+linearity, the zero and the lift through the chip's logic with delays, corners. (Written 9 December: offered by
+round 3 of the macro series as the RECOMMENDED cell of the family for a lower common-mode floor; round 3's
+whole-corner proof was stopped part way: section "Not proven".) What it buys against `sar_macro_zg2`: the comparator's common-mode floor
 about 0.16 V lower at the worst corner over mismatch (0.526 against 0.683 V at the reset clock: a single-ended
 sensor that reaches 0 V needs VINN 1.05 V instead of 1.37 V), every decision 1.2 to 3.7 times faster, about 25 %
 less noise, about 15 % less offset sigma (11.8 against 13.9 mV, 90 dies each) and better trim coverage at both calibration common modes. What it costs: a
@@ -128,9 +134,33 @@ of cells that differ only at the comparator differ by up to about 17 fF between 
 bottom plate (up to 0.6 % of that bit); conversions do not show it (the same codes to 0.1 µV on a hybrid with
 the other cell's netlist), but a sub-LSB comparison of two cells is made on a hybrid netlist.
 
+## Reliability notes (11 December 2026, the review of build 17m)
+
+- **No thin-oxide overstress of the switch's kind.** In Spectre runs of this macro extracted from the final GDS
+  (ff 125 C 1.95 V, the worst kick sequence, every transistor's terminal voltages and bulk currents saved) no junction
+  is forward-biased beyond 0.47 V at any time (the worst at start-up); the input diodes never conduct (forward at most
+  0.27 V, reverse at most 2.22 V). The largest thin-oxide stress is the comparator's input pair, 2.46 V for 100-200 ns
+  a conversion while the top plates sit above the supply: about a millionth of the damage per conversion of
+  `sar_macro`'s bootstrap (`../sar_macro/README.md`; estimated with a power law).
+- **Back-power through the input diodes:** with `vccd2` unpowered and nothing in series, a 1.8 V source on an input
+  drives about 7.7 mA through the pad's 150 ohm and the diode into `vccd2` (17.7 mA from 3.3 V): arithmetic, not
+  simulated. The board rule (`BOARD.md` A1, A9): 10 kohm with clamp diodes to the board's 1.8 V, or 12 kohm or more
+  without them.
+- **ESD:** these inputs have a diode to each rail behind the pad's 150 ohm, a local second stage the first
+  peripheral's macros lack; the reference pin (pad 14), as on every kind, is exposed through the bit drivers' wells
+  and channels (`BOARD.md`, "Handling the analog pins").
+
+## What the chain's macro check compares (11 December 2026)
+
+The sign-off chain's `macrogds` step checks the fill-block layers, the cell-name prefixes (every cell under the
+macro carries its prefix) and the count and kinds of placements. It compares no geometry: a stale or edited macro
+GDS would pass it. For build 17m an independent per-layer XOR of the chip's cells against this directory's GDS found
+no difference (the review of 11 Dec); a later build should add that XOR to the chain.
+
 ## Not proven
 
-- **The independent review** of this cell (round 3 built and measured it; nobody else has checked it).
+- **The independent review** of this cell (round 3 built and measured it): done before build 17m, passed with
+  conditions, final (10 Dec; changed 11 Dec; the conditions are in `BOARD.md`).
 - **The corner table.** Round 0's 45 corners on the schematic netlist: ONE run (tt 27 °C 1.8 V: 31 of 31
   right, no code differs from `sar_macro_zg`'s or `sar_macro_zg2`'s); the other 44 not run. On the extracted
   cell: round 1's 12 points (fs −40 °C 1.6 V, sf 125 °C 1.95 V) and the high common mode at fs 125 °C 1.95 V

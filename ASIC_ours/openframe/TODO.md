@@ -32,6 +32,11 @@ why. A ticked item says in one line what settled it.
 
 ## Which layout
 
+**Added 11 Dec 2026: the layout submitted is build 17m, commit 3138e337 of this tree** (the project lead's choice of
+10 Dec), in place of build 7; README, "The hardening round", has its census. The paragraph below was written before
+that choice. The review of 11 Dec (`REVIEW_11DEC.md`) found no reason to resubmit; its open items are in "After the
+review of 11 Dec" at the end of this file.
+
 **The layout submitted is build 7 of 8 Dec, commit a829971** (the project lead's decision of 9 Dec): four
 converters on `sar_macro` and `sar_macro_hv`, none of the hardening round's features. Its own tree (the pull
 request's branch) has its sign-off table, its board rules and its own `TODO.md`; README here, "The newest signed-off
@@ -976,3 +981,51 @@ These change the layout, so they come before the final sign-off run.
       the record and the GDS were staged together, sha1 0ec267c8, and the staged
       GDS matches the chain-verified one by XOR; SoC Labs push. Tick when the
       operator's own precheck of the pushed GDS is back.)
+
+## After the review of 11 Dec (build 17m, the layout submitted)
+
+Origin: `REVIEW_11DEC.md` (the review's rounds 1-5). "Bears on 17m" says whether the item could change the layout
+submitted; none of the review's findings did.
+
+- [x] `BOARD.md` described the second peripheral's converters as `sar_macro_zg2`, the memories of the builds before,
+      GPIO 7 as the sign of life and a pulse of `adc_inst_rst`; README and this file named build 7 as submitted.
+      Corrected on 11 Dec, documents only (rule 4 above).
+- [ ] **The shuttle operator's answer on "special created layers" rule 1** (12 hierarchical markers, all coincident
+      n-well / low-threshold-implant edges in the sampling switches). Bears on 17m: yes, if they ask for a change.
+      Settled by their answer; the prepared fix (the n-well grown in four p-FET cells) costs about four hours of
+      checks and the precheck.
+- [ ] **Whether `hvntm` is generated** for the thick-oxide n-FETs at mask making. Bears on 17m: yes (converters 1
+      and 3 and the second peripheral's two). Settled by the operator's answer.
+- [ ] **The precheck's LVS takes the converter macros and the memory blocks as abstracts:** say so in the
+      submission notes, or rerun it with the netlists (about 1.7 h). To decide with the project lead.
+- [ ] **The hand-over package's evidence files** (outside this repository) over-read some runs and give the supply
+      figures of the wrong feed points: correct them (the review's errata list).
+- [x] **The supply figures at the measured activity** with the charge reconciled, and the package resonance
+      (`REVIEW_11DEC.md`, item 1): the worst cell at 1.62-1.68 V with the package at a program's activity, above the
+      1.60 V of the slow timing corner. Bears on 17m: no (at 10 MHz the critical half-cycle check keeps +14.8 ns at
+      1.60 V). Board rules: 10 MHz only; 100 nF + 1 nF at QFN pins 49 and 39 on a board of your own (`BOARD.md` T1,
+      S10). Bring-up: the memory check while lowering `vccd1` (step 14).
+- [ ] **Not simulated with delays:** the SWD clock domain, the RTC tick crossings, UART2 receive, the host-link
+      upload, interrupts, the watchdog. **Not simulated at all:** single step, breakpoints, watchpoints and a lockup
+      seen by the debugger; ESD at the analog pads; digital noise at the converters; a real FTDI adapter restarting
+      the stopped host link. Bring-up tests in `BOARD.md` step 14.
+- [x] **The software of 11 Dec** (applied with these documents): `sensing_adc_inst_reset()` in `sw/sensing_adc.h`
+      and the OpenOCD procedure `of_adc_inst_reset` hold `adc_inst_rst` (`BOARD.md` F4); `sensing_init(period, 1)` is
+      a one-shot calibration of converters 1 and 3, and `sensing_calibrate(mask)` is new (C2); `flashprog.py` refuses
+      `--strap-pin J10.27` (self-test 29 cases); the RTC notes are in `sensing_ip.h` / `sensing_driver.h`; four
+      simulation-only ADC tests say so; `of_memcheck` covers all 2 kbyte of each expansion RAM; `of_bringup` is the
+      first program for silicon. Passed on 17m's routed netlist at unit delay (the reset helper, the calibration,
+      `of_bringup`, `of_memcheck`); not run with delays or on a board; the OpenOCD procedure only against a stand-in.
+- [x] **The analog board rules checked by simulation** (the extracted macros behind the prescribed network) and the
+      first peripheral's comparator over mismatch: the zero switch is a changeover ahead of VINP's 10 kohm, the
+      calibration is at VINN's 1.30 V, section 3 has one reference circuit, U1a's 1 kohm source withdrawn
+      (`BOARD.md`, the paragraph above C1). The bring-up plan: `BRINGUP_PLAN_11DEC.md`.
+- [ ] **For the next build** (tools and comments; none changes 17m): the supply-drop script's sources at the real
+      feed points only; a per-layer XOR of every macro in the chain (the `macrogds` step compares no geometry); the
+      memory block's own LVS and the wrapper-against-frame pin checks in the chain; the LVS's joins by name
+      reported; glitch analysis in the fast corners and maximum transition in the slow-cold corner in the sign-off
+      timing; the 60 um reference plate under pad 15 split; the comments that call pads 36 / 37 the flash's IO2 /
+      IO3, call `adc_inst_rst` "safe at any time" or give 512-byte expansion RAMs corrected; the gate-level runner's
+      stale-image and endless-wait cases; `flashprog.py` to accept revision A's J10.3 as a strap-pin name;
+      `of_memscreen` to write byte lanes; the relabel step to keep the placement boundary a box; the dynamic supply scripts' memory
+      waveform with `-sticky`; the shuttle's precheck pulls its latest checker at every run (not repeatable).

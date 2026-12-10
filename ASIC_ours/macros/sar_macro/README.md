@@ -138,7 +138,8 @@ the plates, but it is in reset during the kick, with its drains and tail at
 the supply (0.9 V gate to source). The comparator's largest oxide voltage is
 in an ordinary conversion: supply + `vref`/4 (2.44 V at 1.95 V) for 0.4 µs a
 conversion when both inputs sit at the top rail; `sar_macro`'s switch then
-holds 2.41 V drain over gate for 0.75 µs. Both by design, and 60 to 110 times
+holds 2.41 V drain over gate for 0.75 µs (11 Dec: not the switch's largest stress; its bootstrap's PMOS holds more,
+for the whole sampling phase: next section). Both by design, and 60 to 110 times
 the kick's time above 2.25 V.
 
 **What the public PDK documents say about limits:** for each device only the
@@ -151,8 +152,74 @@ from the top of the range (plates) and cannot avoid the bottom plates' part.
 
 **Not proven:** silicon; what the substrate does with the injected charge
 (the device models end at the bulk terminal); the extracted figures at other
-corners than ff −40 °C and ff 125 °C at 1.95 V; mismatch. The simulations'
-record (bench, controller, result files) is named in the round's status file.
+corners than ff −40 °C and ff 125 °C at 1.95 V; mismatch (changed 11 Dec: simulated since, next paragraph). The
+simulations' record (bench, controller, result files) is named in the round's status file.
+
+**Mismatch (new, 11 December 2026; the comparator is the same in `sar_macro` and `sar_macro_hv`).** Monte Carlo of the
+extracted comparator with all of the PDK's mismatch models (90 dies at tt 27 °C, 30 at ss −40 °C): offset sigma
+12.8 mV (0.92 LSB) at a common mode of 0.9 V and 14.3 mV (1.03 LSB) at 1.2 V, so about ±3 LSB at 3 sigma before
+calibration; the trim spans 2.8 sigma at 0.9 V (2.0 at ss −40 °C) and 4.9 sigma at 1.2 V (4.2 at ss −40 °C); a trim
+unit is 2.29 mV at 0.9 V and 4.42 mV at 1.2 V; the calibration's residual is one-sided (0 to one step high). The
+capacitor arrays (the PDK's MIM matching law, 0.70 % a unit, a behavioural Monte Carlo of 4,000 dies): DNL 0.08 LSB
+sigma at the major carry, largest DNL 0.24 LSB and INL 0.14 LSB at 99.7 %, no missing code even at twice the
+mismatch. Noise 0.57 mV rms (0.04 LSB). The board rules that follow are `../../openframe/BOARD.md` C1-C3 and the
+paragraph above C1 (calibrate at 1.2-1.3 V only; for a single-ended sensor the reset trim and a measured zero).
+
+## The bootstrap's stress and its injector (`sar_macro` only; measured 11 December 2026)
+
+From the review of build 17m: Spectre runs of this macro extracted from the final GDS (ff 125 C 1.95 V with the
+worst kick sequence; the bootstrap also at ff -40 C and tt 27 C, every transistor's terminal voltages and bulk
+currents saved), and a schematic bench built from the CDL. `sar_macro_hv` has neither item: its bootstrap is
+thick oxide.
+
+**The largest thin-oxide stress of the chip.** The PMOS that joins the boost capacitor to the switch's gate
+(`I10|M4` in the CDL, `pfet_01v8_lvt`, W 1 / L 0.4 um) has its gate at 0 while its source, drain and well sit at
+the boosted node, about the input + 0.93 to 0.95 x `vdda`, for the whole sampling phase: its channel is formed and
+the whole 4.15 nm oxide carries that voltage, not an overlap. By the input at the pin (schematic, the value at the
+end of the 1.6 us phase):
+
+| Input | tt 27 C 1.8 V | ff -40 C 1.95 V | ff 125 C 1.95 V |
+|---|---|---|---|
+| 0.3 V | 2.01 V | 2.15 V | 2.12 V falling to 1.95 V |
+| 0.9 V | 2.60 V | 2.73 V | 2.70 V, 91 ns above 2.5 V |
+| 1.3 V | 2.99 V | 3.12 V | 3.09 V, 246 ns above 2.5 V |
+| 1.8 V | 3.47 V | 3.61 V | 3.57 V, 396 ns above 2.5 V |
+
+The extraction agrees (3.43 V at tt and 3.69 V at ff -40 C with the input at 1.95 V). At ff 125 C the boost leaks
+away within about 0.4 to 0.5 us, so the stress is shorter there (the codes stay right). In hold the device sees only
+the supply. For comparison: the comparator's input pair 2.46 V for 100 to 200 ns a conversion (about a millionth
+of the damage, by a power law), the bit drivers' oxides 2.27 to 2.55 V for a few ns (the kick's 2.8 V above is
+drain to source), the switch turning on 3.37 V for 6 to 7 ns at its drain edge. **No lifetime can be stated:** no
+SKY130 oxide-breakdown figure is published. An estimate over four decades of spread: 100 ppm of these devices broken
+after weeks to years of back-to-back conversion near the top of the range; at one conversion a second, or at the
+chip's reset polling rate, not within any realistic lifetime (unless the oxide's ten-year limit were as low
+as the models' 1.95 V range: then months to years). The board rule is `../../openframe/BOARD.md` U1.
+
+**What a breakdown does.** At the drain side with a low resistance (5 kohm or less; an estimated 10 to 25 % of
+breakdowns) the switch's gate sits at 0.7 to 1.2 V in hold, which is also the state when the converter is switched
+off or held in reset: a path from the pin to ground, 18 to 57 uA at tt (up to 94 uA cold; 17 to 42 uA at DC on the
+final-GDS extraction). The `sar_macro_hv` converter on the same pin then reads 13 to 68 LSB low behind a 10 kohm
+source (breakdown of 1 kohm or less), within 0.6 LSB behind a source of about 1 ohm (which a board with A9's
+10 kohm cannot offer: `BOARD.md` U1a, changed 11 Dec). A breakdown at the source side or over the
+channel spoils only this converter (its boost collapses). `BOARD.md` U1a and step 14 have the rule and the checks.
+
+**An injector at every sampling start.** When sampling starts, the boosted node dips for about 0.3 ns (to 1.50 V
+while `vdda` is 1.86 to 2.0 V, ff 125 C), and `M3`'s p+ drain on `vdda` forward-biases into the boosted n-well:
+0.855 V, 146 uA peak, 0.24 to 0.39 pC a sampling start; the boost capacitor's bottom plate goes to -0.43 V for the
+same moment (an n+ junction 0.36 V forward, 8.6 uA). It happened at every sampling start of the run (inputs near the
+top of the range; other levels not run). The boosted n-well is tied to no supply, only to the boost capacitor, so
+the p+ / n-well / substrate / n+ stack is a PNPN path with no well shunt. To latch it the substrate near an n+ would
+have to rise by about 0.6 V; with the substrate tap 0.35 to 0.43 um from the switch's n+ the rise is of order 0.01
+to 0.1 V (an estimate), and the trigger of the latch-up qualification test (100 mA for milliseconds) is three orders
+higher in current and six longer. On the same bench the kick's injector above (the N array's MSB driver) measured
+0.65 V, 14 uA and 0.02 to 0.03 pC (`sar_macro_hv`: 0.69 V, 33 uA), less than the table's ideal-supply figures.
+
+## What the chain's macro check compares (11 December 2026)
+
+The sign-off chain's `macrogds` step checks the fill-block layers, the cell-name prefixes and the count and kinds of
+placements. It compares no geometry: a stale or edited macro GDS would pass it. For build 17m an independent
+per-layer XOR of the chip's cells against this directory's GDS found no difference for `sar_macro` (42 layers) and
+`sar_macro_hv` (43 layers) (the review of 11 Dec); a later build should add that XOR to the chain.
 
 ## The `XI9` antenna tap (all four layouts)
 
