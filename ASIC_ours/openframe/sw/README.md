@@ -244,6 +244,26 @@ the flash, below) and open the serial port at 38,400. It passed on 17m's routed 
 delays or on a board. `of_memcheck` now tests the whole 2 kbyte of each expansion RAM (512 words;
 `-DOF_MEMCHECK_X_WORDS=128` gives the old quarter); it passed on the same netlist.
 
+## The first sensing program and the full memory test: `of_firstday`, `of_memfull` (new, 11 Dec)
+
+`testcodes/of_firstday` is `../BOARD.md`'s first-day sequence as one program, to keep as the template for a sensing
+program: `adc_inst_en` = 0b1010 first (U1); polling paused on both peripherals (F1, T4); converters 1 and 3
+calibrated once at `adc_clkdiv` 32 with the pair at the bias, the codes checked against the end stops (C1-C3); the
+reset trim put back through the override (the single-ended rule, C4); three samples read in the interrupt handler;
+the converters reset through `sensing_adc_inst_reset()` (F4); the second peripheral's two converters calibrated with
+their on-chip zero bits as the end-stop check, the reset trim put back, and zeroed with and without the lift (C1, U5). One line a step on UART2, `firstday ok` at
+the end. **It does not drive the pair's changeover switch (A7):** add the GPIO write where its comments say, or hold
+the pair at the bias for the whole run. Its waits are BOARD.md's for section 3's network (0.3 s at the bias, 80 ms
+after the throw back); the simulation build (`OF_FIRSTDAY_SIM`) has none. On 17m's routed netlist at unit delay,
+with every converter's inputs held equal (`XADD='+sar_macro_mode=2 +sar_macro_vdc=0 +sar_macro_vcm=1.3'`;
+`OF_ADC_LANES_SAME` only gives every lane the same sine), it prints `firstday ok`. Not run on a board.
+
+`testcodes/of_memfull` tests every word and every byte lane of the five memory blocks, the instruction memory
+included: it saves each 128-word chunk, marches it and puts it back, running the march from expansion RAM L with
+interrupts off (for the data memory with the stack moved to expansion RAM H). One line a block, `memfull ok` at the
+end. Run it after `of_memscreen`, which writes whole words only. On 17m's routed netlist at unit delay it passes, and
+with one byte-lane fault forced in each block it reports each block.
+
 ## Writing the board's flash, and the debug-probe fallback
 
 The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
@@ -339,9 +359,10 @@ memory).
     openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl -c "init; of_memscreen; shutdown"
 
     # the four converters by register: polling off, one conversion, then calibrate the thick-oxide pair (0b1010)
-    # with each pair's zero switch at the bias (../BOARD.md A7, C1), and read the codes
+    # with each pair's zero switch at the bias (../BOARD.md A7, C1), and read the codes; with sensors on the pins
+    # write adc_inst_en = 0b1010 first (U1; changed 11 Dec: the procedures leave all four on)
     openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl \
-      -c "init; halt; of_adc_quiet; echo [format 0x%08x [of_adc_convert]]" \
+      -c "init; halt; of_wr 0x6000011C 0xA; of_adc_quiet; echo [format 0x%08x [of_adc_convert]]" \
       -c "echo [format 0x%08x [of_adc_calibrate 0xa]]; shutdown"
 
     # start a program without the boot ROM
@@ -396,8 +417,9 @@ OpenOCD 0.12.0 (its remote_bitbang adapter with SWD) drove build 17m's routed ne
 memory blocks' models, a 4 MHz SWCLK in simulated time): connect (DPIDR 0x0bb11477, a Cortex-M0 with 4 breakpoints
 and 2 watchpoints), halt, registers, memory in all five regions, `of_start_romless`, `of_screen_block` on the data
 memory (ok; with one flop held at 1, BAD with 4 mismatches), `of_adc_inst_reset 0xF` (0x1f1f1f1f / 0 while held),
-single step, a hardware and a soft breakpoint, a watchpoint, a lockup seen and cleared, `reset halt`. The screen
-takes about 24,000 SWD transactions a kbyte. **Not tested:** a probe on silicon. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
+single step, a hardware and a soft breakpoint, a watchpoint, a lockup seen and cleared, `reset halt`, and the whole
+`of_memscreen` (five regions ok, about 11 minutes of wall time in simulation). The screen takes about 24,000 SWD
+transactions a kbyte. **Not tested:** a probe on silicon. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
 the 11th, the lockup sub-test, fails on the prebuilt test's stack, which lies above the 1 kbyte data memory and wraps
 onto the test's own variables, not on the debug port; with every data-memory flop dead the probe still attaches and
 a ROM-free start runs a program (`../BOARD.md`, section 4).
