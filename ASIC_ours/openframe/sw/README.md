@@ -264,6 +264,76 @@ interrupts off (for the data memory with the stack moved to expansion RAM H). On
 end. Run it after `of_memscreen`, which writes whole words only. On 17m's routed netlist at unit delay it passes, and
 with one byte-lane fault forced in each block it reports each block.
 
+## The memory blocks' input hold race: `of_memrace` (new, 11 Dec)
+
+`testcodes/of_memrace` tests a race that the memory screens above exercise only in part. A DFFRAM block keeps a written
+word in latches that are open in the second half of the clock cycle and close at the next rising edge, through the
+block's own clock tree, so its data-in pins must hold their value for a while after that edge (the tightest hold check
+at the chip's memory pins; the shuttle's fill inside the blocks slows that tree). If they do not, the latches that
+close last take the value the pins have in the next cycle: the next write's data, to whichever word it goes (the
+closing does not depend on the next address), 0 in an idle cycle (seen after single stores and after bursts), or what
+the bus carries during a read (not always 0). The release's timing puts those latches in the 16-word slice at byte
+offset 0x3C0-0x3FF (words 240-255) of each block. The address pins race on the read side only: the block's output
+registers take the addressed word at the rising edge, and the address pins change right after it: to the next address
+in a burst, and after a single read to the address of the word written last (the bus bridge keeps it, see below); a
+late register takes the word the new address selects. `of_memfull` (a march: the same data in each element) and
+`of_memcheck` (each word's own address as its data, written four at a time by `STM`, read back four at a time by `LDM`)
+exercise the 1-to-0 direction at every data bit (a write followed by an idle cycle: a lost race stores 0 for a written
+1), the 0-to-1 direction only at the few low data bits in which consecutive addresses differ, and back-to-back reads
+four words at a time.
+
+`of_memrace` makes every data-in bit change both ways in the cycle after a write. For each 512-word block (expansion
+RAM L, expansion RAM H, then the instruction memory's lower and upper blocks) and for four complement pairs (P, ~P) in
+both phases: `PUSH {r0-r7}` with the stack pointer in the block writes eight words on eight consecutive clock edges, P
+and ~P alternating, then the bus goes idle; `POP {r0-r7}` reads them back on eight consecutive edges; every word is
+read again singly (a wrong single read is mostly wrong data stored, but a read-side race can also return the last
+written word there; a burst read that races too returns word k+1 for address k and can hide a write race, which the
+single reads catch); the same is done again over words 4-507 with the bursts moved by four words, so that the word each
+burst ended on is followed by a write of its complement; then every word is written with its own address and read back
+by `POP {r0-r6}` bursts (with P / ~P data a late output register that took another word would show only when address
+bit 0 changed; with each word holding its address it shows whichever bits changed); then words i and 511-i are written
+and read back in pairs (two stores or two loads are not on consecutive edges: an idle cycle lies between). Coverage:
+every word but word 511 sees both a 0-to-1 and a 1-to-0 change of every data-in bit right after its write; between
+back-to-back reads every address bit changes both ways except bit 8, which only rises (word 255 to 256: multiple loads
+only count upwards); the bus bridge answers a read of the word written last from its own copy (see `set_word0` in the
+boot ROM), so that word is checked from the memory only after the next sweep's writes. Lines: `mr <block> ok`, `mr
+<block> FAIL <n> first <address> exp <value> got <value>` (n: wrong words on single reads plus failing address-check
+bursts plus failing burst and corner reads; for a first failure in the address check, exp is the address and got is not
+kept) or `mr <block> skip`, then `memrace ok` or `memrace FAIL <mask>`. `OF_MEMRACE_BLOCKS` (default 0xF: 1 RAM L, 2
+RAM H, 4 and 8 the instruction memory's blocks) chooses blocks; `OF_MEMRACE_SIM` prints on the stream port and ends the
+simulation; `OF_MEMRACE_QUICK` (one pair, no corner pairs) is the short form for simulation. `openframe.ld`; started as
+any program.
+
+The instruction memory's blocks are tested by a copy of the routines in RAM L: each block is first copied to RAM H,
+tested with interrupts off, and put back by single stores. They are skipped (`mr il skip`, `mr ih skip`) when RAM L or
+RAM H failed or the copy of the routines in RAM L reads back wrong, so a dead expansion RAM gives a FAIL line, not a
+hang. The image is about 2.3 kbyte: its tail (constants and start-up data) lies in the upper block, which is saved and
+put back with it, but a chip whose upper block fails on reads stops before it prints (as `of_memcheck`, 2.7 kbyte,
+would). A fault or an NMI while the lower block is under test is fatal (its vector table is overwritten): the processor
+locks up until a reset. RAM L and RAM H are left holding test data. A chip whose instruction memory loses the race from
+1 to 0 in the words the image occupies (the lower block's slice 15 among them) cannot hold the program the boot ROM
+loads by single stores (its check of the copy against the flash's sum fails as read from the memory, result -2): then
+this program cannot run from it, and the boot ROM's report is the evidence.
+
+On a board: run it at the board's 1.8 V, then with `vccd1` alone raised to its highest allowed value (through its
+current-measurement link, BOARD.md S7; never above 1.95 V, the top of the 1.8 V devices' range), and if possible with
+the package cooled. The margin is smallest on fast silicon at the highest supply; the sign-off's timing gives about the
+same margin at -40 C and at 100 C on that corner, so the supply, more than the temperature, is the setting to push. Run
+it ten times at each setting: a failure that appears only at the high supply or cold is the race; a pass at room
+temperature and 1.8 V says little about the margin.
+
+In the bench: `SMALL_SW=1 MEM_GATES=1 SW_DEFS="OF_MEMRACE_SIM OF_MEMRACE_QUICK"`; the boot alone is 3.9 ms of simulated
+time (five to eight minutes of wall), and a 600 s runner limit ends the run before the program's last line even for one
+instruction-memory block: give all four blocks a limit of about 1,800 s (an estimate; not yet run). On 17m's routed
+netlist at unit delay, with the memory blocks as their gate netlists: with expansion RAM H's clock branch for its
+slices 12-15 (one eighth of the block) made 3 ns late in the bench, a build of the full pass with one pair and without
+the address check gives `mr xl ok`, `mr xh FAIL 00000083 first 9000031C exp FFFFFFFF got 00000000` (word 199, inside
+the late eighth) and `mr il skip`; with RAM L's data-in delayed 3 ns inside the block instead (more hold margin), the
+short form gives `mr xl ok`. A unit-delay run cannot show the race's margin (the block's cells have no delay there): it
+shows that the program produces the accesses described above and reports a block whose clock is made late. A run with
+delays at the fast corner, with the block's internal clock made later step by step, is the measurement; it has not been
+made.
+
 ## The logger: `of_logger` (changed 11 Dec)
 
 `testcodes/of_logger` is the field program: the sensing peripheral samples by itself every `OF_LOGGER_PERIOD_S`
