@@ -322,7 +322,7 @@ module sar_adc_quad_tb;
             check_readback("override written, not enabled");
             for (int i = 0; i < N; i++) check(crossed(i), $sformatf("Q7 instance %0d: codes written but not enabled change nothing", i));
             trim_ovr_en = 4'b1010;
-            #1;
+            @(posedge clk); #1;   // the pins come from registers: one clock edge after the write
             check_readback("override on 1 and 3");
             for (int i = 0; i < N; i++)
                 if (trim_ovr_en[i]) check(pin_trima(i) == a[i] && pin_trimb(i) == b[i],
@@ -365,7 +365,7 @@ module sar_adc_quad_tb;
             check_readback("calibration with the override on");
             // override off: every macro back on sarlogic's codes, crossed
             trim_ovr_en = '0;
-            #1;
+            @(posedge clk); #1;   // the pins come from registers: one clock edge after the write
             for (int i = 0; i < N; i++) check(crossed(i), $sformatf("Q7 instance %0d: override off, sarlogic's codes crossed again", i));
             check_readback("override off");
             trima_ovr = '0; trimb_ovr = '0;
