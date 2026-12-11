@@ -32,7 +32,7 @@ one nohold   's/{NADC{en & ~aux_hold}}/{NADC{en}}/' \
     "a start is not held back while a changed bit has not been taken"
 one anytime  's/end else if (inst_wait\[0\]) begin/end else begin/' \
     "converter 0 takes its zero bit on any ADC clock edge, not only while it waits"
-one wires    's/inst_sample\[0\] & afe0_selp;/inst_sample[0] \& ~afe0_zero;/;s/inst_sample\[0\] & afe0_selz;/inst_sample[0] \& afe0_zero;/' \
+one wires    's/mac_sample\[0\] & afe0_selp;/mac_sample[0] \& ~afe0_zero;/;s/mac_sample\[0\] & afe0_selz;/mac_sample[0] \& afe0_zero;/' \
     "samplep and samplez made by gates from sample and the register bit itself"
 one noact    's/assign aux_pend\[0\] = inst_act\[0\] & ((afe0_selz/assign aux_pend[0] = ((afe0_selz/' \
     "a converter that is not active still holds the others up"
