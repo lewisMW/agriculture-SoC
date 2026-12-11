@@ -267,3 +267,49 @@ fails the antenna checks. Still to do with the licensed tools: Pegasus LVS and
 DRC of the four GDS, the same tap drawn in the Virtuoso library (so that
 `export_macro.sh` writes these GDS again), and an extracted conversion of each
 kind.
+
+## Rule rectangles in the top cell of `sar_macro_hv` (11 December 2026)
+
+The design kit's 5 V device cells, generated at their default settings, break
+two of the foundry's thick-oxide enclosure rules, and neither the kit's rule
+deck nor the shuttle's decks code them in a way that sees it:
+
+| Rule | Device | As generated | Rule |
+|---|---|---|---|
+| thick-oxide p+ diffusion inside its n-well | the switch's four 5 V p-FETs | 0.18 µm on the gate-end edge | 0.33 µm |
+| p+ tap inside the thick-oxide marker | ten body taps of the switch's 5 V n-FETs | 0 (edge on edge) | 0.18 µm |
+
+`sar_macro_hv` and `sar_macro_hv_r` now carry 14 rectangles in their own top
+cell: 4 on n-well (64/20, 1.69 × 0.15 µm, 1.014 µm² in all) and 10 on the
+thick-oxide marker (75/20; eight 0.18 × 1.69 µm, two 3.16 × 0.18 µm,
+3.5712 µm² in all). The switch, the array and the kit's device cells under them
+are as they were drawn: every cell below the top is byte for byte the one of
+the earlier GDS, and the file differs from it only by the 896 bytes of the 14
+boundary records at the end of the top cell's structure.
+`analog/cadence/pv/macro/macro_rule_shapes.py` holds the table (frame of the
+unmirrored macro; the mirrored cell takes x → 293.795 − x) and inserts the
+rectangles; `export_macro.sh` runs it after the cell renaming and then
+`macro_rule_check.py`, which measures both rules on the result and stops the
+export if either is still broken (it reports 4 and 10 on the earlier GDS).
+From the earlier GDS:
+`python3 macro_rule_shapes.py --cell sar_macro_hv --src old.gds --dst sar_macro_hv.gds`.
+
+Nothing electrical: no diffusion, contact or metal is added, the marker covers
+no further gate, diffusion or tap, and each well strip lies inside the marker,
+merges with its own well (34 n-well polygons before and after) and stays
+2.29 µm or more from any other well and 4.76 µm from the nearest n+ diffusion.
+Each well strip passes under 0.075 µm² of its gate's poly lead on field oxide
+(no diffusion there, so no device). LEF, CDL, libraries and Verilog are
+unchanged. `sar_macro` (the 1.8 V switch) has no thick-oxide device and gets no
+rectangle; its four boosted thin-oxide wells are left as drawn (a marker over
+them would change the devices).
+
+| Check (both cells) | Earlier GDS | With the rectangles |
+|---|---|---|
+| Flat XOR per layer against the earlier GDS | – | 64/20: 4 polygons, 1.014 µm²; 75/20: 10 polygons, 3.5712 µm²; nothing removed; 41 other layers equal |
+| Kit rule deck, corrected copy with coincident edges counted | the two rules: 4 and 10 results | neither; every other count equal |
+| Open KLayout decks (all switches; the older deck with its front-end checks on) | 0; the older deck: the two rules, 2 and 3 | 0; the older deck: neither, the other counts equal |
+| Magic full rule set, fill-block layers stripped from a copy | 52 well-enclosure markers | none; the other classes equal (the tap-distance class: 504 before and after) |
+| Kit LVS, as `run_lvs.sh` runs it, against the unchanged CDL | MATCH, "Extraction Clean" | MATCH, "Extraction Clean"; the same 577 elements with the same sizes and placements |
+| Magic extraction and netgen against the unchanged CDL | match uniquely | match uniquely, pin lists equivalent, no property error |
+| `check_views.py` (LEF, libraries, Verilog, CDL, GDS labels and outline) | agree | agree |
