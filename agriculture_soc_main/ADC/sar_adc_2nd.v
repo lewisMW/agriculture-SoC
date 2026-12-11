@@ -490,9 +490,11 @@ module sar_adc_2nd #(
     // still through every sampling and conversion. Reset: selp, selz 0 (neither
     // switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the
     // macro is sar_macro_hv behind one more switch a side.
-    // sample here is mac_sample[0], the output of the sample pin's own register
-    // (sar_adc.v, "Pin registers"): the macro's sample pin is that flop, and samplep /
-    // samplez are ONE AND behind the same flop, so that both enables still fall one
+    // sample here is mac_sample[0] (sar_adc.v, "Pin registers"): with PIN_REG_SAMPLE = 0,
+    // the build's setting, it is sarlogic's own sample output, as before the pin
+    // registers, and the macro's sample pin is that net; with 1 it is the sample
+    // pin's own register. Either way samplep / samplez are ONE AND behind the net
+    // that drives the sample pin, so that both enables still fall one
     // gate after sample (flops of their own on the same edge would leave the order
     // to clock skew and routing). The AND cannot make a pulse: its other input, selp
     // or selz, moves only on an edge where this converter waits, at least a whole
@@ -615,9 +617,11 @@ module sar_adc_2nd #(
             // still through every sampling and conversion. Reset: selp, selz 0 (neither
             // switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the
             // macro is sar_macro_hv behind one more switch a side.
-            // sample here is mac_sample[1], the output of the sample pin's own register
-            // (sar_adc.v, "Pin registers"): the macro's sample pin is that flop, and samplep /
-            // samplez are ONE AND behind the same flop, so that both enables still fall one
+            // sample here is mac_sample[1] (sar_adc.v, "Pin registers"): with PIN_REG_SAMPLE = 0,
+            // the build's setting, it is sarlogic's own sample output, as before the pin
+            // registers, and the macro's sample pin is that net; with 1 it is the sample
+            // pin's own register. Either way samplep / samplez are ONE AND behind the net
+            // that drives the sample pin, so that both enables still fall one
             // gate after sample (flops of their own on the same edge would leave the order
             // to clock skew and routing). The AND cannot make a pulse: its other input, selp
             // or selz, moves only on an edge where this converter waits, at least a whole
