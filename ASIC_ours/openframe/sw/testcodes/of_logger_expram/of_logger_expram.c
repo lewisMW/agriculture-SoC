@@ -8,9 +8,11 @@
  * "A chip whose memories do not work"). A reset runs the ROM again, which stops: start it again with the probe.
  *
  * Size: the C library's exit() is replaced by the one below (the logger never returns from main); that drops exit and
- * the library's 96-byte reentrancy block, about 150 bytes, which is the margin under the 2 kbyte.
+ * the library's 96-byte reentrancy block, about 150 bytes. With the logger of 11 Dec (rtc_prescale written, status
+ * bits 4 and 6, the SysTick wake-up) the code and initialised data fill the 2 kbyte exactly (2,036 + 12 bytes).
  */
 extern const char __of_expram_ld[];         /* defined only by openframe_expram.ld */
+#define OF_LOGGER_EXIT                      /* ../of_logger: this file's exit() in place of its own */
 
 void exit(int code)
 {

@@ -636,7 +636,7 @@ and a debug master reaches them at 0x60000000 with no memory working.
 | `nanosoc OpenFrame boot`, then silence (no flash access, REMAP stays 1) | the data memory (or the processor): no path through the ROM starts a program, the debug probe's start by reset request included (simulated on 17m's routed netlist with every data-memory flop at 0, 11 Dec: the banner, then silence; the debug probe still attaches and a ROM-free start runs a program) |
 | `memory: BAD SUM` three times, then `memory: BAD SUM, stopped`, with a flash that verifies | the instruction memory's lower block |
 | `memory: BAD SUM` three times, then `flash: in place` and the flash program's lines | the instruction memory's lower block, on a chip with the flash read block and both images in the flash: it runs the second program from the flash (below) |
-| a normal boot; programs over 2 kbyte fail, shorter ones run (the logger is under 2 kbyte) | the instruction memory's upper block |
+| a normal boot; programs over 2 kbyte fail, shorter ones run (the logger, 2,040 bytes, is under 2 kbyte) | the instruction memory's upper block |
 | a normal boot; a program's buffers in 0x80000000 or 0x90000000 go wrong | an expansion RAM (the ROM never uses them) |
 | `flash: no image` with a programmed flash | not a memory: the flash's wiring, or a busy flash |
 | nothing at all: no banner, the debug probe silent too (changed 11 Dec: "GPIO 7 still" is true of every chip from this tree without a host) | FLASH_PROG (pad 14; pad 35, J10.6, on a chip from this tree) high: it holds the whole chip in reset, SWD included (S5) |
@@ -664,8 +664,10 @@ has the procedures below; `sw/README.md` has the commands.
   to REMAP (0x4001F000), set SP and PC from the image's first two words, resume. With a dead data memory the program
   must keep its data and stack out of it: link it with `sw/openframe_expram.ld` (data in expansion RAM L, the stack
   in H, code within the instruction memory's lower 2 kbyte); `sw/testcodes/of_logger_expram` is the logger so built
-  (1,896 bytes). At RTL, started this way with the data memory and the upper instruction block reading 0, it logs
-  normally, where the ordinary logger prints nothing (`sw/README.md`). A reset runs the ROM again, which stops.
+  (2,048 bytes since 11 Dec, the lower 2 kbyte exactly). At RTL (the program of 8 Dec), started this way with the data memory and the upper instruction block reading 0, it logs
+  normally, where the ordinary logger prints nothing (`sw/README.md`); the program of 11 Dec logs the same way at
+  RTL with the upper block reading 0 (the data memory, flip-flops in this tree, was not killed in that run). A reset
+  runs the ROM again, which stops.
 - **A program from the flash** (a chip with the flash read block, `OF_HARDEN_XIP`; `sw/README.md`, "A program run
   from the flash"): before a board goes to the field write BOTH images, `flashprog.py ORDINARY --xip PROGRAM`, the
   second linked with `sw/openframe_xip_ff.ld`. Where the ROM would stop it starts the second from the flash

@@ -264,6 +264,54 @@ interrupts off (for the data memory with the stack moved to expansion RAM H). On
 end. Run it after `of_memscreen`, which writes whole words only. On 17m's routed netlist at unit delay it passes, and
 with one byte-lane fault forced in each block it reports each block.
 
+## The logger: `of_logger` (changed 11 Dec)
+
+`testcodes/of_logger` is the field program: the sensing peripheral samples by itself every `OF_LOGGER_PERIOD_S`
+seconds of its RTC (10 by default) and the program prints one line a sample on UART2, `t=<RTC seconds> adc 1h=<code>
+3h=<code>` (converter i is byte lane i of the sample word; `h`: the thick-oxide switch). In order, at its start:
+polling paused on both peripherals and the converters stopped (status idle, then `../BOARD.md` T4's wait);
+`adc_inst_en` = 0b1010 (U1; all four only when built with `OF_LOGGER_ALL_CONVERTERS`, the comparison campaign,
+which at the default period stays inside U1's envelope only with both pins of each pair at or below 1.30 V and U1's
+other conditions); the FIFO cleared; `rtc_prescale` written to 5,000,000 (it is reset only at power-on, T5 / F8:
+before 11 Dec the program relied on its reset value, and after a test program that leaves it at 16 and a warm reset
+it polled every 32 us, filled the FIFO and dropped samples); the banner and the converter line; the period and
+polling on; the interrupt and the processor's SysTick (a wake-up every 1.68 s). The second peripheral's converters
+stay off (reset) and its polling paused.
+- **What no program can prevent:** polling is on at every reset, so after a warm reset that finds `rtc_prescale`
+  small ALL FOUR converters convert while the boot ROM runs, until the FIFO is full (32 samples), before the logger
+  starts; the logger then stops them and clears those samples. Only power-on, or the program that changed the
+  register writing it back before it resets the chip, prevents that.
+- **The codes are raw**: the reset trim (16), no calibration, no zero subtracted (the converter line says
+  `raw codes`). For volts subtract a zero taken with the pair's inputs joined at the bias (U5) and use U2.
+- **At every wake it reads status bits 4 and 6**, which say what the LATEST trigger did: `! dropped` when it found
+  the FIFO full (bit 4; a drop followed by a trigger that found room is not seen, nor one while the program is
+  still printing a backlog); `! timeout: reset` when a conversion timed out with no sample (bit 6, a converter
+  that stopped): it then holds `adc_inst_rst` for its converters 600 clocks and more (F4) and resumes polling,
+  with the reset trim (no recalibration), once each time the bit comes (the bit stays set until a sample is
+  written). **A converter that the reset does not cure gives that one line and then no line at all.** Before
+  11 Dec a converter that stopped left it asleep for ever: no sample, no interrupt, and no other wake-up.
+- **Not in it:** F10's drive of the floating pads (a cost in current), a watchdog, a zero, a calibration. The
+  expansion-RAM build has no byte left for any of them (below).
+- `testcodes/of_logger_sim` is the same with a 1 ms RTC "second" (`OF_LOGGER_RTC_PRESCALE` 5000) for the bench;
+  `_expram` and `_xip` (below) are the same source (`_xip` with `OF_LOGGER_POLL`: no sleep, no SysTick, the two
+  bits read in its loop). Gate level on 17m's routed netlist, unit delay (11 Dec):
+  - with `rtc_prescale` written to 16 as the program's first act (the state such a warm reset leaves), the shipped
+    program let converters 0 and 2 convert 32 times each before its first write and filled the FIFO (almost every
+    sample dropped); the changed one kept converters 0 and 2 off and polled at its period;
+  - a real warm reset (a program that left `rtc_prescale` at 16, then the processor's reset request; the ROM's
+    `flash: skipped, warm reset`, then the changed logger from the same memory): the register read 16 after the
+    reset; all four converters converted 32 times each in the first 3,100 clock cycles after it, while the ROM
+    ran; from the logger's start converters 0 and 2 did not convert again, 1 and 3 converted at the program's
+    period, and no `! dropped` came from the samples of the ROM's time;
+  - with the converters' valid forced low the shipped program printed nothing more, the changed one printed
+    `! timeout: reset`, reset the converters and logged again;
+  - board mode (`../sim/run_board_sim.sh`: strap high, no host, UART2 decoded, the values checked): `of_logger_sim`
+    passes; `of_logger_sim_all` with `BOARD_ADCV=1` passes (12 codes within 0.43 of the ideal, lines 10 s apart);
+    `of_logger_xip_sim` with `XIP=1` (`flash: no image`, `flash: in place`, then the program from the flash)
+    passes (its lines come slower than the simulation's 10 ms period, as a program run from the flash may);
+    `of_logger_expram_sim` at RTL with `ROMLESS=1 DEADMEM="dmem imem_hi"` passes (the upper instruction block
+    read 0; the data memory is flip-flops in this tree, which the bench does not kill: not a dead-data-memory run).
+
 ## Writing the board's flash, and the debug-probe fallback
 
 The boot ROM loads a program from the development board's SPI flash (`bootrom/of_boot.c`; `mkflashimg.py` makes
@@ -437,17 +485,19 @@ lower 2 kbyte, so it also runs with the upper block dead.
 `testcodes/of_logger_expram` is the logger so built (`testcodes/of_logger_expram_sim` with the simulation's RTC
 prescaler). It refers to a symbol only this linker script defines, so a link with another script fails; and it
 replaces the C library's `exit()` (the logger never returns), which drops `exit` and the library's 96-byte
-reentrancy block.
+reentrancy block (since 11 Dec the ordinary logger does the same, which keeps it under 2 kbyte too).
 
 | Build | Instruction memory | Data memory | Expansion RAM L / H |
 |---|---|---|---|
-| `of_logger`, `openframe.ld` | 2,036 bytes (code 1,928, initialised data 108) of 4,096 | 148 bytes of data and bss, the stack above (384 kept free) | - |
-| `of_logger_expram`, `openframe_expram.ld` | 1,896 bytes (code 1,884, initialised data 12) of the lower 2,048 | none | 52 bytes / the stack, 512 |
-| the same without the `exit()` replacement | 2,036 bytes (the simulation build: 2,048, exactly the lower 2 kbyte) | none | 148 bytes / 512 |
+| `of_logger`, `openframe.ld` | 2,040 bytes (code 2,028, initialised data 12) of 4,096 (11 Dec; under the lower 2,048) | 52 bytes of data and bss, the stack above (384 kept free) | - |
+| `of_logger_expram`, `openframe_expram.ld` | 2,048 bytes (code 2,036, initialised data 12): the lower 2,048 exactly (11 Dec) | none | 52 bytes / the stack, 512 |
+| the same without the `exit()` replacement | about 2,190 bytes: does not fit | none | 148 bytes / 512 |
 
-So the variant costs no code: 140 bytes less, with 152 bytes left under the 2 kbyte (140 in the simulation build,
-1,908 bytes). What it costs is RAM: 512 bytes
-of stack in place of up to 876, and no data memory at all.
+So the variant costs 8 bytes of code (the link check), and since 11 Dec it leaves nothing under the 2 kbyte (the
+simulation build the same): code added to `of_logger.c` must still link as `of_logger_expram` (the link fails with
+"does not fit" otherwise; `openframe.ld` has no such check, so the ordinary build can grow past 2,048 bytes without
+a word, and then no longer runs with the upper block dead). What it costs is RAM: 512 bytes
+of stack in place of up to 972, and no data memory at all.
 
 **Tested (RTL, the board's conditions, 8 Dec, on the tree merged with the tape-out branch):**
 `ROMLESS=1 DEADMEM="dmem imem_hi" RTL=1 ../sim/run_board_sim.sh - <dir> of_logger_expram_sim`: the data memory and
@@ -525,7 +575,7 @@ boot ROM's own stack is too), and nothing it needs is a pre-hardened block. The 
 bss, 160 kept for the stack). In the simulations: `XIP_LD=openframe_xip_ff.ld` beside `XIP_TEST=`.
 
 **Timing on the board, as simulated at 10 MHz.** Before `flash: in place` the ROM sums the program (about 15 ms for
-the logger's 1.9 kbyte). The line itself comes as its first letter, a pause of about 27 ms, then the rest: where the
+the logger's 1.9 kbyte, `of_logger_xip`). The line itself comes as its first letter, a pause of about 27 ms, then the rest: where the
 ROM would stop it prints on every channel it started with, and with no host the stream port holds each such line's
 first character until the ROM gives the port up (today's stop lines do the same). The flash program's own first
 character follows 50 to 70 ms later (`board_uart_init()` lets the ROM's characters out with a delay loop that is
