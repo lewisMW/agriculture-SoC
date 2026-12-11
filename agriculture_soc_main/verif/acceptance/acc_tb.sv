@@ -893,6 +893,7 @@ module acc_tb #(
         sys_reset();
         chk(IRQ === 1'b0, "a system reset clears IRQ", "0", $sformatf("%b", IRQ));
         rd_chk("a system reset clears IRQ_ENABLE", A_IRQEN, 32'h0);
+        fast_tick();                       // a system reset puts rtc_prescale back to its reset value
         // an autonomous sample raises IRQ (the CPU sleeps between polls)
         wr(A_IRQEN, 32'h1);
         wr(A_ALARM, 32'd1);
@@ -1038,6 +1039,9 @@ module acc_tb #(
         sys_reset(20);
         tr = cycle;
         chk(IRQ === 1'b0, "system reset: IRQ low", "0", $sformatf("%b", IRQ));
+        chk_eq("system reset: RTC_PRESCALE pin back to its reset value", R_PRESC, RTC_PRESCALE);
+        rd_chk("system reset: RTC_PRESCALE back to its reset value (reset by the system reset too)", A_PRESC, R_PRESC);
+        fast_tick();                       // as a program does that wants another tick
         rd_chk("system reset: STATUS",        A_STATUS,  32'h0);
         rd_chk("system reset: MEASUREMENT_LO (FIFO emptied)", A_MEAS_LO, 32'h0);
         rd_chk("system reset: PLL_CONTROL",   A_PLL,     32'h0);
@@ -1048,8 +1052,8 @@ module acc_tb #(
         rd_chk("system reset: IRQ_ENABLE",    A_IRQEN,   32'h0);
         rd_chk("system reset: RTC_ALARM_OFF", A_ALARM,   R_ALARM);
         rd_chk("system reset: RTC_CTRL (polling back on)", A_RTCCTRL, 32'h1);
-        rd_chk("system reset: RTC_PRESCALE kept (reset by nPOR only)", A_PRESC, P);
-        chk_eq("system reset: RTC_PRESCALE pin kept", P, RTC_PRESCALE);
+        rd_chk("system reset: RTC_PRESCALE as written again after the reset", A_PRESC, P);
+        chk_eq("system reset: RTC_PRESCALE pin follows", P, RTC_PRESCALE);
         rd(A_RTCDR, t2);
         chk_eq("system reset: the RTC time is kept", t1, t2);
         cyc(3 * SEC + 75 - int'(cycle - tr));
@@ -1318,6 +1322,7 @@ module acc_tb #(
             @(posedge CLK1HZ);
             cyc(dly);
             sys_reset(4);
+            fast_tick();                   // a system reset puts rtc_prescale back to its reset value
             // after the reset the period is the default 5 s: nothing may come
             // in the first 3 s (a duplicate of the alarm just served would)
             wait_sample(3 * SEC, w, got);
@@ -1847,6 +1852,7 @@ module acc_tb #(
                 wr(A_PRESC, P);
             end else begin                                    // system reset
                 sys_reset(1 + rnd() % 20);
+                wr(A_PRESC, P);
                 rd(A_RTCDR, b);
                 if (b < a) begin
                     n_back++;
