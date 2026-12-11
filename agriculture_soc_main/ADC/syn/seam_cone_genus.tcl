@@ -9,7 +9,12 @@
 # From an empty run directory:
 #   SEAM_TOP=sar_adc SEAM_NADC=4 SEAM_SRC="<sar_adc.v> <sarlogic verilog.v>" \
 #     genus -no_gui -batch -files <repo>/agriculture_soc_main/ADC/syn/seam_cone_genus.tcl
-#   python3 <repo>/agriculture_soc_main/ADC/syn/seam_cone.py seam_netlist.v
+#   python3 <repo>/agriculture_soc_main/ADC/syn/seam_cone.py --trim-only --pins 44 seam_netlist.v
+# (the build's setting: PIN_REG_TRIM = 1, PIN_REG_SAMPLE = 0; 44 control pins on
+# the first peripheral's four macros, 30 on the second's two; --ref <the same
+# synthesis of the logic before the pin registers> also compares the sample
+# pins' logic with that netlist's. Without --trim-only the sample pins are
+# held to the registered rule too.)
 # SEAM_SRC defaults to this tree's files for SEAM_TOP (sar_adc: ADC/sar_adc.v;
 # sar_adc_2nd: ADC/sar_adc_2nd.v) plus the SAR state machine.
 #-----------------------------------------------------------------------------
