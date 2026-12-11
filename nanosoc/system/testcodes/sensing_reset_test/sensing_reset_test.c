@@ -5,8 +5,8 @@
  * passthrough access; the phase is tracked through sysctrl RSTINFO and three
  * words of SRAM outside the linker's 15 KB RAM region (cmsdk_cm0.ld uses
  * 0x3000_0000-0x3000_3BFF; the C start-up never touches 0x3000_3FF0).
- * After each reboot: all sensing registers at reset values (except
- * rtc_prescale, which only the power-on reset resets), FIFO empty, and
+ * After each reboot: all sensing registers at reset values (rtc_prescale
+ * too: only the RTC's time is kept through a system reset), FIFO empty, and
  * sampling restarts. If the simulation cannot reboot into the image the test
  * never reaches its second phase: the runner times out, and FW-5 is then an
  * FPGA-only test (report it as such).
@@ -40,14 +40,16 @@ static void check_reset_state(const char *when)
     SC_CHECK(SENSING_IP_REGS->adc_clkdiv == SENSING_ADC_CLKDIV_RESET,       "ADC_CLKDIV back at its reset value");
     SC_CHECK(SENSING_IP_REGS->adc_samplediv == SENSING_ADC_SAMPLEDIV_RESET, "ADC_SAMPLEDIV back at its reset value");
     SC_CHECK(SENSING_IP_REGS->irq_enable == 0,        "IRQ_ENABLE back at 0");
-    /* rtc_prescale is reset by the power-on reset, with the RTC: a system
-     * reset leaves it as dirty() set it, and the RTC keeps counting. */
-    SC_CHECK(SENSING_IP_REGS->rtc_prescale == SENSING_RTC_PRESCALE_FAST,    "RTC_PRESCALE kept through the system reset");
+    /* rtc_prescale returns to its reset value at every system reset; the RTC
+     * itself is reset by the power-on reset only and keeps its time. */
+    SC_CHECK(SENSING_IP_REGS->rtc_prescale == SENSING_RTC_PRESCALE_RESET,   "RTC_PRESCALE back at its reset value");
     {
         /* Polling is on from reset (period 5 s), so samples can arrive between
-         * the reset and this check, and the tick is still the fast one: boot
-         * and UART output are long enough for the FIFO to refill (sim run
-         * 2026-11-18: status 0x12 at the first read). The RTC is not reset by
+         * the reset and this check. While rtc_prescale survived a system reset
+         * the tick was still the fast one here and the FIFO refilled during boot
+         * and UART output (sim run 2026-11-18: status 0x12 at the first read);
+         * now the tick is back at its reset rate until the fast one is written
+         * again below, and the bounds that follow still hold. The RTC is not reset by
          * a system reset, so RTCDR is seconds since power-on, not since this
          * reset: secs / 5 + 1 is then a loose upper bound on the samples taken
          * since the reset, not a tight one. RTCDR is read after the drain so a
