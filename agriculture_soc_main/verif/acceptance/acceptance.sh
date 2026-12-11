@@ -131,7 +131,10 @@ case "$CONFIG" in
         ;;
     ref2026)
         CFG_FSM="$AGRI/FSM/wrapper_control_2.v"; CFG_WRAP="$AGRI/Wrapper/adc_apb_wrapper_rev2.v"
-        CFG_RTC="$AGRI/RTC/rtc_control_2.v"; CFG_ADD=() ;;
+        CFG_RTC="$AGRI/RTC/rtc_control_2.v"; CFG_ADD=()
+        # the 2026 reference wrapper has neither status bits 8:7 nor the system reset of rtc_prescale
+        # (they are in the present chip's wrapper only): the bench expects the reference behaviour there
+        CFG_DEFS="-DACC_REF2026" ;;
     *) echo "acceptance.sh: --config must be present, open or ref2026"; exit 2 ;;
 esac
 [ -n "$FSM" ]  || FSM="$CFG_FSM"
@@ -260,7 +263,7 @@ build() {
     local obj="$RUN/obj_$name" log="$RUN/build_$name.log"
     rm -rf "$obj"
     ( ulimit -v 4000000; nice -n 10 "$VERILATOR" --binary --timing -j "$JOBS" --output-groups 8 \
-        -CFLAGS -O1 -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTHEXPAND -DSIMULATION \
+        -CFLAGS -O1 -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTHEXPAND -DSIMULATION ${CFG_DEFS:-} \
         ${flags[@]+"${flags[@]}"} --Mdir "$obj" --top "$top" -o "V$name" "${files[@]}" ) > "$log" 2>&1
     if [ ! -x "$obj/V$name" ]; then
         echo "BUILD FAILED: $name" >> "$RES"

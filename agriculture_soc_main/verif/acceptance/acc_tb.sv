@@ -28,6 +28,9 @@
   `define ACC_ADC dut.u_adc
 `endif
 `define ACC_AFE `ACC_ADC.u_afe
+// ACC_REF2026 (acceptance.sh --config ref2026): the wrapper under test is the 2026 reference
+// file, which has neither the two status flags (bits 8:7) nor the system reset of rtc_prescale;
+// the three checks that expect them expect the reference behaviour there (FIX_LOGIC = 0).
 
 module acc_tb #(
     parameter int AW = 16,     // PADDR width: 16 as in the nanosoc chip, 12 in the open SoC
@@ -90,6 +93,11 @@ module acc_tb #(
     // ------------------------------------------------------------ bookkeeping
     string       tname = "none";
     bit          verbose = 0;
+`ifdef ACC_REF2026
+    localparam bit FIX_LOGIC = 1'b0;     // the 2026 reference wrapper (see the top of the file)
+`else
+    localparam bit FIX_LOGIC = 1'b1;
+`endif
     int unsigned n_pass = 0, n_fail = 0;
     longint unsigned cycle = 0;
     always @(posedge PCLK) cycle <= cycle + 1;
@@ -436,8 +444,9 @@ module acc_tb #(
         rd_chk("MEASUREMENT_HI ignores a write", A_MEAS_HI, 32'h0);
         wr(A_MEAS_LO, 32'hFFFF_FFFF);
         rd_chk("MEASUREMENT_LO ignores a write (FIFO still empty)", A_MEAS_LO, 32'h0);
-        // (bit 7: the read of the empty FIFO just made, the one status flag a read of 0x00C sets)
-        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, 32'h0000_0080);
+        // (bit 7: the read of the empty FIFO just made, the one status flag a read of 0x00C sets;
+        //  the 2026 reference wrapper has no such bit)
+        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, FIX_LOGIC ? 32'h0000_0080 : 32'h0);
         // write-only registers read 0
         wr(A_FCLR, 32'hFFFF_FFFF);
         rd_chk("FIFO_CLEAR reads 0 after a write", A_FCLR, 32'h0);
@@ -1041,9 +1050,14 @@ module acc_tb #(
         sys_reset(20);
         tr = cycle;
         chk(IRQ === 1'b0, "system reset: IRQ low", "0", $sformatf("%b", IRQ));
-        chk_eq("system reset: RTC_PRESCALE pin back to its reset value", R_PRESC, RTC_PRESCALE);
-        rd_chk("system reset: RTC_PRESCALE back to its reset value (reset by the system reset too)", A_PRESC, R_PRESC);
-        fast_tick();                       // as a program does that wants another tick
+        if (FIX_LOGIC) begin
+            chk_eq("system reset: RTC_PRESCALE pin back to its reset value", R_PRESC, RTC_PRESCALE);
+            rd_chk("system reset: RTC_PRESCALE back to its reset value (reset by the system reset too)", A_PRESC, R_PRESC);
+            fast_tick();                   // as a program does that wants another tick
+        end else begin                     // the 2026 reference wrapper: reset by nPOR only
+            chk_eq("system reset: RTC_PRESCALE pin kept (the reference wrapper)", P, RTC_PRESCALE);
+            rd_chk("system reset: RTC_PRESCALE kept (the reference wrapper: reset by nPOR only)", A_PRESC, P);
+        end
         rd_chk("system reset: STATUS",        A_STATUS,  32'h0);
         rd_chk("system reset: MEASUREMENT_LO (FIFO emptied)", A_MEAS_LO, 32'h0);
         rd_chk("system reset: PLL_CONTROL",   A_PLL,     32'h0);
