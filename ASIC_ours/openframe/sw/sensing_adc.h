@@ -80,6 +80,14 @@
 
 /* register offsets used here (the register map: agriculture_soc_main/Wrapper/adc_apb_wrapper_rev1.v) */
 #define SENSING_ADC_R_STATUS     0x004u   /* [1:0] FIFO (0 empty), [3:2] ADC (0 idle) */
+/* Two flags in the status register, on a chip built from this tree (build 17m and before: both read 0). A read
+ * of the status register changes neither; a FIFO clear (0x220) and a reset clear both.
+ *   SENSING_ADC_ST_EMPTY_RD   the last read of the sample register (0x00C) found the FIFO empty: the 0 it returned
+ *                             is no sample. Set and cleared only by a read of 0x00C (cleared when it took a sample)
+ *   SENSING_ADC_ST_TRIG_DROP  the last trigger (0x108, or polling's) was not taken: it came during a capture and
+ *                             was dropped. Set by a dropped trigger, cleared by the next one that is taken */
+#define SENSING_ADC_ST_EMPTY_RD  0x080u
+#define SENSING_ADC_ST_TRIG_DROP 0x100u
 #define SENSING_ADC_R_SAMPLE     0x00Cu   /* one sample, converter i in [8i+7:8i]; reading pops the FIFO */
 #define SENSING_ADC_R_AUX        0x100u   /* second peripheral: control bits of its improved macros */
 #define SENSING_ADC_R_TRIGGER    0x108u
