@@ -149,7 +149,15 @@
 // words are reset half a clk period BEFORE the switch closes (it used to be
 // the same instant).
 // PIN_REG_TRIM / PIN_REG_SAMPLE = 0 take a half back out (the pins are then
-// driven as before the registers existed); the chip builds with both 1.
+// driven as before the registers existed). THE CHIP BUILDS WITH PIN_REG_TRIM = 1
+// AND PIN_REG_SAMPLE = 0 (the defaults below): a transistor-level comparison of
+// the three macro kinds found the start of sampling worse with sample half a
+// clk period after the words' reset than with both on one edge, so sample (and
+// the second peripheral's samplep / samplez, made from it) is driven exactly as
+// in the submitted build: by sarlogic's own decode, with no flop of this file.
+// What the text above says about the sample register holds only with
+// PIN_REG_SAMPLE = 1 (kept for a bench and a later build; its flops are
+// unloaded at 0 and synthesis removes them).
 //
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
@@ -236,7 +244,7 @@ module sar_adc #(
                             // clk_div port is 0
     parameter DIV_BITS = 8, // width of clk_div, sample_div and the divider
     parameter PIN_REG_TRIM   = 1, // 1: the macros' trima/trimb pins come from flops (header, "Pin registers")
-    parameter PIN_REG_SAMPLE = 1, // 1: the macros' sample pin comes from a flop
+    parameter PIN_REG_SAMPLE = 0, // 1: the macros' sample pin comes from a flop; 0 (the build): as before the registers
     parameter NUM_ADC_INSTANCES = 1 // converters, 1..4 (see the header)
 )(
 `ifdef SAR_ADC_PG
