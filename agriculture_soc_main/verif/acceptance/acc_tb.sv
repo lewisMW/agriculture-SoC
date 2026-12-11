@@ -434,7 +434,8 @@ module acc_tb #(
         rd_chk("MEASUREMENT_HI ignores a write", A_MEAS_HI, 32'h0);
         wr(A_MEAS_LO, 32'hFFFF_FFFF);
         rd_chk("MEASUREMENT_LO ignores a write (FIFO still empty)", A_MEAS_LO, 32'h0);
-        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, 32'h0);
+        // (bit 7: the read of the empty FIFO just made, the one status flag a read of 0x00C sets)
+        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, 32'h0000_0080);
         // write-only registers read 0
         wr(A_FCLR, 32'hFFFF_FFFF);
         rd_chk("FIFO_CLEAR reads 0 after a write", A_FCLR, 32'h0);
