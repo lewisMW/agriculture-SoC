@@ -12,14 +12,18 @@
  *      kinds on one signal: only inside U1's envelope, both pins of each pair
  *      at or below 1.30 V at this period); the second peripheral's converters
  *      stay off (their reset value) and its polling stays paused;
- *   2. writes rtc_prescale (BOARD.md T5, F8): the register is reset only at
- *      power-on, so a program that ran before a warm, watchdog or debugger
- *      reset may have left it changed (several test programs do). Polling is
- *      on at every reset, so after such a reset the converters, all four,
- *      convert while the boot ROM runs, until the FIFO is full, before this
- *      program starts; it stops them at its first instruction and drops those
- *      samples, but only power-on, or the program that changed the register
- *      writing it back before a reset, prevents them;
+ *   2. writes rtc_prescale (BOARD.md T5, F8): on build 17m the register is
+ *      reset only at power-on, so a program that ran before a warm, watchdog
+ *      or debugger reset may have left it changed (several test programs do).
+ *      Polling is on at every reset, so after such a reset the converters, all
+ *      four, convert while the boot ROM runs, until the FIFO is full, before
+ *      this program starts; it stops them at its first instruction and drops
+ *      those samples, but only power-on, or the program that changed the
+ *      register writing it back before a reset, prevents them. From build 18
+ *      every system reset puts the register back to 5,000,000 (the RTC's time
+ *      still survives), so that cannot happen there, and a program that wants
+ *      another value writes it again after each reset: this write, made at
+ *      every start, is right for both builds;
  *   3. sets up printing on UART2, the board's USB serial port, at 38,400 baud
  *      (../../board_uart.h), and prints one line to say it is there, with its
  *      mode and the sensing peripheral's status register, and one line naming
@@ -173,8 +177,9 @@ int main(void)
 
     /* First (BOARD.md F1, T4, U1): polling paused on both peripherals and the
      * converters stopped, then adc_inst_en and the FIFO cleared. After a warm
-     * reset with a small rtc_prescale polling may already be converting with
-     * every converter on (adc_inst_en's reset value 0xF). */
+     * reset with a small rtc_prescale (build 17m: the reset leaves it) polling
+     * may already be converting with every converter on (adc_inst_en's reset
+     * value 0xF). */
     OF_LOGGER_REG(OF_LOGGER_2ND_RTC_CTRL) = 0u;
     of_logger_stop();
     n_adc = SENSING_IP_REGS->adc_inst_num;
@@ -187,7 +192,7 @@ int main(void)
 #endif
     SENSING_IP_REGS->adc_inst_en = on_mask;
     sensing_clear_fifo();                       /* samples from before this program started */
-    /* reset by power-on only: written every time (T5, F8) */
+    /* 17m: reset by power-on only; from build 18: by every system reset. Written every time (T5, F8) */
     SENSING_IP_REGS->rtc_prescale = OF_LOGGER_RTC_PRESCALE;
 #ifdef OF_LOGGER_HOSTLINK
     UartStdOutInit();
