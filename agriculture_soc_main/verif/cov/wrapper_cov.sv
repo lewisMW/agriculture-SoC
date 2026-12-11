@@ -153,7 +153,7 @@ module wrapper_cov #(
             bins ok        = {1'b0};
             bins timed_out = {1'b1};
         }
-        cp_status_resv : coverpoint (status_reg[31:7] != 25'd0) {
+        cp_status_resv : coverpoint (status_reg[31:9] != 23'd0) {
             bins zero = {1'b0};
             bins viol_reserved_bits_set = {1'b1};
         }
