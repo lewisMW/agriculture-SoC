@@ -43,7 +43,17 @@
 // allowed cycle is accepted (S_WAIT_DONE checks valid first), while one that
 // only starts on that cycle cannot complete within the budget and times out.
 // After a timeout adc_quiet is cleared as after a sample, because the ADC may
-// still be converting (see the stale-conversion guard above). CONV_TIMEOUT
+// still be converting (see the stale-conversion guard above), and a rise of
+// valid seen in the cycle after S_ERR_TIMEOUT does not set it again
+// (FSM-STALE-2): that rise belongs to a conversion that completed on the ADC
+// clock edge just before S_ERR_TIMEOUT, when adc_en was still high, so the ADC
+// has restarted. This relies on the wrapper's CDC: the ADC clock moves on the
+// falling edge of clk and valid passes two synchroniser flops, so a completion
+// reaches this FSM 2.5 cycles after its ADC clock edge. The last edge that
+// sees adc_en high is half a cycle before S_ERR_TIMEOUT; its rise is seen one
+// cycle after S_ERR_TIMEOUT, and the rise of any later edge (adc_en low, the
+// ADC goes idle) at least one cycle after that. Each flop added to the
+// synchroniser needs one more cycle of hold-off here. CONV_TIMEOUT
 // must exceed the longest legal wait at the slowest ADC clock the wrapper
 // allows (adc_apb_wrapper_rev2 sizes it). Before FIX-2 the FSM waited forever.
 // -----------------------------------------------------------------------------
@@ -84,6 +94,7 @@ module wrapper_control_2 #(
     reg [2:0] state, next_state;
     reg       adc_quiet;   // no unrequested conversion in flight (see header)
     reg       adc_valid_q; // adc_valid last cycle, for its rising edge
+    reg       tmo_q;       // state was S_ERR_TIMEOUT last cycle (FSM-STALE-2)
 
     // ── Next-state (combinational) ──────────────────────────────────────────
     always @(*) begin
@@ -122,9 +133,11 @@ module wrapper_control_2 #(
             tmo_cnt       <= {TW{1'b0}};
             adc_quiet     <= 1'b1;
             adc_valid_q   <= 1'b0;
+            tmo_q         <= 1'b0;
         end else begin
             state       <= next_state;
             adc_valid_q <= adc_valid;
+            tmo_q       <= (state == S_ERR_TIMEOUT);
             // adc_quiet <= 0: a conversion nobody will use may be in flight.
             // S_WRITE: the ADC saw adc_en at its sDone edge and restarted.
             // S_ERR_TIMEOUT: a slow (not dead) ADC may still be converting,
@@ -134,8 +147,11 @@ module wrapper_control_2 #(
             // from before the trigger (FSM-STALE again). If the ADC really is
             // dead nothing changes: adc_quiet then only delays the next
             // attempt's start, which times out the same way.
+            // !tmo_q: a rise seen in the cycle after S_ERR_TIMEOUT is the
+            // timed-out conversion completing while adc_en was still high;
+            // the ADC has restarted, so it must not set adc_quiet (see header).
             if (state == S_WRITE || state == S_ERR_TIMEOUT) adc_quiet <= 1'b0;
-            else if (adc_valid && !adc_valid_q)             adc_quiet <= 1'b1;   // that conversion has finished
+            else if (adc_valid && !adc_valid_q && !tmo_q)   adc_quiet <= 1'b1;   // that conversion has finished
             if (state == S_WAIT_START || state == S_WAIT_DONE) tmo_cnt <= tmo_cnt + 1'b1;
             else                                               tmo_cnt <= {TW{1'b0}};
             if (state == S_ERR_TIMEOUT)  err_adc_timeout <= 1'b1;

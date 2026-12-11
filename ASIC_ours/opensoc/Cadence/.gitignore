@@ -1,0 +1,20 @@
+# Build products of the open design's flow (run_flow.sh): rebuild, do not commit.
+logs/
+outputs/
+reports/
+scripts/openframe_project_wrapper_*
+scripts/*.cmd*
+scripts/*.log*
+scripts/*.rpt
+scripts/.*
+scripts/innovus_temp_*
+scripts/fv/
+scripts/lec.dofile
+scripts/design_clk.spec
+scripts/timingReports/
+scripts/*.old
+scripts/pm.ob
+scripts/*.antenna.lef
+# written by synthesis with scan (write_dft_atpg_other_vendor), into its run directory
+scripts/openframe_project_wrapper.dofile
+scripts/openframe_project_wrapper.testproc

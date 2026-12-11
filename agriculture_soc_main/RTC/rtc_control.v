@@ -14,8 +14,8 @@ module rtc_control
     input  wire                  PWRITE,
     input  wire [ADDR_WIDTH-1:0] PADDR,
     input  wire [DATA_WIDTH-1:0] PWDATA,
-    // output reg  [DATA_WIDTH-1:0] PRDATA, //This should not be here.
-    // output reg                   PREADY, // The rtc doesn't handle this directly.
+    output reg  [DATA_WIDTH-1:0] PRDATA,
+    output reg                   PREADY,
     output wire                  PSLVERR,
 
     // RTC Domain Signals
@@ -147,6 +147,8 @@ end
 // -------------------------------------------------------
 // During ST_READ or ST_RESP, PRDATA is driven according to address
 reg [31:0] counter_sync;
+// [2026 edit] declaration moved up from section 5: declared before its use below (Xcelium and Genus require it)
+reg intr_flag;
 always @* begin
     PRDATA = 32'd0;
     if (state == ST_READ || state == ST_RESP) begin
@@ -198,7 +200,8 @@ always @(posedge CLK1HZ or negedge nRTCRST) begin
         load_req_ack    <= 1'b0;
     end 
     else if (RTCCR_enable || test_mask_enable) begin
-        if (load_req_1hz) begin
+        // [2026 edit] "&& !load_req_ack": load once; the request is still seen on the edge after the load
+        if (load_req_1hz && !load_req_ack) begin
             rtc_counter_1hz <= RTCLR_reg;
             load_req_ack <= 1'b1;
         end else begin
@@ -211,7 +214,6 @@ end
 // -------------------------------------------------------
 // 5. Interrupt Generation Logic (in CLK1HZ domain)
 // -------------------------------------------------------
-reg intr_flag;
 wire clear_intr_req = apb_clear_req | ctrl_clear_intr;
 
 // Synchronize the clear request

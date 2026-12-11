@@ -8,6 +8,15 @@
 _SETUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export REPO_ROOT="$(cd "$_SETUP_DIR/../../../.." && pwd)"
 
+# of_git_state: "<commit> <dirty> <branch>" of the checkout the flow runs in;
+# of_same_inputs A B: are the build's inputs the same in commits A and B?
+# Both are ../../signoff/git_state.sh, which says what counts as an input, how a
+# usable git is found (the machine's own 1.8.3 cannot read a linked worktree:
+# set OF_GIT if none is found) and what "dirty" means. Used below, by run_flow.sh
+# for the stamps it writes, and by ../../signoff/run_stream_out.sh.
+of_git_state ()   { "$REPO_ROOT/ASIC_ours/openframe/signoff/git_state.sh"; }
+of_same_inputs () { "$REPO_ROOT/ASIC_ours/openframe/signoff/git_state.sh" same "$1" "$2"; }
+
 # Genus/Innovus live in DDI221; check_cpf in 1_synthesis.tcl shells out to
 # Conformal, so CONFRML241 must be on PATH too or the stage aborts (RCLP-202).
 export PATH=/opt/cadence/installs/DDI221/bin:/opt/cadence/installs/CONFRML241/bin:$PATH
@@ -36,11 +45,53 @@ touch .dma350_configured
 # without this stub. TOOL_CHAIN/SIMULATOR are used only by makefile.simulate.
 [ -f autoconfig ] || printf 'TOOL_CHAIN ?= GCC\nSIMULATOR ?= xm\n' > autoconfig
 
+# The project's set_env.sh (soctools_flow/bin/project_setup.sh) runs a "first time
+# repository initialisation" whenever the marker .socinit is missing here. The
+# marker is git-ignored, so it is missing in every fresh clone and worktree. The
+# initialisation runs `git checkout <branch>` and `git pull` in each directory
+# named in the projbranch files; those are plain subtrees of this repository, not
+# repositories of their own, so the commands act on this checkout: it is moved to
+# main and pulled, with no message (the output goes to /dev/null below), and the
+# build then runs on a tree nobody chose. So the marker is made here first, and
+# HEAD is compared before and after as a second line of defence. These messages
+# go to stderr: the sign-off scripts source this file with stdout discarded.
+if [ ! -f .socinit ]; then
+    if echo "created by ASIC_ours/openframe/Cadence/scripts/setup_env.sh: keeps soctools_flow/bin/project_setup.sh from running git checkout and git pull in this checkout" > .socinit; then
+        echo "setup_env.sh: created nanosoc/.socinit (it was missing: without it the project's set_env.sh switches this checkout to another branch and pulls)" >&2
+    else
+        echo "ERROR: setup_env.sh: cannot create nanosoc/.socinit; not sourcing the project's set_env.sh without it" >&2
+        return 1
+    fi
+fi
+read -r _OF_HEAD0 _OF_DIRTY0 _OF_BRANCH0 <<< "$(of_git_state)"
+
 # project_setup.sh recurses to $SOCLABS_DESIGN_ROOT/set_env.sh, which does not
 # exist at the repo root; pre-setting it takes the other branch.
 export SOCLABS_DESIGN_ROOT="$PWD"
-source ./set_env.sh > /dev/null 2>&1
+# Sourced from inside a function so that it sees no positional parameters. A
+# bare `source` passes on the caller's (run_flow.sh's, a sign-off script's), and
+# project_setup.sh parses them with getopts "f": an argument beginning with -f
+# would force the initialisation above, marker or not.
+_of_source_project_env () { source ./set_env.sh > /dev/null 2>&1; }
+_of_source_project_env
+unset -f _of_source_project_env
 source ./env/dependency_env.sh
+
+read -r _OF_HEAD1 _OF_DIRTY1 _OF_BRANCH1 <<< "$(of_git_state)"
+if [ "$_OF_HEAD1" != "$_OF_HEAD0" ] || [ "$_OF_BRANCH1" != "$_OF_BRANCH0" ]; then
+    { echo "ERROR: setup_env.sh: sourcing nanosoc/set_env.sh moved this checkout:"
+      echo "         before  $_OF_HEAD0 ($_OF_BRANCH0)"
+      echo "         after   $_OF_HEAD1 ($_OF_BRANCH1)"
+      echo "       Nothing has been built. Put the checkout back (git checkout, to the branch or"
+      echo "       commit in the 'before' line; then check git status and git reflog) before"
+      echo "       running the flow again."; } >&2
+    return 1
+fi
+if [ "$_OF_DIRTY1" != "$_OF_DIRTY0" ]; then
+    echo "WARNING: setup_env.sh: sourcing nanosoc/set_env.sh changed tracked files (git status)" >&2
+fi
+# For the stamps: the commit this environment was set up in.
+export OF_GIT_COMMIT="$_OF_HEAD1" OF_GIT_DIRTY="$_OF_DIRTY1" OF_GIT_BRANCH="$_OF_BRANCH1"
 
 # asic_flow is a newer subtree than dependency_env.sh, which never defines this.
 # The P&R stages source $SOCLABS_ASIC_FLOW_DIR/Cadence/procs.tcl.
@@ -65,3 +116,4 @@ fi
 cd "$REPO_ROOT/ASIC_ours/openframe/Cadence/scripts" || return 1
 echo "env ready: SOCLABS_PROJECT_DIR=$SOCLABS_PROJECT_DIR"
 echo "           ARM_IP_LIBRARY_PATH=$ARM_IP_LIBRARY_PATH"
+echo "           commit $OF_GIT_COMMIT ($OF_GIT_BRANCH), tracked files $([ "$OF_GIT_DIRTY" = 0 ] && echo unchanged || echo MODIFIED)"

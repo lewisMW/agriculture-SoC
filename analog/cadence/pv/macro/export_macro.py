@@ -70,11 +70,24 @@ SUPPLIES = [("vdda", "power", "1.8 V: sampling switches and comparator"),
 # liberty files), by pin or bus name; a signal pin without an entry stops
 # the export too
 RELATED_POWER = {"vinp": "vdda", "vinn": "vdda", "sample": "vdda",   # the switches (sar_afe)
+                 "samplep": "vdda", "samplez": "vdda",                # the input-side switches (sar_macro_z)
                  "vp": "vdda", "vn": "vdda",                          # the switches (sar_macro*)
                  "latch_out": "vdda",                                 # the core's SR latch (sar_macro*)
                  "ctlp": "vref", "ctln": "vref",                     # the bit drivers
                  "clk": "vdda", "trima": "vdda", "trimb": "vdda",    # the comparator
-                 "outp": "vdda", "outn": "vdda"}
+                 "outp": "vdda", "outn": "vdda",
+                 "lift": "vdda"}                                      # the lift's gates (sar_macro_g)
+# single pins whose devices are not their bus's: in sar_macro_g the control lines that the lift gates take
+# end on gates that run from vdda, not on the bit drivers
+RELATED_POWER_PIN = {"sar_macro_g": dict([("ctlp<%d>" % i, "vdda") for i in range(7)] +
+                                         [("ctln<%d>" % i, "vdda") for i in (7, 6, 0)]),
+                     # sar_macro_s (the single-ended modes) gates every ctln line as well
+                     "sar_macro_s": dict([("ctlp<%d>" % i, "vdda") for i in range(7)] +
+                                         [("ctln<%d>" % i, "vdda") for i in range(8)])}
+RELATED_POWER_PIN["sar_macro_zg"] = RELATED_POWER_PIN["sar_macro_g"]      # the same core (sar_g) behind the zero's switches
+RELATED_POWER_PIN["sar_macro_zg2"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg on the core sar_zg2: the same gates
+RELATED_POWER_PIN["sar_macro_zg3"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg2 with the lvt comparator pair: the same gates
+RELATED_POWER_PIN["sar_macro_zg4"] = RELATED_POWER_PIN["sar_macro_g"]     # sar_macro_zg2 with the lvt comparator pair at W 2 um: the same gates
 RELATED_GROUND = "vssa"
 SUPPLY_NAMES = [s[0] for s in SUPPLIES]
 SUPPLY_KIND = {s[0]: s[1] for s in SUPPLIES}
@@ -168,6 +181,13 @@ def areas(subs, top):
                 da[d] = da.get(d, 0.0) + num(p["ad"]) * 1e12 * mult
             if "as" in p:
                 da[s] = da.get(s, 0.0) + num(p["as"]) * 1e12 * mult
+        elif model in ("diode_pw2nd_05v5", "diode_pd2nw_05v5"):
+            # a junction diode's own diffusion is on its n+ cathode (pw2nd: anode = the substrate) or its p+ anode
+            # (pd2nw: cathode = the n-well); `area` in um2 as the netlister writes it (in m2 if given that way)
+            a = num(p["area"]) * num(p.get("m", "1"))
+            a = a * 1e12 if a < 1e-6 else a
+            n = nodes[1] if model == "diode_pw2nd_05v5" else nodes[0]
+            da[n] = da.get(n, 0.0) + a
         elif model.startswith("cap_mim"):
             c = num(p["l"]) * num(p["w"]) * 1e12 * CMIM * num(p.get("m", "1"))
             for n in nodes[:2]:
@@ -429,6 +449,17 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
         w("   times 1.6 for extraction; not a sign-off characterisation. BELOW AN INPUT\n")
         w("   COMMON MODE OF ABOUT 0.8 V THE DECISION TAKES TENS OF NS, which this\n")
         w("   library cannot express: keep the inputs' common mode at 0.8 V or above.\n")
+        if "lift<0>" in pins and re.sub(r"_r$", "", CELL) == "sar_macro_s":
+            w("   LIFT (sar_macro_s): lift = 10 raises both top plates by vref/2 after `sample` falls;\n")
+            w("   lift = 01 and 11 are the single-ended modes: the N plate is raised by vref/2 and\n")
+            w("   stands still, the P array alone searches (in 11 from a quarter of vref higher), so\n")
+            w("   the comparator works at vn + vref/2 and the code is 256 (vp - vn) / vref (plus 64\n")
+            w("   in mode 11). lift is static while a conversion runs; it has no timing arc.\n")
+        elif "lift<0>" in pins:
+            w("   LIFT (%s): with lift = 01 or 1x both top plates are raised by vref/4 or\n" % re.sub(r"_r$", "", CELL))
+            w("   vref/2 after `sample` falls, so the comparator works at the inputs' common mode\n")
+            w("   plus that step: the 0.8 V above is then asked of the sum. lift is static while a\n")
+            w("   conversion runs; it has no timing arc.\n")
         w("   Trim: the core's trima lowers the threshold on vp - vn (the opposite of\n")
         w("   sar_afe); with the tape-out branch's sarlogic connect .trima(trimb),\n")
         w("   .trimb(trima) at the macro. */\n")
@@ -468,7 +499,7 @@ def write_lib(path, W, H, pins, cpin, stamp, corner):
         p = pins[n]
         s = ""
         rel = "related_power_pin : %s ; related_ground_pin : %s ;" % (
-            RELATED_POWER[busof(n)[0]], RELATED_GROUND)
+            RELATED_POWER_PIN.get(re.sub(r"_r$", "", CELL), {}).get(n, RELATED_POWER[busof(n)[0]]), RELATED_GROUND)
         if p["dir"] == "output" and n == "latch_out":
             # the core's SR latch behind the comparator: latch_out takes the decision
             # (1 when vp > vn) after clk rises, and holds it while clk is low.

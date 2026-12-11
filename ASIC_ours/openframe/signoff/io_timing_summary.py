@@ -15,6 +15,26 @@ each the worse of the slow and the fast corner.
 The frame's pads come on top of this: the clock's input buffer delays the edge, an
 input pin's buffer delays the data by about as much, an output pin's driver adds
 its delay into the load on the board.
+
+The flash read block's round trip (a chip that runs a program straight from the flash):
+the flash's clock leaves on gpio_out[40] (a flop on the system clock), the part puts its
+bit out when that clock falls, and the bit comes back on gpio_in[42] to be taken by the
+system clock's next rising edge: one system clock period for the whole loop. When the
+table has both pins, one judged line adds up
+    valid-by of gpio_out[40]        (clock tree and data path to the pin, latest)
+  + the output pad                  15.0 ns  (FLASH_PAD_OUT_NS: the frame's pad into 90 pF)
+  + the flash's clock to output      7.0 ns  (FLASH_TCO_NS: W25Q32JV 6 ns max, 3.0 to 3.6 V)
+  + the board                        1.0 ns  (FLASH_BOARD_NS)
+  + the input pad                    2.1 ns  (FLASH_PAD_IN_NS)
+  + set-up of gpio_in[42]           (data path and set-up less the clock tree)
+against the board's period (BOARD_NS, default 100): over it the exit status is 1
+(FLASH_ROUND_TRIP: FAIL). The same sum is reported against the 50 ns constraint clock,
+with the highest system clock a read from the flash allows (1 / the sum). The two legs
+are each pin's worst over ALL its paths, so the line is an upper bound if another
+function of the pad is slower than the flash block's own flops. A second line gives the
+clock-to-pad delays of the three flash outputs (chip select 39, clock 40, data 41) and
+their spread: the part's set-up and hold against its clock are one period less, or plus,
+that spread (it needs 5 ns at most: informative).
 """
 import collections
 import os
@@ -96,7 +116,31 @@ def main():
         for (a, b), v in sorted(pt.items(), key=lambda r: num(r[0][1])):
             if len(v) == 2:
                 print(f"  {a + ' -> ' + b:<52}{v['late']:7.2f}           {v['early']:7.2f}")
+    # the flash read block's round trip
+    o40 = out.get(("gpio_out[40]", "clk"), {}).get("late")
+    i42 = inp.get(("gpio_in[42]", "clk"), {}).get("late")
+    if o40 is not None and i42 is not None:
+        def env(name, default):
+            return float(os.environ.get(name, default))
+        board = env("BOARD_NS", "100")
+        off = [("output pad", env("FLASH_PAD_OUT_NS", "15.0")), ("flash", env("FLASH_TCO_NS", "7.0")),
+               ("board", env("FLASH_BOARD_NS", "1.0")), ("input pad", env("FLASH_PAD_IN_NS", "2.1"))]
+        rt = o40 + sum(v for _, v in off) + i42
+        ok = rt <= board
+        print(f"\nFLASH_ROUND_TRIP: {'PASS' if ok else 'FAIL'}: gpio_out[40] valid by {o40:.2f} + "
+              + " + ".join(f"{n} {v:.2f}" for n, v in off)
+              + f" + gpio_in[42] set-up {i42:.2f} = {rt:.2f} ns; the board's period {board:g} ns: "
+              f"{'within, ' + format(board - rt, '.2f') + ' ns to spare' if ok else 'OVER by ' + format(rt - board, '.2f') + ' ns'}; "
+              f"the 50 ns constraint clock: {'within' if rt <= 50 else 'over'}; highest system clock for a read from the flash: "
+              f"{1000.0 / rt:.1f} MHz (matters on a chip with the flash read block; each leg is the pin's worst path)")
+        c2p = [(n, out.get((f"gpio_out[{n}]", "clk"), {}).get("late")) for n in (39, 40, 41)]
+        if all(v is not None for _, v in c2p):
+            vals = [v for _, v in c2p]
+            print("flash outputs, clock to pin, latest: " + ", ".join(f"gpio_out[{n}] {v:.2f}" for n, v in c2p)
+                  + f" ns; spread {max(vals) - min(vals):.2f} ns (the part's set-up and hold against its clock are one period less, or plus, the spread)")
+        return 0 if ok else 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

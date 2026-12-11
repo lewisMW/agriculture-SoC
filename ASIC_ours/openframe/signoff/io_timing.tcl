@@ -15,13 +15,24 @@
 foreach v {DB OUT} { if {![info exists $v]} { puts "IO_TIMING_ERROR: set $v with -execute"; exit 1 } }
 file mkdir $OUT/paths
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "io_timing.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set_interactive_constraint_modes [get_db constraint_modes .name]
 set_propagated_clock [all_clocks]
 
-# slow = the setup view that is not also a hold view; fast = the hold view that is not also a setup view
+# slow and fast by the flow's own names (openframe_project_wrapper.mmmc). There
+# are five hold views, two of them at the slow corner, so the order of the lists
+# must not decide which one is "fast": it is the cold one, the fastest corner.
+# The rule after that is for a database of the earlier flow, which had one of
+# each: slow = the setup view that is not also a hold view, fast = the hold view
+# that is not also a setup view.
+# (the scan-shift views, scan_*, are not functional corners and are left out)
 set sv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_setup}] .name] scan_*]
 set hv [lsearch -all -inline -not -glob [get_db [get_db analysis_views -if {.is_hold}] .name] scan_*]
 set slow ""; set fast ""
+if {[lsearch -exact $sv default_analysis_view_setup] >= 0} { set slow default_analysis_view_setup }
+if {[lsearch -exact $hv cold_analysis_view_hold] >= 0}     { set fast cold_analysis_view_hold }
 foreach v $sv { if {[lsearch -exact $hv $v] < 0 && $slow eq ""} { set slow $v } }
 foreach v $hv { if {[lsearch -exact $sv $v] < 0 && $fast eq ""} { set fast $v } }
 if {$slow eq "" || $fast eq ""} { puts "IO_TIMING_ERROR: no slow or fast view (setup: $sv; hold: $hv)"; exit 1 }

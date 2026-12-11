@@ -141,7 +141,13 @@ module fsm_sva #(
     a_adc_en_states: assert property (@(posedge clk) disable iff (!rstn)
         adc_en == (state == S_ENABLE || state == S_WAIT_START || state == S_WAIT_DONE));
 
-    // only the legal arcs
+    // only the legal arcs. The two three-way successor sets are named nets:
+    // a |=> whose consequent ORs three terms inline never fails in release
+    // 5.054 of the simulator (checked with a stand-alone property; two terms
+    // work), which hid the mutations of a_arc_wstart and a_arc_wdone. Same
+    // meaning.
+    wire after_wstart_ok = (state == S_WAIT_START || state == S_WAIT_DONE || state == S_ERR_TIMEOUT);
+    wire after_wdone_ok  = (state == S_WAIT_DONE  || state == S_WRITE     || state == S_ERR_TIMEOUT);
     a_arc_idle:   assert property (@(posedge clk) disable iff (!rstn)
         (state == S_IDLE)       |=> (state == S_IDLE || state == S_CHECK_FIFO));
     a_arc_check:  assert property (@(posedge clk) disable iff (!rstn)
@@ -149,11 +155,19 @@ module fsm_sva #(
     a_arc_enable: assert property (@(posedge clk) disable iff (!rstn)
         (state == S_ENABLE)     |=> (state == S_WAIT_START));
     a_arc_wstart: assert property (@(posedge clk) disable iff (!rstn)
-        (state == S_WAIT_START) |=> (state == S_WAIT_START || state == S_WAIT_DONE || state == S_ERR_TIMEOUT));
+        (state == S_WAIT_START) |=> after_wstart_ok);
     a_arc_wdone:  assert property (@(posedge clk) disable iff (!rstn)
-        (state == S_WAIT_DONE)  |=> (state == S_WAIT_DONE || state == S_WRITE || state == S_ERR_TIMEOUT));
+        (state == S_WAIT_DONE)  |=> after_wdone_ok);
     a_arc_write:  assert property (@(posedge clk) disable iff (!rstn)
+`ifndef SVA_FSM_UNIT
         (state == S_WRITE)      |=> (state == S_IDLE));
+`else
+        // unit bench only: its FSM-4 case fills the FIFO after the pre-check
+        // (see the header). The machine of FSM/wrapper_control.v then checks
+        // the FIFO again after the write and reports the dropped push (shown
+        // as S_ERR_FULL); FSM/wrapper_control_2.v goes straight to IDLE.
+        (state == S_WRITE)      |=> (state == S_IDLE || (state == S_ERR_FULL && $past(fifo_full))));
+`endif
     a_arc_err:    assert property (@(posedge clk) disable iff (!rstn)
         (state == S_ERR_FULL)   |=> (state == S_IDLE));
     a_arc_timeout: assert property (@(posedge clk) disable iff (!rstn)
@@ -221,6 +235,9 @@ module apb_sva #(
     wire mapped_rd = (PADDR == 'h004) || (PADDR == 'h008) || (PADDR == 'h00C) ||
                      (PADDR == 'h100) || (PADDR == 'h104) || (PADDR == 'h10C) ||
                      (PADDR == 'h110) || (PADDR == 'h114) || (PADDR == 'h118) ||
+                     (PADDR == 'h11C) || (PADDR == 'h120) || (PADDR == 'h124) ||   // ADC instances
+                     (PADDR == 'h130) || (PADDR == 'h134) || (PADDR == 'h138) ||   // trim read-back
+                     (PADDR == 'h13C) || (PADDR == 'h140) ||                       // and override
                      (PADDR == 'h224) || (PADDR == 'h228) || (PADDR == 'h22C);
     a_reserved_reads_zero: assert property (@(posedge PCLK) disable iff (!PRESETn)
         (PSEL && PENABLE && !PWRITE && !rtc_region && !mapped_rd) |-> (PRDATA == 32'h0))
@@ -235,7 +252,8 @@ bind adc_apb_wrapper_rev2 apb_sva #(.ADDR_WIDTH(ADDR_WIDTH)) u_apb_sva (
 
 // ── Wrapper internals (adc_apb_wrapper_rev2) ─────────────────────────────────
 module wrap_sva #(
-    parameter SAMPLE_WIDTH = 8
+    parameter SAMPLE_WIDTH = 8,
+    parameter NUM_ADC_INSTANCES = 1
 )(
     input logic                    PCLK,
     input logic                    PRESETn,
@@ -255,11 +273,13 @@ module wrap_sva #(
     input logic                    IRQ,
     input logic [1:0]              irq_enable_reg,
     input logic                    fifo_full,
-    input logic                    byte0_reg_wr,  // write to 0x110 / 0x114 / 0x118
+    input logic                    byte0_reg_wr,  // write to 0x110 / 0x114 / 0x118 / 0x11C
     input logic                    prescale_wr,   // write to 0x22C
     input logic [3:0]              PSTRB,
     input logic [7:0]              adc_clkdiv_reg,
     input logic [7:0]              adc_samplediv_reg,
+    input logic [NUM_ADC_INSTANCES-1:0] adc_inst_en_reg,
+    input logic [NUM_ADC_INSTANCES-1:0] adc_inst_rst_reg,
     input logic [31:0]             rtc_prescale_reg
 );
     // $past / $stable refer to the previous clock edge: only meaningful from
@@ -312,7 +332,8 @@ module wrap_sva #(
     // strobed; rtc_prescale keeps the bytes whose lane is not strobed
     a_byte0_need_lane0: assert property (@(posedge PCLK) disable iff (!PRESETn)
         (byte0_reg_wr && !PSTRB[0]) |=>
-            ($stable(adc_clkdiv_reg) && $stable(adc_samplediv_reg) && $stable(irq_enable_reg)))
+            ($stable(adc_clkdiv_reg) && $stable(adc_samplediv_reg) && $stable(irq_enable_reg) &&
+             $stable(adc_inst_en_reg) && $stable(adc_inst_rst_reg)))
         else $error("byte-0 register changed on a write without lane 0 strobed");
     a_prescale_lanes: assert property (@(posedge PCLK) disable iff (!PRESETn)
         prescale_wr |=> (((rtc_prescale_reg ^ $past(rtc_prescale_reg)) &
@@ -320,7 +341,7 @@ module wrap_sva #(
         else $error("rtc_prescale changed in a byte lane that was not strobed");
 endmodule
 
-bind adc_apb_wrapper_rev2 wrap_sva #(.SAMPLE_WIDTH(SAMPLE_WIDTH)) u_wrap_sva (
+bind adc_apb_wrapper_rev2 wrap_sva #(.SAMPLE_WIDTH(SAMPLE_WIDTH), .NUM_ADC_INSTANCES(NUM_ADC_INSTANCES)) u_wrap_sva (
     .PCLK(PCLK), .PRESETn(PRESETn),
     .manual_trig(manual_trig), .fifo_clear(fifo_clear), .fifo_rd_en(fifo_rd_en),
     .fifo_empty(fifo_empty), .adc_valid_rise(adc_valid_rise),
@@ -328,10 +349,12 @@ bind adc_apb_wrapper_rev2 wrap_sva #(.SAMPLE_WIDTH(SAMPLE_WIDTH)) u_wrap_sva (
     .rtc_psel(rtc_psel), .PWRITE(PWRITE), .rtc_word(PADDR[4:2]), .rtc_pwdata(rtc_pwdata),
     .IRQ(IRQ), .irq_enable_reg(irq_enable_reg), .fifo_full(fifo_full),
     .byte0_reg_wr(write_enable && !rtc_region &&
-                  ((PADDR == ADC_CLKDIV_ADDR) || (PADDR == ADC_SAMPLEDIV_ADDR) || (PADDR == IRQ_ENABLE_ADDR))),
+                  ((PADDR == ADC_CLKDIV_ADDR) || (PADDR == ADC_SAMPLEDIV_ADDR) || (PADDR == IRQ_ENABLE_ADDR) ||
+                   (PADDR == ADC_INST_EN_ADDR) || (PADDR == ADC_INST_RST_ADDR))),
     .prescale_wr(write_enable && (PADDR == RTC_PRESCALE_ADDR)),
     .PSTRB(PSTRB),
     .adc_clkdiv_reg(adc_clkdiv_reg), .adc_samplediv_reg(adc_samplediv_reg),
+    .adc_inst_en_reg(adc_inst_en_reg), .adc_inst_rst_reg(adc_inst_rst_reg),
     .rtc_prescale_reg(rtc_prescale_reg)
 );
 
@@ -472,6 +495,7 @@ bind rtc_control_2 rtc_sva u_rtc_sva (
 module sar_sva (
     input logic       clk,
     input logic       rstn,
+    input logic       srst,         // synchronous reset (firmware reset of one instance)
     input logic [2:0] state,
     input logic       valid,
     input logic [7:0] result
@@ -490,9 +514,9 @@ module sar_sva (
         state <= S_CAL)
         else $error("sarlogic illegal state %0d", state);
 
-    // result is updated only by the clock edge that leaves sDone
+    // result is updated only by the clock edge that leaves sDone, or by srst
     a_result_only_in_done: assert property (@(posedge clk) disable iff (!rstn)
-        (past_ok && !$stable(result)) |-> ($past(state) == S_DONE))
+        (past_ok && !$stable(result)) |-> ($past(state) == S_DONE || $past(srst)))
         else $error("sarlogic result changed outside sDone");
 
     // valid is low again one sar_clk after a conversion starts sampling
@@ -502,7 +526,7 @@ module sar_sva (
 endmodule
 
 bind sarlogic sar_sva u_sar_sva (
-    .clk(clk), .rstn(rstn), .state(state), .valid(valid), .result(result)
+    .clk(clk), .rstn(rstn), .srst(srst), .state(state), .valid(valid), .result(result)
 );
 
 // ── Comparator clock gating (sar_adc; clk = PCLK, sar_clk moves on its
@@ -533,4 +557,56 @@ endmodule
 
 bind sar_adc sar_clk_sva u_sar_clk_sva (
     .clk(clk), .rstn(rstn), .sar_clk(sar_clk), .clkc(clkc), .en_co_clk(u_logic.en_co_clk)
+);
+
+// ── Several ADC instances in sar_adc (NUM_ADC_INSTANCES; clk = sar_clk) ─────
+// (ADC/extra_adc_instances.md) The barrier: on any sar_clk edge either no
+// enabled instance is told to start, or all of them are; a disabled one never
+// is. valid and sample are the combinations of the enabled instances'.
+// (inst_en here is sar_adc's inst_act: enabled and not held in reset.)
+module sar_multi_sva #(
+    parameter N = 1
+)(
+    input logic         sar_clk,
+    input logic         rstn,
+    input logic [N-1:0] inst_en,
+    input logic [N-1:0] inst_go,
+    input logic [N-1:0] inst_valid,
+    input logic [N-1:0] inst_fresh,   // sampled since it last became active
+    input logic [N-1:0] inst_sample,
+    input logic         valid,
+    input logic         sample
+);
+    // inst_fresh (one flop per instance on sar_clk): never set after an edge at
+    // which the instance was inactive, and it rises only after the instance sampled
+    a_fresh_needs_active: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_fresh & ~$past(inst_en)) == '0)
+        else $error("instance fresh %b although inactive at the last edge (enabled %b)", inst_fresh, $past(inst_en));
+    a_fresh_by_sampling: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_fresh & ~$past(inst_fresh) & ~$past(inst_sample)) == '0)
+        else $error("instance fresh %b without having sampled (samples %b at the last edge)", inst_fresh, $past(inst_sample));
+    a_start_together: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_go == '0) || (inst_go == inst_en))
+        else $error("ADC instances start apart: go %b, enabled %b", inst_go, inst_en);
+
+    a_disabled_never_starts: assert property (@(posedge sar_clk) disable iff (!rstn)
+        (inst_go & ~inst_en) == '0)
+        else $error("disabled ADC instance started: go %b, enabled %b", inst_go, inst_en);
+
+    // An active instance counts only once it has sampled since it last became
+    // active (inst_fresh): one enabled while a capture waits must not bring in
+    // the result it held from before it was disabled (the stale lane).
+    a_valid_all_enabled: assert property (@(posedge sar_clk) disable iff (!rstn)
+        valid == ((inst_en != '0) && (((inst_valid & inst_fresh) | ~inst_en) == '1)))
+        else $error("valid %b, instance valids %b, fresh %b, enabled %b", valid, inst_valid, inst_fresh, inst_en);
+
+    a_sample_any_enabled: assert property (@(posedge sar_clk) disable iff (!rstn)
+        sample == ((inst_sample & inst_en) != '0))
+        else $error("sample %b, instance samples %b, enabled %b", sample, inst_sample, inst_en);
+endmodule
+
+bind sar_adc sar_multi_sva #(.N(NUM_ADC_INSTANCES)) u_sar_multi_sva (
+    .sar_clk(sar_clk), .rstn(rstn), .inst_en(inst_act), .inst_go(inst_go),
+    .inst_valid(inst_valid), .inst_fresh(inst_fresh), .inst_sample(inst_sample),
+    .valid(valid), .sample(sample)
 );

@@ -1,0 +1,73 @@
+# antenna_chip.drc -- whole-chip process-antenna check of a sky130 GDS (KLayout, deep mode):
+# every net of the chip, the hard blocks' insides included, stage by stage as the wafer is built.
+# Written in review round 4 (8 Dec 2026) as the independent check in place of Magic's whole-chip
+# run, which does not finish on this chip, misses violations when it reads the GDS hierarchically,
+# and counts an antenna diode as a gate. run_antenna_chip.sh runs it and judges the report
+# (antenna_chip_judge.py: known items counted per block).
+#
+# The model is Magic's "partial" one, with the physically right diode treatment:
+#   gate = poly & diff (thin and thick oxide alike); protecting diffusion = (diff - poly) + tap
+#   (a diode cell counts as diffusion only, never as gate)
+#   metal side area = perimeter x Magic's thickness (li1 0.10, met1/2 0.36, met3/4 0.845, met5 1.26)
+#   li1: 75 (+450 A); met1-5: 400 without diffusion, 2200 + 400 A with A um2 of diffusion
+#   (OUR rule: stricter than the PDK tech LEF and Magic, which agree on 2600 + 400 A; a hit on the
+#   "2200+400A" check is a hit on theirs only if its ratio is over 2600 + 400 A)
+#   cuts (area / gate, Magic's numbers): mcon 3 (+18 A), via1 3 (+18 A), via2-4 6 (+36 A)
+#   (the PDK LEF allows 6 (+36 A) on via1)
+#   MIM: via3 on capm and via4 on capm2 join the top plates (as antenna_adc.py does)
+# klayout -b -r antenna_chip.drc -rd gds=<gds> -rd report=<lyrdb> [-rd top=<cell>] [-rd threads=4]
+#         [-rd from=<li1|met1|met2|met3|met4|met5>] [-rd upto=<same>]  (checks of those stages only;
+#         the connectivity below <from> is still built)
+# The log has one line per check, "ANTENNA_CHECK <name>: <n> error shapes", and at the end
+# "ANTENNA_CHIP: <n> error shapes". Each report item is one error shape of a violating net, in the
+# cell that holds the net, with the ratio and the limit.
+$top ? source($gds, $top) : source($gds)
+report("antenna (sky130, partial, side area)", $report)
+deep
+threads(($threads || "4").to_i)
+verbose(true)
+ORDER = %w(li1 met1 met2 met3 met4 met5)
+from = ORDER.index($from || "li1"); upto = ORDER.index($upto || "met5")
+on = lambda { |s| i = ORDER.index(s); i >= from && i <= upto }
+diff  = input(65, 20); tap   = input(65, 44); poly  = input(66, 20); licon = input(66, 44)
+li    = input(67, 20); mcon  = input(67, 44); m1    = input(68, 20); v1    = input(68, 44)
+m2    = input(69, 20); v2    = input(69, 44); m3    = input(70, 20); v3    = input(70, 44)
+m4    = input(71, 20); v4    = input(71, 44); m5    = input(72, 20)
+capm  = input(89, 44); capm2 = input(97, 44)
+gate = diff & poly
+dio  = (diff - poly) + tap
+v3on = v3 & capm;  v3off = v3 - capm
+v4on = v4 & capm2; v4off = v4 - capm2
+counts = {}
+chk = lambda do |name, e|
+  e.output(name, name)
+  counts[name] = e.data.size
+  log("ANTENNA_CHECK #{name}: #{e.data.size} error shapes")
+end
+metal = lambda do |n, l, t|
+  chk.call("#{n} 400 no diffusion", antenna_check(gate, perimeter_only(l, t), 400.0, dio))
+  chk.call("#{n} 2200+400A", antenna_check(gate, perimeter_only(l, t), 2200.0, [dio, 400.0]))
+end
+connect(gate, poly); connect(poly, licon); connect(dio, licon); connect(licon, li)
+chk.call("li1 75+450A", antenna_check(gate, perimeter_only(li, 0.10), 75.0, [dio, 450.0])) if on.call("li1")
+connect(li, mcon)
+chk.call("mcon 3+18A", antenna_check(gate, mcon, 3.0, [dio, 18.0])) if on.call("li1")
+connect(mcon, m1)
+metal.call("met1", m1, 0.36) if on.call("met1")
+connect(m1, v1)
+chk.call("via1 3+18A", antenna_check(gate, v1, 3.0, [dio, 18.0])) if on.call("met1")
+connect(v1, m2)
+metal.call("met2", m2, 0.36) if on.call("met2")
+connect(m2, v2)
+chk.call("via2 6+36A", antenna_check(gate, v2, 6.0, [dio, 36.0])) if on.call("met2")
+connect(v2, m3)
+metal.call("met3", m3, 0.845) if on.call("met3")
+connect(m3, v3off); connect(capm, v3on)
+chk.call("via3 6+36A", antenna_check(gate, v3off, 6.0, [dio, 36.0])) if on.call("met3")
+connect(v3off, m4); connect(v3on, m4)
+metal.call("met4", m4, 0.845) if on.call("met4")
+connect(m4, v4off); connect(capm2, v4on)
+chk.call("via4 6+36A", antenna_check(gate, v4off, 6.0, [dio, 36.0])) if on.call("met4")
+connect(v4off, m5); connect(v4on, m5)
+metal.call("met5", m5, 1.26) if on.call("met5")
+log("ANTENNA_CHIP: #{counts.values.inject(0, :+)} error shapes; per check: #{counts.inspect}")

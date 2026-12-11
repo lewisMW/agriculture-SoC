@@ -4,7 +4,7 @@ on, read from the extracted layout netlist Pegasus writes (-spice <top>.spi).
 
   chip_lvs_nets.py <top>.spi <top> CELL [CELL ...]
 
-For every placement of each CELL (typically a black box: sar_afe, an IO pad)
+For every placement of each CELL (typically a black box: an ADC macro, an IO pad)
 it prints the instance path, its placement ($X/$Y from the netlist) and, per
 pin, the top-level net: a label name where the layout has one (VDD, P0[3],
 ...) or Pegasus's net number. Nets that also reach a pin of another listed

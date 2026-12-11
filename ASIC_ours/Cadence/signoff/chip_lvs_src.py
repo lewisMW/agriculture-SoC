@@ -4,7 +4,7 @@
 Called by run_chip_lvs.sh; usable on its own:
 
   chip_lvs_src.py --out SRCDIR --verilog NETLIST.v [--blackbox CELL]...
-                  [--full sram|io|sar_afe]... [--scan-only]
+                  [--full sram|io|adc]... [--scan-only]
 
 Pegasus reads the Innovus Verilog netlist itself (schematic_path ... verilog)
 and takes every leaf cell from the CDL written here. This script writes into
@@ -13,8 +13,9 @@ SRCDIR:
   stdcells.cdl      sky130_fd_sc_hd (PDK CDL) + sky130_ef_sc_hd decap/fill cells,
                     normalised for the Cadence sky130 LVS deck (see below)
   blackbox.cdl      a pin-only .SUBCKT for every black-boxed cell (pins from LEF)
-  <lib>.cdl         transistor-level copies of the SRAM / IO / sar_afe netlists
-                    for the cells that are not black-boxed (--full)
+  <lib>.cdl         transistor-level copies of the SRAM / IO netlists for the
+                    cells that are not black-boxed (--full); the ADC macros'
+                    own CDL files are included where they are (--full adc)
   source.cdl        .INCLUDEs of the above (the CDL that goes next to the Verilog)
   verilog_scan.txt  what the Verilog netlist contains: cell masters and counts,
                     masters with no source definition, PG pin connections per
@@ -44,8 +45,42 @@ PDK = os.environ.get("PDK_ROOT_SKY130A", "/opt/pdk/sky130A")
 SRAM_DIR = os.environ.get(
     "SRAM_DIR", "/opt/pdk/sram_macros/sky130_sram_8kbyte_1rw_32x2048_8")
 HERE = os.path.dirname(os.path.abspath(__file__))
-MACRO_DIR = os.environ.get(
-    "SAR_AFE_DIR", os.path.normpath(os.path.join(HERE, "..", "..", "macros", "sar_afe")))
+# The ADC macros: any cell named sar_afe... (the earlier macro, outputs outp/outn)
+# or sar_macro... (on the analog team's core: sar_macro, sar_macro_hv and their
+# mirrored _r variants, output latch_out), found by name in a directory under
+# ASIC_ours/macros (<cell>.lef, <cell>.cdl). Each macro's GDS and CDL name its
+# subcells <cell>__<name>, so several kinds share one chip without a clash.
+# SAR_AFE_DIR (environment), if set, is searched first (older callers).
+MACROS_ROOT = os.environ.get(
+    "ADC_MACROS_ROOT", os.path.normpath(os.path.join(HERE, "..", "..", "macros")))
+ADC_CELL = re.compile(r"^(sar_afe|sar_macro)\w*$")
+
+
+def is_adc(cell):
+    """an ADC macro's top cell (not one of its <cell>__<name> subcells)"""
+    return bool(ADC_CELL.match(cell)) and "__" not in cell
+
+
+def adc_view(cell, ext):
+    """<cell><ext> of an ADC macro, or None"""
+    dirs = [os.environ["SAR_AFE_DIR"]] if os.environ.get("SAR_AFE_DIR") else []
+    dirs += sorted(_glob.glob(os.path.join(MACROS_ROOT, "*")))
+    for d in dirs:
+        f = os.path.join(d, cell + ext)
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def adc_lefs():
+    """every ADC macro LEF under the macro directories"""
+    out = []
+    for f in sorted(_glob.glob(os.path.join(MACROS_ROOT, "*", "*.lef"))):
+        if is_adc(os.path.basename(f)[:-4]):
+            out.append(f)
+    if os.environ.get("SAR_AFE_DIR"):
+        out = sorted(_glob.glob(os.path.join(os.environ["SAR_AFE_DIR"], "*.lef"))) + out
+    return out
 EFIP_DIR = os.environ.get(
     "EFIP_DIR", os.path.normpath(os.path.join(HERE, "..", "..", "..", "efabless")))
 
@@ -60,7 +95,6 @@ LIB = {
     "io_lef_fd": PDK + "/libs.ref/sky130_fd_io/lef/sky130_fd_io.lef",
     "sram_sp": SRAM_DIR + "/sky130_sram_8kbyte_1rw_32x2048_8.lvs.sp",
     "sram_lef": SRAM_DIR + "/sky130_sram_8kbyte_1rw_32x2048_8.lef",
-    "afe_cdl": MACRO_DIR + "/sar_afe.cdl",
 }
 SRAM_CELL = "sky130_sram_8kbyte_1rw_32x2048_8"
 
@@ -536,7 +570,8 @@ def main():
     ap.add_argument("--top", default=None)
     ap.add_argument("--blackbox", action="append", default=[])
     ap.add_argument("--full", action="append", default=[],
-                    choices=["sram", "io", "sar_afe"])
+                    choices=["sram", "io", "adc", "sar_afe"],
+                    help="adc: every ADC macro at transistor level (sar_afe: the same, older name)")
     ap.add_argument("--scan-only", action="store_true")
     ap.add_argument("--tie-bulk", action="store_true",
                     help="connect std-cell VPB/VNB the netlist leaves open to the cell's VPWR/VGND")
@@ -636,9 +671,7 @@ def main():
 
     # ---- black boxes: pin-only subckts from LEF
     want_stub = set(bb)
-    lef_paths = [LIB["io_lef_ef"], LIB["io_lef_fd"], LIB["sram_lef"],
-                 MACRO_DIR + "/sar_afe.lef", MACRO_DIR + "/sar_afe_r.lef",
-                 MACRO_DIR + "/sar_afe_b.lef"]
+    lef_paths = [LIB["io_lef_ef"], LIB["io_lef_fd"], LIB["sram_lef"]] + adc_lefs()
     lef_paths += _glob.glob(os.path.join(EFIP_DIR, "*/lef/*.lef"))
     # LVS_EXTRA_LEF: LEF files of other macros to stub (e.g. DFFRAM blocks)
     lef_paths += [p for p in os.environ.get("LVS_EXTRA_LEF", "").split(os.pathsep) if p]
@@ -646,22 +679,22 @@ def main():
     # compared in full still need a definition: stub them too, but say so.
     full_io = "io" in a.full
     full_sram = "sram" in a.full
-    full_afe = "sar_afe" in a.full
+    full_afe = "sar_afe" in a.full or "adc" in a.full
     for c in used_io:
         if not full_io:
             want_stub.add(c)
     for c in used_other:
         if c == SRAM_CELL and full_sram:
             continue
-        if c.startswith("sar_afe") and full_afe:
+        if is_adc(c) and full_afe:
             continue
         want_stub.add(c)
     pins = lef_macros(lef_paths, want_stub)
     stub = ["* pin-only subcircuits for black-boxed cells (pins from LEF)", "*.SCALE METER"]
     nobb_stub = []
     for c in sorted(want_stub):
-        cdl = os.path.join(MACRO_DIR, c + ".cdl")
-        if c.startswith("sar_afe") and os.path.exists(cdl):
+        cdl = adc_view(c, ".cdl") if is_adc(c) else None
+        if cdl:
             # The macro's pin text in its GDS is ctln<0> (Virtuoso buses), so
             # the stub keeps the CDL's <> names; *.BUSDELIMITER < lets the
             # Verilog bus .ctln(x[7:0]) bind to them bit by bit.
@@ -712,10 +745,18 @@ def main():
                 dp.append("lvs_join_nets %s %s %s -source_layout" % (c, a_, b_))
     if full_afe:
         # the macro's own LVS black-boxes the trim's MOM unit cap (plain metal
-        # fingers, no device rule extracts them): same here, by its renamed name
+        # fingers, no device rule extracts them): same here, by its renamed name;
+        # and every other unit of that kind its CDL holds (<macro>__sarcta__C0...:
+        # comparator_bin's 3/4 unit sarcta__C0b in sar_macro_zg2), read from the CDL
         for c in sorted(leaf):
-            if c.startswith("sar_afe") and c not in bb:
-                dp.append("lvs_black_box %s__sarcta__C0 -source_layout" % c.split("__")[0])
+            if is_adc(c) and c not in bb:
+                units = {c + "__sarcta__C0"}
+                cdl = adc_view(c, ".cdl")
+                if cdl:
+                    units |= set(re.findall(r"^\.SUBCKT\s+(%s__sarcta__C0\w*)\s" % re.escape(c),
+                                            open(cdl, errors="replace").read(), re.M | re.I))
+                for u in sorted(units):
+                    dp.append("lvs_black_box %s -source_layout" % u)
         dp = list(dict.fromkeys(dp))
     open(os.path.join(a.out, "deck_pins.pvl"), "w").write("\n".join(dp) + "\n")
     # diagnostic (run_chip_lvs.sh --no-bulk-pins): std-cell well/substrate pins
@@ -788,9 +829,15 @@ def main():
         open(os.path.join(a.out, "io.cdl"), "w").write("\n".join(t) + "\n")
         includes.append("io.cdl")
         rep.append("io.cdl devices by model: %s" % dict(s3))
-    if full_afe and any(c.startswith("sar_afe") for c in leaf):
-        # The macro's CDL is the auCdl netlist its own LVS matched; buses are <>.
-        includes.append(("*.BUSDELIMITER <", LIB["afe_cdl"], "*.BUSDELIMITER ["))
+    if full_afe:
+        # Each macro's CDL is the auCdl netlist its own LVS matched; buses are <>.
+        for c in sorted(c for c in leaf if is_adc(c) and c not in bb):
+            cdl = adc_view(c, ".cdl")
+            if cdl is None:
+                rep.append("WARNING: no CDL for the ADC macro %s; not compared in full" % c)
+                continue
+            includes.append(("*.BUSDELIMITER <", cdl, "*.BUSDELIMITER ["))
+            rep.append("ADC macro %s at transistor level: %s" % (c, cdl))
 
     w = ["* chip LVS source libraries (chip_lvs_src.py); the Verilog netlist is",
          "* read separately (schematic_path ... verilog)"]
@@ -802,7 +849,7 @@ def main():
     open(os.path.join(a.out, "source.cdl"), "w").write("\n".join(w) + "\n")
     open(os.path.join(a.out, "verilog_scan.txt"), "w").write("\n".join(rep) + "\n")
     print("\n".join(l for l in rep if l.startswith(("modules", "leaf", "assign", "IO cells",
-                                                     "other", "WARNING", "std-cell"))))
+                                                     "other", "WARNING", "std-cell", "ADC macro"))))
     return 0
 
 

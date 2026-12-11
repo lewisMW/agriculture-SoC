@@ -1,4 +1,4 @@
-SVA MUTATION REPORT (real PL031)
+SVA MUTATION REPORT (real PL031, SENS_CFG=present: Wrapper/adc_apb_wrapper_rev1.v, FSM/wrapper_control.v)
 Each assertion with one deliberate mutation; PROVEN = the target assertion fired.
 
 fifo_le_depth   a_count_le_depth             fifo    PROVEN       fired: a_count_le_depth, a_full_iff
@@ -10,7 +10,7 @@ fifo_clear      a_clear                      fifo    PROVEN       fired: a_clear
 fifo_data       a_empty_data                 fifo    PROVEN       fired: a_empty_data
 fsm_en_bound    a_adc_en_bounded             fsm     PROVEN       fired: a_adc_en_bounded
 fsm_arc_tmo     a_arc_timeout                fsm     PROVEN       fired: a_arc_timeout
-fsm_full_wr     a_no_write_when_full         clo     PROVEN       fired: a_no_write_when_full
+fsm_full_wr     a_no_write_when_full         clo     PROVEN       fired: a_arc_write, a_no_write_when_full
 fsm_wr_1cyc     a_write_one_cycle            fsm     PROVEN       fired: a_write_one_cycle
 fsm_en_states   a_adc_en_states              fsm     PROVEN       fired: a_adc_en_states
 fsm_arc_idle    a_arc_idle                   fsm     PROVEN       fired: a_arc_idle
@@ -52,7 +52,7 @@ rtc_npor_rearm  a_npor_rearm                 rtc     PROVEN       fired: a_npor_
 rtc_npor_enable a_npor_enable                rtc     PROVEN       fired: a_npor_enable
 rtc_offset_armed a_offset_armed               rtc     PROVEN       fired: a_offset_armed
 rtc_setup_psel  a_setup_done_needs_psel      rtc     PROVEN       fired: a_setup_done_needs_psel
-sar_legal       a_legal_state                adccal  PROVEN       fired: a_legal_state
+sar_legal       a_legal_state                adccal  PROVEN       fired: a_legal_state, a_result_only_in_done
 sar_result      a_result_only_in_done        adccal  PROVEN       fired: a_result_only_in_done
 sar_valid       a_valid_falls                adccal  PROVEN       fired: a_valid_falls
 sar_clkc        a_clkc_gated                 adccal  PROVEN       fired: a_clkc_gated

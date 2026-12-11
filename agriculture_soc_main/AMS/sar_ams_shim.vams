@@ -4,18 +4,26 @@
 // AMS testbench glue around the chip's SAR ADC. Under SAR_AMS (Xcelium AMS
 // flow) adc_apb_wrapper_rev2 instantiates this shim in place of sar_adc, with
 // the same digital ports; the shim instantiates that same synthesisable
-// sar_adc (agriculture_soc_main/ADC/sar_adc.v: clock divider, sarlogic, NAND
-// comparator latch, sar_afe macro). The amsd file binds sar_afe to its SPICE
-// netlist (amsd_sky130_afe_sch/pex.scs); without one it stays on its
-// Verilog-AMS view (analog/cadence/sar_adc/sar_afe/verilogams).
+// sar_adc (agriculture_soc_main/ADC/sar_adc.v: clock divider, sarlogic, the
+// macros sar_macro and sar_macro_hv on the analog team's core, whose
+// comparator latch is inside them). The amsd file binds the macros to their
+// SPICE netlists (amsd_sky130_macro_sch.scs); the macros have no
+// Verilog-AMS view, so an AMS run always binds them.
 //
 // The shim owns what the digital chip RTL cannot express:
-//   - the analog supplies for the macro: vdd/vss for the comparator, vdda
-//     for the bootstrapped switches, and vref for the CDAC reference (the
-//     bit drivers), with its own decoupling CDEC_REF,
-//   - a differential analog input on vp/vn (stand-in sensor stimulus; the
-//     wrapper's ANALOG_IN/amux path is digital-only, so it is not connected,
-//     and neither are the chip's ADC_VINP/ADC_VINN wires).
+//   - the macro's supplies, by the macro's own pin names: vdda (1.8 V: the
+//     bootstrapped switches AND the comparator; the chip's vccd2), vssa (its
+//     only ground and its substrate; the chip's vssd2; the simulation's
+//     ground) and vref (the CDAC reference, the bit drivers' supply; pad 15),
+//     with its own decoupling CDEC_REF. The macro has no vdd or vss pin: a
+//     netlist or view that still has them does not bind (run_afe_suite.sh
+//     checks the netlist's port list before it starts),
+//   - a differential analog input on each of the two input pairs vp[k]/vn[k]
+//     (stand-in sensor stimulus: pair 0 VAMP_V at FIN_HZ, pair 1 VAMP1_V at
+//     FIN1_HZ; instance i converts pair i/2, so with four instances each pair
+//     feeds one sar_macro and one sar_macro_hv. The wrapper's ANALOG_IN/amux
+//     path is digital-only, so it is not connected, and neither are the
+//     chip's ADC_VINP/ADC_VINN wires).
 // The ADC clock divider is part of sar_adc itself (CLK_DIV).
 //
 // Requires the AMS flow (xrun -ams) with 1.8 V connect rules.
@@ -25,18 +33,24 @@
 `include "disciplines.vams"
 
 module sar_ams_shim #(
-    parameter RESULT_WIDTH = 8,        // must be 8 (sar_adc is an 8-bit ADC)
+    parameter RESULT_WIDTH = 8,        // must be 8 * NUM_ADC_INSTANCES (8-bit converters)
     parameter CLK_DIV      = 4,        // PCLK cycles per SAR clock half-period
-    parameter real VDD_V   = 1.8,      // macro digital/comparator supply
-    parameter real VDDA_V  = 1.8,      // macro analog supply (sampling switches)
+    parameter NUM_ADC_INSTANCES = 1,   // sar_adc's converters: instance i on pair i/2
+    parameter real VDDA_V  = 1.8,      // macro supply (sampling switches and comparator)
     parameter real VREF_V  = 1.8,      // macro CDAC reference (bit-driver inverters)
     parameter real VCM_V   = 0.9,      // input common mode
-    parameter real VAMP_V  = 0.4,      // differential input amplitude
-    parameter real FIN_HZ  = 5.0e3,    // input frequency
+    parameter real VAMP_V  = 0.4,      // differential input amplitude, pair 0 (per side)
+    parameter real FIN_HZ  = 5.0e3,    // input frequency, pair 0
+    parameter real VAMP1_V = 0.3,      // the same for pair 1
+    parameter real FIN1_HZ = 7.0e3,
     // Supply network: RSUP models bond-wire + on-chip metal, CDEC on-chip
     // decoupling. Kept because a zero-impedance supply is unphysical, but note
     // these were NOT what fixed the device-level CDAC transient - adding them
     // changed nothing (identical codes, same stall). RSRC below was the fix.
+    // One source, one RSUP and one CDEC per rail, as before; there are now two
+    // rails (vdda, vref) and not three. The comparator's supply current used
+    // to have a branch of its own (vdd); it now flows through vdda's RSUP and
+    // CDEC, which the bootstrapped switches share. vssa is the ideal ground.
     parameter real RSUP    = 1.0,      // supply series resistance (ohm)
     parameter real CDEC    = 10.0e-12, // decoupling capacitance (F)
     parameter real CDEC_REF = 10.0e-12, // vref decoupling (F); the chip decouples vref
@@ -54,63 +68,103 @@ module sar_ams_shim #(
     // can be 0, which bypasses the series branch entirely and restores ideal
     // sources. Set it back to ~100 ohm if you bind the behavioural switch_adc
     // together with device-level CDAC caps.
-    parameter real RSRC    = 0.0       // sensor source impedance (ohm; 0 = ideal)
+    parameter real RSRC    = 0.0,      // sensor source impedance (ohm; 0 = ideal)
+    // The per-conversion check (AMSMON): each conversion's code against the
+    // ideal code of its pair's input at the instant the sampling switch
+    // opened, |code + 0.5 - ideal| <= AMS_TOL_LSB, or an "AMSMON FAIL" line
+    // (and amsmon_fail counts it). 1.0 LSB at tt on the schematic macros (the
+    // review measured -0.56..+0.41 without offsets). 0 switches the check off
+    // (lines still printed). For an extraction keep 1.0 and give AMS_GAIN.
+    parameter real AMS_TOL_LSB = 1.0,
+    // The known gain of the macros' arrays in the ideal code, 128 + 128 (1 +
+    // AMS_GAIN) (vp - vn) / VREF: 0 for the schematic netlists; 0.0146 for the
+    // extracted ones (BOARD U2: the top-plate parasitic, the gain firmware
+    // converts with), so that a run on extracted netlists fails for a real
+    // error and not for the documented gain (9 Dec: build 7's four extracted
+    // macros read the ideal code x 1.0146 within half a code).
+    parameter real AMS_GAIN = 0.0
 )(
     input  wire                    clk,
     input  wire                    rstn,      // active-low
     input  wire                    en,        // held high through the conversion
-    input  wire                    cal,       // calibration mode
+    input  wire [NUM_ADC_INSTANCES-1:0] cal,  // calibration mode, per instance
     input  wire [7:0]              clk_div,   // sar_adc's divider controls (0 = CLK_DIV,
     input  wire [7:0]              sample_div, // 0 = no longer sampling phase)
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_en, // sar_adc's instance enables
+    input  wire [NUM_ADC_INSTANCES-1:0] inst_rst, // sar_adc's instance resets
+    input  wire [NUM_ADC_INSTANCES-1:0] trim_ovr_en, // sar_adc's trim override (passed through)
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trima_ovr,
+    input  wire [5*NUM_ADC_INSTANCES-1:0] trimb_ovr,
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trima, // the codes on the macros' trim pins
+    output wire [5*NUM_ADC_INSTANCES-1:0] mac_trimb,
     input  wire                    ANALOG_IN, // digital placeholder, unused
     output wire                    valid,
     output wire [RESULT_WIDTH-1:0] result
 );
 
     // ── Analog supplies and stand-in differential sensor input ──────────────
-    electrical vp, vn, vdd, vdda, vref, vss;
-    electrical vdd_src, vdda_src, vref_src;  // ideal sources behind RSUP
-    electrical vp_src, vn_src;          // ideal sines behind RSRC
-    ground vss;
+    electrical [1:0] vp, vn;            // the two input pairs
+    electrical vdda, vref, vssa;
+    electrical vdda_src, vref_src;      // ideal sources behind RSUP
+    electrical [1:0] vp_src, vn_src;    // ideal sines behind RSRC
+    ground vssa;
+
+    // A testbench may write in_zero = 1 hierarchically to hold both pairs at
+    // the common mode (vp - vn = 0), e.g. for a calibration: the chip has no
+    // switch that shorts the inputs, the calibration needs them equal.
+    reg  in_zero = 1'b0;
+    real amp0, amp1;
+    // ... and a DC differential input on pair k (in_dc = 1: vp - vn gets vdc_k
+    // on top of the sine), for offset and code checks
+    reg  in_dc = 1'b0;
+    real vdc_0 = 0.0, vdc_1 = 0.0;
+    real dc0, dc1;
 
     analog begin
+        amp0 = in_zero ? 0.0 : VAMP_V;
+        amp1 = in_zero ? 0.0 : VAMP1_V;
+        dc0  = in_dc ? vdc_0 : 0.0;
+        dc1  = in_dc ? vdc_1 : 0.0;
         // Supplies: ideal source -> series resistance -> decoupled rail.
-        V(vdd_src)        <+ VDD_V;
-        I(vdd_src, vdd)   <+ V(vdd_src, vdd)/RSUP;
-        I(vdd, vss)       <+ CDEC*ddt(V(vdd, vss));
         V(vdda_src)       <+ VDDA_V;
         I(vdda_src, vdda) <+ V(vdda_src, vdda)/RSUP;
-        I(vdda, vss)      <+ CDEC*ddt(V(vdda, vss));
+        I(vdda, vssa)     <+ CDEC*ddt(V(vdda, vssa));
         V(vref_src)       <+ VREF_V;
         I(vref_src, vref) <+ V(vref_src, vref)/RSUP;
-        I(vref, vss)      <+ CDEC_REF*ddt(V(vref, vss));
+        I(vref, vssa)     <+ CDEC_REF*ddt(V(vref, vssa));
 
         // Differential sensor input. RSRC is a parameter, so this selects the
         // structure once at elaboration, not during the solve.
         if (RSRC > 0.0) begin
             // Driven through a finite source impedance (needed only with the
             // behavioural 10 mohm switch_adc - see the RSRC comment above).
-            V(vp_src)     <+ VCM_V + VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn_src)     <+ VCM_V - VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            I(vp_src, vp) <+ V(vp_src, vp)/RSRC;
-            I(vn_src, vn) <+ V(vn_src, vn)/RSRC;
+            V(vp_src[0])        <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) + 0.5*dc0;
+            V(vn_src[0])        <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) - 0.5*dc0;
+            V(vp_src[1])        <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) + 0.5*dc1;
+            V(vn_src[1])        <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) - 0.5*dc1;
+            I(vp_src[0], vp[0]) <+ V(vp_src[0], vp[0])/RSRC;
+            I(vn_src[0], vn[0]) <+ V(vn_src[0], vn[0])/RSRC;
+            I(vp_src[1], vp[1]) <+ V(vp_src[1], vp[1])/RSRC;
+            I(vn_src[1], vn[1]) <+ V(vn_src[1], vn[1])/RSRC;
         end else begin
             // Ideal sources: fine once a real sampling switch (bootstrap_sw)
             // provides the impedance.
-            V(vp_src) <+ 0.0;
-            V(vn_src) <+ 0.0;
-            V(vp) <+ VCM_V + VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
-            V(vn) <+ VCM_V - VAMP_V*sin(2.0*`M_PI*FIN_HZ*$abstime);
+            V(vp_src[0]) <+ 0.0; V(vn_src[0]) <+ 0.0;
+            V(vp_src[1]) <+ 0.0; V(vn_src[1]) <+ 0.0;
+            V(vp[0]) <+ VCM_V + amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) + 0.5*dc0;
+            V(vn[0]) <+ VCM_V - amp0*sin(2.0*`M_PI*FIN_HZ*$abstime) - 0.5*dc0;
+            V(vp[1]) <+ VCM_V + amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) + 0.5*dc1;
+            V(vn[1]) <+ VCM_V - amp1*sin(2.0*`M_PI*FIN1_HZ*$abstime) - 0.5*dc1;
         end
     end
 
     // ── The chip's SAR ADC (same RTL as synthesis) ──────────────────────────
     sar_adc #(
-        .CLK_DIV (CLK_DIV)
+        .CLK_DIV (CLK_DIV),
+        .NUM_ADC_INSTANCES (NUM_ADC_INSTANCES)
     ) u_sar_adc (
-        .vdd    (vdd),
-        .vss    (vss),
         .vdda   (vdda),
+        .vssa   (vssa),
         .vref   (vref),
         .clk    (clk),
         .rstn   (rstn),
@@ -118,10 +172,54 @@ module sar_ams_shim #(
         .cal    (cal),
         .clk_div    (clk_div),
         .sample_div (sample_div),
+        .inst_en    (inst_en),
+        .inst_rst   (inst_rst),
+        .trim_ovr_en(trim_ovr_en),
+        .trima_ovr  (trima_ovr),
+        .trimb_ovr  (trimb_ovr),
+        .mac_trima  (mac_trima),
+        .mac_trimb  (mac_trimb),
         .valid  (valid),
         .result (result),
         .vinp   (vp),
         .vinn   (vn)
     );
+
+
+    // ── AMSMON: every conversion against the ideal code (after the ams review's monitor)
+    // For each converter: the instant its sampling switch opened (sample falls),
+    // the ideal code of its pair's input then, 128 + 128 (1 + AMS_GAIN) (vp - vn) / VREF_V (real),
+    // and at every rising edge of valid its code, the error code + 0.5 - ideal
+    // (LSB) and its trims. A calibration is reported (CAL) but not checked.
+    integer amsmon_n = 0, amsmon_fail = 0;
+    genvar mi;
+    generate for (mi = 0; mi < NUM_ADC_INSTANCES; mi = mi + 1) begin : g_mon
+        real ts, xi, vd, er;
+        reg  wascal;
+        initial begin ts = 0.0; xi = 128.0; wascal = 1'b0; end
+        always @(posedge u_sar_adc.inst_sample[mi]) wascal = cal[mi];
+        always @(negedge u_sar_adc.inst_sample[mi]) begin
+            ts = $realtime;
+            if (mi / 2 == 0)
+                vd = 2.0 * (in_zero ? 0.0 : VAMP_V) * $sin(2.0 * 3.141592653589793 * FIN_HZ * ts * 1.0e-9) + (in_dc ? vdc_0 : 0.0);
+            else
+                vd = 2.0 * (in_zero ? 0.0 : VAMP1_V) * $sin(2.0 * 3.141592653589793 * FIN1_HZ * ts * 1.0e-9) + (in_dc ? vdc_1 : 0.0);
+            xi = 128.0 + 128.0 * (1.0 + AMS_GAIN) * vd / VREF_V;
+        end
+        always @(posedge valid) if (inst_en[mi] && !inst_rst[mi]) begin
+            er = result[8*mi +: 8] + 0.5 - xi;
+            $display("AMSMON t=%0.1f lane %0d %s code %0d ideal %0.3f err %0.3f trima %0d trimb %0d ovr %0b tsample %0.1f",
+                     $realtime, mi, wascal ? "CAL " : "CONV", result[8*mi +: 8], xi, er,
+                     mac_trima[5*mi +: 5], mac_trimb[5*mi +: 5], trim_ovr_en[mi], ts);
+            if (!wascal && AMS_TOL_LSB > 0.0 && xi > 0.5 && xi < 255.5) begin
+                amsmon_n = amsmon_n + 1;
+                if (er > AMS_TOL_LSB || er < -AMS_TOL_LSB) begin
+                    amsmon_fail = amsmon_fail + 1;
+                    $display("AMSMON FAIL t=%0.1f lane %0d code %0d ideal %0.3f err %0.3f LSB (limit %0.2f)",
+                             $realtime, mi, result[8*mi +: 8], xi, er, AMS_TOL_LSB);
+                end
+            end
+        end
+    end endgenerate
 
 endmodule

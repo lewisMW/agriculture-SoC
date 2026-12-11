@@ -16,7 +16,8 @@
 #
 # Options:
 #   --blackbox CELL     compare CELL by its pins only (repeatable)
-#   --bb-default        black-box the first-pass set: sar_afe*, the OpenRAM
+#   --bb-default        black-box the first-pass set: the ADC macros (sar_afe*,
+#                       sar_macro*), the OpenRAM
 #                       SRAM, DFFRAM blocks (their pins come from the LEF files
 #                       in LVS_EXTRA_LEF, a colon-separated list) and every IO
 #                       pad cell in the netlist, minus the
@@ -25,7 +26,8 @@
 #   --no-bb             no default black boxes (use with --full)
 #   --full KIND         compare KIND at transistor level instead of stubbing
 #                       it: sram (OpenRAM .lvs.sp), io (sky130_fd_io/ef_io
-#                       netlists), sar_afe (the macro's CDL). Repeatable.
+#                       netlists), adc (every ADC macro, sar_afe* and sar_macro*,
+#                       from its own CDL; "sar_afe" is accepted for adc). Repeatable.
 #   --soft-bb           black boxes as plain "lvs_black_box": contents are
 #                       extracted (devices, wells, taps) and only ignored in
 #                       the comparison. Default is "lvs_black_box -black":
@@ -140,13 +142,13 @@ if [ "$BBDEF" = yes ] || { [ "$BBDEF" = auto ] && [ ${#BB[@]} -eq 0 ] && [ ${#FU
   while read -r c; do
     # a kind compared at transistor level (--full) is not black-boxed
     case "$c" in
-      sar_afe*) [[ " ${FULL[*]-} " == *" sar_afe "* ]] && continue;;
+      sar_afe*|sar_macro*) [[ " ${FULL[*]-} " == *" sar_afe "* || " ${FULL[*]-} " == *" adc "* ]] && continue;;
       sky130_sram_*) [[ " ${FULL[*]-} " == *" sram "* ]] && continue;;
       sky130_ef_io__*|sky130_fd_io__*) [[ " ${FULL[*]-} " == *" io "* ]] && continue;;
     esac
     BB+=("$c")
   done < <(
-    sed -n 's/^ *[0-9]\+  \(sky130_ef_io__[A-Za-z0-9_]*\|sky130_fd_io__[A-Za-z0-9_]*\|sky130_sram_[A-Za-z0-9_]*\|DFFRAM[0-9]*x[0-9]*\|RAM[0-9][0-9]*\|sar_afe[A-Za-z0-9_]*\)$/\1/p' \
+    sed -n 's/^ *[0-9]\+  \(sky130_ef_io__[A-Za-z0-9_]*\|sky130_fd_io__[A-Za-z0-9_]*\|sky130_sram_[A-Za-z0-9_]*\|DFFRAM[0-9]*x[0-9]*\|RAM[0-9][0-9]*\|sar_afe[A-Za-z0-9_]*\|sar_macro[A-Za-z0-9_]*\)$/\1/p' \
       "$OUT/src/verilog_scan.txt" | sort -u)
 fi
 for b in "${BB[@]+"${BB[@]}"}"; do SRCARGS+=(--blackbox "$b"); done

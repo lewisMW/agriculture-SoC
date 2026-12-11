@@ -1,4 +1,8 @@
 #!/bin/bash
+# SUPERSEDED (8 Dec 2026) by run_macro_suite.sh: the chip's sar_adc now builds
+# on the macros sar_macro and sar_macro_hv, not on sar_afe, so this suite no
+# longer binds anything the design instantiates. Kept for its history.
+#
 # run_afe_suite.sh -- the 6 self-checking firmware tests with the ADC analog
 # front end (sar_afe) bound to a device-level netlist.
 #
@@ -13,6 +17,12 @@
 # A test is clean iff spectre completes with 0 errors, the firmware passes,
 # and the log has no "SENSING_CHECK FAIL" line. Logs: afe_<cfg>_<test>.log in
 # the repo root; per-test sim logs under nanosoc/simulate/sim/<test>/logs.
+#
+# Before anything runs, the sar_afe view that will be simulated (the netlist's
+# subckt, or the Verilog-AMS module for beh) must have the macro's supply pins
+# as sar_adc.v and sar_ams_shim.vams connect them: vdda, vssa and vref, and
+# neither vdd nor vss. A netlist generated before the comparator moved onto
+# vdda fails here (exit 2) instead of binding with a pin left over.
 set -u
 CFG=${1:?usage: run_afe_suite.sh pex|sch|beh}
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -23,13 +33,33 @@ source env/dependency_env.sh
 A=$ACCELERATOR_DIR
 TESTS=${TESTS:-"adc_trigger_test adc_autonomous_test fifo_drain_test rtc_time_test pslverr_test sensing_driver_test"}
 
+# port list of "subckt sar_afe" in a Spectre netlist ($1), on one line
+afe_ports() {
+  awk '/^subckt sar_afe /{h=1} h{s=$0; c=(s ~ /\\$/); sub(/\\$/,"",s); l=l" "s; if(!c){print l; exit}}' "$1" \
+      | sed 's/^ *subckt sar_afe //'
+}
+
 case "$CFG" in
-  beh) XSRC="" ;;
+  beh) XSRC=""
+       VIEWF="$REPO_ROOT/analog/cadence/sar_adc/sar_afe/verilogams/verilog.vams"
+       VIEWPORTS=$(sed -n 's/^module sar_afe *(\(.*\)) *;.*/\1/p' "$VIEWF" | tr ',' ' ') ;;
   sch|pex) XSRC="$A/AMS/amsd_sky130_afe_$CFG.scs"
            NETF="$A/AMS/spice/sar_afe.$CFG.scs"
-           [ -f "$NETF" ] || { echo "missing $NETF - generate it: analog/cadence/pv/$( [ $CFG = pex ] && echo 'run_pex.sh sar_adc sar_afe' || echo 'netlist_spectre.sh sar_adc sar_afe <out>')"; exit 2; } ;;
+           [ -f "$NETF" ] || { echo "missing $NETF - generate it: analog/cadence/pv/$( [ $CFG = pex ] && echo 'run_pex.sh sar_adc sar_afe' || echo 'netlist_spectre.sh sar_adc sar_afe <out>')"; exit 2; }
+           VIEWF="$NETF"; VIEWPORTS=$(afe_ports "$NETF") ;;
   *) echo "unknown config $CFG"; exit 2 ;;
 esac
+
+# the supply pins of the view about to be simulated (see the header)
+BAD=""
+for p in vdda vssa vref; do case " $VIEWPORTS " in *" $p "*) ;; *) BAD="$BAD missing:$p";; esac; done
+for p in vdd vss;        do case " $VIEWPORTS " in *" $p "*) BAD="$BAD stale:$p";; esac; done
+if [ -n "$BAD" ]; then
+  echo "sar_afe supply pins do not match sar_adc.v (vdda vssa vref, no vdd, no vss):$BAD"
+  echo "  in $VIEWF"
+  echo "  bring it up to the present macro (netlists: analog/cadence/pv/README.md); nothing was run"
+  exit 2
+fi
 
 run_one() {  # $1 test, $2 amsd file ("" = behavioural), $3 log tag
   local T=$1 X=$2 TAG=$3 L
@@ -54,8 +84,7 @@ if [ "${NEG:-0}" = 1 ] && [ -n "$XSRC" ]; then
   # same netlist, renamed sar_afe_core, under a wrapper that swaps outp/outn
   NET=$(sed -n 's/^include "\$ACCELERATOR_DIR\/AMS\/spice\/\(.*\)"$/\1/p' "$XSRC")
   SRC="$A/AMS/spice/$NET"
-  PORTS=$(awk '/^subckt sar_afe /{h=1} h{s=$0; c=(s ~ /\\$/); sub(/\\$/,"",s); l=l" "s; if(!c){print l; exit}}' "$SRC" \
-          | sed 's/^ *subckt sar_afe //')
+  PORTS=$(afe_ports "$SRC")
   SWAP=$(for p in $PORTS; do case "$p" in (outp) echo outn;; (outn) echo outp;; (*) echo "$p";; esac; done | paste -sd' ' -)
   { sed -e 's/^subckt sar_afe /subckt sar_afe_core /' -e 's/^ends sar_afe$/ends sar_afe_core/' "$SRC"
     echo "subckt sar_afe $PORTS"

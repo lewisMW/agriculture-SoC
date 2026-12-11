@@ -12,7 +12,11 @@
 #                 the rule's layers: an interaction between our routing and IP
 #   top-level     centred outside IP instances, touching top-level routing/vias
 #   std-cell      outside IP instances, touching no top-level shape on the
-#                 rule's layers (std-cell internals or cell abutment)
+#                 rule's layers (std-cell internals or cell abutment); also a
+#                 result that a routing via touches but that is the library
+#                 cell's own: an untouched result of the same rule lies at the
+#                 same place in another placement of the same cell (said in
+#                 breakdown.txt for each such result)
 # "Top-level" = shapes in the top cell, in Innovus via cells, or in the fill
 # cell <top>_FILL added by run_fill.sh. Rules on front-end layers (well,
 # diff, poly, licon, implants...) involve the top level only through diff/poly
@@ -35,7 +39,15 @@ if not (GDS and RDB):
     print("usage: klayout -b -r classify_drc.py -rd gds=.. -rd top=.. -rd rdb=.. [-rd counts=..] [-rd out=..]")
     sys.exit(2)
 T0 = time.time()
-DENS = re.compile(r"\.(local|global)\.|dens|\.fill\.")
+# Density windows only: the geometric fill rules (*.fill.*: fill on drawn metal is a
+# short, fill in a fill block, fill spacing) are REAL like any other rule.
+DENS = re.compile(r"\.(local|global)\.|dens")
+# The older fill-block layers: Pegasus reports each as <layer>.oldfill.2, "not
+# supported", wherever a layout draws them; the ADC macros carry both sets (8 Dec).
+# Known only when every result lies inside an ADC macro's outline; otherwise REAL
+# (review round 4, physev-3).
+OLDFILL = re.compile(r"\.oldfill\.2$")
+ADC_IP = re.compile(r"^(sar_macro|sar_afe)\w*$")
 
 # ---- results database (Calibre-style ASCII written by Pegasus) ---------
 lines = open(RDB, errors="replace").read().splitlines()
@@ -144,6 +156,18 @@ def rule_layers(r):
 
 def um(p): return "(%.2f,%.2f)" % (p.x * ly.dbu, p.y * ly.dbu)
 
+def cell_place(p):
+    """(library cell's name, x, y) of point p in the standard cell placed over it, to 5 nm
+    in the cell's own coordinates; None if no single standard cell is placed there."""
+    probe = pya.Box(p.x - 1, p.y - 1, p.x + 1, p.y + 1)
+    for inst in top.each_touching_inst(probe):
+        c = ly.cell(inst.cell_index)
+        if not is_std(c.name) or inst.is_regular_array() or not inst.bbox().contains(p):
+            continue
+        q = inst.trans.inverted() * p
+        return (c.name, int(round(q.x * ly.dbu * 1000.0 / 5.0)) * 5, int(round(q.y * ly.dbu * 1000.0 / 5.0)) * 5)
+    return None
+
 out = []; summary = []
 real_bad = 0
 CLASSES = ["top-level", "std-cell", "ip+top", "ip-internal"]
@@ -161,6 +185,17 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
                    % (r, flat, "" if cur >= tot else " (%d listed)" % cur, on_ip, len(boxes)))
         summary.append(("D", r, flat, None))
         continue
+    if OLDFILL.search(r):
+        boxes = []
+        for pts in res:
+            b = pya.Box()
+            for x, y in pts: b += pya.Point(int(x * scale), int(y * scale))
+            boxes.append(b)
+        adc = [ib for ib, n, k in ips if ADC_IP.match(n)]
+        if boxes and cur >= tot and all(any(ib.contains(b.p1) and ib.contains(b.p2) for ib in adc) for b in boxes):
+            out.append("%-26s %8d  the older fill-block layers' notice, every result inside an ADC macro" % (r, flat))
+            summary.append(("K", r, flat, None))
+            continue
     layers = rule_layers(r)
     toplev = pya.Region()
     for l, d in layers: toplev += top_region(l, d)
@@ -180,6 +215,8 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         hr = mreg.interacting(toplev)
         for p in hr.each(): hit.add(p.bbox().to_s())
     cls = dict((c, []) for c in CLASSES); ipnames = {}
+    cand = []                         # results that touch a top-level shape outside every IP instance
+    own = {}                          # (library cell, x, y in the cell) -> untouched results there
     for m in markers:
         b = m.bbox(); touched = m.sized(5).bbox().to_s() in hit
         ip = None
@@ -193,9 +230,27 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         if ip:
             c = "ip+top" if touched else "ip-internal"
             ipnames.setdefault(c, {}); ipnames[c][ip] = ipnames[c].get(ip, 0) + 1
+            cls[c].append(b.center())
+        elif touched:
+            cand.append(b.center())
         else:
-            c = "top-level" if touched else "std-cell"
-        cls[c].append(b.center())
+            cls["std-cell"].append(b.center())
+            key = cell_place(b.center())
+            if key: own[key] = own.get(key, 0) + 1
+    # A library cell's own result under a routing via. A result is "touched" when a via's
+    # patch on the rule's layers reaches it, and a via can land on a cell's own result (10
+    # Dec: the one CDR.li.5 of a21oi_4 with an li-to-met1 via on it, while the 14 other
+    # placements of that cell showed the same result untouched). Such a result is the
+    # cell's own if an untouched result of the same rule lies at the same place in another
+    # placement of the same library cell; it is then counted std-cell and said so. A result
+    # with no such twin stays top-level.
+    twins = []
+    for p in cand:
+        key = cell_place(p)
+        if key and own.get(key, 0) > 0:
+            cls["std-cell"].append(p); twins.append((p, key))
+        else:
+            cls["top-level"].append(p)
     n_bad = len(cls["top-level"]) + len(cls["std-cell"]) + len(cls["ip+top"])
     if n_bad: real_bad += 1
     capnote = "" if cur >= tot else "  (classified %d of %d; raise --max-results for all)" % (cur, tot)
@@ -206,6 +261,9 @@ for r in sorted(totals, key=lambda x: (bool(DENS.search(x)), -totals[x][1], x)):
         if c in ipnames:
             extra = " [" + ", ".join("%s %d" % (n, v) for n, v in sorted(ipnames[c].items(), key=lambda kv: -kv[1])) + "]"
         out.append("    %-12s %7d%s  e.g. %s" % (c, len(cls[c]), extra, " ".join(um(p) for p in cls[c][:3])))
+    for p, key in twins:
+        out.append("    (std-cell: the result at %s touches a top-level via; it is %s's own: an untouched result of this rule lies at the same place, (%d,%d) nm in the cell, in %d other placement(s))"
+                   % (um(p), key[0], key[1], key[2], own[key]))
     summary.append(("R", r, (tot, flat), dict((c, len(cls[c])) for c in CLASSES), ipnames, cur))
 
 with open(os.path.join(OUTD, "breakdown.txt"), "w") as fh:
@@ -231,8 +289,13 @@ with open(os.path.join(OUTD, "violations.txt"), "w") as fh:
     nb = sum(1 for s in real if s[3]["top-level"] + s[3]["std-cell"] + s[3]["ip+top"])
     ni = sum(1 for s in real if not (s[3]["top-level"] + s[3]["std-cell"] + s[3]["ip+top"]))
     fh.write("  => %d REAL rules with results outside IP layout (top-level/std-cell/ip+top), %d REAL rules only inside IP layout\n" % (nb, ni))
-    fh.write("DENSITY/FILL (chip fill resolves):\n")
+    fh.write("DENSITY (chip fill resolves):\n")
     for _, r, tot, _ in dens:
         fh.write("  %-26s %8d\n" % (r, tot))
+    known = [s for s in summary if s[0] == "K"]
+    if known:
+        fh.write("KNOWN notices (the ADC macros' older fill-block layers, every result inside a macro):\n")
+        for _, r, tot, _ in known:
+            fh.write("  %-26s %8d\n" % (r, tot))
 print("classify: %d rules, done in %.0f s" % (len(totals), time.time() - T0))
 sys.exit(1 if real_bad else 0)

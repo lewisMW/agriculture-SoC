@@ -428,9 +428,9 @@ adc_apb_wrapper_rev2 #(
    .PPROT(3'b000),
    .PSTRB(apb_strb),     // from the bridge, so STRB/STRH only change their own bytes (as in nanosoc)
    // SAR ADC analog inputs: no pads in the standalone SoC. RTL simulation uses
-   // the behavioural sar_afe model, which ignores these nets.
-   .ADC_VINP(1'b0),
-   .ADC_VINN(1'b0),
+   // the behavioural macro model, which ignores these nets.
+   .ADC_VINP(2'b00),
+   .ADC_VINN(2'b00),
    // "sample ready" interrupt: not wired to the processor in this standalone top
    .IRQ()
 );

@@ -49,12 +49,12 @@ module sensing_tb_top;
         .PREADY   (apb.PREADY),
         .PSLVERR  (apb.PSLVERR),
         .APBACTIVE(1'b1),
-        .PPROT    (3'b000),
-        .PSTRB    (4'hF),
+        .PPROT    (apb.PPROT),
+        .PSTRB    (apb.PSTRB),
         .IRQ      (),
         .RTC_PRESCALE(),
-        .ADC_VINP (1'b0),
-        .ADC_VINN (1'b0)
+        .ADC_VINP (2'b00),
+        .ADC_VINN (2'b00)
     );
 
     // FIFO-push snoop for the end-to-end scoreboard

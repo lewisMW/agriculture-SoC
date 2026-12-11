@@ -18,6 +18,9 @@
 //   cp_trim_final    trim_val a calibration ended on
 //   cp_cal_latched   cal changed during a running conversion / calibration
 //   cp_en_drop       en fell in sSample / sConv / sCal / sDone
+//   cp_srst_from     the synchronous instance reset (srst, from adc_inst_rst) taken in each state;
+//   cp_srst_to       and it always lands in sInit (viol_ otherwise). An arc made by srst is not a
+//                    state arc: cp_arc leaves it out
 // cg_sar_rst (sampled when rstn falls):
 //   cp_rst_state     reset asserted in each of the 6 states
 // cg_sar_div (sar_adc, sampled on clk):
@@ -39,22 +42,24 @@ module sar_cov (
     input logic [3:0] cal_itt,
     input logic [3:0] cal_count,
     input logic [4:0] trim_val,
-    input logic [7:0] dig_result
+    input logic [7:0] dig_result,
+    input logic       srst          // the synchronous instance reset (adc_inst_rst): sends the FSM to S_INIT
 );
     localparam logic [2:0] S_INIT = 3'd0, S_WAIT = 3'd1, S_SAMPLE = 3'd2,
                            S_CONV = 3'd3, S_DONE = 3'd4, S_CAL = 3'd5;
 
     logic [2:0] st_q;
     logic       hist, en_q;
+    logic       srst_q;         // srst at the edge that made the arc {st_q, state}
     logic       was_cal;        // the conversion now finishing is a calibration
     logic       prev_cal;       // kind of the conversion before it
     logic       prev_valid;     // a conversion has completed since reset
     always @(posedge clk or negedge rstn) begin
         if (!rstn) begin
-            st_q <= S_INIT; hist <= 1'b0; en_q <= 1'b0;
+            st_q <= S_INIT; hist <= 1'b0; en_q <= 1'b0; srst_q <= 1'b0;
             was_cal <= 1'b0; prev_cal <= 1'b0; prev_valid <= 1'b0;
         end else begin
-            st_q <= state; hist <= 1'b1; en_q <= en;
+            st_q <= state; hist <= 1'b1; en_q <= en; srst_q <= srst;
             if (state == S_SAMPLE) was_cal <= calibrate;
             if (state == S_DONE) begin prev_cal <= was_cal; prev_valid <= 1'b1; end
         end
@@ -74,7 +79,8 @@ module sar_cov (
             bins viol_illegal_state = {3'd6, 3'd7};
         }
 
-        cp_arc : coverpoint {st_q, state} iff (hist) {
+        // (an arc made by the synchronous instance reset is a reset, not a state arc: cp_srst below)
+        cp_arc : coverpoint {st_q, state} iff (hist && !srst_q) {
             bins init_to_wait   = {{S_INIT,   S_WAIT}};
             bins wait_hold      = {{S_WAIT,   S_WAIT}};
             bins wait_to_sample = {{S_WAIT,   S_SAMPLE}};
@@ -99,6 +105,16 @@ module sar_cov (
                                          {S_DONE, S_CAL}};
             bins viol_arc_from_cal    = {{S_CAL, S_INIT}, {S_CAL, S_WAIT}, {S_CAL, S_SAMPLE},
                                          {S_CAL, S_CONV}};
+        }
+
+        // the synchronous instance reset (adc_inst_rst), from every state, and always to S_INIT
+        cp_srst_from : coverpoint st_q iff (hist && srst_q) {
+            bins from_init = {S_INIT}; bins from_wait = {S_WAIT}; bins from_sample = {S_SAMPLE};
+            bins from_conv = {S_CONV}; bins from_done = {S_DONE}; bins from_cal = {S_CAL};
+        }
+        cp_srst_to : coverpoint state iff (hist && srst_q) {
+            bins to_init = {S_INIT};
+            bins viol_srst_not_init = {S_WAIT, S_SAMPLE, S_CONV, S_DONE, S_CAL};
         }
 
         cp_start_kind : coverpoint {st_q, state} iff (hist) {
@@ -224,7 +240,8 @@ bind sarlogic sar_cov u_sar_cov (
     .cal_itt    (cal_itt),
     .cal_count  (cal_count),
     .trim_val   (trim_val),
-    .dig_result (dig_result)
+    .dig_result (dig_result),
+    .srst       (srst)
 );
 
 bind sar_adc sar_div_cov #(.CLK_DIV(CLK_DIV)) u_sar_div_cov (

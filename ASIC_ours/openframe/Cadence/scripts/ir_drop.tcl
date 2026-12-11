@@ -59,13 +59,18 @@ file mkdir $OUT
 set OUT [file normalize $OUT]
 
 read_db $DB
+# no layer-independent RC estimate on a routed design (Cadence/scripts/route_setup.tcl says why)
+set_db extract_rc_layer_independent 0
+puts "ir_drop.tcl: extract_rc_layer_independent [get_db extract_rc_layer_independent]"
 set TOP [get_db current_design .name]
 set_multi_cpu_usage -local_cpu $CPUS
 
 if {![info exists VIEW]} {
     set VIEW ""
     set _hold [get_db [get_db analysis_views -if {.is_hold}] .name]
-    foreach _v [get_db [get_db analysis_views -if {.is_setup}] .name] { if {[lsearch -exact $_hold $_v] >= 0} { set VIEW $_v; break } }
+    # the flow's typical view by name; the rule is for a database of the earlier flow
+    if {[lsearch -exact $_hold typical_analysis_view] >= 0 && [lsearch -exact [get_db [get_db analysis_views -if {.is_setup}] .name] typical_analysis_view] >= 0} { set VIEW typical_analysis_view }
+    if {$VIEW eq ""} { foreach _v [get_db [get_db analysis_views -if {.is_setup}] .name] { if {[lsearch -exact $_hold $_v] >= 0} { set VIEW $_v; break } } }
     if {$VIEW eq ""} { set VIEW [lindex [get_db [get_db analysis_views -if {.is_setup}] .name] 0] }
 }
 puts "IR_DROP: design $TOP, view $VIEW, activity $ACTIVITY, scale $SCALE, wires at $TEMP C, $PWR/$GND at $VDD V"

@@ -3,8 +3,9 @@
 by sample.
 
 Run the same test twice with EXTRA_DEFINES=+define+SENSING_DEBUG, which logs
-every FIFO push with its time stamp: once plain digital, where
-ADC/sim/sar_afe_model.v gives the ideal code, and once in AMS. The digital
+every FIFO push with its time stamp: once plain digital, where the model of
+the macros (ADC/sim/sar_macro_model.v; ADC/sim/sar_afe_model.v for the old
+macro) gives the ideal code, and once in AMS. The digital
 timing is identical, so the samples pair up by time stamp.
 
   cmp_codes.py [-v] [--fin HZ] IDEAL_LOG AMS_LOG [IDEAL_LOG AMS_LOG ...]

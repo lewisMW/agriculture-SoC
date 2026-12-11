@@ -73,3 +73,197 @@ for the wiring an extraction adds; not a sign-off characterisation.
 **Below an input common mode of about 0.8 V the decision takes tens of ns**,
 which the library cannot express: keep the inputs' common mode at 0.8 V or
 above.
+
+## The kick at the start of every sampling (measured 9 December 2026)
+
+Both macros, and every macro built on the same capacitor array. Not a fault
+of the timing at the pins: **it is there with `sample` exactly on time.**
+
+**What happens.** At the start of a sampling the SAR logic resets the two
+control words to 0x80 / 0x7F. The eight bit drivers of an array are equal
+minimum inverters, and the MSB is half the array. When the word resets from a
+code under 128, the P array's seven low bits rise while its MSB must fall
+through one 0.42 µm NMOS (the N array is the mirror image): for some
+nanoseconds the whole array jumps, the top plate and the MSB's bottom plate
+together, until the sampling switch has closed and the MSB's driver has
+caught up. After a code of 128 or just above nothing happens (no MSB moves).
+
+**How large, on the extracted layouts** (1.95 V, both inputs at the top rail,
+previous code 126 or 127, all edges together; `sar_macro` / `sar_macro_hv`):
+
+| | −40 °C (ff) | 125 °C (ff) |
+|---|---|---|
+| Top plates, peak | 2.39 / 2.49 V | 2.68 / 2.71 V |
+| Time above the supply + 0.3 V, a conversion | 5.0 / 3.1 ns | 13.6 / 8.3 ns |
+| P array's MSB bottom plate above `vref` | 0.31 / 0.42 V | 0.53 / 0.62 V |
+| N array's MSB bottom plate **below ground** | 0.72 / 0.85 V | 0.65 / 0.72 V |
+| That driver's NMOS drain junction into the substrate: peak, charge a conversion | under 4 µA, 0.001 pC (does not conduct) | 27 / 84 µA, 0.05 / 0.06 pC |
+| Control: previous code 128 or 129 | plates 1.95 to 1.98 V, bottom plates within 0.03 V of their rails | not run |
+
+The schematic netlists give about twice these excursions (3.0 V on the
+plates, 1 V beyond the rails): they have no capacitance to ground on the
+array's nodes. Use the extracted figures.
+
+**Against the input level** (extracted, −40 °C, previous code 126): the
+plates peak about 0.4 to 0.5 V above the inputs (0.99, 1.30 to 1.31, 1.61 to 1.64,
+1.92 to 1.97 V for inputs at 0.6, 0.9, 1.2, 1.5 V), so they pass the supply + 0.3 V only with
+the inputs in the top 0.2 V or so of the range; the N array's MSB bottom
+plate goes 0.66 to 0.78 V below ground **at every level** (0.3 to 0.5 V after
+a code of 62). What decides is the previous code, not the level. On the
+schematic: after full scale positive (`vp` at the supply, `vn` at ground) the
+P plate goes 0.6 V above the supply and the N plate 0.8 V below ground; after
+codes 0 and 192 nothing goes 0.3 V beyond a rail.
+
+**The timing at the pins hardly matters.** With `sample` rising up to 4 ns
+after the first control bit, as a placed and routed chip delivers it (0.8 to
+4.0 ns over the timing views), the peak rises by at most 0.07 V and the time
+above the supply + 0.3 V by at most 1.2 ns (schematic, five views, each with
+its own silicon corner). The knee of the curve is BEFORE zero: only a
+`sample` that leads the words by the switch's closing time (about 1 ns at ff
+−40 °C) lowers the peak, and only for the thick-oxide switch (schematic 3.06
+→ 2.66 V; `sar_macro` 3.02 → 2.95 V). A `sample` that leads by a whole clock
+half period, or a word reset in two edges, makes a new kick after codes far
+from mid-scale (schematic: 3.16 V for 21 ns in `sar_macro` after code 255).
+**There is no cure in the logic; it is in the array** (MSB drivers scaled to
+their load).
+
+**Which devices see it.** The MSB's two bit drivers (thin-oxide 1.8 V devices
+on `vref`, both macros): up to 2.8 V across the conducting transistor, about
+7 ns above 2.25 V a conversion, and the forward-biased drain junctions above.
+`sar_macro`'s sampling switch (thin-oxide low-threshold devices): 2.64 V gate
+over channel, 9 to 10 ns above 2.25 V a conversion (the bootstrapped gate
+against the N plate that was kicked down); `sar_macro_hv`'s switch is made of
+5 V devices (2.5 V across them). **Not the comparator's oxide:** its gates are
+the plates, but it is in reset during the kick, with its drains and tail at
+the supply (0.9 V gate to source). The comparator's largest oxide voltage is
+in an ordinary conversion: supply + `vref`/4 (2.44 V at 1.95 V) for 0.4 µs a
+conversion when both inputs sit at the top rail; `sar_macro`'s switch then
+holds 2.41 V drain over gate for 0.75 µs (11 Dec: not the switch's largest stress; its bootstrap's PMOS holds more,
+for the whole sampling phase: next section). Both by design, and 60 to 110 times
+the kick's time above 2.25 V.
+
+**What the public PDK documents say about limits:** for each device only the
+"operating voltages where SPICE models are valid": 1.95 V for the 1.8 V
+devices, 5.5 V gate and 11 V drain for the 5 V devices, 5.0 V for the MIM
+capacitor. They give no absolute maximum and no figure for overshoot, wear-out
+or latch-up. So no reliability figure is claimed here: the table gives the
+time above each level, and a user who needs margin keeps the inputs away
+from the top of the range (plates) and cannot avoid the bottom plates' part.
+
+**Not proven:** silicon; what the substrate does with the injected charge
+(the device models end at the bulk terminal); the extracted figures at other
+corners than ff −40 °C and ff 125 °C at 1.95 V; mismatch (changed 11 Dec: simulated since, next paragraph). The
+simulations' record (bench, controller, result files) is named in the round's status file.
+
+**Mismatch (new, 11 December 2026; the comparator is the same in `sar_macro` and `sar_macro_hv`).** Monte Carlo of the
+extracted comparator with all of the PDK's mismatch models (90 dies at tt 27 °C, 30 at ss −40 °C): offset sigma
+12.8 mV (0.92 LSB) at a common mode of 0.9 V and 14.3 mV (1.03 LSB) at 1.2 V, so about ±3 LSB at 3 sigma before
+calibration; the trim spans 2.8 sigma at 0.9 V (2.0 at ss −40 °C) and 4.9 sigma at 1.2 V (4.2 at ss −40 °C); a trim
+unit is 2.29 mV at 0.9 V and 4.42 mV at 1.2 V; the calibration's residual is one-sided (0 to one step high). The
+capacitor arrays (the PDK's MIM matching law, 0.70 % a unit, a behavioural Monte Carlo of 4,000 dies): DNL 0.08 LSB
+sigma at the major carry, largest DNL 0.24 LSB and INL 0.14 LSB at 99.7 %, no missing code even at twice the
+mismatch. Noise 0.57 mV rms (0.04 LSB). The board rules that follow are `../../openframe/BOARD.md` C1-C3 and the
+paragraph above C1 (calibrate at 1.2-1.3 V only; for a single-ended sensor the reset trim and a measured zero).
+
+## The bootstrap's stress and its injector (`sar_macro` only; measured 11 December 2026)
+
+From the review of build 17m: Spectre runs of this macro extracted from the final GDS (ff 125 C 1.95 V with the
+worst kick sequence; the bootstrap also at ff -40 C and tt 27 C, every transistor's terminal voltages and bulk
+currents saved), and a schematic bench built from the CDL. `sar_macro_hv` has neither item: its bootstrap is
+thick oxide.
+
+**The largest thin-oxide stress of the chip.** The PMOS that joins the boost capacitor to the switch's gate
+(`I10|M4` in the CDL, `pfet_01v8_lvt`, W 1 / L 0.4 um) has its gate at 0 while its source, drain and well sit at
+the boosted node, about the input + 0.93 to 0.95 x `vdda`, for the whole sampling phase: its channel is formed and
+the whole 4.15 nm oxide carries that voltage, not an overlap. By the input at the pin (schematic, the value at the
+end of the 1.6 us phase):
+
+| Input | tt 27 C 1.8 V | ff -40 C 1.95 V | ff 125 C 1.95 V |
+|---|---|---|---|
+| 0.3 V | 2.01 V | 2.15 V | 2.12 V falling to 1.95 V |
+| 0.9 V | 2.60 V | 2.73 V | 2.70 V, 91 ns above 2.5 V |
+| 1.3 V | 2.99 V | 3.12 V | 3.09 V, 246 ns above 2.5 V |
+| 1.8 V | 3.47 V | 3.61 V | 3.57 V, 396 ns above 2.5 V |
+
+The extraction agrees (3.43 V at tt and 3.69 V at ff -40 C with the input at 1.95 V). At ff 125 C the boost leaks
+away within about 0.4 to 0.5 us, so the stress is shorter there (the codes stay right). In hold the device sees only
+the supply. For comparison: the comparator's input pair 2.46 V for 100 to 200 ns a conversion (about a millionth
+of the damage, by a power law), the bit drivers' oxides 2.27 to 2.55 V for a few ns (the kick's 2.8 V above is
+drain to source), the switch turning on 3.37 V for 6 to 7 ns at its drain edge. **No lifetime can be stated:** no
+SKY130 oxide-breakdown figure is published. **Lifetime: see `../../openframe/BOARD.md` U1**, the envelope by pin
+voltage and rate (`adc_samplediv` 4; both pins at or below 0.90 V: at most 1,000 readings a second; at or below
+1.30 V: at most 10 a second; a pin up to 1.8 V: at most one reading a minute). Outside it the estimate spans decades
+(changed 11 Dec: this said that one conversion a second, or the chip's reset polling rate, wore nothing out "within
+any realistic lifetime"; that held only for a power-law exponent of 40, and here the stress lies above the oxide's
+assumed ten-year limit, so the steeper law, 48, is the pessimistic one): at one conversion a second with a pin at
+1.8 V, about 10 years (tt) to 1.5 years (ff -40 C) to 100 ppm of one device on a 2.2 V limit with the exponent 48,
+78 to 380 years with 40; at the reset polling rate, 25 to 3.6 years on the same limit with 48. Estimates on an
+unpublished limit; the soak of `../../openframe/BOARD.md` step 14 narrows them.
+
+**What a breakdown does.** At the drain side with a low resistance (5 kohm or less; an estimated 10 to 25 % of
+breakdowns) the switch's gate sits at 0.7 to 1.2 V in hold, which is also the state when the converter is switched
+off or held in reset: a path from the pin to ground, 18 to 57 uA at tt (up to 94 uA cold; 17 to 42 uA at DC on the
+final-GDS extraction). The `sar_macro_hv` converter on the same pin then reads 13 to 68 LSB low behind a 10 kohm
+source (breakdown of 1 kohm or less), within 0.6 LSB behind a source of about 1 ohm (which a board with A9's
+10 kohm cannot offer: `BOARD.md` U1a, changed 11 Dec). A breakdown at the source side or over the
+channel spoils only this converter (its boost collapses). `BOARD.md` U1a and step 14 have the rule and the checks.
+
+**An injector at every sampling start.** When sampling starts, the boosted node dips for about 0.3 ns (to 1.50 V
+while `vdda` is 1.86 to 2.0 V, ff 125 C), and `M3`'s p+ drain on `vdda` forward-biases into the boosted n-well:
+0.855 V, 146 uA peak, 0.24 to 0.39 pC a sampling start; the boost capacitor's bottom plate goes to -0.43 V for the
+same moment (an n+ junction 0.36 V forward, 8.6 uA). It happened at every sampling start of the run (inputs near the
+top of the range; other levels not run). The boosted n-well is tied to no supply, only to the boost capacitor, so
+the p+ / n-well / substrate / n+ stack is a PNPN path with no well shunt. To latch it the substrate near an n+ would
+have to rise by about 0.6 V; with the substrate tap 0.35 to 0.43 um from the switch's n+ the rise is of order 0.01
+to 0.1 V (an estimate), and the trigger of the latch-up qualification test (100 mA for milliseconds) is three orders
+higher in current and six longer. On the same bench the kick's injector above (the N array's MSB driver) measured
+0.65 V, 14 uA and 0.02 to 0.03 pC (`sar_macro_hv`: 0.69 V, 33 uA), less than the table's ideal-supply figures.
+
+## What the chain's macro check compares (11 December 2026)
+
+The sign-off chain's `macrogds` step checks the fill-block layers, the cell-name prefixes and the count and kinds of
+placements. It compares no geometry: a stale or edited macro GDS would pass it. For build 17m an independent
+per-layer XOR of the chip's cells against this directory's GDS found no difference for `sar_macro` (42 layers) and
+`sar_macro_hv` (43 layers) (the review of 11 Dec); a later build should add that XOR to the chain.
+
+## The `XI9` antenna tap (all four layouts)
+
+Each of the four GDS files holds one cell more than the export wrote:
+`CELL__xi9_tap`, placed twice in the top cell, on each capacitor array
+(`CELL__cdac_8b`) with that array's own placement. It is the tap of
+`sar_macro_zg2` (its README, item 2): a contacted p-tap of 180 µm² (tap and
+li1 3 × 60 µm, `psdm`, 250 licon and 250 mcon, met1 over it) in the array's
+empty column (x 163.6–166.6 µm, y 3–63 µm of the array cell), joined by five
+via1 to the array's own `vssa` met2 line (y 0.76–1.76 µm).
+
+Why: the gate of each array's termination driver `XI9` (input `ctl_dum`,
+0.1455 µm²) is tied to that met2 line, which meets the rest of `vssa` only at
+met4. Without the tap its antenna ratio is 35,973 at met2 and 34,369 at met3
+against 2200 + 400 × 3.87 µm² = 3,748 (4,504 in the thick-oxide kinds), and
+the sign-off listed it as a known item. A simulation of a hard gate-oxide short
+in any one of these eight devices on the chip showed the damage in the
+reference that all the converters share (10 kΩ moves every converter 2–4
+codes; 100 Ω collapses the reference). With the tap the limit is
+2200 + 400 × 183.87 = 75,748 (76,504): the items are gone. The tap is on
+`vssa`, the substrate's own net: no device, nothing in the netlist.
+
+Unchanged: outline, pins, LEF, libraries, Verilog, CDL, and every other cell
+of each GDS byte for byte (the top cell keeps its records and gains the two
+placements). Checked against the untapped GDS as the control:
+
+| Check | Untapped | Tapped |
+|---|---|---|
+| Flattened XOR, every layer | – | nothing removed; added only tap 360, `psdm` 391.6, li1 360, met1 372.8, licon and mcon 14.45, via1 0.225 µm², equal to `sar_macro_zg2`'s tap |
+| Net trace (KLayout) | – | at met2 the tap is on `XI9`'s gate net (the array's line); no net merged; at met5 it is `vssa` |
+| `signoff/antenna_adc.py`, macro alone | 4 `XI9` items over | none; the 16 bare control pins (946.7, closed by the chip's drivers) as before |
+| `signoff/antenna_chip.drc`, macro alone | met2 2 (4), met3 20 | 0 |
+| Shuttle KLayout decks (FEOL, BEOL, off-grid) | 0 / 0 / 0 | 0 / 0 / 0 |
+| Magic full DRC round each tap | – | no new result |
+| Chip (build 7 stream) | – | no chip shape within 1 µm of a tap; the LEF blocks li1–met2 over the whole outline |
+
+The sign-off tables no longer list the item (`antenna_adc.py` `KNOWN`,
+`antenna_chip_judge.py`, `antenna_chip_known.json`): an untapped macro now
+fails the antenna checks. Still to do with the licensed tools: Pegasus LVS and
+DRC of the four GDS, the same tap drawn in the Virtuoso library (so that
+`export_macro.sh` writes these GDS again), and an extracted conversion of each
+kind.

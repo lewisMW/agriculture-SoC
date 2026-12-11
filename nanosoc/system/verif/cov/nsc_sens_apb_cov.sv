@@ -28,7 +28,8 @@ module nsc_sens_apb_cov #(
     parameter logic [31:0] DEFAULT_ALARM_OFFSET = 32'd5,  // the wrapper's reset values
     parameter int          ADC_CLK_DIV          = 4,
     parameter int          ADC_SAMPLE_DIV       = 8,
-    parameter logic [31:0] RTC_PRESCALE_RESET   = 32'd5_000_000
+    parameter logic [31:0] RTC_PRESCALE_RESET   = 32'd5_000_000,
+    parameter int          NUM_ADC_INSTANCES    = 1   // the wrapper's ADC instances (0x11C-0x140)
 )(
     input logic                  PCLK,
     input logic                  PRESETn,
@@ -53,9 +54,12 @@ module nsc_sens_apb_cov #(
     input logic [3:0]            fifo_wr_ptr
 );
     // ---------------- register decode (mirrors adc_apb_wrapper_rev2) --------
-    typedef enum logic [3:0] {
+    // (0x11C-0x140, the ADC instance registers the wrapper gained after this map was written: instance
+    // enables, count and resets, the trim read-backs and the trim overrides)
+    typedef enum logic [4:0] {
         R_STATUS, R_MEAS_HI, R_MEAS_LO, R_PLL, R_AMUX, R_TRIG, R_CAL,
         R_RTC, R_FCLR, R_ALARM, R_RTCCTRL, R_CLKDIV, R_SDIV, R_IRQEN, R_PRESC,
+        R_INST_EN, R_INST_NUM, R_INST_RST, R_TRIM_RB, R_TRIM_OVR,
         R_UNMAPPED
     } reg_e;
 
@@ -79,6 +83,11 @@ module nsc_sens_apb_cov #(
             12'h110: return R_CLKDIV;
             12'h114: return R_SDIV;
             12'h118: return R_IRQEN;
+            12'h11C: return R_INST_EN;
+            12'h120: return R_INST_NUM;
+            12'h124: return R_INST_RST;
+            12'h130, 12'h134: return R_TRIM_RB;
+            12'h138, 12'h13C, 12'h140: return R_TRIM_OVR;
             12'h220: return R_FCLR;
             12'h224: return R_ALARM;
             12'h228: return R_RTCCTRL;
@@ -109,7 +118,7 @@ module nsc_sens_apb_cov #(
     end
 
     // ---------------- first access after reset (reset values) --------------
-    logic [15:0] touched;          // one bit per reg_e: accessed since reset
+    logic [31:0] touched;          // one bit per reg_e: accessed since reset
     logic [31:0] cyc_since_rst;
     logic        any_access;
     always @(posedge PCLK or negedge PRESETn) begin
@@ -121,6 +130,12 @@ module nsc_sens_apb_cov #(
         end
     end
     wire first_rd = rd && !touched[r];
+    // a power-on reset since rtc_prescale was last accessed (the only register here reset by nPOR alone)
+    logic presc_por = 1'b1;
+    always @(posedge PCLK or negedge nPOR) begin
+        if (!nPOR)                       presc_por <= 1'b1;
+        else if (xfer && r == R_PRESC)   presc_por <= 1'b0;
+    end
 
     function automatic logic reset_value_ok(input reg_e rr, input logic [31:0] d);
         case (rr)
@@ -134,7 +149,13 @@ module nsc_sens_apb_cov #(
             R_CLKDIV:  return d == ADC_CLK_DIV[31:0];
             R_SDIV:    return d == ADC_SAMPLE_DIV[31:0];
             R_IRQEN:   return d == 32'h0;
-            R_PRESC:   return d == RTC_PRESCALE_RESET;
+            // rtc_prescale is reset by nPOR only, as the RTC (the wrapper: "Reset by nPOR like the RTC"): its reset
+            // value is owed only when a power-on reset came since the register was last accessed
+            R_PRESC:   return !presc_por || d == RTC_PRESCALE_RESET;
+            R_INST_EN: return d == (32'h1 << NUM_ADC_INSTANCES) - 32'h1;   // every instance enabled
+            R_INST_NUM: return d == NUM_ADC_INSTANCES;
+            R_INST_RST, R_TRIM_OVR: return d == 32'h0;
+            // R_TRIM_RB: the converters' live trim codes, data-dependent (default below)
             R_TRIG, R_FCLR, R_UNMAPPED: return d == 32'h0; // WO / unmapped read 0
             default:   return 1'b1;                      // MEAS_LO / RTC: data-dependent
         endcase
@@ -196,7 +217,8 @@ module nsc_sens_apb_cov #(
         cp_reserved_off : coverpoint off iff (xfer && r == R_UNMAPPED && !hi_set) {
             bins off_000          = {12'h000};
             bins below_100        = {[12'h010:12'h0FC]};
-            bins between_11c_1fc  = {[12'h11C:12'h1FC]};
+            bins between_124_130  = {12'h128, 12'h12C};
+            bins between_140_1fc  = {[12'h144:12'h1FC]};
             bins above_230        = {[12'h230:12'hFFF]};
         }
         cp_misaligned : coverpoint off[1:0] iff (xfer) {

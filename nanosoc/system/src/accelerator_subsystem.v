@@ -15,7 +15,14 @@ module accelerator_subsystem #(
   parameter SYS_ADDR_W = 32,
   parameter SYS_DATA_W = 32,
   parameter ACC_ADDR_W = 16,
-  parameter IRQ_NUM    = 4
+  parameter IRQ_NUM    = 4,
+  // 1: the board's SPI flash is read-only memory at 0x70000000 (of_xip_flash.v), for a program run straight from
+  // the flash. 0: this subsystem is exactly what it was. Set by the OpenFrame wrapper (its OF_HARDEN_XIP).
+  parameter OF_HARDEN_XIP = 0,
+  // 1: a second sensing peripheral beside the first (two more ADC converters,
+  // each on an input pair of its own): block g_adc2nd at the end of this
+  // file. 0: this subsystem as it was before that block existed.
+  parameter ADC2ND     = 0
 ) (
   input  wire                      HCLK,       // Clock
   input  wire                      HRESETn,    // Reset
@@ -34,6 +41,11 @@ module accelerator_subsystem #(
   output wire                      HREADYOUT,
   output wire                      HRESP,
   output wire   [SYS_DATA_W-1:0]   HRDATA,
+
+  // The board's SPI flash, to the wrapper's pad multiplexer (all 0 without OF_HARDEN_XIP):
+  // XIP_DO = {hand-over (the pads are the flash block's), IO0 to the flash, clock, select}; XIP_DI = the flash's IO1
+  output wire   [3:0]              XIP_DO,
+  input  wire                      XIP_DI,
 
   // Data Request Signal to DMAC
   output wire   [1:0]              EXP_DRQ,
@@ -85,9 +97,11 @@ module accelerator_subsystem #(
 `endif 
 
   // SAR ADC analog inputs: analog nets from the chip's analog pads, passed
-  // through untouched to sensor_wrapper -> sar_adc -> the sar_afe macro
-  input  wire                      ADC_VINP,
-  input  wire                      ADC_VINN,
+  // through untouched to sensor_wrapper -> sar_adc -> the ADC macros. Pairs 0
+  // and 1 are the first sensing peripheral's; pairs 2 and 3 the second's
+  // (ADC2ND), one for each of its converters, and unconnected without it.
+  input  wire [3:0]                ADC_VINP,
+  input  wire [3:0]                ADC_VINN,
 
   // Interrupts
   output wire   [IRQ_NUM-1:0]      EXP_IRQ
@@ -105,9 +119,48 @@ module accelerator_subsystem #(
   wire PSEL;
   wire PENABLE;
   wire PSLVERR;
+  // what the APB bridge reads back: the first sensing peripheral's answer
+  // (PRDATA, PREADY, PSLVERR above), or with ADC2ND the answer of whichever
+  // peripheral the address selects (block g_adc2nd)
+  wire [SYS_DATA_W-1:0] apb_prdata;
+  wire apb_pready;
+  wire apb_pslverr;
   wire [3:0] PSTRB;
   wire [2:0] PPROT;
   wire APBACTIVE;
+
+  // The slot's two slaves. Without OF_HARDEN_XIP the bridge to the sensing peripheral is the only one and takes
+  // the slot's signals as they are. With it, address bit 28 selects the flash block (0x70000000 to 0x7FFFFFFF);
+  // the peripheral keeps 0x60000000 to 0x6FFFFFFF, where every program addresses it.
+  wire                  apb_hsel;
+  wire                  apb_hreadyout;
+  wire                  apb_hresp;
+  wire [SYS_DATA_W-1:0] apb_hrdata;
+  generate if (OF_HARDEN_XIP != 0) begin : g_xip
+    wire        xip_hreadyout;
+    wire [31:0] xip_hrdata;
+    wire        xip_en, xip_csb, xip_sck, xip_mosi;
+    reg         dph_xip;            // the data phase on the bus belongs to the flash block
+    always @(posedge HCLK or negedge HRESETn)
+      if (!HRESETn)    dph_xip <= 1'b0;
+      else if (HREADY) dph_xip <= HSEL & HADDR[28] & HTRANS[1];
+    of_xip_flash u_xip_flash (
+      .HCLK(HCLK), .HRESETn(HRESETn),
+      .HSEL(HSEL & HADDR[28]), .HADDR(HADDR[27:0]), .HTRANS1(HTRANS[1]), .HWRITE(HWRITE), .HREADY(HREADY),
+      .HWDATA(HWDATA), .HREADYOUT(xip_hreadyout), .HRDATA(xip_hrdata),
+      .XIP_EN(xip_en), .FLASH_CSB(xip_csb), .FLASH_SCK(xip_sck), .FLASH_MOSI(xip_mosi), .FLASH_MISO(XIP_DI));
+    assign apb_hsel  = HSEL & ~HADDR[28];
+    assign HREADYOUT = dph_xip ? xip_hreadyout : apb_hreadyout;
+    assign HRESP     = dph_xip ? 1'b0          : apb_hresp;
+    assign HRDATA    = dph_xip ? xip_hrdata    : apb_hrdata;
+    assign XIP_DO    = {xip_en, xip_mosi, xip_sck, xip_csb};
+  end else begin : g_no_xip
+    assign apb_hsel  = HSEL;
+    assign HREADYOUT = apb_hreadyout;
+    assign HRESP     = apb_hresp;
+    assign HRDATA    = apb_hrdata;
+    assign XIP_DO    = 4'b0000;
+  end endgenerate
 
   cmsdk_ahb_to_apb  #(
   .ADDRWIDTH(SYS_ADDR_W),
@@ -118,7 +171,7 @@ module accelerator_subsystem #(
   /*input  wire*/.HRESETn(HRESETn), // Reset
   /*input  wire*/.PCLKEN(1),        // APB clock enable signal - If PCLK is same as HCLK, set PCLKEN to 1
 // AHB Input
-  /*input  wire*/.HSEL(HSEL),   // Device select
+  /*input  wire*/.HSEL(apb_hsel),   // Device select
   /*input  wire*/.HADDR(HADDR),            // Address
   /*input  wire*/.HTRANS(HTRANS),          // Transfer control
   /*input  wire*/.HSIZE(HSIZE),            // Transfer size
@@ -127,9 +180,9 @@ module accelerator_subsystem #(
   /*input  wire*/.HREADY(HREADY),      // Transfer phase done
   /*input  wire*/.HWDATA(HWDATA),    // Write data
 // AHB Output:
-  /*output reg*/ .HREADYOUT(HREADYOUT),  // Device ready
-  /*output wire*/.HRESP(HRESP),     // Device response
-  /*output wire*/.HRDATA(HRDATA),    // Read data output
+  /*output reg*/ .HREADYOUT(apb_hreadyout),  // Device ready
+  /*output wire*/.HRESP(apb_hresp),     // Device response
+  /*output wire*/.HRDATA(apb_hrdata),    // Read data output
 
 // APB Output:
   /*output wire*/.PADDR(PADDR),     // APB Address
@@ -141,9 +194,9 @@ module accelerator_subsystem #(
   /*output wire*/.PSEL(PSEL),      // APB Select
   /*output wire*/.APBACTIVE(APBACTIVE), // APB bus is active, for clock gating of APB bus
 // APB Input:
-  /*input  wire*/.PRDATA(PRDATA),    // Read data for each APB slave
-  /*input  wire*/.PREADY(PREADY),    // Ready for each APB slave
-  /*input  wire*/.PSLVERR(PSLVERR));  // Error state for each APB slave
+  /*input  wire*/.PRDATA(apb_prdata),    // Read data for each APB slave
+  /*input  wire*/.PREADY(apb_pready),    // Ready for each APB slave
+  /*input  wire*/.PSLVERR(apb_pslverr));  // Error state for each APB slave
 
 // ---------------------------------------------------------------------------
 // RTC support signals for the sensing peripheral (mirrors agriculture_soc.v):
@@ -217,16 +270,94 @@ adc_apb_wrapper_rev2 #(
    .PSLVERR(PSLVERR),
    // Interrupt: a sample is waiting in the FIFO (or the FIFO is full)
    .IRQ(sensing_irq),
-   // SAR ADC analog inputs
-   .ADC_VINP(ADC_VINP),
-   .ADC_VINN(ADC_VINN)
+   // SAR ADC analog inputs: input pairs 0 and 1
+   .ADC_VINP(ADC_VINP[1:0]),
+   .ADC_VINN(ADC_VINN[1:0])
 );
 
 
 
 // The sensing peripheral's interrupt is EXP_IRQ[0]: interrupt 11 of the processor
-// (EXP0_Handler). The other lines are unused.
-assign EXP_IRQ = {{(IRQ_NUM-1){1'b0}}, sensing_irq};
+// (EXP0_Handler). The other lines are unused (with ADC2ND, EXP_IRQ[1] is the
+// second sensing peripheral's).
+wire sensing2_irq;
+wire [IRQ_NUM+1:0] exp_irq_all = {{IRQ_NUM{1'b0}}, sensing2_irq, sensing_irq};
+assign EXP_IRQ = exp_irq_all[IRQ_NUM-1:0];
+
+// ---------------------------------------------------------------------------
+// The second sensing peripheral (ADC2ND = 1): the first one's logic a second
+// time (module adc_apb_wrapper_2nd, agriculture_soc_main/Wrapper/mk_2nd.py), with
+// two converters, each on an input pair of its own (pairs 2 and 3 of the chip),
+// its own registers, FIFO, state machine, RTC and ADC clock.
+//   Address: the 4 kbyte window at offset 0x1000 of this subsystem's region
+//     (sens_apb_split); its registers are at the first peripheral's offsets
+//     from there. The first peripheral is connected to the bridge as before
+//     and has nothing in that window.
+//   Reset: as the first, except that adc_inst_en (0x11C) resets to 0: neither
+//     converter takes part in anything until a program enables it.
+//   Interrupt: EXP_IRQ[1], off at reset as the first's.
+//   RTC tick: the first peripheral's (clk1hz above); the second's rtc_prescale
+//     register (0x22C) is a plain register with no effect.
+// With ADC2ND = 0 nothing of this exists and the bridge reads the first
+// peripheral directly.
+// ---------------------------------------------------------------------------
+generate
+  if (ADC2ND != 0) begin : g_adc2nd
+    wire                  psel2, penable2, pready2, pslverr2;
+    wire [SYS_DATA_W-1:0] prdata2;
+
+    sens_apb_split #(
+       .ADDR_WIDTH(ACC_ADDR_W),
+       .DATA_WIDTH(SYS_DATA_W)
+    ) u_apb_split (
+       .PSEL(PSEL), .PENABLE(PENABLE), .PADDR(PADDR),
+       .PRDATA(apb_prdata), .PREADY(apb_pready), .PSLVERR(apb_pslverr),
+       .PRDATA_A(PRDATA), .PREADY_A(PREADY), .PSLVERR_A(PSLVERR),
+       .PSEL_B(psel2), .PENABLE_B(penable2),
+       .PRDATA_B(prdata2), .PREADY_B(pready2), .PSLVERR_B(pslverr2)
+    );
+
+    adc_apb_wrapper_2nd #(
+       .ADDR_WIDTH(12),
+       .DATA_WIDTH(SYS_DATA_W),
+       .NUM_ADC_INSTANCES(2),
+       .ADC_INST_EN_RESET(4'b0000),
+       .RTC_PRESCALE_RESET(SENSING_RTC_PRESCALE_RESET)
+    ) sensor2_wrapper (
+       // Clock and Reset
+       .PCLK(HCLK),
+       .CLK1HZ(clk1hz),      // the first peripheral's ~1 Hz RTC tick
+       .RTC_PRESCALE(),      // (so this one's prescale register drives nothing)
+       .PRESETn(HRESETn),
+       .nPOR(nPOR),
+       // Address and Control
+       .PSEL(psel2),
+       .PADDR(PADDR[11:0]),
+       .PENABLE(penable2),
+       .PWRITE(PWRITE),
+       // Data
+       .PWDATA(PWDATA),
+       // Other
+       .APBACTIVE(APBACTIVE),
+       .PPROT(PPROT),
+       .PSTRB(PSTRB),
+       // Handshake
+       .PRDATA(prdata2),
+       .PREADY(pready2),
+       .PSLVERR(pslverr2),
+       // Interrupt
+       .IRQ(sensing2_irq),
+       // SAR ADC analog inputs: input pair 2 for its converter 0, pair 3 for its converter 1
+       .ADC_VINP(ADC_VINP[3:2]),
+       .ADC_VINN(ADC_VINN[3:2])
+    );
+  end else begin : g_adc1st
+    assign apb_prdata   = PRDATA;
+    assign apb_pready   = PREADY;
+    assign apb_pslverr  = PSLVERR;
+    assign sensing2_irq = 1'b0;
+  end
+endgenerate
 // Default DMA REQ
 assign EXP_DRQ = 2'b00;
 

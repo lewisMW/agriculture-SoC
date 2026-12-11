@@ -20,6 +20,9 @@
 //     after the pre-check (unit-only case; built with -DSVA_FSM_UNIT)
 //   - FSM-5: after a timeout of a slow ADC that is still converting, the next
 //     trigger stores a fresh sample, never the old conversion's result
+//   - FSM-6: the same when the timed-out conversion completes just before the
+//     timeout state, so that the synchronised valid rises as the FSM returns
+//     to IDLE (FSM-STALE-2)
 //
 // Standalone (uses dummy_adc, no ARM IP).  Run: make -C FSM seq
 // -----------------------------------------------------------------------------
@@ -369,6 +372,89 @@ module wrapper_control_seq_tb;
             run_episode(4 * TMO);
             check_true(wr_count == w0 + 1 && err_adc_timeout === 1'b0,
                        "FSM-5 recovered ADC: next trigger writes, flag cleared");
+        end
+
+        // ── FSM-6: FSM-STALE-2, valid rising right after the timeout state ───
+        // The conversion that timed out completes on the ADC clock edge just
+        // before S_ERR_TIMEOUT. adc_en was still high at that edge, so the ADC
+        // went straight on into a conversion nobody asked for, and the wrapper's
+        // two-flop synchroniser shows valid rising in the first IDLE cycle,
+        // one cycle after S_ERR_TIMEOUT cleared adc_quiet. That rise must not
+        // set adc_quiet again: the next trigger would take the unrequested
+        // conversion's low valid as its own start and store a sample taken
+        // before the trigger. adc_valid is driven by hand here, with the
+        // waveform the synchroniser gives in that case.
+        begin : fsm6
+            integer w0, k;
+            reg seen_done_early;
+            @(posedge clk); #1;
+            wait_idle(100);
+            v_force = 1'b1; v_val = 1'b0;
+            repeat (2) @(posedge clk); #1;
+            v_val = 1'b1; repeat (2) @(posedge clk); #1;   // a conversion completes: ADC quiet
+            v_val = 1'b0;
+            check_true(uut.adc_quiet === 1'b1, "FSM-6 precondition: ADC quiet");
+            w0 = wr_count;
+            pulse_trig;
+            wait_state(S_WAIT_DONE, 10);                   // conversion started (valid low)
+            wait_state(S_ERR_TIMEOUT, TMO + 5);            // not complete when the budget ends
+            @(posedge clk); #1;                            // back in IDLE ...
+            v_val = 1'b1;                                  // ... as the synchronised valid rises
+            check_true(uut.state === S_IDLE && err_adc_timeout === 1'b1 && uut.adc_quiet === 1'b0,
+                       "FSM-6 timeout: IDLE, flag set, adc_quiet low");
+            @(posedge clk); #1;                            // the FSM has seen the rise
+            check_true(uut.adc_quiet === 1'b0,
+                       "FSM-6 valid rise right after the timeout leaves adc_quiet low");
+            repeat (4) @(posedge clk); #1;
+            v_val = 1'b0;                                  // the unrequested conversion is running
+            repeat (3) @(posedge clk); #1;
+            check_true(uut.adc_quiet === 1'b0, "FSM-6 adc_quiet stays low while the unrequested conversion runs");
+            pulse_trig;                                    // a trigger while it runs
+            seen_done_early = 1'b0;
+            for (k = 0; k < 8; k = k + 1) begin
+                @(posedge clk); #1;
+                if (uut.state == S_WAIT_DONE) seen_done_early = 1'b1;
+            end
+            check_true(!seen_done_early && uut.state === S_WAIT_START,
+                       "FSM-6 unrequested conversion's low valid not taken as start");
+            v_val = 1'b1; repeat (3) @(posedge clk); #1;   // the unrequested conversion finishes
+            check_true(uut.state === S_WAIT_START && wr_count == w0,
+                       "FSM-6 unrequested conversion's completion not stored");
+            v_val = 1'b0; repeat (2) @(posedge clk); #1;   // this trigger's conversion starts
+            check_true(uut.state === S_WAIT_DONE, "FSM-6 this trigger's own start is seen");
+            v_val = 1'b1;
+            wait_idle(20);
+            check_true(wr_count == w0 + 1 && err_adc_timeout === 1'b0,
+                       "FSM-6 one fresh sample written, flag cleared");
+            // The neighbouring case must keep working: a completion one ADC
+            // clock later finds adc_en low, the ADC goes idle, and its valid
+            // rises one cycle later than above. That rise does set adc_quiet,
+            // and the next trigger needs one conversion only.
+            @(posedge clk); #1;
+            wait_idle(100);
+            v_val = 1'b0; repeat (2) @(posedge clk); #1;
+            v_val = 1'b1; repeat (2) @(posedge clk); #1;   // ADC quiet again
+            v_val = 1'b0;
+            check_true(uut.adc_quiet === 1'b1, "FSM-6 precondition (later completion): ADC quiet");
+            w0 = wr_count;
+            pulse_trig;
+            wait_state(S_WAIT_DONE, 10);
+            wait_state(S_ERR_TIMEOUT, TMO + 5);
+            repeat (2) @(posedge clk); #1;                 // second IDLE cycle
+            v_val = 1'b1;                                  // valid rises one cycle later
+            @(posedge clk); #1;
+            check_true(uut.state === S_IDLE && uut.adc_quiet === 1'b1,
+                       "FSM-6 valid rising one cycle later sets adc_quiet (ADC idle)");
+            pulse_trig;
+            wait_state(S_WAIT_START, 10);
+            check_true(wr_count == w0, "FSM-6 later completion: nothing stored for the timed-out trigger");
+            v_val = 1'b0; repeat (2) @(posedge clk); #1;   // the new conversion starts
+            check_true(uut.state === S_WAIT_DONE, "FSM-6 later completion: next trigger's start is seen at once");
+            v_val = 1'b1;
+            wait_idle(20);
+            check_true(wr_count == w0 + 1 && err_adc_timeout === 1'b0,
+                       "FSM-6 later completion: one sample written, flag cleared");
+            v_force = 1'b0;
         end
 
         // ── FSM-4: fifo_full rising after the pre-check (unit-only case) ─────

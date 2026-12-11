@@ -14,9 +14,11 @@ a point is covered when any instance in any merged run executed it.
           file:line:column:kind.
   toggle  printed for information only (not gated).
 
-Only these files are gated (anything else in the build is ignored):
-  adc_apb_wrapper_rev2.v  rtc_control_2.v  wrapper_control_2.v
-  fifo_apb_adc.v  sar_adc.v  sarlogic/functional/verilog.v
+Only these files are gated (anything else in the build is ignored), for the
+configuration in SENS_CFG (as ../sens_rtl.mk; the makefile passes it):
+  present (default)  adc_apb_wrapper_rev1.v  rtc_control_2.v  wrapper_control.v
+  ref2026            adc_apb_wrapper_rev2.v  rtc_control_2.v  wrapper_control_2.v
+  both               fifo_apb_adc.v  sar_adc.v  sarlogic/functional/verilog.v
 `ifdef SENSING_DEBUG / SENSING_CHECK blocks are never compiled in these builds,
 so they produce no points.
 
@@ -34,11 +36,21 @@ from holes import parse, load_waivers  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# gated file -> short name used in reports and waivers
-FILES = OrderedDict([
-    ("Wrapper/adc_apb_wrapper_rev2.v", "adc_apb_wrapper_rev2.v"),
-    ("RTC/rtc_control_2.v", "rtc_control_2.v"),
-    ("FSM/wrapper_control_2.v", "wrapper_control_2.v"),
+# gated file -> short name used in reports and waivers. The wrapper and the
+# state machine: the files of the configuration built (both files of a pair
+# declare the same module, a build reads one of them).
+CFG = os.environ.get("SENS_CFG", "present")
+if CFG == "ref2026":
+    GEN = [("Wrapper/adc_apb_wrapper_rev2.v", "adc_apb_wrapper_rev2.v"),
+           ("RTC/rtc_control_2.v", "rtc_control_2.v"),
+           ("FSM/wrapper_control_2.v", "wrapper_control_2.v")]
+elif CFG == "present":
+    GEN = [("Wrapper/adc_apb_wrapper_rev1.v", "adc_apb_wrapper_rev1.v"),
+           ("RTC/rtc_control_2.v", "rtc_control_2.v"),
+           ("FSM/wrapper_control.v", "wrapper_control.v")]
+else:
+    sys.exit("code_holes.py: SENS_CFG must be present or ref2026, not %s" % CFG)
+FILES = OrderedDict(GEN + [
     ("FIFO/fifo_apb_adc.v", "fifo_apb_adc.v"),
     ("ADC/sar_adc.v", "sar_adc.v"),
     ("sarlogic/functional/verilog.v", "sarlogic.v"),

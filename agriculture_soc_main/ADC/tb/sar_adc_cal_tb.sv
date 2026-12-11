@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 // =============================================================================
 // sar_adc_cal_tb.sv -- closure bench for the SAR ADC digital (sar_adc +
-// sarlogic) with the behavioural sar_afe model:
+// sarlogic) with the behavioural model of the macros on the core
+// (ADC/sim/sar_macro_model.v, instance 0 = sar_macro):
 // tests ADC-1 .. ADC-5 (ADC-5 = this bench rebuilt with -GCLK_DIV=1/2/8).
 //
 //   ADC-1  DC inputs for codes 0x00 0x01 0x7F 0x80 0xFE 0xFF, walking-one and
@@ -10,10 +11,13 @@
 //   ADC-2  Calibration against comparator offsets 0, +-10, +-40, +-75, +-120 mV
 //          (inside the trim range of +-155 mV) and +-200 mV (outside it):
 //          1 + 40 + 1 sar_clk, returns 0x00, trim bits follow the 7-sample
-//          majority votes, and - the point of a calibration - the trim it ends
+//          majority votes (a trial bit is kept when the comparator read 1 in
+//          most of them), and - the point of a calibration - the trim it ends
 //          on cancels the offset. Then ADC-2b drives the comparator decisions
-//          directly (sar_afe mode 3) to check the vote/trim logic bit by bit,
-//          including the 4:3 and 3:4 majority boundaries.
+//          directly (the model's mode 3) to check the vote/trim logic bit by bit,
+//          including the 4:3 and 3:4 majority boundaries. ADC-2c repeats the
+//          calibration against the macro's own trim characteristic (unit
+//          weights 8:4:2:1:1, about +-35 mV), which the model does not have.
 //   ADC-3  cal toggled at every clock of a running conversion / calibration;
 //          en dropped at every clock of a conversion and of a calibration.
 //   ADC-4  rstn asserted in each of the six states (incl. mid-calibration),
@@ -22,10 +26,13 @@
 //   x when sampled, every clkc pulse half a sar_clk wide and only while
 //   en_co_clk is 1, result changes only on the clock edge that leaves sDone.
 //
-// Checks that fail because sarlogic (analog-owned RTL, not edited here) does
-// something its own purpose says it should not are printed as
+// A check that fails because sarlogic does something its own purpose says it
+// should not, and that waits on its owner, is made with bugcheck() and printed
+// as
 //   FAIL [SUSPECTED RTL BUG <id>] ...
-// and counted in the summary; they are not weakened.
+// with the id listed in verif/cov/open_bugs.txt. None is open at present:
+// ADC-CAL (calibration direction) and ADC-CLKC (clkc through a reset) are
+// fixed in sarlogic and their checks are ordinary checks.
 //
 // Run:  make -C agriculture_soc_main/ADC cal      (and `make div` for ADC-5)
 // Ends with "=== SAR_ADC_CAL[divN]: N PASSED, M FAILED (...) ===".
@@ -46,8 +53,17 @@ module sar_adc_cal_tb;
 
     sar_adc #(.CLK_DIV(CLK_DIV)) dut (
         .clk(clk), .rstn(rstn), .en(en), .cal(cal),
+        // 0: the CLK_DIV parameter, no longer sampling phase. Left open, these
+        // read 0 in Verilator but z in an IEEE simulator (Xcelium): the divider
+        // then never toggles and every run timed out.
+        .clk_div(8'd0), .sample_div(8'd0),
+        .inst_en(1'b1), .inst_rst(1'b0),   // one instance
+        // no trim override: sarlogic's codes reach the macro (inputs: left
+        // open they would be z in Xcelium, and the trims X)
+        .trim_ovr_en(1'b0), .trima_ovr(5'd0), .trimb_ovr(5'd0),
+        .mac_trima(), .mac_trimb(),
         .valid(valid), .result(result),
-        .vinp(1'b0), .vinn(1'b0)      // the behavioural macro makes its own input
+        .vinp(2'b00), .vinn(2'b00)      // the behavioural macro makes its own input
     );
 
     wire [2:0] st = dut.u_logic.state;
@@ -66,13 +82,23 @@ module sar_adc_cal_tb;
         end
     endfunction
 
-    // Ideal code for vinp - vinn = vd with trims ta/tb (see sar_afe_model.v):
+    // Ideal code for vinp - vinn = vd with sarlogic's trims ta/tb (see
+    // sar_macro_model.v; sar_adc crosses them at the macro, so in sarlogic's
+    // terms raising trima lowers the vinp side, as with the old macro):
     // the largest code below x, clamped to 0..255.
+    // the threshold shift code c gives its side of the macro, in the model's
+    // trim law (the core's, ceil(c/2) units, by default; or linear)
+    function automatic real vtr(input int c);
+        return (dut.u_afe.trim_law == 1) ? ((c + 1) / 2) * dut.u_afe.vtrim_unit : c * dut.u_afe.vtrim_lsb;
+    endfunction
+    function automatic real trim_step();      // one step of the calibration
+        return (dut.u_afe.trim_law == 1) ? 2.0 * dut.u_afe.vtrim_unit : 2.0 * dut.u_afe.vtrim_lsb;
+    endfunction
     function automatic int exp_code(input real vd, input int ta, input int tb);
         real x;
         int  d;
         x = 128.0 + 128.0 * (1.0 + dut.u_afe.cpar)
-                  * (vd + dut.u_afe.vos - (ta - tb) * dut.u_afe.vtrim_lsb) / dut.u_afe.vref_v;
+                  * (vd + dut.u_afe.vos - (vtr(ta) - vtr(tb))) / dut.u_afe.vref_v;
         if (x <= 0.0)       d = 0;
         else if (x > 255.0) d = 255;
         else begin
@@ -86,7 +112,7 @@ module sar_adc_cal_tb;
     function automatic real vd_for_code(input real x);
         int ta, tb;
         ta = dut.trima; tb = dut.trimb;
-        return (x - 128.0) * dut.u_afe.vref_v / 128.0 - dut.u_afe.vos + (ta - tb) * dut.u_afe.vtrim_lsb;
+        return (x - 128.0) * dut.u_afe.vref_v / 128.0 - dut.u_afe.vos + (vtr(ta) - vtr(tb));
     endfunction
 
     // ----------------------------------------------------------- monitors
@@ -108,9 +134,10 @@ module sar_adc_cal_tb;
         end
         if (st == S_DONE) t_done_edge = $realtime;
     end
-    // A clkc pulse that is high when rstn falls is the ADC-CLKC defect (checked
-    // by the ADC-4 bugcheck): it stays high until sar_clk next moves after the
-    // release. Such a pulse is counted separately and not width-checked; every
+    // A clkc pulse that is high when rstn falls must end there (en_co_clk is
+    // cleared; checked in ADC-4), so it is short and not width-checked. One
+    // that lasts until sar_clk next moves after the release is the old
+    // ADC-CLKC defect and is counted in n_clkc_rst, which must stay 0. Every
     // other pulse must be exactly half a sar_clk period.
     bit clkc_spans_rst = 1'b0;
     int n_clkc_rst = 0;
@@ -136,8 +163,11 @@ module sar_adc_cal_tb;
     always @(negedge valid) t_valid_w = $realtime - t_valid_rise;
 
     // Reference model of the calibration vote, from the comparator samples
-    // sarlogic sees: a trial bit is kept when the comparator read 0 in the
-    // majority of its 7 samples (verilog.v:126-127, as written).
+    // sarlogic sees: a trial bit is kept when the comparator read 1 in the
+    // majority of its 7 samples (the vinp side still wins with the bit set,
+    // and raising sarlogic's trima lowers that side: see sar_macro_model.v,
+    // sar_adc's crossing of the trims at the macro, and sarlogic's
+    // sCal state).
     int   ref_zeros = 0, ref_ones = 0, n_cal_comp0 = 0, n_cal_comp1 = 0;
     logic [4:0] ref_trim = 5'd0, ref_mask = 5'd0;
     always @(posedge dut.sar_clk) if (rstn) begin
@@ -145,7 +175,7 @@ module sar_adc_cal_tb;
             ref_trim = 5'd0; ref_mask = 5'b10000; ref_zeros = 0; ref_ones = 0;
         end else if (st == S_CAL) begin
             if (dut.u_logic.cal_itt == 4'd7) begin
-                if (ref_zeros > ref_ones) ref_trim = ref_trim | ref_mask;
+                if (ref_ones > ref_zeros) ref_trim = ref_trim | ref_mask;
                 ref_mask = ref_mask >> 1; ref_zeros = 0; ref_ones = 0;
             end else if (dut.comp === 1'b1) begin ref_ones++;  n_cal_comp1++; end
             else                            begin ref_zeros++; n_cal_comp0++; end
@@ -297,12 +327,13 @@ module sar_adc_cal_tb;
 
     // ------------------------------------------------------------- ADC-2
     // Trim a correct calibration would end on: the largest trima for which
-    // the vinp side still wins, i.e. vos - (2*t - 31)*lsb > 0, clamped.
+    // the vinp side still wins, vos - (vt(t) - vt(31 - t)) > 0 (linear law:
+    // vos - (2*t - 31)*lsb > 0), clamped. The shift falls with t in both laws.
     function automatic int ideal_trim(input real vos);
         int t;
         t = 0;
         for (int k = 0; k <= 31; k++)
-            if (vos - (2 * k - 31) * dut.u_afe.vtrim_lsb > 0.0) t = k;
+            if (vos - (vtr(k) - vtr(31 - k)) > 0.0) t = k;
         return t;
     endfunction
 
@@ -335,17 +366,20 @@ module sar_adc_cal_tb;
         check(t_act == 0 || t_act == 31 || in_range,
               $sformatf("ADC-2 vos %.0f mV: out-of-range offset ends on a rail (no wrap)", vos * 1e3));
         // What calibration is for: the trim cancels the comparator offset.
-        resid = vos - (2 * t_act - 31) * dut.u_afe.vtrim_lsb;
-        bugcheck(t_act == t_id, "ADC-CAL",
-                 $sformatf("ADC-2 vos %.0f mV: final trim %0d = trim predicted from VTRIM_LSB %0d (offset left %.0f mV)",
-                           vos * 1e3, t_act, t_id, resid * 1e3));
+        resid = vos - (vtr(t_act) - vtr(31 - t_act));
+        check(t_act == t_id,
+              $sformatf("ADC-2 vos %.0f mV: final trim %0d = trim predicted from the model's trim law %0d (offset left %.0f mV)",
+                        vos * 1e3, t_act, t_id, resid * 1e3));
+        if (in_range)
+            check(resid > -1.0e-9 && resid <= trim_step() + 1.0e-9,
+                  $sformatf("ADC-2 vos %.0f mV: offset left after calibration is within one trim step (%.1f mV)", vos * 1e3, resid * 1e3));
         conv_single(code1, dur);
         ta = dut.trima; tb = dut.trimb;
         e1 = exp_code(0.0, ta, tb);
         check(code1 == e1, $sformatf("ADC-2 vos %.0f mV: the next conversion uses the new trim (0x%02h, model 0x%02h)", vos * 1e3, code1, e1));
         if (in_range)
-            bugcheck(code1 >= 8'd126 && code1 <= 8'd129, "ADC-CAL",
-                     $sformatf("ADC-2 vos %.0f mV: after calibration a 0 V input reads within 1 LSB of mid-scale (0x%02h)", vos * 1e3, code1));
+            check(code1 >= 8'd126 && code1 <= 8'd129,
+                  $sformatf("ADC-2 vos %.0f mV: after calibration a 0 V input reads within 1 LSB of mid-scale (0x%02h)", vos * 1e3, code1));
         cal_run(code, dur);                     // calibration after a calibration
         check(code == 8'h00 && dur == 42.0 * TSAR, $sformatf("ADC-2 vos %.0f mV: repeated calibration", vos * 1e3));
         cal = 1'b1; start_hold();               // back to back: en held through sDone
@@ -363,7 +397,7 @@ module sar_adc_cal_tb;
         bit [6:0]   s [5];
         s = '{s0, s1, s2, s3, s4};
         expt = 0;
-        foreach (s[i]) if ($countones(~s[i]) > $countones(s[i])) expt |= (16 >> i);   // majority of 0s keeps the bit
+        foreach (s[i]) if ($countones(s[i]) > $countones(~s[i])) expt |= (16 >> i);   // majority of 1s keeps the bit
         script = s; script_on = 1'b1;
         dut.u_afe.mode = 3; dut.u_afe.vext_p = 0.9; dut.u_afe.vext_n = 0.9;
         cal_run(code, dur);
@@ -377,11 +411,112 @@ module sar_adc_cal_tb;
         check(code1 == e1, $sformatf("ADC-2b %s: conversion with trim %0d reads the ideal code for that trim", nm, expt));
     endtask
 
+    // ------------------------------------------------------------ ADC-2c
+    // The macro's trim is not the model's (5 mV per code, binary). Each of its
+    // two arrays switches unit capacitors weighted 8:4:2:1:1 (trim bits 4..0:
+    // bits 1 and 0 are one unit each) onto one side of the comparator, and a
+    // unit moves the threshold less as more are switched in. Measured on the
+    // layout-extracted comparator (typical corner), the threshold on
+    // vinp - vinn is -1.83 mV with both arrays off and moves by
+    //     units on trima    1      2      4       8       16
+    //     shift (mV)      +2.84  +6.02  +11.74  +21.44  +35.84
+    //     units on trimb    1      2      4       8       16
+    //     shift (mV)      -2.80  -5.90  -11.52  -20.74  -34.92
+    // ADC-2c runs the calibration against that threshold (straight lines
+    // between the measured points): the model's own trim is switched off
+    // (vtrim_lsb = vtrim_unit = 0) and, at every sar_clk of sCal, the bench moves the
+    // model's input (mode 3) by the threshold of the trim code sarlogic drives.
+    localparam real TRIM_U  [6] = '{0.0, 1.0, 2.0, 4.0, 8.0, 16.0};
+    localparam real TRIM_DA [6] = '{0.0, 2.84e-3, 6.02e-3, 11.74e-3, 21.44e-3, 35.84e-3};
+    localparam real TRIM_DB [6] = '{0.0, 2.80e-3, 5.90e-3, 11.52e-3, 20.74e-3, 34.92e-3};
+    function automatic int trim_units(input logic [4:0] t);
+        return 8 * t[4] + 4 * t[3] + 2 * t[2] + t[1] + t[0];
+    endfunction
+    function automatic real trim_shift(input int u, input bit side_b);
+        real y, y0, y1;
+        y = 0.0;
+        for (int i = 1; i < 6; i++)
+            if (u >= TRIM_U[i-1] && u <= TRIM_U[i]) begin
+                y0 = side_b ? TRIM_DB[i-1] : TRIM_DA[i-1];
+                y1 = side_b ? TRIM_DB[i]   : TRIM_DA[i];
+                y  = y0 + (y1 - y0) * (u - TRIM_U[i-1]) / (TRIM_U[i] - TRIM_U[i-1]);
+            end
+        return y;
+    endfunction
+    // Threshold with ua units on trima and ub on trimb (sarlogic: ub = 16 - ua).
+    function automatic real macro_vth(input int ua, input int ub);
+        return -1.83e-3 + trim_shift(ua, 1'b0) - trim_shift(ub, 1'b1);
+    endfunction
+
+    bit  macro_on = 1'b0;
+    real macro_vd = 0.0;            // vinp - vinn at the pins plus the comparator's own offset
+    always @(posedge dut.sar_clk) if (rstn && macro_on) begin
+        real d;
+        #1;
+        d = macro_vd - macro_vth(trim_units(dut.trima), trim_units(dut.trimb));
+        dut.u_afe.vext_p = 0.9 + 0.5 * d;
+        dut.u_afe.vext_n = 0.9 - 0.5 * d;
+    end
+
+    task automatic adc2c_one(input real vd, input bit in_range);
+        logic [7:0] code;
+        logic [4:0] t;
+        real        dur, resid, step;
+        int         u_act, u_id;
+        do_reset();
+        dut.u_afe.mode = 3; dut.u_afe.vos = 0.0;
+        dut.u_afe.vext_p = 0.9; dut.u_afe.vext_n = 0.9;
+        macro_vd = vd; macro_on = 1'b1;
+        cal_run(code, dur);
+        macro_on = 1'b0;
+        t     = dut.u_logic.trim_val;
+        u_act = trim_units(t);
+        u_id  = 0;                  // the most units on trima for which the vinp side still wins
+        for (int u = 0; u <= 16; u++) if (vd > macro_vth(u, 16 - u)) u_id = u;
+        resid = vd - macro_vth(u_act, 16 - u_act);
+        step  = (u_act < 16) ? macro_vth(u_act + 1, 15 - u_act) - macro_vth(u_act, 16 - u_act) : 0.0;
+        $display("    %4.0f mV: trim %2d (%2d units on trima, %2d on trimb), %6.2f mV left", vd * 1e3, t, u_act, 16 - u_act, resid * 1e3);
+        check(code == 8'h00 && dur == 42.0 * TSAR && t == ref_trim,
+              $sformatf("ADC-2c %.0f mV: calibration completes, trim bits follow the votes", vd * 1e3));
+        check(u_act == u_id,
+              $sformatf("ADC-2c %.0f mV: trim %0d switches %0d units to trima, the most for which the vinp side still wins (%0d)",
+                        vd * 1e3, t, u_act, u_id));
+        if (in_range)
+            check(resid > 0.0 && resid <= step,
+                  $sformatf("ADC-2c %.0f mV: %.2f mV left, within one trim step (%.2f mV)", vd * 1e3, resid * 1e3, step * 1e3));
+        else
+            check(t == 5'd0 || t == 5'd31, $sformatf("ADC-2c %.0f mV: outside the trim range, ends on a rail (trim %0d)", vd * 1e3, t));
+    endtask
+
+    task automatic adc2c_macro_trim();
+        real vd_in [10] = '{-0.033, -0.020, -0.010, -0.003, 0.0, 0.003, 0.010, 0.020, 0.030, 0.033};
+        real lsb, unit;
+        $display("--- ADC-2c calibration against the macro's trim (%.1f .. %.1f mV, unit weights 8:4:2:1:1) ---",
+                 macro_vth(0, 16) * 1e3, macro_vth(16, 0) * 1e3);
+        lsb = dut.u_afe.vtrim_lsb; unit = dut.u_afe.vtrim_unit;
+        dut.u_afe.vtrim_lsb = 0.0; dut.u_afe.vtrim_unit = 0.0;   // the model's own trim off, in either law
+        foreach (vd_in[i]) adc2c_one(vd_in[i], 1'b1);
+        adc2c_one(-0.060, 1'b0);
+        adc2c_one( 0.060, 1'b0);
+        dut.u_afe.vtrim_lsb = lsb; dut.u_afe.vtrim_unit = unit;
+        dut.u_afe.vext_p = 0.9; dut.u_afe.vext_n = 0.9;
+        do_reset();
+    endtask
+
     task automatic adc2_cal();
-        real vos_in [9]  = '{0.0, 0.010, -0.010, 0.040, -0.040, 0.075, -0.075, 0.120, -0.120};
-        real vos_out [2] = '{0.200, -0.200};
-        int  c0, c1;
-        $display("--- ADC-2 calibration vs comparator offset ---");
+        // offsets inside and outside the trim range: the core's law (the
+        // model's default) spans +/-16 units, about +/-34 mV at 2.1 mV a unit;
+        // the linear law +/-155 mV
+        real vos_in [9], vos_out [3];
+        int  n_in, n_out, c0, c1;
+        if (dut.u_afe.trim_law == 1) begin
+            vos_in  = '{0.0, 0.010, -0.010, 0.020, -0.020, 0.030, -0.030, 0.0315, -0.0315};
+            vos_out = '{0.040, -0.040, 0.120};
+        end else begin
+            vos_in  = '{0.0, 0.010, -0.010, 0.040, -0.040, 0.075, -0.075, 0.120, -0.120};
+            vos_out = '{0.200, -0.200, 0.200};
+        end
+        $display("--- ADC-2 calibration vs comparator offset (trim law %0d) ---", dut.u_afe.trim_law);
         c0 = n_cal_comp0; c1 = n_cal_comp1;
         foreach (vos_in[i])  adc2_one(vos_in[i], 1'b1);
         foreach (vos_out[i]) adc2_one(vos_out[i], 1'b0);
@@ -391,19 +526,20 @@ module sar_adc_cal_tb;
         dut.u_afe.vos = 0.0;
         do_reset();
         $display("--- ADC-2b scripted comparator decisions ---");
-        adc2_directed(7'h00, 7'h7F, 7'h7F, 7'h7F, 7'h7F, "10000");
-        adc2_directed(7'h7F, 7'h7F, 7'h00, 7'h7F, 7'h00, "00101");
-        adc2_directed(7'h00, 7'h7F, 7'h00, 7'h7F, 7'h00, "10101");
-        adc2_directed(7'h7F, 7'h00, 7'h7F, 7'h00, 7'h7F, "01010");
-        adc2_directed(7'h00, 7'h00, 7'h00, 7'h00, 7'h7F, "11110");
-        adc2_directed(7'h7F, 7'h7F, 7'h7F, 7'h7F, 7'h00, "00001");
-        adc2_directed(7'h00, 7'h00, 7'h00, 7'h00, 7'h00, "11111");
-        adc2_directed(7'h7F, 7'h7F, 7'h7F, 7'h7F, 7'h7F, "00000");
-        // majority boundaries: four 0s of seven keeps, three drops, any order
+        adc2_directed(7'h7F, 7'h00, 7'h00, 7'h00, 7'h00, "10000");
+        adc2_directed(7'h00, 7'h00, 7'h7F, 7'h00, 7'h7F, "00101");
+        adc2_directed(7'h7F, 7'h00, 7'h7F, 7'h00, 7'h7F, "10101");
+        adc2_directed(7'h00, 7'h7F, 7'h00, 7'h7F, 7'h00, "01010");
+        adc2_directed(7'h7F, 7'h7F, 7'h7F, 7'h7F, 7'h00, "11110");
+        adc2_directed(7'h00, 7'h00, 7'h00, 7'h00, 7'h7F, "00001");
+        adc2_directed(7'h7F, 7'h7F, 7'h7F, 7'h7F, 7'h7F, "11111");
+        adc2_directed(7'h00, 7'h00, 7'h00, 7'h00, 7'h00, "00000");
+        // majority boundaries: four 1s of seven keeps, three drops, any order
         adc2_directed(7'b0000111, 7'b1110000, 7'b0101010, 7'b1010101, 7'b0001111, "4:3 / 3:4 votes a");
         adc2_directed(7'b0001111, 7'b0000111, 7'b1010101, 7'b0101010, 7'b1110000, "4:3 / 3:4 votes b");
         adc2_directed(7'b1000000, 7'b0111111, 7'b0000001, 7'b1111110, 7'b0010000, "6:1 / 1:6 votes");
         do_reset();
+        adc2c_macro_trim();
     endtask
 
     // ------------------------------------------------------------- ADC-3
@@ -511,10 +647,10 @@ module sar_adc_cal_tb;
         #1;
         check(valid === 1'b0 && result == 8'h00 && st == S_INIT && dut.sar_clk === 1'b0,
               {nm, ": reset drives valid 0, result 0, state sInit, sar_clk low"});
-        // en_co_clk is 0 in reset, so the comparator clock must be low. In
-        // the low half of sar_clk it is not: sarlogic's `always @(clk)` block
-        // (verilog.v:63-65) does not re-evaluate when only en_co_clk changes.
-        if (lowph) bugcheck(dut.clkc === 1'b0, "ADC-CLKC", {nm, ": clkc low in reset (en_co_clk is 0)"});
+        // en_co_clk is 0 in reset, so the comparator clock must be low, also
+        // when the reset arrives in the low half of sar_clk (clkc high): clkc
+        // has to follow en_co_clk without waiting for a clock edge.
+        if (lowph) check(dut.clkc === 1'b0, {nm, ": clkc low in reset (en_co_clk is 0)"});
         else       check(dut.clkc === 1'b0, {nm, ": clkc low in reset"});
         en = 1'b0; cal = 1'b0;
         repeat (2) @(posedge clk);
@@ -565,7 +701,8 @@ module sar_adc_cal_tb;
         adc4_resets();
         adc1_codes();                 // codes again after everything above
 
-        $display("--- monitors: clkc pulses %0d (+%0d spanning a reset, ADC-CLKC), comp samples %0d ---", n_clkc, n_clkc_rst, n_comp_used);
+        $display("--- monitors: clkc pulses %0d, comp samples %0d ---", n_clkc, n_comp_used);
+        check(n_clkc_rst == 0,   $sformatf("no clkc pulse outlasts a reset (%0d did)", n_clkc_rst));
         check(n_ctl_bad == 0,    $sformatf("ctlp == ~ctln at every clock edge (%0d bad)", n_ctl_bad));
         check(n_trim_bad == 0,   $sformatf("trima == ~trimb at every clock edge (%0d bad)", n_trim_bad));
         check(n_calcnt_bad == 0, "cal_count stays within 0..14");

@@ -171,15 +171,17 @@ placed (`masters.txt` records the GDS each master comes from):
 | `sky130_ef_io__analog_*` | `sky130_ef_io__analog.gds` + `sky130_fd_io.gds` |
 | `sky130_fd_io__*` | `sky130_fd_io.gds` |
 | `sky130_sram_8kbyte_1rw_32x2048_8` | the SRAM macro GDS |
-| `sar_afe`, `sar_afe_r`, `sar_afe_b` | `ASIC_ours/macros/sar_afe/<cell>.gds`, only when placed |
+| the ADC macros: `sar_macro`, `sar_macro_hv` and their mirrored `_r` variants; the earlier `sar_afe`, `sar_afe_r`, `sar_afe_b` | `ASIC_ours/macros/<dir>/<cell>.gds`, only when placed |
 
 - **Why `sky130_fd_io.gds` comes along:** the `sky130_ef_io` pads instantiate
   `sky130_fd_io__*` cells (`top_gpiov2`, `overlay_*`, `top_power_*`…) that are
   defined only there.
 - **Unknown masters:** a master with no known GDS stops the script. Pass it
   with `EXTRA_GDS` (or the whole list with `MERGE_GDS`).
-- **Name clashes:** there are none among these libraries. `sar_afe` prefixes
-  its subcells with `sar_afe__`.
+- **Name clashes:** there are none among these libraries. Every ADC macro
+  prefixes its subcells with `<cell>__` (`sar_macro__cdac_8b`,
+  `sar_macro_hv__cdac_8b`, ...), so macros of several kinds on one chip share no
+  cell name although they are built from the same team cells.
 - **Units:** all merge files are 1000 DBU/µm, and so is the output
   (`-unit 1000`).
 
@@ -562,9 +564,23 @@ listed in `src/verilog_scan.txt`:
   - `diode_2` gets the diode the layout has (the PDK CDL leaves it out), with the
     deck's property names and units (`a` in µm², `p` in µm).
 - `blackbox.cdl`: a pin-only subcircuit for each black box. Pins come from the
-  LEF, except `sar_afe*`: its GDS pin text is `ctln<0>`, so the stub keeps the
-  macro CDL's `<>` names under `*.BUSDELIMITER <`.
-- With `--full sar_afe`: the macro's own CDL (`macros/sar_afe/sar_afe.cdl`).
+  LEF, except the ADC macros (`sar_macro*`, `sar_afe*`): their GDS pin text is
+  `ctln<0>`, so the stub keeps each macro CDL's `<>` names under
+  `*.BUSDELIMITER <`.
+- With `--full adc` (or its older name `--full sar_afe`): each placed ADC
+  macro's own CDL (`macros/<dir>/<cell>.cdl`), and each one's trim unit cap
+  `<cell>__sarcta__C0` black-boxed as in the macro's own LVS. Two macros
+  compared at transistor level need their `vssa` joined in metal: the substrate
+  is one region, and with the grounds apart Pegasus reports a stamping conflict
+  (`analog/cadence/pv/README.md`, last section). The same holds between the
+  macros' ground and the chip's `vssd1`, whose standard-cell taps sit in the same
+  substrate: with both stamping it, every macro cell shows its devices' bulk as an
+  extra pin (the OpenFrame chip with one `sar_afe`, 10 Nov, and the trial build
+  on the new macros, 8 Dec). The OpenFrame `run_lvs.sh` therefore runs `--full adc`
+  on an LVS-only copy of the GDS with the substrate-isolation marker (areaid.st,
+  81/53) over each macro (`../../openframe/signoff/lvs_isolate_macros.py`): MATCH
+  on the 8 Dec trial build. A direct `run_chip_lvs.sh --full adc` call on a chip
+  GDS with two grounds needs the same copy.
 
 ### Chip options added to the deck
 
@@ -583,8 +599,8 @@ listed in `src/verilog_scan.txt`:
 
 ### Black boxes
 
-By default, every IO cell in the netlist, the OpenRAM SRAM and `sar_afe*` are
-compared as black boxes (`--bb-default`). The default type is
+By default, every IO cell in the netlist, the OpenRAM SRAM and the ADC macros
+(`sar_macro*`, `sar_afe*`) are compared as black boxes (`--bb-default`). The default type is
 `lvs_black_box -black` with `lvs_black_box_port_depth -all`: the cell's
 contents are not extracted, and a port is the pin shape under the cell's own
 pin text. Only the connections to the pins are compared. The pin shape may be
@@ -630,7 +646,7 @@ cell edge) and thousands of "Malformed device" errors from the IO cells' HV
 and ESD devices, which the deck does not recognise.
 
 Transistor level (`--full`), tried with a test layout of the macros
-(`$RUNS/lvs-unit/macro`):
+(`$RUNS/lvs-unit/macro`, one ground for the whole test layout):
 - `--full sar_afe` works (run `full-afe3`, MATCH). Inside the chip comparison
   `sar_afe` and its subcells match at transistor level: `cdac_8b`, `inverter`,
   `bootstrap_sw`, `mim_cap_adc`, `trim` and `comparator`. The trim's MOM unit

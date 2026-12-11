@@ -1,0 +1,34 @@
+TBDpatt_Format (mode=node, model_entity_form=name);
+
+# Modus mode initialisation for FULLSCAN (run_atpg.sh, build_testmode -seqdef):
+# scan mode is entered as on silicon and as in ../../sim/tb_scan_gl.v. TEST
+# (gpio_in[18]) is held high through a reset with both test clocks running, so
+# nanosoc_chip_cfg shifts TEST into sync_tst_sr and captures cfg_scan when
+# sync_nrst_sr fills after the reset. SE (gpio_in[19]) is low; the frame's
+# power-on reset (porb_l) is inactive and the FLASH_PROG strap (gpio_in[14]; gpio_in[35]
+# on a chip whose second sensing peripheral has its own reference: both held 0) off,
+# since the core's reset is resetb_l & porb_l & ~flash_prog.
+# 20 clocks in reset, then 100 after it: the wrapper's reset hold (nrst_hold, 64
+# clocks) and the mode capture (9+), as ../../sim/tb_scan_gl.v waits.
+
+[Define_Sequence scan_entry (modeinit);
+  [Pattern ();
+    Event Stim_PI ():
+      "gpio_in[18]" = 1
+      "gpio_in[19]" = 0
+      "gpio_in[38]" = 0
+      "gpio_in[20]" = 0
+      "resetb_l" = 0
+      "porb_l" = 1
+      "gpio_in[14]" = 0
+      "gpio_in[35]" = 0
+      ;
+  ]Pattern;
+@PULSES20@
+  [Pattern ();
+    Event Stim_PI ():
+      "resetb_l" = 1
+      ;
+  ]Pattern;
+@PULSES100@
+]Define_Sequence;

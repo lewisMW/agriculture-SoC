@@ -10,8 +10,9 @@
     python3 verif/signoff.py --list        list the steps
 
 Run from agriculture_soc_main/ (the makefile targets do). Environment:
-    STUB_RTC=1      PL031 stand-in (no ARM IP needed). The verdict is then
-                    marked STUB: every number must be re-run with the real PL031.
+    (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the
+    repository. Without the licensed RTC block, SENS_CFG=open builds the
+    first team's RTC control, which needs no PL031.)
     BUILD_ROOT=dir  build directories (and the step logs) on a local disk.
     CLEAN_BUILDS=1  with BUILD_ROOT: delete each step's build directories as
                     soon as the step has finished (the step logs are kept), so
@@ -53,7 +54,7 @@ COV = os.path.join(HERE, "cov")
 # ---------------------------------------------------------------------------
 # Step table: name, group, command (run in AGRI), expected summary names.
 #   group  free  - no ARM IP needed
-#          ip    - needs the PL031 (real, or the stand-in with STUB_RTC=1)
+#          ip    - needs the PL031
 #          cm0   - needs the Cortex-M0 + CMSDK kit (never stubbed)
 #          cov   - gates judged on exit status: lint, SVA mutation proof,
 #                  functional coverage, code coverage
@@ -68,6 +69,13 @@ STEPS = [
     ("adc",         "free", "make -C ADC all",         ["SAR_ADC_TB"]),
     ("adc_cal",     "free", "make -C ADC cal",         ["SAR_ADC_CAL[div4]"]),
     ("adc_div",     "free", "make -C ADC div",         ["SAR_ADC_CAL[div1]", "SAR_ADC_CAL[div2]", "SAR_ADC_CAL[div8]"]),
+    ("adc_model",   "free", "make -C ADC model",       ["SAR_AFE_MODEL"]),
+    ("adc_macro_model", "free", "make -C ADC macro-model", ["SAR_MACRO_MODEL", "SAR_MACRO_MODEL[pg]"]),
+    ("adc_quad",    "free", "make -C ADC quad",        ["SAR_ADC_QUAD", "SAR_ADC_QUAD[core-trim]"]),
+    ("adc_macro_var", "free", "make -C ADC macro-var", ["SAR_MACRO_VAR", "SAR_MACRO_VAR[pg]"]),
+    # the second sensing peripheral's two source files are copies of sar_adc.v and of the wrapper,
+    # written by Wrapper/mk_2nd.py: a change to either source must not leave a copy behind
+    ("second_src",  "free", "make -C Wrapper check2nd", ["MK-2ND"]),
     ("uvm_fifo",    "free", "make -C verif/uvm/fifo build run", ["FIFO-UVM"]),
     ("rtc",         "ip",   "make -C RTC all",         ["RTC"]),
     ("rtc_rand",    "ip",   "make -C RTC rand",        ["RTC-RAND"]),
@@ -78,6 +86,10 @@ STEPS = [
     ("gap",         "ip",   "make -C Wrapper gap",     ["SENS-GAP"]),
     ("clo",         "ip",   "make -C Wrapper clo",     ["SENS-CLO"]),
     ("adcdiv",      "ip",   "make -C Wrapper adcdiv",  ["SENS-CLO[div1]", "SENS-CLO[div2]", "SENS-CLO[div8]"]),
+    ("trim",        "ip",   "make -C Wrapper trim",    ["TRIM"]),
+    # MA-1..6 at one to four converters: every lane of every sample, the enable mask, the
+    # per-instance reset (make exits 0 when it fails: only these summaries judge it)
+    ("multi",       "ip",   "make -C Wrapper multi",   ["SENS-MULTI[n%d]" % n for n in range(1, 5)]),
     ("params",      "ip",   "make -C Wrapper params",  ["WRAPPER", "SENS-GAP"]),
     ("soak",        "ip",   "make -C Wrapper soak SEEDS=%d" % SOAK_SEEDS,
                                                        ["SENS-SOAK[seed%d]" % s for s in range(1, SOAK_SEEDS + 1)]),
@@ -87,6 +99,9 @@ STEPS = [
     ("soc_check",   "cm0",  "make check",              []),
     ("soc_reset",   "cm0",  "make reset_rand",         []),
     ("lint",        "cov",  "python3 verif/lint_check.py", []),
+    # the same lint at the chip's four converters, and on the second sensing peripheral (LINT_TARGET)
+    ("lint4",       "cov",  "LINT_TARGET=first4 python3 verif/lint_check.py", []),
+    ("lint2nd",     "cov",  "LINT_TARGET=second python3 verif/lint_check.py", []),
     ("sva_mut",     "cov",  "python3 verif/sva_mut/run_mutations.py", []),
     ("cov_func",    "cov",  "make -C verif/cov all && make -C verif/cov gate", []),
     ("cov_code",    "cov",  "make -C verif/cov code",  []),
@@ -105,7 +120,8 @@ def cm0_available():
 
 def pl031_available():
     if os.environ.get("STUB_RTC") == "1":
-        return True
+        sys.exit("STUB_RTC=1: the PL031 stand-in it named is not in the repository; "
+                 "without the licensed RTC block use SENS_CFG=open")
     arm = os.environ.get("ARM_IP_LIBRARY_PATH", "")
     return bool(arm) and os.path.isdir(os.path.join(arm, "PL031"))
 
@@ -239,8 +255,8 @@ def main():
             print("  %-12s SKIPPED  (needs the Cortex-M0 kit)" % name)
             continue
         if group == "ip" and not pl031_available():
-            rows.append((name, group, "MISSING", "needs the PL031 (ARM_IP_LIBRARY_PATH) or STUB_RTC=1", None, 0))
-            print("  %-12s NOT RUN  (no PL031 and STUB_RTC is not 1)" % name)
+            rows.append((name, group, "MISSING", "needs the PL031 (ARM_IP_LIBRARY_PATH)", None, 0))
+            print("  %-12s NOT RUN  (no PL031)" % name)
             continue
         print("  %-12s ..." % name, end="", flush=True)
         rc, text, log, dt = run_step(name, cmd, logdir, a.timeout)

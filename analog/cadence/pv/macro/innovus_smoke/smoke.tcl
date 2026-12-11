@@ -5,16 +5,20 @@
 #   u_afe_b  sar_afe_b  bottom-middle, analog inputs from the bottom edge
 #   u_afe_r  sar_afe_r  bottom-right,  analog inputs from the right edge
 # Power is planned the way ASIC_ours/Cadence/scripts/power_plan.tcl does it
-# (met4 stripes kept off the macros, met5 stripes across), plus separate
-# analog supplies for the macros: VDDA for the vdda pins (the sampling
-# switches), as in the chip's PD_ANALOG domain, and VREF for the vref pins
-# (the CDAC reference, decoupled on its own).
-#   cd <run dir> && MACRO_OUT=<ASIC_ours/macros/sar_afe> innovus -no_gui -files smoke.tcl
+# (met4 stripes kept off the macros, met5 stripes across), plus the macros'
+# own supplies: VDDA for the vdda pins (1.8 V: the sampling switches and the
+# comparator), VSSA for the vssa pins (the macros' only ground) and VREF for
+# the vref pins (the CDAC reference, decoupled on its own). The macros have
+# no pin on the standard cells' VDD and VSS.
+# The LEFs carry the macros' own antenna areas per pin: the router repairs
+# process antennas with diodes, as the chip flow does (route_setup.tcl), and
+# the test ends with check_process_antenna.
+#   cd <run dir> && MACRO_OUT=<ASIC_ours/macros/sar_afe> innovus -stylus -no_gui -batch -files smoke.tcl
 set SC /opt/pdk/sky130A/libs.ref/sky130_fd_sc_hd
 set O $::env(MACRO_OUT)
 set_multi_cpu_usage -local_cpu 4
 set_db init_power_nets {VDD VDDA VREF}
-set_db init_ground_nets {VSS}
+set_db init_ground_nets {VSS VSSA}
 read_mmmc mmmc.tcl
 read_physical -lef [list $SC/techlef/sky130_fd_sc_hd__nom.tlef $SC/lef/sky130_fd_sc_hd.lef \
   $O/sar_afe.lef $O/sar_afe_b.lef $O/sar_afe_r.lef]
@@ -24,10 +28,16 @@ connect_global_net VDD  -type pg_pin -pin_base_name VPWR -inst_base_name *
 connect_global_net VDD  -type pg_pin -pin_base_name VPB  -inst_base_name *
 connect_global_net VSS  -type pg_pin -pin_base_name VGND -inst_base_name *
 connect_global_net VSS  -type pg_pin -pin_base_name VNB  -inst_base_name *
-connect_global_net VDD  -type pg_pin -pin_base_name vdd  -inst_base_name *
 connect_global_net VDDA -type pg_pin -pin_base_name vdda -inst_base_name *
 connect_global_net VREF -type pg_pin -pin_base_name vref -inst_base_name *
-connect_global_net VSS  -type pg_pin -pin_base_name vss  -inst_base_name *
+connect_global_net VSSA -type pg_pin -pin_base_name vssa -inst_base_name *
+# every supply pin of every macro must be on its net, and no macro pin on VDD/VSS
+foreach i {u_afe_l u_afe_b u_afe_r} {
+  set got {}
+  foreach p [get_db [get_db insts $i] .pg_pins] { lappend got "[get_db $p .base_name]=[get_db $p .net.name]" }
+  if {[lsort $got] ne {vdda=VDDA vref=VREF vssa=VSSA}} { error "SMOKE $i supply pins: $got" }
+  puts "SMOKE $i supply pins: [lsort $got]"
+}
 create_floorplan -site unithd -core_size 1500 800 40 40 40 40
 # core spans x 40..1540, y 40..840 (1500 wide since the 20 Oct macro is 260 um
 # wide). Macro origins on the met3/met2 track
@@ -62,7 +72,7 @@ foreach i {u_afe_l u_afe_b u_afe_r} {
 add_well_taps -cell sky130_fd_sc_hd__tapvpwrvgnd_1 -cell_interval 26 -prefix WELLTAP
 set_db add_rings_stacked_via_top_layer met5
 set_db add_rings_stacked_via_bottom_layer met1
-add_rings -nets {VDD VSS VDDA VREF} -type core_rings -follow core -layer {top met5 bottom met5 left met4 right met4} -width 4 -spacing 2 -offset 2
+add_rings -nets {VDD VSS VDDA VSSA VREF} -type core_rings -follow core -layer {top met5 bottom met5 left met4 right met4} -width 4 -spacing 2 -offset 2
 # block rings: met4 on the sides where a macro's met4 supply pins end, met5
 # across them. sar_afe/sar_afe_r have full-height met4 straps (ending at the
 # top and bottom edges); sar_afe_b, the rotated variant, has full-width met4
@@ -72,7 +82,7 @@ foreach {i lay} {u_afe_l {top met5 bottom met5 left met4 right met4}
                  u_afe_b {top met4 bottom met4 left met5 right met5}} {
   deselect_obj -all
   select_obj [get_db insts $i]
-  add_rings -nets {VDD VSS VDDA VREF} -type block_rings -around selected -layer $lay -width 2 -spacing 2 -offset 2
+  add_rings -nets {VDD VSS VDDA VSSA VREF} -type block_rings -around selected -layer $lay -width 2 -spacing 2 -offset 2
 }
 deselect_obj -all
 set_db add_stripes_stacked_via_top_layer met5
@@ -84,16 +94,21 @@ foreach i {u_afe_l u_afe_b u_afe_r} { lappend halos {*}[get_db [get_db insts $i]
 # met4 vertical stripes kept off the macros (as power_plan.tcl does for its macros)
 add_stripes -nets {VDD VSS} -layer met4 -direction vertical -width 1.8 -spacing 0.8 -set_to_set_distance 100 -start_offset 39.5 -area_blockage $halos
 # met5 horizontal stripes everywhere: they cross the macros outside their met5 obstruction
-add_stripes -nets {VDD VSS VDDA VREF} -layer met5 -direction horizontal -width 1.8 -spacing 1.6 -set_to_set_distance 60 -start_offset 20
-route_special -connect {block_pin core_pin} -nets {VDD VSS VDDA VREF} -block_pin_target nearest_target -block_pin use_lef -core_pin_target first_after_row_end -allow_layer_change 1 -allow_jogging 1 -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5}
+add_stripes -nets {VDD VSS VDDA VSSA VREF} -layer met5 -direction horizontal -width 1.8 -spacing 1.6 -set_to_set_distance 60 -start_offset 20
+route_special -connect {block_pin core_pin} -nets {VDD VSS VDDA VSSA VREF} -block_pin_target nearest_target -block_pin use_lef -core_pin_target first_after_row_end -allow_layer_change 1 -allow_jogging 1 -layer_change_range {met1 met5} -crossover_via_layer_range {met1 met5} -target_via_layer_range {met1 met5}
 set_db [get_db insts b_*] .dont_touch true
 place_design
+set_db route_design_detail_fix_antenna true
+set_db route_design_antenna_diode_insertion true
+set_db route_design_antenna_cell_name {sky130_fd_sc_hd__diode_2}
 route_design
 check_connectivity -type all -out_file smoke_conn.rpt
 puts "SMOKE signal nets: [llength [get_db nets -if {!.is_power && !.is_ground}]]"
 foreach n [get_db nets -if {!.is_power && !.is_ground}] { set w 0; foreach s [get_db $n .wires] { set w [expr {$w + [get_db $s .length]}] }; puts "SMOKE net [get_db $n .name] wire_um [format %.1f $w]" }
 check_drc -out_file smoke_drc.rpt
-foreach n {VDD VSS VDDA VREF} { puts "SMOKE $n special vias: [llength [get_db [get_db nets $n] .special_vias]]" }
+check_process_antenna -out_file smoke_antenna.rpt
+puts "SMOKE antenna diodes: [llength [get_db insts -if {.base_cell.name == sky130_fd_sc_hd__diode_2}]]"
+foreach n {VDD VSS VDDA VSSA VREF} { puts "SMOKE $n special vias: [llength [get_db [get_db nets $n] .special_vias]]" }
 write_def smoke.def
 puts "SMOKE done"
 exit

@@ -136,6 +136,11 @@ package fifo_uvm_pkg;
             if (t.rd && model.size() > 0) begin
                 check(t.rd_data == model[0], $sformatf("read data exp %02h", model[0]), t);
             end
+            // a read while empty returns 0 (FIFO/fifo_apb_adc.v: the slot under rd_ptr holds a stale sample);
+            // unchecked before, so a FIFO that returned the stale slot passed this bench
+            if (t.rd && model.size() == 0) begin
+                check(t.rd_data == 0, "read while empty must return 0", t);
+            end
             begin
                 bit do_wr = t.wr && (model.size() < DEPTH);
                 bit do_rd = t.rd && (model.size() > 0);

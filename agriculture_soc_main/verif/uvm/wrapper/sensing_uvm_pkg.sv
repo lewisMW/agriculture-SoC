@@ -36,6 +36,16 @@ package sensing_uvm_pkg;
     localparam bit [11:0] REG_CLKDIV    = 12'h110;
     localparam bit [11:0] REG_SAMPLEDIV = 12'h114;
     localparam bit [11:0] REG_IRQ_EN    = 12'h118;
+    // the ADC instance registers (the wrapper's map, Wrapper/adc_apb_wrapper_rev1.v; added after this bench was
+    // written): the bench's DUT has the module's default, ONE instance (NUM_ADC_INSTANCES = 1)
+    localparam bit [11:0] REG_INST_EN   = 12'h11C;   // RW [0], reset 1
+    localparam bit [11:0] REG_INST_NUM  = 12'h120;   // RO, 1
+    localparam bit [11:0] REG_INST_RST  = 12'h124;   // RW [0], reset 0
+    localparam bit [11:0] REG_TRIMA     = 12'h130;   // RO, the converter's trim codes: not modelled here
+    localparam bit [11:0] REG_TRIMB     = 12'h134;
+    localparam bit [11:0] REG_TRIMA_OVR = 12'h138;   // RW trim overrides: not modelled here
+    localparam bit [11:0] REG_TRIMB_OVR = 12'h13C;
+    localparam bit [11:0] REG_TRIM_OVR  = 12'h140;
     localparam bit [11:0] REG_RTCDR     = 12'h200;
     localparam bit [11:0] REG_RTCMR     = 12'h204;
     localparam bit [11:0] REG_RTCLR     = 12'h208;
@@ -145,6 +155,9 @@ package sensing_uvm_pkg;
             mirror[REG_SAMPLEDIV] = 32'd8;     // ADC_SAMPLE_DIV
             mirror[REG_IRQ_EN]    = 32'h0;
             mirror[REG_PRESCALE]  = 32'd5_000_000;   // RTC_PRESCALE_RESET
+            mirror[REG_INST_EN]   = 32'h1;     // every instance enabled (one here)
+            mirror[REG_INST_NUM]  = 32'h1;     // read-only: the write case below leaves it
+            mirror[REG_INST_RST]  = 32'h0;
             fifo_model.delete();
         endfunction
 
@@ -159,7 +172,8 @@ package sensing_uvm_pkg;
             return a inside {REG_STATUS, REG_MEAS_HI, REG_MEAS_LO, REG_PLL, REG_AMUX,
                              REG_ADC_TRIG, REG_ADC_CAL, REG_FIFO_CLR, REG_ALARM_OFF,
                              REG_RTC_CTRL, REG_CLKDIV, REG_SAMPLEDIV, REG_IRQ_EN,
-                             REG_PRESCALE} || (a >= 12'h200 && a <= 12'h21C);
+                             REG_PRESCALE, REG_INST_EN, REG_INST_NUM, REG_INST_RST, REG_TRIMA, REG_TRIMB,
+                             REG_TRIMA_OVR, REG_TRIMB_OVR, REG_TRIM_OVR} || (a >= 12'h200 && a <= 12'h21C);
         endfunction
 
         // FSM -> FIFO pushes
@@ -177,12 +191,18 @@ package sensing_uvm_pkg;
             if (t.waits > max_wait) max_wait = t.waits;
 
             if (t.write) begin
+                bit [31:0] m;
                 case (t.addr)
                     REG_PLL, REG_AMUX, REG_ALARM_OFF,
-                    REG_PRESCALE:                     mirror[t.addr] = t.wdata;
-                    REG_ADC_CAL, REG_RTC_CTRL:        mirror[t.addr] = {31'h0, t.wdata[0]};
-                    REG_CLKDIV, REG_SAMPLEDIV:        mirror[t.addr] = {24'h0, t.wdata[7:0]};
-                    REG_IRQ_EN:                       mirror[t.addr] = {30'h0, t.wdata[1:0]};
+                    REG_PRESCALE: begin
+                        m = mirror[t.addr];
+                        for (int b = 0; b < 4; b++) if (t.strb[b]) m[8*b +: 8] = t.wdata[8*b +: 8];
+                        mirror[t.addr] = m;
+                    end
+                    REG_ADC_CAL, REG_RTC_CTRL:        if (t.strb[0]) mirror[t.addr] = {31'h0, t.wdata[0]};
+                    REG_CLKDIV, REG_SAMPLEDIV:        if (t.strb[0]) mirror[t.addr] = {24'h0, t.wdata[7:0]};
+                    REG_IRQ_EN:                       if (t.strb[0]) mirror[t.addr] = {30'h0, t.wdata[1:0]};
+                    REG_INST_EN, REG_INST_RST:        if (t.strb[0]) mirror[t.addr] = {31'h0, t.wdata[0]};
                     default: ;
                 endcase
                 return;
@@ -203,6 +223,8 @@ package sensing_uvm_pkg;
                 end
             end else if (t.addr == REG_STATUS) begin
                 check(t.rdata[31:7] == 0, $sformatf("STATUS reserved bits set: 0x%08h", t.rdata));
+            end else if (t.addr == REG_ADC_TRIG || t.addr == REG_FIFO_CLR) begin
+                check(t.rdata == 0, $sformatf("write-only 0x%03h must read 0, got 0x%08h", t.addr, t.rdata));
             end else if (!is_mapped(t.addr)) begin
                 check(t.rdata == 0, $sformatf("unmapped 0x%03h must read 0, got 0x%08h", t.addr, t.rdata));
             end
@@ -353,7 +375,9 @@ package sensing_uvm_pkg;
             rd(REG_MEAS_HI, d);
             rd(REG_ADC_TRIG, d);
             rd(REG_FIFO_CLR, d);
-            rd(12'h010, d); rd(12'h0FC, d); rd(12'h11C, d); rd(12'h230, d); rd(12'h300, d); rd(12'hFFC, d);
+            // the instance registers' reset values (0x11C was read here as unmapped: it is adc_inst_en)
+            rd(REG_INST_EN, d); rd(REG_INST_NUM, d); rd(REG_INST_RST, d);
+            rd(12'h010, d); rd(12'h0FC, d); rd(12'h128, d); rd(12'h144, d); rd(12'h230, d); rd(12'h300, d); rd(12'hFFC, d);
             wr(12'h300, 32'hDEAD_BEEF);       rd(12'h300, d);
             wr(REG_ADC_CAL, 0);
             wr(REG_AMUX, 0);
@@ -451,6 +475,49 @@ package sensing_uvm_pkg;
                 drain();
             end
             wr(REG_ALARM_OFF, 5);
+        endtask
+    endclass
+
+    // The bus side's edge cases: every byte-strobe pattern (0-15) written to every writable register and read
+    // back (the scoreboard models the wrapper's strobe rules), writes to the read-only registers (MEAS_LO must
+    // not pop), reads of the write-only ones, reads and writes of reserved and misaligned offsets, a random
+    // PPROT on each transfer (the design ignores it: nothing may change). Ends with the reset values back.
+    class bus_edge_seq extends sensing_base_seq;
+        `uvm_object_utils(bus_edge_seq)
+        function new(string name = "bus_edge_seq"); super.new(name); endfunction
+        task body();
+            bit [11:0] rw[] = '{REG_PLL, REG_AMUX, REG_ALARM_OFF, REG_PRESCALE, REG_ADC_CAL, REG_RTC_CTRL,
+                                REG_CLKDIV, REG_SAMPLEDIV, REG_IRQ_EN, REG_INST_EN, REG_INST_RST};
+            bit [11:0] ro[] = '{REG_STATUS, REG_MEAS_HI, REG_MEAS_LO, REG_INST_NUM, REG_TRIMA, REG_TRIMB};
+            bit [11:0] wo[] = '{REG_ADC_TRIG, REG_FIFO_CLR};
+            bit [11:0] resv[] = '{12'h010, 12'h0FC, 12'h128, 12'h12C, 12'h144, 12'h1FC, 12'h230, 12'h3FC, 12'hFFC};
+            bit [11:0] mis[] = '{12'h101, 12'h106, 12'h10F, 12'h111, 12'h11A, 12'h225, 12'h22E, 12'h002};
+            bit [31:0] d;
+            wr(REG_RTC_CTRL, 0);                  // polling off while the registers move
+            foreach (rw[i]) for (int s = 0; s < 16; s++) begin
+                wrs(rw[i], $urandom, s[3:0], $urandom_range(0, 7));
+                rdp(rw[i], d, $urandom_range(0, 7));
+            end
+            foreach (ro[i]) begin
+                if (ro[i] == REG_STATUS || ro[i] == REG_MEAS_HI || ro[i] == REG_MEAS_LO) wrs(ro[i], 32'hFFFF_FFFF, 4'hF, $urandom_range(0, 7));
+                else wrs(ro[i], $urandom, 4'hF, $urandom_range(0, 7));
+                rdp(ro[i], d, $urandom_range(0, 7));
+            end
+            foreach (wo[i]) rdp(wo[i], d, $urandom_range(0, 7));
+            foreach (resv[i]) begin
+                wrs(resv[i], $urandom, $urandom_range(0, 15), $urandom_range(0, 7));
+                rdp(resv[i], d, $urandom_range(0, 7));
+            end
+            foreach (mis[i]) begin
+                wrs(mis[i], $urandom, 4'hF, $urandom_range(0, 7), 1);
+                rdp(mis[i], d, $urandom_range(0, 7), 1);
+            end
+            // every register read once more (each checked against the mirror), then the reset values back
+            foreach (rw[i]) rd(rw[i], d);
+            wr(REG_PLL, 0); wr(REG_AMUX, 0); wr(REG_ADC_CAL, 0); wr(REG_CLKDIV, 4); wr(REG_SAMPLEDIV, 8);
+            wr(REG_IRQ_EN, 0); wr(REG_INST_EN, 1); wr(REG_INST_RST, 0); wr(REG_PRESCALE, 5_000_000);
+            wr(REG_ALARM_OFF, 5); wr(REG_RTC_CTRL, 1);
+            drain();
         endtask
     endclass
 
@@ -697,6 +764,7 @@ package sensing_uvm_pkg;
             run_seq(rtc_b2b_seq::type_id::create("b2b"));
             run_seq(reset_seq::type_id::create("rst"));
             run_seq(cov_fill_seq::type_id::create("fill"));
+            run_seq(bus_edge_seq::type_id::create("edge"));
             phase.drop_objection(this);
         endtask
     endclass

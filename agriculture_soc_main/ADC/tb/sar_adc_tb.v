@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 // =============================================================================
 // sar_adc_tb.v -- self-checking RTL testbench of sar_adc with the behavioural
-// sar_afe model (ADC/sim/sar_afe_model.v).
+// model of the macros on the core (ADC/sim/sar_macro_model.v; instance 0 is
+// sar_macro, with its trims crossed against sarlogic's by sar_adc).
 //
 //   1. DC inputs across the range: every code equals the ideal SAR code.
 //   2. Slow full-scale ramp, en held high (sarlogic's back-to-back mode):
@@ -15,7 +16,8 @@
 //      the result of a complete, correct conversion, within a latency bound.
 //   5. Calibration: cal = 1 runs sCal (sample held for 1 + 40 sar_clk) and
 //      returns valid with code 0x00 and a new trim, which the next conversion
-//      uses. The trim the loop settles on is reported.
+//      uses. The trim the loop settles on cancels the comparator offset to
+//      within one trim step.
 //   6. Reset: asserted in the middle of a conversion, and with sarlogic put in
 //      a state its machine never leaves. sar_clk stands still while rstn is
 //      low, so only an asynchronous reset reaches sarlogic. Its initial block
@@ -58,10 +60,17 @@ module sar_adc_tb;
         .cal    (cal),
         .clk_div    (clk_div_r),
         .sample_div (sample_div_r),
+        .inst_en    (1'b1),      // one instance
+        .inst_rst   (1'b0),
+        .trim_ovr_en(1'b0),      // no trim override: sarlogic's codes reach the macro
+        .trima_ovr  (5'd0),
+        .trimb_ovr  (5'd0),
+        .mac_trima  (),
+        .mac_trimb  (),
         .valid  (valid),
         .result (result),
-        .vinp   (1'b0),        // the behavioural macro makes its own input
-        .vinn   (1'b0)
+        .vinp   (2'b00),        // the behavioural macro makes its own input
+        .vinn   (2'b00)
     );
 
     // -------------------------------------------------------------------------
@@ -114,9 +123,24 @@ module sar_adc_tb;
     endtask
 
     // Ideal code for vinp - vinn = vd at trims ta/tb: the largest code below
-    // x (see sar_afe_model.v). Sets exp_edge when x lies within 1e-6 LSB of a
+    // x (see sar_macro_model.v). Sets exp_edge when x lies within 1e-6 LSB of a
     // code boundary, where the model's float compare may round the other way.
     reg exp_edge;
+    // the threshold shift code c gives its side of the macro, in the model's
+    // trim law (sar_macro_model.v: the core's, ceil(c/2) units, by default; or
+    // linear), and one step of the calibration (two units, or two codes)
+    function real vtr;
+        input integer c;
+        begin
+            vtr = (dut.u_afe.trim_law == 1) ? ((c + 1) / 2) * dut.u_afe.vtrim_unit : c * dut.u_afe.vtrim_lsb;
+        end
+    endfunction
+    function real trim_step;
+        input integer unused;
+        begin
+            trim_step = (dut.u_afe.trim_law == 1) ? 2.0 * dut.u_afe.vtrim_unit : 2.0 * dut.u_afe.vtrim_lsb;
+        end
+    endfunction
     function integer exp_code;
         input real    vd;
         input integer ta, tb;
@@ -124,7 +148,7 @@ module sar_adc_tb;
         integer d;
         begin
             x = 128.0 + 128.0 * (1.0 + dut.u_afe.cpar)
-                      * (vd + dut.u_afe.vos - (ta - tb) * dut.u_afe.vtrim_lsb) / dut.u_afe.vref_v;
+                      * (vd + dut.u_afe.vos - (vtr(ta) - vtr(tb))) / dut.u_afe.vref_v;
             if (x <= 0.0)       d = 0;
             else if (x > 255.0) d = 255;
             else begin
@@ -412,13 +436,17 @@ module sar_adc_tb;
         ta_i   = dut.trima;                          // integers: trima - trimb must not wrap
         tb_i   = dut.trimb;
         code_e = exp_code(0.0, ta_i, tb_i);
-        resid_mv = 1000.0 * (dut.u_afe.vos - (ta_i - tb_i) * dut.u_afe.vtrim_lsb);
+        resid_mv = 1000.0 * (dut.u_afe.vos - (vtr(ta_i) - vtr(tb_i)));
         $display("    sample held %.0f sar_clk; after: trima %0d trimb %0d, code 0x%02h (ideal for that trim 0x%02h), offset seen by the comparator %.1f mV (before: %.1f mV)",
                  (t_samp_fall - t_samp_rise) / TSAR, ta_i, tb_i, code1, code_e, resid_mv,
-                 1000.0 * (dut.u_afe.vos - 1 * dut.u_afe.vtrim_lsb));
+                 1000.0 * (dut.u_afe.vos - (vtr(16) - vtr(15))));
         check(code1 == code_e, "the next conversion uses the calibrated trim");
-        if (trim_cal == 0 || trim_cal == 31)
-            $display("    NOTE: the trim loop ran to its rail (trima %0d). sarlogic keeps a trial bit when comp is mostly 0, so it expects a higher trima to raise the vinp side; the macro (trima on the trim that loads vp), the AMS behavioural comparator and this model lower it.", trim_cal);
+        // sarlogic keeps a trial bit when comp is mostly 1 (the vinp side still
+        // wins): a higher trima lowers the vinp side in the macro (trima is on
+        // the trim that loads vp), the AMS behavioural comparator and this model.
+        check(trim_cal != 0 && trim_cal != 31, "calibration does not end on a trim rail");
+        check(resid_mv > -1.0e-6 && resid_mv <= 1000.0 * trim_step(0) + 1.0e-6,
+              "the calibrated trim leaves less than one trim step of offset");
         dut.u_afe.vos = 0.0;
 
         // ---- 6. reset ----

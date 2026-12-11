@@ -11,6 +11,10 @@
 +incdir+$(SOCLABS_PROJECT_DIR)/system/src/defines
 +incdir+$(OPENFRAME_GL_RUN)
 
+// first of all sources: the processor's instruction trace of the testbench set-up
+// (tarmac1.log) is off unless run_gl_sim.sh is given TARMAC=1 (of_no_tarmac.v says why)
+$(OPENFRAME_DIR)/sim/of_no_tarmac.v
+
 // SoC Labs gate-level testbench (no references into the design's hierarchy) and its verification IP
 $(OPENFRAME_TB_DIR)/nanosoc_tb_GATE.v
 $(SOCLABS_NANOSOC_TECH_DIR)/hostio4/target_rtl/hostio4_target.v
@@ -37,8 +41,8 @@ $(OPENFRAME_DIR)/rtl/CF_gpio_config.v
 +incdir+$(OPENFRAME_DIR)/rtl
 $(OPENFRAME_DIR)/sim/openframe_project_wrapper_rtl.sv
 
-// standard cells (the comparator latch instantiates two), memory and ADC models
+// standard cells, memory and ADC models (sar_macro_model.v: the macros on the core)
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/primitives.v
 $(OPENFRAME_PDK)/libs.ref/sky130_fd_sc_hd/verilog/sky130_fd_sc_hd.v
 $(OPENFRAME_GL_RUN)/openframe_mem_model.v
-$(ACCELERATOR_DIR)/ADC/sim/sar_afe_model.v
+$(ACCELERATOR_DIR)/ADC/sim/sar_macro_model.v

@@ -11,14 +11,13 @@
 #   make <bench>       one functional run   (bench names: see BENCHES below)
 #   make code_<bench>  one code-coverage run
 #   make free          fifo fsm adc adccal + report             (no ARM IP)
-#   make all           every bench + soak + report              (ARM IP or STUB_RTC=1)
+#   make all           every bench + soak + report              (ARM IP)
 #   make code          every code-coverage run + code_holes.py --gate
 #   make report        merge coverage_*.dat (+ the two UVM runs if present),
 #                      holes.py with waivers.txt: HIT / WAIVED / HOLE
 #   make gate          report, non-zero exit on any unwaived hole or viol_ hit
 #   make soak SEEDS=n  WRP-6 soak, one coverage file per seed
-#   STUB_RTC=1         verif/stubs/pl031_stub.v instead of the ARM PL031
-#                      (no ARM IP needed; re-run with the real PL031 for sign-off)
+#   (STUB_RTC=1 is refused: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 #   BUILD_ROOT=<dir>   build directories on another disk (verilator_1core.mk)
 #
 # Benches (name = top module + its sources + the coverage models bound in):
@@ -39,21 +38,23 @@ ROOT = ../..
 OBJ  = $(if $(BUILD_ROOT),$(BUILD_ROOT)/cov,.)
 
 ifeq ($(STUB_RTC),1)
-  RTC_FILES = ../stubs/pl031_stub.v
-  RTC_INC   = -DPL031_STUB
-else
-  RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
-  RTC_INC   = -I$(RTC_IP)
+  $(error STUB_RTC=1: the PL031 stand-in it named is not in the repository; without the licensed RTC block use SENS_CFG=open)
 endif
+RTC_FILES = $(shell find $(RTC_IP) -type f -name "*.v" 2>/dev/null)
+RTC_INC   = -I$(RTC_IP)
 
-# The SAR ADC: synthesisable sar_adc + latch + sarlogic, plus the sim-only
-# nand2 cell and behavioural sar_afe models.
-ADC_FILES  = $(ROOT)/ADC/sar_adc.v $(ROOT)/ADC/sar_comp_latch.v \
+# The SAR ADC: synthesisable sar_adc + sarlogic, plus the sim-only behavioural
+# model of the macros on the core (the comparator's latch is inside them).
+ADC_FILES  = $(ROOT)/ADC/sar_adc.v \
              $(ROOT)/../analog/cadence/sar_adc/sarlogic/functional/verilog.v \
-             $(ROOT)/ADC/sim/sky130_fd_sc_hd__nand2_1.v $(ROOT)/ADC/sim/sar_afe_model.v
-RTC_DUT    = $(ROOT)/RTC/rtc_control_2.v $(RTC_FILES)
-SENS_DUT   = $(ROOT)/Wrapper/adc_apb_wrapper_rev2.v \
-             $(ROOT)/FSM/wrapper_control_2.v $(ROOT)/FIFO/fifo_apb_adc.v \
+             $(ROOT)/ADC/sim/sar_macro_model.v
+# Which file of the state machine, the wrapper and the RTC control
+# (SENS_CFG=present|ref2026, FSM_RTL, WRAP_RTL, RTC_RTL; default: what the
+# present chip builds): ../sens_rtl.mk
+include ../sens_rtl.mk
+RTC_DUT    = $(RTC_RTL)
+SENS_DUT   = $(WRAP_RTL) \
+             $(FSM_RTL) $(ROOT)/FIFO/fifo_apb_adc.v \
              $(ADC_FILES) $(ROOT)/Dummy/dummy_amux.v $(ROOT)/Dummy/dummy_pll.v \
              $(RTC_DUT)
 SVA        = ../sensing_assertions.sv
@@ -66,7 +67,7 @@ NSC_RTC    = $(NSC_DIR)/nsc_rtc_boundary_cov.sv $(NSC_DIR)/nsc_rtc_bind_only.sv
 WRAP_COV   = fifo_cov.sv fsm_cov.sv rtc_cov.sv wrapper_cov.sv sar_cov.sv $(NSC_WRAP)
 RTC_COV    = rtc_cov.sv $(NSC_RTC)
 
-DEFS = -DSIMULATION
+DEFS = -DSIMULATION $(FSM_DEFS)
 
 # ---- bench table: TOP, SRC (bench + DUT), COV (models, functional build only),
 # ---- FLG (verilator flags, both builds), FFLG (functional build only), RUN (plusargs)
@@ -76,12 +77,12 @@ B_fifo_COV    = fifo_cov.sv $(SVA)
 B_fifo_FFLG   = --assert
 
 B_fsm_TOP     = wrapper_control_seq_tb
-B_fsm_SRC     = $(ROOT)/FSM/wrapper_control_seq_tb.v $(ROOT)/FSM/wrapper_control_2.v $(ROOT)/Dummy/dummy_adc.v
+B_fsm_SRC     = $(ROOT)/FSM/wrapper_control_seq_tb.v $(FSM_RTL) $(ROOT)/Dummy/dummy_adc.v
 B_fsm_COV     = fsm_cov.sv $(SVA)
 B_fsm_FFLG    = --assert -DSVA_FSM_UNIT
 
 B_adc_TOP     = sar_adc_tb
-B_adc_SRC     = $(ROOT)/ADC/tb/sar_adc_tb.v $(ADC_FILES) $(ROOT)/FSM/wrapper_control_2.v
+B_adc_SRC     = $(ROOT)/ADC/tb/sar_adc_tb.v $(ADC_FILES) $(FSM_RTL)
 B_adc_COV     = sar_cov.sv fsm_cov.sv $(SVA)
 B_adc_FFLG    = --assert
 # functional run only: skip the deliberate illegal-state injection (it would
@@ -143,8 +144,30 @@ B_rob_TOP     = sens_rob_tb
 B_rob_SRC     = $(ROOT)/Wrapper/sens_rob_tb.sv $(SENS_DUT)
 B_rob_FLG     = $(RTC_INC)
 
+# ---- the newer benches, added to the merges: the multi-converter bench at the chip's four converters
+# (the ADC instance registers 0x11C-0x140, the instance resets, enables dropped during a capture), and the
+# acceptance bench (verif/acceptance/acc_tb.sv: every register, byte strobes, aliases, warm and power-on resets,
+# reset storms), one run per test as acceptance.sh runs it, at the chip's PADDR width and four converters
+B_multi_TOP   = sens_multi_adc_tb
+B_multi_SRC   = $(ROOT)/Wrapper/sens_multi_adc_tb.sv $(SENS_DUT)
+B_multi_COV   = $(WRAP_COV) $(SVA)
+B_multi_FLG   = $(RTC_INC) -GN=4
+B_multi_FFLG  = --assert
+B_acc_TOP     = acc_tb
+B_acc_SRC     = ../acceptance/acc_tb.sv $(SENS_DUT)
+# (no assertion binds: as acceptance.sh runs it; several of its tests force faults, e.g. bug_fix2 holds the
+# ADC's valid low to prove the conversion timeout, which sensing_assertions.sv's a_valid_all_enabled flags)
+B_acc_COV     = $(WRAP_COV)
+B_acc_FLG     = $(RTC_INC) -GAW=16 -GNADC=4
+# (acceptance.sh's ACC_TESTS, in its order)
+ACC_TESTS = regmap_reset regmap_rw strobes addr_alias poll_sequence alarm_change \
+            poll_enable manual fifo irq clock_regs calibration reset_sys reset_por \
+            rtc_time rtc_pl031 rtc_stall bug_rtc_npor bug_rtc_npor2 bug_rtc_rstrel \
+            bug_fix4 bug_fix2 bug_fsm_stale bug_fsm_stale2 bug_fix1 bug_fix3 bug_tmo_div \
+            bug_clk_strb bug_f5 bug_f6 bug_f8 bug_rtclr_fwd bug_f18 soak reset_storm
+
 FREE_BENCHES = fifo fsm adc adccal
-IP_BENCHES   = rtc rtcdir rtcclo wrapper wrapdir gap clo
+IP_BENCHES   = rtc rtcdir rtcclo wrapper wrapdir gap clo multi
 BENCHES      = $(FREE_BENCHES) $(IP_BENCHES)
 CODE_BENCHES = $(BENCHES) soak rob
 
@@ -153,7 +176,7 @@ CODE_BENCHES = $(BENCHES) soak rob
 SEEDS     ?= 3
 SEED_LIST  = $(shell seq 1 $(SEEDS))
 
-.PHONY: $(BENCHES) soak $(addprefix code_,$(CODE_BENCHES)) free all code report gate holes code_report clean
+.PHONY: $(BENCHES) soak acc $(addprefix code_,$(CODE_BENCHES)) free all code report gate holes code_report clean
 .NOTPARALLEL:
 
 # ---- functional (covergroups + SVA) -----------------------------------------
@@ -180,6 +203,14 @@ soak:
 	    test -s coverage_soak_$$s.dat || { echo "ERROR: soak seed $$s wrote no coverage file"; exit 1; }; \
 	done
 
+acc:
+	$(call func_build,acc)
+	@for t in $(ACC_TESTS); do \
+	    $(OBJ)/obj_acc/Vacc +test=$$t +verilator+coverage+file+coverage_acc_$$t.dat > run_acc_$$t.log 2>&1; \
+	    grep -E "^FAIL|TIMEOUT|%Error|Assertion|=== " run_acc_$$t.log | tail -5; \
+	    test -s coverage_acc_$$t.dat || { echo "ERROR: acc test $$t wrote no coverage file"; exit 1; }; \
+	done
+
 # ---- code coverage (line / branch / toggle; no covergroup models) -----------
 $(addprefix code_,$(CODE_BENCHES)): code_%:
 	@echo "===== CODE COVERAGE: $* ====="
@@ -200,6 +231,7 @@ free:
 all:
 	$(foreach b,$(BENCHES),$(MAKE) $(b) &&) true
 	$(MAKE) soak
+	$(MAKE) acc
 	$(MAKE) report
 
 code:
@@ -231,7 +263,7 @@ code_report:
 	@echo "===== CODE COVERAGE (line + branch per source line, union over instances and runs) ====="
 	@rm -rf annotate && verilator_coverage --annotate annotate --annotate-min 1 merged_code.dat > /dev/null
 	@echo "Annotated sources: verif/cov/annotate/ (per-instance view; the gate below is the union)"
-	@python3 code_holes.py merged_code.dat --gate
+	@SENS_CFG=$(SENS_CFG) python3 code_holes.py merged_code.dat --gate
 
 FORCE:
 

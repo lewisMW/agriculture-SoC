@@ -1,0 +1,258 @@
+// =====================================================================
+// of_ams_chip_board.vams -- the development board's analog side and the sensors on it, as electrical
+// circuits, for the mixed-signal chip runs (run_ams_chip.sh): the converters' macros at transistor level
+// (Spectre) under the chip's own logic, RTL or the routed netlist, inside the frame model
+// (nanosoc_chip_pads_openframe.v instantiates this module under OF_AMS_CHIP).
+//
+// The ports are the CORE side of the frame's analog pads (analog_io[n], behind the pad's 150 ohm) and
+// the converters' supply pair; this module adds the pad's 150 ohm and everything on the board. Each
+// element is a rule of ../BOARD.md, named by its row:
+//   A1  a series resistor (1 kohm) and clamp diodes to the 1.8 V rail and to ground, behind the sensor
+//   A9  10 kohm between the clamp and the pin
+//   A2  100 nF from every input pin to ground
+//   A3  the reference: the 1.8 V rail through 100 ohm, 10 uF and 100 nF at the pin, a Schottky diode
+//       from the pin to ground (cathode at the pin)
+//   A5  the bias of a single-ended sensor's other input: a divider from the 1.8 V rail (100 kohm /
+//       200 kohm: 1.20 V, or 100 kohm / 357 kohm: 1.40 V), 100 nF at the pin
+//   A6  an unused pair: both pins tied to the bias (the converters off in firmware)
+//   A7  the zero switch per pair: VINP's pin to VINN's pin, Ron 50 ohm, off 1 Gohm, driven by the
+//       chip's own GPIO (P0[0] pair 0, P0[1] pair 1; a pull-down on the board holds it open while the
+//       pin is not driven), 100 ns to turn on or off
+//   S1  vccd2 from the same 1.8 V rail, 1 uF and 100 nF at its pin
+//   section 3  the sensor circuits: a low-impedance differential driver (each output through 100 ohm),
+//       a single-ended source with its own resistance, a resistive divider from the reference node
+//       (ratiometric), high-impedance sources (100 kohm, 1 Mohm)
+// Elements not on the board (no rule for them): none; NOT modelled: the package and the frame's pad
+// diodes, the board's traces and their coupling, noise of any source, the analog switch's charge
+// injection, temperature drift of the sensors.
+//
+// Each sensor input k (0: VINP pair 0, 1: VINN pair 0, 2: VINP pair 1, 3: VINN pair 1) is
+//     EMF e[k] --ge[k]-- s[k] --ga1[k]-- c[k] (A1 clamps) --ga9[k]-- p[k] (A2: 100 nF) --150 ohm-- core
+// with s[k] also tied to the reference pin through gt[k] and to ground through gb[k] (a resistive
+// divider sensor). All conductances, EMFs and switch states are variables, so a scenario
+// (ams_chip_scn.vh, written per run by run_ams_chip.sh and included below) can change them in time:
+// e[k] = eb[k] + er[k] * es[k] * (t - et0[k]) (a constant, a ramp or a step).
+//
+// THE MONITOR (lines "AMSC ..."): at every fall of a converter's sample pin, the voltages it took: its
+// pair's pad pins at the core side and at the board pin, the open-circuit voltage of each sensor
+// network (what the sensor itself says), the reference at the core side and at the pin, the zero
+// switch; at every rise of the state machine's adc_en ("EN") and of sar_adc's valid, the result word.
+// The signal paths come from ams_chip_paths.vh (run_ams_chip.sh writes it for RTL or a netlist).
+// =====================================================================
+`timescale 1ns/1ps
+`include "constants.vams"
+`include "disciplines.vams"
+
+// A 0-V source between two nets: in the RTL wrapper's copy, in place of an assign that joins an analog
+// pad to the wire that goes down to the converters (the layout joins them in metal).
+module of_ams_chip_alias (a, b);
+  inout a, b;
+  electrical a, b;
+  analog V(a, b) <+ 0.0;
+endmodule
+
+`ifdef OF_HARDEN_ADC2ND
+`define AMSC_NIN 8
+`else
+`define AMSC_NIN 4
+`endif
+module of_ams_chip_board (a12, a13, a15, a16, a17, vccd2, vssd2, zsw0, zsw1, phase
+`ifdef OF_HARDEN_ADC2ND
+  , a22, a23, a10, a11, a14                // the second sensing peripheral: pair 2 (pads 22/23, its converter 0 = converter 4),
+                                           // pair 3 (pads 10/11, its converter 1 = converter 5), its reference pad 14
+`endif
+  );
+  inout  a12, a13, a15, a16, a17, vccd2, vssd2;
+  input  zsw0, zsw1;
+  input  [3:0] phase;                      // a test fixture: the program's phase on P0[5:2] (header pins), for the scenario
+  electrical a12, a13, a15, a16, a17, vccd2, vssd2;
+`ifdef OF_HARDEN_ADC2ND
+  inout a22, a23, a10, a11, a14;
+  electrical a22, a23, a10, a11, a14;
+  electrical vrefp2, vrefsrc2;
+  electrical pp4, pp5, pp6, pp7;
+  real    vrefsrc2_v, gref2;              // the second reference (A3 for pad 14 too)
+`endif
+  // RTL: the macros have no supply pins in RTL; their supplies are SPICE globals, joined here
+  parameter integer RTL = 0;
+
+  localparam real RPAD   = 150.0;       // the frame's pad resistor (BOARD.md "Handling the analog pins")
+  localparam real CPIN   = 100.0e-9;    // A2
+  localparam real RREF   = 100.0;       // A3: the source, 100 ohm or less
+  localparam real CREF1  = 10.0e-6;     // A3
+  localparam real CREF2  = 100.0e-9;    // A3
+  localparam real RVCC   = 0.05;        // S1: the link and the trace
+  localparam real CVCC   = 1.1e-6;      // S1: 1 uF and 100 nF
+  localparam real RON    = 50.0;        // A7: Ron about 50 ohm or less
+  localparam real ROFF   = 1.0e9;       // A7: a low-leakage switch, off
+  localparam real IS_D   = 1.0e-12;     // A1: low-leakage clamp diodes
+  localparam real IS_S   = 1.0e-8;      // A3: Schottky diode at the reference pin
+  localparam real VT_D   = 0.02585;
+
+  electrical rail, vccsrc, vrefp, vrefsrc;
+  electrical [0:`AMSC_NIN-1] e, s, c, p, core;
+  electrical pp0, pp1, pp2, pp3;         // the pins, scalar, for the monitor (a vector net cannot be read digitally)
+  electrical gnd;
+  ground gnd;
+
+  // ------------------------------------------------------------------ scenario variables
+  real    eb [0:7], es [0:7], et0 [0:7];   // EMF base (V), slope (V/s), ramp start (s)
+  integer er [0:7];                        // 1: the ramp term on
+  integer lopen [0:7];                     // 1: the sensor's line is open (the sensor still says its EMF)
+  real    sa [0:7], sf [0:7], st0 [0:7];   // a sine on the EMF: amplitude (V), frequency (Hz), its time origin (s)
+  real    ge [0:7], gt [0:7], gb [0:7];    // the sensor: EMF's own conductance, to the reference pin, to ground
+  real    ga1 [0:7], ga9 [0:7];            // A1's series resistor, A9's resistor (as conductances)
+  real    gtie [0:1];                      // A6: VINP's pin to VINN's pin of pair k (0 = not tied)
+  integer zstuck0, zstuck1;                // 1: pair k's zero switch never closes (a bench fault)
+  real    vrail, vrefsrc_v, gref;          // the board's 1.8 V rail; the reference source and its conductance
+  reg [8*120:1] sname0, sname1;            // what each pair carries, for the log
+  real    gsw0, gsw1;                      // the zero switches' conductances (from the GPIO)
+  integer k;
+  genvar  j;
+
+  // (every variable above is given its value at time 0 by the scenario, ams_chip_scn.vh, below: one
+  // initial block sets them all, so that the analog solution at time 0 starts from the scenario's board)
+  integer n_en;                            // the state machine's conversions started so far (adc_en rises)
+  initial n_en = 0;
+
+  // the zero switches: the GPIO's board level, a pull-down while undriven; 100 ns to switch
+  reg zon0, zon1;
+  always @(zsw0 or zstuck0) zon0 = (zsw0 === 1'b1) && (zstuck0 == 0);
+  always @(zsw1 or zstuck1) zon1 = (zsw1 === 1'b1) && (zstuck1 == 0);
+  always @(zon0) begin gsw0 = zon0 ? 1.0 / RON : 1.0 / ROFF; $display("AMSC ZSW t=%0.1f pair 0 %s", $realtime, zon0 ? "closed" : "open"); end
+  always @(zon1) begin gsw1 = zon1 ? 1.0 / RON : 1.0 / ROFF; $display("AMSC ZSW t=%0.1f pair 1 %s", $realtime, zon1 ? "closed" : "open"); end
+  initial begin gsw0 = 1.0 / ROFF; gsw1 = 1.0 / ROFF; end
+  // the pins the board reads (the zero switches' controls, the phase pins): X or Z after 1 ms is an error
+  always @(zsw0 or zsw1 or phase)
+    if ($realtime > 1.0e6 && ((zsw0 !== 1'b0 && zsw0 !== 1'b1) || (zsw1 !== 1'b0 && zsw1 !== 1'b1) || (^phase === 1'bx)))
+      $display("AMSC ERROR t=%0.1f a pin the board reads is X or Z: P0[0] %b P0[1] %b P0[5:2] %b", $realtime, zsw0, zsw1, phase);
+
+  // ------------------------------------------------------------------ the circuit
+  analog begin
+    // the board's 1.8 V rail; S1: vccd2 from it; the converters' ground is the board's
+    V(rail)   <+ vrail;
+    V(vccsrc) <+ vrail;
+    I(vccsrc, vccd2) <+ V(vccsrc, vccd2) / RVCC;
+    I(vccd2) <+ CVCC * ddt(V(vccd2));
+    V(vssd2)  <+ 0.0;
+    // A3: the reference
+    V(vrefsrc) <+ transition(vrefsrc_v, 0, 1.0e-6);
+    I(vrefsrc, vrefp) <+ V(vrefsrc, vrefp) * transition(gref, 0, 1.0e-6);
+    I(vrefp) <+ (CREF1 + CREF2) * ddt(V(vrefp));
+    I(gnd, vrefp) <+ IS_S * (limexp(V(gnd, vrefp) / VT_D) - 1.0);
+    I(vrefp, a15) <+ V(vrefp, a15) / RPAD;
+`ifdef OF_HARDEN_ADC2ND
+    // A3 for pad 14, the second peripheral's own reference
+    V(vrefsrc2) <+ transition(vrefsrc2_v, 0, 1.0e-6);
+    I(vrefsrc2, vrefp2) <+ V(vrefsrc2, vrefp2) * transition(gref2, 0, 1.0e-6);
+    I(vrefp2) <+ (CREF1 + CREF2) * ddt(V(vrefp2));
+    I(gnd, vrefp2) <+ IS_S * (limexp(V(gnd, vrefp2) / VT_D) - 1.0);
+    I(vrefp2, a14) <+ V(vrefp2, a14) / RPAD;
+`endif
+    // the four inputs
+    for (j = 0; j < `AMSC_NIN; j = j + 1) begin
+      V(e[j]) <+ transition(eb[j], 0, 1.0e-6) + er[j] * es[j] * ($abstime - et0[j])
+                 + transition(sa[j], 0, 1.0e-6) * sin(2.0 * `M_PI * sf[j] * ($abstime - st0[j]));
+      I(e[j], s[j])   <+ V(e[j], s[j]) * transition(ge[j] * (1 - lopen[j]), 0, 1.0e-6);
+      I(vrefp, s[j])  <+ V(vrefp, s[j]) * transition(gt[j], 0, 1.0e-6);
+      I(s[j], gnd)    <+ V(s[j]) * transition(gb[j], 0, 1.0e-6) + 1.0e-12 * V(s[j]);
+      I(s[j], c[j])   <+ V(s[j], c[j]) * transition(ga1[j], 0, 1.0e-6);
+      // A1: clamp diodes to the rail and to ground
+      I(c[j], rail)   <+ IS_D * (limexp(V(c[j], rail) / VT_D) - 1.0);
+      I(gnd, c[j])    <+ IS_D * (limexp(V(gnd, c[j]) / VT_D) - 1.0);
+      I(c[j], p[j])   <+ V(c[j], p[j]) * transition(ga9[j], 0, 1.0e-6);
+      I(p[j])         <+ CPIN * ddt(V(p[j]));
+      I(p[j], core[j]) <+ V(p[j], core[j]) / RPAD;
+    end
+    // A7: the zero switches; A6: a tie
+    I(p[0], p[1]) <+ V(p[0], p[1]) * (transition(gsw0, 0, 1.0e-7) + transition(gtie[0], 0, 1.0e-6));
+    I(p[2], p[3]) <+ V(p[2], p[3]) * (transition(gsw1, 0, 1.0e-7) + transition(gtie[1], 0, 1.0e-6));
+    // the core side of each pad: pair 0 = pads 16/17, pair 1 = pads 12/13
+    V(core[0], a16) <+ 0.0;
+    V(core[1], a17) <+ 0.0;
+    V(core[2], a12) <+ 0.0;
+    V(core[3], a13) <+ 0.0;
+    V(pp0, p[0]) <+ 0.0;
+    V(pp1, p[1]) <+ 0.0;
+    V(pp2, p[2]) <+ 0.0;
+    V(pp3, p[3]) <+ 0.0;
+`ifdef OF_HARDEN_ADC2ND
+    V(core[4], a22) <+ 0.0;
+    V(core[5], a23) <+ 0.0;
+    V(core[6], a10) <+ 0.0;
+    V(core[7], a11) <+ 0.0;
+    V(pp4, p[4]) <+ 0.0;
+    V(pp5, p[5]) <+ 0.0;
+    V(pp6, p[6]) <+ 0.0;
+    V(pp7, p[7]) <+ 0.0;
+`endif
+  end
+
+  // RTL: the macros' supplies (SPICE globals in the netlist's RTL wrapper) joined to vccd2 and pad 15's core node
+  generate if (RTL != 0) begin : g_rtl
+    ams_chip_gtap u_tap (.vdda(vccd2), .vref(a15));
+  end endgenerate
+
+  // ------------------------------------------------------------------ the scenario
+`include "ams_chip_scn.vh"
+
+  // ------------------------------------------------------------------ the monitor
+`include "ams_chip_paths.vh"
+  // the open-circuit voltage of input k's sensor network (what the sensor says, before the board's network)
+  function real voc (input integer kk);
+    real emf, gs;
+    begin
+      emf = eb[kk] + er[kk] * es[kk] * ($realtime * 1.0e-9 - et0[kk]) + sa[kk] * $sin(2.0 * 3.141592653589793 * sf[kk] * ($realtime * 1.0e-9 - st0[kk]));
+      gs  = ge[kk] + gt[kk] + gb[kk];
+      voc = (gs > 0.0) ? (ge[kk] * emf + gt[kk] * V(vrefp)) / gs : 0.0;
+    end
+  endfunction
+  // the converter's pair, as the pad map has it: converters 0, 1 pads 16/17; 2, 3 pads 12/13
+  task samp (input integer i);
+    begin
+      if (i < 2)
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d",
+                 $realtime, i, V(a16), V(a17), V(pp0), V(pp1), voc(0), voc(1), V(a15), V(vrefp), zon0);
+      else
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d",
+                 $realtime, i, V(a12), V(a13), V(pp2), V(pp3), voc(2), voc(3), V(a15), V(vrefp), zon1);
+    end
+  endtask
+  always @(negedge `AMSC_SAMPLE0) samp(0);
+  always @(negedge `AMSC_SAMPLE1) samp(1);
+  always @(negedge `AMSC_SAMPLE2) samp(2);
+  always @(negedge `AMSC_SAMPLE3) samp(3);
+  always @(posedge `AMSC_EN) begin n_en = n_en + 1; $display("AMSC EN t=%0.1f n %0d", $realtime, n_en); end
+  always @(posedge `AMSC_VALID) $display("AMSC VALID t=%0.1f result %08h", $realtime, `AMSC_RESULT);
+`ifdef OF_HARDEN_ADC2ND
+  // the second peripheral: its converter 0 (converter 4: pads 22/23) and 1 (converter 5: pads 10/11), pad 14's reference
+  // zf<i>: the on-chip zero (samplez) was high during this sampling; the lift pins as they are at the sampling's end
+  reg zf4 = 1'b0, zf5 = 1'b0;
+  always @(posedge `AMSC_SZ4) zf4 = 1'b1;
+  always @(posedge `AMSC_SZ5) zf5 = 1'b1;
+  task samp2 (input integer i);
+    begin
+      if (i == 4) begin
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d lift %0d",
+                 $realtime, i, V(a22), V(a23), V(pp4), V(pp5), voc(4), voc(5), V(a14), V(vrefp2), zf4, `AMSC_LIFT4);
+        zf4 = 1'b0;
+      end else begin
+        $display("AMSC SAMP t=%0.1f conv %0d vp %0.6f vn %0.6f pinp %0.6f pinn %0.6f ep %0.6f en %0.6f vrefc %0.6f vrefp %0.6f zsw %0d lift %0d",
+                 $realtime, i, V(a10), V(a11), V(pp6), V(pp7), voc(6), voc(7), V(a14), V(vrefp2), zf5, `AMSC_LIFT5);
+        zf5 = 1'b0;
+      end
+    end
+  endtask
+  always @(negedge `AMSC_SAMPLE4) samp2(4);
+  always @(negedge `AMSC_SAMPLE5) samp2(5);
+  always @(posedge `AMSC_EN2) $display("AMSC EN2 t=%0.1f", $realtime);
+  always @(posedge `AMSC_VALID2) $display("AMSC VALID2 t=%0.1f result %04h", $realtime, `AMSC_RESULT2);
+`endif
+  initial begin
+    #1;
+    $display("AMSC BOARD pair 0 (pads 16/17): %0s", sname0);
+    $display("AMSC BOARD pair 1 (pads 12/13): %0s", sname1);
+    $display("AMSC BOARD reference: rail %0.3f V through %0.1f ohm (A3), 10 uF + 100 nF, Schottky; zero switches on P0[0], P0[1] (A7)",
+             vrefsrc_v, (gref > 0.0) ? 1.0 / gref : 1.0e99);
+  end
+endmodule
