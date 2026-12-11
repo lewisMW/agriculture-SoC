@@ -314,6 +314,11 @@ xsafe:
 # ---- the two wrappers against each other ------------------------------------
 # adc_apb_wrapper_rev2.v (uut) and adc_apb_wrapper_rev1.v (uut_x; a copy with
 # the module renamed adc_apb_wrapper_rev1_dut) in one simulation, same inputs.
+# adc_apb_wrapper_rev1.v holds fixes that adc_apb_wrapper_rev2.v does not have,
+# each behind a parameter marked "[fix switch]" (default 1, the chip). equiv
+# and lec compare a copy with every such default set to 0: the logic without
+# the fixes is what is proved equal; each fix has a bench of its own
+# (fix_benches.mk).
 EQ_DIR    = $(OBJ)/wrap_equiv
 EQ_SENS   = ./adc_apb_wrapper_rev2.v $(filter-out $(WRAP_RTL),$(SENS_DUT))
 EQ_SEEDS   ?= 1 2
@@ -338,8 +343,10 @@ endef
 
 equiv-prep:
 	@mkdir -p $(EQ_DIR)
-	sed 's/^module adc_apb_wrapper_rev2 #(/module adc_apb_wrapper_rev1_dut #(/' ./adc_apb_wrapper_rev1.v > $(EQ_DIR)/rev1_dut.v
+	sed -e 's/^module adc_apb_wrapper_rev2 #(/module adc_apb_wrapper_rev1_dut #(/' \
+	    -e 's/^\(    parameter [A-Z0-9_]* = \)1\(, *\/\/ \[fix switch\]\)/\10\2/' ./adc_apb_wrapper_rev1.v > $(EQ_DIR)/rev1_dut.v
 	@grep -q '^module adc_apb_wrapper_rev1_dut ' $(EQ_DIR)/rev1_dut.v
+	@grep -q '\[fix switch\]' $(EQ_DIR)/rev1_dut.v && ! grep -q '= 1, *// \[fix switch\]' $(EQ_DIR)/rev1_dut.v
 	python3 equiv/mk_dual.py ./adc_apb_wrapper_rev2_tb.v $(EQ_DIR)/eq_dir_tb.v
 	python3 equiv/mk_dual.py ./adc_apb_wrapper_rand_tb.v $(EQ_DIR)/eq_rand_tb.v
 
@@ -373,6 +380,8 @@ equiv: equiv-prep
 LEC_CFGS = $(foreach n,$(LEC_NUMS),$(foreach aw,12 16,n$(n)_aw$(aw)))
 lec:
 	@mkdir -p $(EQ_DIR)/lec
+	@sed -e 's/^\(    parameter [A-Z0-9_]* = \)1\(, *\/\/ \[fix switch\]\)/\10\2/' ./adc_apb_wrapper_rev1.v > $(EQ_DIR)/lec/rev1_fixes_off.v
+	@grep -q '\[fix switch\]' $(EQ_DIR)/lec/rev1_fixes_off.v && ! grep -q '= 1, *// \[fix switch\]' $(EQ_DIR)/lec/rev1_fixes_off.v
 	@for c in $(LEC_CFGS); do \
 	    n=$${c#n}; n=$${n%%_*}; aw=$${c##*_aw}; \
 	    sed -e "s/\[15:0\] PADDR/[$$((aw-1)):0] PADDR/" -e "s/^module lec_top16 /module lec_top /" \
@@ -383,7 +392,7 @@ lec:
 	      echo "set undefined cell black_box -noascend -both"; \
 	      echo "add notranslate modules fifo_apb_adc sar_adc wrapper_control_2 rtc_control_2 dummy_amux dummy_pll -both"; \
 	      echo "read design -verilog2k -golden lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev2.v"; \
-	      echo "read design -verilog2k -revised lec_top_$$c.v $(CURDIR)/adc_apb_wrapper_rev1.v"; \
+	      echo "read design -verilog2k -revised lec_top_$$c.v rev1_fixes_off.v"; \
 	      echo "set root module lec_top -both"; \
 	      echo 'add renaming rule r_trig "manual_trig" "adc_trig" -golden'; \
 	      echo 'add renaming rule r_amux "u_amux" "amux_inst" -golden'; \

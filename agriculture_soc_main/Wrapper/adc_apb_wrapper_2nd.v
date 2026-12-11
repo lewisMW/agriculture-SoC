@@ -167,6 +167,11 @@ module adc_apb_wrapper_2nd #(
                                                     // reset (adc_samplediv)
     parameter [31:0] RTC_PRESCALE_RESET = 32'd5_000_000,  // rtc_prescale at reset:
                                                     // 1 Hz from a 10 MHz PCLK
+    // The switches of the fixes made after the review of build 17m, one a fix.
+    // 1 (the default, the chip): the fix is in. 0: the logic as it was, which is
+    // adc_apb_wrapper_rev2.v's: the equivalence runs against that file build this
+    // file with every switch at 0 (Makefile: equiv-prep, lec).
+    parameter INST_RST_STRETCH = 1,  // [fix switch] a converter's reset is held long enough to be taken
     parameter ADC_CLK_DIV_MAX = 255,                // slowest ADC clock (same unit as
                                                     // ADC_CLK_DIV) the conversion
                                                     // timeout must allow for
@@ -239,7 +244,8 @@ module adc_apb_wrapper_2nd #(
     reg [1:0]            irq_enable_reg;    // interrupt enables: [0] sample ready, [1] FIFO full
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_en_reg; // ADC instance enables (reset all 1)
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_rst_reg; // ADC instance resets (level, reset 0)
-    wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_reg; // in captures
+    wire [NUM_ADC_INSTANCES-1:0] adc_inst_rst_hold; // what the converters get: the register, held (below)
+    wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_hold; // in captures
     reg [5*NUM_ADC_INSTANCES-1:0] trima_ovr_reg; // trim override codes, instance i in [5i+4:5i]
     reg [5*NUM_ADC_INSTANCES-1:0] trimb_ovr_reg;
     reg [NUM_ADC_INSTANCES-1:0]   trim_ovr_reg;  // trim override enables (reset 0)
@@ -578,6 +584,51 @@ module adc_apb_wrapper_2nd #(
         else if (write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR)) adc_inst_rst_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
 
+    // The reset the converters get (INST_RST_STRETCH = 1). sarlogic takes it only
+    // at a rising edge of the ADC clock, whose period is up to 2 x 255 PCLK
+    // cycles, so a bit written and cleared at once was missed at most phases.
+    // Here a bit that goes to 1 is kept for the converters (rst_keep) until
+    // 2 x max(adc_clkdiv, adc_samplediv) + 4 PCLK cycles have passed since it
+    // rose (a divider register at 0 counts as what it selects): one whole ADC
+    // clock period and more, at any phase. A write of a divider register inside
+    // that time starts the count again with the new value, so the period that
+    // is counted is always the one the ADC clock has. A bit held by the program
+    // for that long (the firmware's sensing_adc_inst_reset()) is not held
+    // longer: the converter leaves reset with the register, as before. 0x124
+    // reads the register (what was written), not the held value; the trim
+    // read-back (0x130 / 0x134: 31 / 0) shows the reset for as long as the
+    // converter has it. One counter for the peripheral: a bit that rises while
+    // another is kept holds both for the new count.
+    generate
+        if (INST_RST_STRETCH != 0) begin : g_rst_stretch
+            localparam integer RST_DIV_PARAM = (ADC_CLK_DIV < 1) ? 1 : ADC_CLK_DIV;
+            wire [7:0] rst_div_c = (adc_clkdiv_reg == 8'd0) ? RST_DIV_PARAM[7:0] : adc_clkdiv_reg;
+            wire [7:0] rst_div_m = (adc_samplediv_reg > rst_div_c) ? adc_samplediv_reg : rst_div_c;
+            wire [9:0] rst_need  = {1'b0, rst_div_m, 1'b0} + 10'd4;       // 6 .. 514
+            reg  [9:0] rst_cnt;
+            reg  [NUM_ADC_INSTANCES-1:0] rst_keep;
+            wire       rst_wr   = write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR);
+            wire [NUM_ADC_INSTANCES-1:0] rst_set = rst_wr ? (PWDATA[NUM_ADC_INSTANCES-1:0] & ~adc_inst_rst_reg)
+                                                          : {NUM_ADC_INSTANCES{1'b0}};   // bits that rise
+            wire       rst_div_wr = write_enable && strb0 &&
+                                    ((PADDR == ADC_CLKDIV_ADDR) || (PADDR == ADC_SAMPLEDIV_ADDR));
+            wire       rst_done = (rst_cnt >= rst_need);
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn) begin
+                    rst_cnt  <= 10'd0;
+                    rst_keep <= {NUM_ADC_INSTANCES{1'b0}};
+                end else begin
+                    if ((|rst_set) || ((|rst_keep) && rst_div_wr)) rst_cnt <= 10'd0;
+                    else if ((|rst_keep) && !rst_done)             rst_cnt <= rst_cnt + 10'd1;
+                    rst_keep <= rst_set | (rst_keep & ~{NUM_ADC_INSTANCES{rst_done & ~rst_div_wr}});
+                end
+            end
+            assign adc_inst_rst_hold = adc_inst_rst_reg | rst_keep;
+        end else begin : g_rst_plain
+            assign adc_inst_rst_hold = adc_inst_rst_reg;
+        end
+    endgenerate
+
     // Trim override (sar_adc trim_ovr_en, trima_ovr, trimb_ovr): with bit i of
     // adc_trim_ovr set, instance i's macro takes these codes instead of its
     // calibration's, so a calibration that fails in silicon need not cost the
@@ -807,7 +858,7 @@ module adc_apb_wrapper_2nd #(
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
         .inst_en   (adc_inst_en_reg),
-        .inst_rst  (adc_inst_rst_reg),
+        .inst_rst  (adc_inst_rst_hold),
         .trim_ovr_en (trim_ovr_reg),
         .trima_ovr (trima_ovr_reg),
         .trimb_ovr (trimb_ovr_reg),
@@ -830,7 +881,7 @@ module adc_apb_wrapper_2nd #(
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
         .inst_en    (adc_inst_en_reg),
-        .inst_rst   (adc_inst_rst_reg),
+        .inst_rst   (adc_inst_rst_hold),
         .trim_ovr_en (trim_ovr_reg),
         .trima_ovr  (trima_ovr_reg),
         .trimb_ovr  (trimb_ovr_reg),
