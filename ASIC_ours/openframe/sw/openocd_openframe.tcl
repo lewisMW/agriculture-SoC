@@ -9,7 +9,11 @@
 # no probe has been tried). Run in OpenOCD 0.12.0 against build
 # 17m's routed netlist in simulation (unit delay; OpenOCD's remote_bitbang adapter with SWD, 11 Dec): connect, halt,
 # memory, of_start_romless, of_screen_block on the data memory (and its stuck-bit control), of_adc_inst_reset, step,
-# breakpoints, watchpoint, reset halt. NOT with a probe on silicon.
+# breakpoints, watchpoint, reset halt; with the board's flash model (11 Dec, second check): of_start_xip as of commit
+# 752c70d1 (1 MHz) with of_logger_xip in the flash, from a booting chip and from the ROM's HardFault handler with every
+# data-memory flop at 0, of_start_romless with of_logger_expram_sim on that chip, and of_start_xip with the memaccess
+# setting at 4 MHz on a healthy chip (this form and its first form); its failure paths against stand-ins only. NOT
+# with a probe on silicon.
 #
 # Hardware breakpoints: the processor's breakpoint unit matches only addresses below 0x20000000, i.e. the boot ROM
 # (0x10000000) and the instruction memory at its address-0 alias (REMAP 0; openframe.ld links there). Code run at
@@ -224,6 +228,21 @@ proc of_start_romless {image} {
 # that takes no exception). Such a program uses no interrupts.
 proc of_start_xip {} {
     reset halt
+    # The flash reads below go slowly: a read through the block after a jump waits about 130 clock cycles (13 us at
+    # 10 MHz), long enough for the debug port to answer WAIT. With OpenOCD 0.12.0's bit-banging SWD driver (it writes
+    # ABORT to clear the sticky flags, then repeats the read) the repeated read returned 0 with no error: on 17m's
+    # netlist in simulation (remote_bitbang, 4 MHz SWCLK) the header read as 0x00000000 and the procedure stopped. 255
+    # idle clocks after each access let the block answer first (up to about 15 MHz SWCLK at a 10 MHz clock). OpenOCD's
+    # CMSIS-DAP driver ignores the setting: keep such a probe at the 1 MHz set above, at which no WAIT came. The
+    # setting goes back to 8, the value OpenOCD's cortex_m target sets when it examines the processor, on every way out.
+    chip.dap memaccess 255
+    set r [catch {of_xip_handover} e]
+    chip.dap memaccess 8
+    if {$r} { error $e }
+    resume
+}
+# of_start_xip's checks and hand-over, without the resume (the processor halted, REMAP and the block as below)
+proc of_xip_handover {} {
     of_wr 0x4001F000 1
     of_wr 0x78000000 0x58495001
     if {[of_rd 0x78000000] != 1} {
@@ -243,5 +262,4 @@ proc of_start_xip {} {
     reg msp [of_rd 0x70002010]
     reg pc [expr {[of_rd 0x70002014] & ~1}]
     reg xPSR 0x01000000
-    resume
 }

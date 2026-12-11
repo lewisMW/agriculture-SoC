@@ -361,7 +361,13 @@ at 0x20000000 instead, or write 0 to 0x4001F000 first). With OpenOCD and a CMSIS
       -c "mww 0xE000ED0C 0x05FA0004" -c "shutdown"
 
 The last write requests a system reset: the ROM prints `flash: skipped, warm reset` and starts the program in the
-memory. The debug port is off while RESET or FLASH_PROG is held and for 72 clocks after (no connect-under-reset); if
+memory. (Simulated with OpenOCD 0.12.0 on 17m's netlist, 11 Dec, at 1 MHz on a healthy chip, not with a probe, in
+the "earlier" form: halt, 0 to 0x4001F000, `of_memfull` loaded at 0 and verified, the reset request: the ROM printed
+`flash: skipped, warm reset` and `REMAP->IMEM0`, and the program `memfull ok`; RSTINFO 0x4001F010 then reads 1.) It does so only for a program whose first two words pass the ROM's check (its stack pointer in
+the data memory, its entry in the instruction memory: `bootrom/of_boot.c`, `vectors_ok`; read from the source, not
+simulated), i.e. one linked with
+`openframe.ld`; a program linked with `openframe_expram*.ld` (stack in expansion RAM H) is not started this way: use
+`of_start_romless`. The debug port is off while RESET or FLASH_PROG is held and for 72 clocks after (no connect-under-reset); if
 it does not answer after FLASH_PROG was moved, press RESET once. The program is lost at power-off.
 
 ### 3. A separate SPI programmer on J7
@@ -442,6 +448,21 @@ new one ran it.) `verify_image` prints `Error: No working memory available`: the
 area, so that it works with every memory dead, and OpenOCD then reads the image back instead; only a `verify failed`
 or `contents differ` line is a mismatch.
 
+**A program that lives wholly in an expansion RAM** (linked at 0x80000000, its first two words its stack pointer and
+entry; new, 11 Dec): the boot ROM never starts one (it wants a stack pointer in the data memory and an entry in the
+instruction memory), and no linker script here puts a whole program there (`openframe_expram*.ld` keep the code in
+the instruction memory). Start it with the probe, `reset halt` first as `of_start_romless` does (a plain `halt` on a
+chip whose data memory is dead leaves the ROM's HardFault active):
+
+    openocd -f interface/cmsis-dap.cfg -f openocd_openframe.tcl \
+      -c "init; reset halt; load_image PROGRAM.bin 0x80000000 bin; verify_image PROGRAM.bin 0x80000000 bin" \
+      -c "reg msp [of_rd 0x80000000]; reg pc [expr {[of_rd 0x80000004] & ~1}]; reg xPSR 0x01000000; resume; shutdown"
+
+REMAP stays 1 after the reset, so address 0 is the boot ROM, whose vectors stop in a loop: such a program takes no
+interrupt (and no fault handler of its own) and polls, as a program run from the flash does. (Only a 24-byte stand-in has been run
+this way: OpenOCD 0.12.0 on 17m's netlist in simulation, 1 MHz, a healthy chip, 11 Dec; it ran from expansion RAM L
+with its stack in H, REMAP 1. No real program has been run like this, and nothing with a probe.)
+
 **Hardware breakpoints** work only below 0x20000000 (the Cortex-M0's breakpoint unit; OpenOCD says "cannot handle
 HW breakpoint above address 0x1FFFFFFE"): in the ROM, and in the instruction memory at its address-0 alias, where
 `openframe.ld` and `openframe_expram.ld` link programs. A program linked at 0x20000000, code in the expansion RAMs
@@ -452,7 +473,27 @@ HW breakpoint above address 0x1FFFFFFE"): in the ROM, and in the instruction mem
 ST-Link only through `interface/stlink-dap.cfg` (the file then selects `dapdirect_swd`), not `interface/stlink.cfg`
 (OpenOCD 0.12.0 parsed the file with each of these interface files and no probe attached; no probe of any kind has
 been tried).
-`of_start_xip` also starts with `reset halt` (changed 11 Dec; checked only against the stand-in below).
+`of_start_xip` also starts with `reset halt` (changed 11 Dec). As of commit 752c70d1 (before the setting below) it
+ran in OpenOCD 0.12.0 on 17m's netlist in simulation (remote_bitbang, unit delay) with the board's flash model and
+`of_logger_xip` of 10 Dec in the flash, at a 1 MHz SWCLK: from a booting chip, and from the ROM's HardFault handler
+with every data-memory flop held at 0; the logger printed on UART2 both times. **Flash reads by the probe (changed
+11 Dec).** A read through the flash read block after a jump waits about 130 clock cycles (13 us at 10 MHz) and the
+debug port answers WAIT; OpenOCD 0.12.0's bit-banging SWD driver then writes ABORT (to clear the sticky flags) and
+repeats the read, and in the simulation (remote_bitbang, 4 MHz SWCLK) that repeated read returned 0 with no error:
+`of_start_xip` stopped with "header 0x00000000". At 1 MHz no WAIT came. So `of_start_xip` sets
+`chip.dap memaccess 255` (255 idle clocks after each access: enough up to about 15 MHz) while it reads the flash and
+puts back 8, the value OpenOCD's `cortex_m` target sets, on every way out, a failed read included. In the same
+simulation at 4 MHz on a healthy chip it started the flash program (the setting's first form with `of_logger_xip`
+of 10 Dec; the form in the file with that of 11 Dec, the setting reading 8 afterwards); its failure paths ran in
+OpenOCD's interpreter against stand-ins and in the self-test below. The
+setting acts only where the driver adds the idle clocks: OpenOCD's bit-banging drivers (remote_bitbang, and the
+GPIO drivers built on the same code, such as linuxgpiod) do; its CMSIS-DAP driver ignores it (that probe's
+firmware retries a WAIT itself: not simulated). Any other read of the flash window by the probe (`mdw 0x70002000`
+included) has the same trap: keep SWCLK at 1 MHz or slower, or with a bit-banging probe give
+`chip.dap memaccess 255` first and `chip.dap memaccess 8` after (left at 255 it makes every access several times
+longer, a memory screen included). For a chip whose data memory is dead, link the flash program with
+`openframe_xip.ld` (expansion RAMs), not `openframe_xip_ff.ld` (its data and stack are in the data memory's
+flip-flops; read from the linker scripts, not simulated).
 Do not wire the probe's reset line to the chip's RESET: the debug port is off while RESET is held, and the file's
 resets are the processor's SYSRESETREQ.
 
@@ -466,7 +507,11 @@ memory blocks' models, a 4 MHz SWCLK in simulated time): connect (DPIDR 0x0bb114
 and 2 watchpoints), halt, registers, memory in all five regions, `of_start_romless`, `of_screen_block` on the data
 memory (ok; with one flop held at 1, BAD with 4 mismatches), `of_adc_inst_reset 0xF` (0x1f1f1f1f / 0 while held),
 single step, a hardware and a soft breakpoint, a watchpoint, a lockup seen and cleared, `reset halt`, and the whole
-`of_memscreen` (five regions ok, about 11 minutes of wall time in simulation). The screen takes about 24,000 SWD
+`of_memscreen` (five regions ok, about 11 minutes of wall time in simulation). With the board's flash model added
+(second check, 11 Dec, 1 MHz SWCLK): `of_start_xip` as of 752c70d1 with `of_logger_xip` in the flash, from a booting
+chip and from the ROM's own HardFault handler with every data-memory flop held at 0 (the logger's lines on UART2 both
+times), and `of_start_romless` on that chip with `of_logger_expram_sim` (the logger of 10 Dec; its lines t=10 to t=110
+on UART2: its interrupt is taken). The screen takes about 24,000 SWD
 transactions a kbyte. **Not tested:** a probe on silicon. **SWD (changed 11 Dec):** on build 17m's routed netlist 10 of SoC Labs' 11 debug checks pass at gate level;
 the 11th, the lockup sub-test, fails on the prebuilt test's stack, which lies above the 1 kbyte data memory and wraps
 onto the test's own variables, not on the debug port; with every data-memory flop dead the probe still attaches and
@@ -673,8 +718,10 @@ through the real ports; runs of `../sim/run_board_sim.sh` unless said):**
 - The tools: `flashprog.py --selftest` (29 cases: seven for `--strap-pin` (four for the refusal without it, three for J10.27 refused; changed 11 Dec), five for `--xip`, two for the note on a program left at 0x2000,
   one for `--erase-xip`; each of the last three fails on a mutant of the tool); both tools on the two loggers' real
   images;
-  `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, four cases: with the
-  dummy first read left out, the sleeping-flash case fails).
+  `of_start_xip` in plain Tcl against a stand-in for OpenOCD (`tclsh openocd_xip_selftest.tcl`, five cases, each
+  also checking the memory-access setting; with the dummy first read left out, the sleeping-flash case fails; the
+  form of 11 Dec without the restore on a failed read fails the fifth).
 - **Not tested until there is a board or a build:** the real flash part (the block reads it at half the system clock,
   5 MHz on the board, plain 0x03 reads; the model's limits are the datasheet's as the ROM's review recorded them);
-  the chip's gate-level netlist with the block (three runs are named for the gate-level set); OpenOCD and a probe.
+  the chip's gate-level netlist with the block (three runs are named for the gate-level set); a probe (OpenOCD
+  itself has run against 17m's netlist in simulation since: above).

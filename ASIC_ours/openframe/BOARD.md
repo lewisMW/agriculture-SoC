@@ -689,7 +689,11 @@ OpenOCD (changed 11 Dec; this said the procedures had run only against a stand-i
 remote_bitbang adapter with SWD, drove 17m's routed netlist in simulation (unit delay): connect, halt, memory in all
 five regions, the whole `of_memscreen` (five regions ok), `of_screen_block` with one data-memory flop held at 1 (BAD,
 4 mismatches), `of_start_romless`, `of_adc_inst_reset`, single step, a hardware and a soft breakpoint, a watchpoint,
-a lockup seen and cleared, `reset halt`. Not on a probe. **Hardware breakpoints only below 0x20000000** (the
+a lockup seen and cleared, `reset halt`; with the board's flash model added (second check, 11 Dec, 1 MHz),
+`of_start_xip` as of 752c70d1 from a booting chip and from the ROM's HardFault handler with every data-memory flop at
+0, and `of_start_romless` on that chip with the interrupt-driven `of_logger_expram_sim` of 10 Dec (its lines on
+UART2). Not on a probe. Faster than 1 MHz a probe's read of the flash window can return 0 with no error
+(`sw/README.md`, "Flash reads by the probe"). **Hardware breakpoints only below 0x20000000** (the
 processor's breakpoint unit): in the ROM and in the instruction memory at its address-0 alias; code at 0x20000000, in
 the expansion RAMs or in the flash takes none: a soft breakpoint in RAM, single step in the flash (`sw/README.md`).
 
