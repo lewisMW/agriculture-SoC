@@ -172,6 +172,7 @@ module adc_apb_wrapper_2nd #(
     // adc_apb_wrapper_rev2.v's: the equivalence runs against that file build this
     // file with every switch at 0 (Makefile: equiv-prep, lec).
     parameter INST_RST_STRETCH = 1,  // [fix switch] a converter's reset is held long enough to be taken
+    parameter PRESCALE_SYSRST = 1,  // [fix switch] rtc_prescale is reset by the system reset too
     parameter ADC_CLK_DIV_MAX = 255,                // slowest ADC clock (same unit as
                                                     // ADC_CLK_DIV) the conversion
                                                     // timeout must allow for
@@ -668,9 +669,22 @@ module adc_apb_wrapper_2nd #(
 
     // RTC tick prescaler. The divider is outside (it also has to exist where
     // this block is used with an external CLK1HZ). Reset by nPOR like the RTC
-    // itself, not by PRESETn: a system reset must not change the tick's rate.
-    always @(posedge PCLK or negedge nPOR) begin
-        if (!nPOR) rtc_prescale_reg <= RTC_PRESCALE_RESET;
+    // itself, and (PRESCALE_SYSRST = 1) by PRESETn as well: polling and the
+    // converters' enables come back at every system reset, so a small prescale
+    // left by a program made every converter convert at that rate while the
+    // boot ROM ran. The RTC's time and the divider's count are still reset by
+    // nPOR alone: the time is kept through a system reset, only the tick's rate
+    // returns to its reset value (a program that wants another writes it again).
+    wire prescale_rstn;
+    generate
+        if (PRESCALE_SYSRST != 0) begin : g_prescale_sysrst
+            assign prescale_rstn = nPOR & PRESETn;
+        end else begin : g_prescale_por
+            assign prescale_rstn = nPOR;
+        end
+    endgenerate
+    always @(posedge PCLK or negedge prescale_rstn) begin
+        if (!prescale_rstn) rtc_prescale_reg <= RTC_PRESCALE_RESET;
         else if (write_enable && (PADDR == RTC_PRESCALE_ADDR)) rtc_prescale_reg <= strb_merge(rtc_prescale_reg, PWDATA, PSTRB);
     end
     assign RTC_PRESCALE = rtc_prescale_reg;
