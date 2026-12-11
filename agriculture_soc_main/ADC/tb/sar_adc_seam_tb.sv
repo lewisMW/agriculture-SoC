@@ -43,7 +43,16 @@
 // existed): the control, which must FAIL A1 on sample and on a trim line (in
 // RTL they then move at the very instant the comparator clock falls).
 //
-// Run:  make -C agriculture_soc_main/ADC seam seam2nd seam-neg
+// PIN_REG_S = 0 with PIN_REG = 1 is the TRIM-ONLY build (sar_adc's
+// PIN_REG_SAMPLE = 0, PIN_REG_TRIM = 1: the trim pins from their registers, the
+// sample pin driven by the logic as in the submitted build): A1 is then not
+// judged on the sample pin, nor on the second peripheral's samplep / samplez
+// behind it, which move at the comparator clock's edge as they always did (the
+// sample pins' edges are counted and printed); every other check stands, A1 on
+// the trim lines included. The summary line is then
+// "=== SAR_ADC_SEAM[trim-only]: ..." (make seam-trim, seam2nd-trim).
+//
+// Run:  make -C agriculture_soc_main/ADC seam seam2nd seam-neg seam-trim seam2nd-trim
 // Ends with "=== SAR_ADC_SEAM: N PASSED, M FAILED ===" (SAR_ADC_SEAM_2ND for
 // the second peripheral).
 // =============================================================================
@@ -62,6 +71,9 @@
 module sar_adc_seam_tb;
     parameter real TCLK    = 100.0;  // ns: PCLK (the board's clock)
     parameter int  PIN_REG = 1;      // 0: the control (the logic without the pin registers)
+    parameter int  PIN_REG_S = PIN_REG;  // the sample pin's register alone; 0 with PIN_REG = 1: the trim-only build
+    localparam bit TRIM_ONLY = (PIN_REG != 0) && (PIN_REG_S == 0);
+    int unsigned   n_sample_unreg = 0;   // trim-only: edges of a sample pin, not judged by A1
     localparam int N = `SEAM_N;
     localparam real HALF = TCLK / 2.0;
     localparam real EPS  = 0.001;
@@ -78,7 +90,7 @@ module sar_adc_seam_tb;
 
 `ifdef SEAM_2ND
     logic [5:0] aux = '0;
-    sar_adc_2nd #(.CLK_DIV(4), .NUM_ADC_INSTANCES(N), .PIN_REG_TRIM(PIN_REG), .PIN_REG_SAMPLE(PIN_REG)) dut (
+    sar_adc_2nd #(.CLK_DIV(4), .NUM_ADC_INSTANCES(N), .PIN_REG_TRIM(PIN_REG), .PIN_REG_SAMPLE(PIN_REG_S)) dut (
         .clk(clk), .rstn(rstn), .en(en), .cal(cal), .clk_div(clk_div), .sample_div(sample_div),
         .inst_en(inst_en), .inst_rst(inst_rst),
         .trim_ovr_en(trim_ovr_en), .trima_ovr(trima_ovr), .trimb_ovr(trimb_ovr),
@@ -97,7 +109,7 @@ module sar_adc_seam_tb;
     wire [N-1:0]   l_selp    = {dut.\g_adc[1] .afe1_selp, dut.afe0_selp};
     wire [N-1:0]   l_selz    = {dut.\g_adc[1] .afe1_selz, dut.afe0_selz};
 `else
-    sar_adc #(.CLK_DIV(4), .NUM_ADC_INSTANCES(N), .PIN_REG_TRIM(PIN_REG), .PIN_REG_SAMPLE(PIN_REG)) dut (
+    sar_adc #(.CLK_DIV(4), .NUM_ADC_INSTANCES(N), .PIN_REG_TRIM(PIN_REG), .PIN_REG_SAMPLE(PIN_REG_S)) dut (
         .clk(clk), .rstn(rstn), .en(en), .cal(cal), .clk_div(clk_div), .sample_div(sample_div),
         .inst_en(inst_en), .inst_rst(inst_rst),
         .trim_ovr_en(trim_ovr_en), .trima_ovr(trima_ovr), .trimb_ovr(trimb_ovr),
@@ -165,7 +177,8 @@ module sar_adc_seam_tb;
             logic [7:0] cpq = 8'h00, cnq = 8'hFF;
             always @(p_sample[g]) if (p_sample[g] !== sq) begin
                 sq = p_sample[g];
-                ctl_moved("sample");
+                if (!TRIM_ONLY) ctl_moved("sample");
+                else if (mon_on && rstn === 1'b1) n_sample_unreg++;
                 if (mon_on && rstn === 1'b1) begin
                     if (p_sample[g] === 1'b1) begin
                         t_srise = $realtime;
@@ -245,13 +258,13 @@ module sar_adc_seam_tb;
             logic pq = 1'b0, zq = 1'b0;
             always @(p_samplep[g]) if (p_samplep[g] !== pq) begin
                 pq = p_samplep[g];
-                ctl_moved("samplep");
+                if (!TRIM_ONLY) ctl_moved("samplep");
                 if (p_samplep[g] === 1'b1) saw_p = 1'b1;
                 if (p_samplep[g] === 1'b0) t_pfall = $realtime;
             end
             always @(p_samplez[g]) if (p_samplez[g] !== zq) begin
                 zq = p_samplez[g];
-                ctl_moved("samplez");
+                if (!TRIM_ONLY) ctl_moved("samplez");
                 if (p_samplez[g] === 1'b1) saw_z = 1'b1;
                 if (p_samplez[g] === 1'b0) t_zfall = $realtime;
             end
@@ -428,9 +441,13 @@ module sar_adc_seam_tb;
         check(`CORE0.n_glift_bad == 0 && `CORE1.n_glift_bad == 0 && `CORE0.n_zboth == 0 && `CORE1.n_zboth == 0, "Z2",
               $sformatf("the model counted a broken rule: lift %0d / %0d, both enables %0d / %0d",
                         `CORE0.n_glift_bad, `CORE1.n_glift_bad, `CORE0.n_zboth, `CORE1.n_zboth));
-        $display("=== SAR_ADC_SEAM_2ND: %0d PASSED, %0d FAILED ===", np, nf);
+        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1", n_sample_unreg);
+        if (TRIM_ONLY) $display("=== SAR_ADC_SEAM_2ND[trim-only]: %0d PASSED, %0d FAILED ===", np, nf);
+        else           $display("=== SAR_ADC_SEAM_2ND: %0d PASSED, %0d FAILED ===", np, nf);
 `else
-        $display("=== SAR_ADC_SEAM: %0d PASSED, %0d FAILED ===", np, nf);
+        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1", n_sample_unreg);
+        if (TRIM_ONLY) $display("=== SAR_ADC_SEAM[trim-only]: %0d PASSED, %0d FAILED ===", np, nf);
+        else           $display("=== SAR_ADC_SEAM: %0d PASSED, %0d FAILED ===", np, nf);
 `endif
         $finish;
     endtask

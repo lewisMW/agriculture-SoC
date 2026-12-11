@@ -45,7 +45,7 @@ QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div quad model macro-model macro-var macro-var-lawneg powerup cal2nd cal2nd-neg cal2nd-cmneg cal2nd-lawneg cal2nd-swapneg seam seam2nd seam-neg clean
+.PHONY: all cal div quad model macro-model macro-var macro-var-lawneg powerup cal2nd cal2nd-neg cal2nd-cmneg cal2nd-lawneg cal2nd-swapneg seam seam2nd seam-neg seam-trim seam2nd-trim clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -156,6 +156,12 @@ seam:
 	$(call tb_run,sar_adc_seam,sar_adc_seam_tb,$(SEAM_FILES),,)
 seam2nd:
 	$(call tb_run,sar_adc_seam_2nd,sar_adc_seam_tb,$(SEAM2_FILES),-DSEAM_2ND,)
+# The trim-only build (sar_adc's PIN_REG_SAMPLE = 0, PIN_REG_TRIM = 1): the bench's PIN_REG_S = 0.
+#   seam-trim, seam2nd-trim   "=== SAR_ADC_SEAM[trim-only]: <n> PASSED, 0 FAILED ===" (SAR_ADC_SEAM_2ND[trim-only])
+seam-trim:
+	$(call tb_run,sar_adc_seam_trim,sar_adc_seam_tb,$(SEAM_FILES),-GPIN_REG_S=0,)
+seam2nd-trim:
+	$(call tb_run,sar_adc_seam_2nd_trim,sar_adc_seam_tb,$(SEAM2_FILES),-DSEAM_2ND -GPIN_REG_S=0,)
 seam-neg:
 	@mkdir -p $(OBJ)
 	@$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) -GPIN_REG=0 --Mdir $(OBJ)/obj_sar_adc_seam_neg --top sar_adc_seam_tb \
