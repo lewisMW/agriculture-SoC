@@ -400,6 +400,10 @@ programmer on J7 (1 CS#, 2 SO, 5 SCK, 6 SI; ground J10.28) and `flashrom` with t
   driver for the board's one USB device until it is put back (the SWD path is simpler there). The board's flash is
   a W25Q32FV on revision 5B's schematic (W25Q32JV on newer boards; both answer EF 40 16). A program can also come in over
   the host link, but only through an FT1248 slave adapter, never the board's USB chip (`../BOARD.md`, section 2 and F12).
+  An upload over the host link (`U <count>`) cannot be aborted: if the host stops part way the debug monitor takes
+  every later byte as upload data and answers nothing. Recover by sending the bytes still owed (any value) until the
+  echo and the `]` prompt return, or press RESET; SWD keeps working meanwhile (`../BOARD.md`, section 2, "The debug
+  monitor's input rules"; new, 11 Dec).
 
 ## A chip whose memories do not work: `openocd_openframe.tcl`
 

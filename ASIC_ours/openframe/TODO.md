@@ -1001,8 +1001,9 @@ submitted; none of the review's findings did.
 - [ ] **The hand-over package's evidence files** (outside this repository) over-read some runs and give the supply
       figures of the wrong feed points: correct them (the review's errata list).
 - [x] **The supply figures at the measured activity** with the charge reconciled, and the package resonance
-      (`REVIEW_11DEC.md`, item 1): the worst cell at 1.62-1.68 V with the package at a program's activity, above the
-      1.60 V of the slow timing corner. Bears on 17m: no (at 10 MHz the critical half-cycle check keeps +14.8 ns at
+      (`REVIEW_11DEC.md`, item 1): the worst cell at about 1.63-1.65 V with the package at a busy program's activity
+      at 10 MHz, above the 1.60 V of the slow timing corner (about 1.60 V for under a nanosecond with an 8-9 nH loop;
+      changed 11 Dec: this said 1.62-1.68 V, `REVIEW_11DEC.md` correction 19). Bears on 17m: no (at 10 MHz the critical half-cycle check keeps +14.8 ns at
       1.60 V). Board rules: 10 MHz only; 100 nF + 1 nF at QFN pins 49 and 39 on a board of your own (`BOARD.md` T1,
       S10). Bring-up: the memory check while lowering `vccd1` (step 14).
 - [ ] **Not simulated with delays:** the SWD clock domain, the RTC tick crossings, UART2 receive, the host-link
@@ -1040,13 +1041,27 @@ submitted; none of the review's findings did.
         shuttle's fill adds 7-10 % to their internal wires, which their models leave out);
       - the supply-drop sources at the real feed points, the 16 ohm frame strap at each core supply pad's middle
         port included;
-      - guard rings round `sar_macro_zg4`'s input diodes (an unringed p+ diode into `vccd2`, about 18 um from logic
-        at pads 22 and 23), and the PDK's latch-up rules (Magic's tech file) run on every macro;
+      - guard rings round `sar_macro_zg4`'s input diodes (an unringed p+ diode on pads 10, 11, 22 and 23 whose
+        current goes partly into the substrate, 19-22 um from the core's diffusions behind a p-tap strip on one side:
+        the latch-up review and its second check; its electron path was not modelled) and a
+        perimeter p-tap ring on every macro; taps in the decap strips of `sar_macro` and `sar_macro_hv`;
+      - a latch-up rule deck in the chain: Magic's full check on every macro and a diode-aware tap-distance check
+        (no latch-up rule ran on 17m; SkyWater's public layer table documents a 6 um default);
+      - the memory pins' hold allowance: about 0.9 ns, or the memory blocks timed with fill-scaled parasitics at
+        max wires (in the pessimistic fill case the fill inside the blocks uses the whole 0.5 ns);
+      - the trim bus of the converter macros routed away from, or shielded from, the comparator clock (the clock
+        lifts a low trim bit at every decision);
+      - a minimum-delay constraint at the seam (from each macro's clock pin to its controls, or a data check), so
+        that "controls change after the comparator's clock falls" is signed off, not held by delay only;
+      - the comment in `signoff/timing_margins.tcl` that says crosstalk delay is not credibly modelled is wrong
+        (coupling is extracted; sign-off timing includes crosstalk delta delay): to correct in a later flow
+        commit, not in 17m's tree (the file is a build input);
       - a secondary clamp or series element at the reference inputs (behind the pad's 150 ohm the bit drivers'
         whole channel follows the pin);
       - the bench gaps closed in the review's copies, put in the tree: the converters' supply value and the connect
         rules' supply per corner in the chip-level mixed-signal bench; a tighter simulator tolerance for the pad
-        decks (all but the second pad-latch check ran at reltol 1e-3);
+        decks (all but the second and third pad-latch checks ran at reltol 1e-3; abstol and gmin matter as much:
+        1e-13 resolves the pads' latches, the defaults do not);
       - the seam with the logic's delays (slow and fast) and the glitch monitor bound for a calibration, the second
         peripheral's zero and lift and `adc_samplediv` 4 (the gate-level runs with delays so far used the macros'
         behavioural models and plain conversions), and a mixed-signal run of the seam with the logic's delays.

@@ -39,22 +39,27 @@ change (the n-well against the low-threshold implant, "Open", below) was waived 
    16 ohm). It is not "a clamp reference only", as this item first said (the ninth round, below). With the real feed
    points only: static, `vccd1` drop 24.9 mV (record 8.1), `vssd1` rise 9.1 mV (7.8), worst instance 33.9 mV (15.9);
    dynamic at the assumed activity of 0.2, `vccd1` minimum 1.691 V = 109 mV drop (record 55), `vssd1` bounce
-   61.8 mV (60.2), worst cell drop plus bounce 149.9 mV (102), 342,209 instances over the 90 mV convention (record
+   61.8 mV (60.2), worst cell drop plus bounce 149.9 mV (102), 342,209 `vccd1` grid nodes under 1.71 V (the analysis's 90 mV threshold; a node count, not instances; record
    0). "The launch and capture clock branches differ by at most 7.4 mV" was computed on 10 paths with a
    name-matching fault: over all hold-critical paths it is -25 to +44 mV (hold still positive). The package model's
    6 nH row applies (the core supply is a corner pin), and the package sag adds to the on-die drop. The run at the
    measured activity read 62 mV but carried only 55 % of its intended charge (the memory blocks' current was applied
    at their output toggles instead of once a cycle, and the tool scheduled 68 % of the power report's logic charge).
-   Reconciled: worst cell 78.1 mV at the charge the tool carries (`vccd1` minimum 1.743 V, `vssd1` 53.1 mV, no
-   instance over 90 mV), about 96 mV at the power report's charge (an estimate). The package loop (both bond wires
-   and the die's decoupling in one circuit, driven by the tool's current) rings at about 23-33 MHz; a loop of about
-   8 nH puts the 10 MHz clock's falling edge one ringing period after the rising one (20 MHz sits on the resonance),
-   and the earlier hand model under-stated the package sag at the assumed activity about two times. Lowest supply
-   across the worst cell at 10 MHz, board at 1.800 V: 1.678 V at the measured activity, about 1.652 V at the power
-   report's charge (1.624 V with the worst loop), all above the 1.60 V of the slow timing corner before any regulator
-   error; 1.49-1.50 V at the assumed activity of 0.2 (1.41 V with the worst loop) for 2-3 ns after each rising edge,
-   where set-up stays positive. The assumed activity carries about three times a real program's charge: the
-   measured rows describe the chip.
+   Reconciled and corrected (11 Dec, ninth round): every dynamic run until then used a 20 ns analysis period (the
+   recorded activity's 50 MHz), five times the board's rate, and the measured-activity runs carried the logic at 68 %
+   of its charge. At the board's 10 MHz (100 ns period, the recorded memory test's rates scaled to 10 MHz) with the
+   full charge of that busy program, 0.90 nC a cycle (logic 0.30 nC from the power report on the layout; the four
+   memory blocks 0.60 nC from their clock wiring), on the die with the real feed points: worst instance drop plus
+   ground bounce 81 mV (a memory block; 79 mV at standard cells), `vccd1` minimum 1.741 V, `vssd1` bounce 34 mV, no
+   instance over 90 mV (5 % of the supply, the analysis's own threshold) and none over 150 mV. The same charge at the
+   20 ns period gives 151 mV: the 20 ns runs describe a 50 MHz clock. The package loop (both bond wires and the die's
+   decoupling in one circuit, driven by the tool's current) rings at about 19-32 MHz; at about 8-9 nH it rings at the
+   clock's second harmonic. Lowest supply across the worst cell at 10 MHz, board at 1.800 V, before any regulator
+   error: about 1.65 V for a 3-6 nH loop (1.63 V with a lossier decoupling) and about 1.60 V at the resonant 8-9 nH
+   loop, for under a nanosecond after each rising edge; set-up at 10 MHz keeps more than 14 ns even with the whole
+   path at 1.60 V. At the assumed activity of 0.2 (not rerun at 100 ns) the earlier 1.41-1.50 V figures remain an
+   upper bound on the sag. Estimates from a vectorless analysis with recorded activity and a lumped package model;
+   measured on no board. The steps that led here: correction 19 of the ninth round.
 2. **Glitch counts.** The typical corner has 50 glitch violations on 44 nets (worst 1,099 mV), not 2 (795 mV); the
    fast corners had never been analysed (above). None can be stored.
 3. **"Fill blocks over the whole macro."** The converter macros' fill blocks cover 48-50 % of each macro's box, on
@@ -93,7 +98,7 @@ change (the n-well against the low-threshold implant, "Open", below) was waived 
    sample) and a trim unit of 2.1 mV (2.29 mV at 0.9 V, 4.42 mV at 1.2 V). The "source of 1 kohm or less" that this
    review first proposed (U1a) had been simulated with 1 ohm and is withdrawn. All corrected on 11 Dec.
 
-## Runs made during the review (four were still going when this was written)
+## Runs made during the review (every run listed here has finished)
 
 - The feature-level mixed-signal runs (`sar_macro_zg4`'s zero and lifts through the routed logic, written trims and
   calibration of both peripherals, the automatic path from the RTC alarm to interrupts 11 and 12; 17m's routed
@@ -136,13 +141,16 @@ miscompares, 27 checks ok, 352 words read back, 0 simulator errors; the chip's d
 after the debug clock's rising edge. Two set-up-check messages in the whole run, at a flop inside the processor
 (counted, not inspected: licensed); no transaction was disturbed.
 
-Still running when this was written (11 Dec): the data-memory check with delays, slow corner, memories as gates.
+**The data-memory check with delays, slow corner, memories as gates: PASS** (finished 11 Dec): the test program passed after 45.4 ms of simulated time; 0 timing violations (0 at asynchronous first stages, 0 elsewhere); 99.08 % of path delays annotated; the converters' glitch monitor on all six macros: 0 runts, 0 input changes while the clock was high, 0 glitches.
 
-Still running when this was written (11 Dec): the data-memory check with delays, fast corner, memories as gates.
+**The data-memory check with delays, fast corner, memories as gates: PASS** (finished 11 Dec): the test program passed after 45.4 ms of simulated time; 0 timing violations (0 at asynchronous first stages, 0 elsewhere); 99.08 % of path delays annotated; the converters' glitch monitor on all six macros: 0 runts, 0 input changes while the clock was high, 0 glitches.
 
-Still running when this was written (11 Dec): the interrupts with delays, slow corner.
+**The interrupts with delays, slow corner: PASS** (finished 11 Dec): the test program passed after 33.5 ms of simulated time; 0 timing violations (0 at asynchronous first stages, 0 elsewhere; the second RTC's crossings 0 as well); 99.08 % of path delays annotated; the converters' glitch monitor on all six macros: 0 runts, 0 input changes while the clock was high, 0 glitches.
 
-Still running when this was written (11 Dec): the UART2 receive interrupt with delays, fast corner.
+**The UART2 receive interrupt with delays, fast corner, memories as gates, the program loaded from the flash by the boot ROM: PASS** (finished 11 Dec): `flash: loaded`, four characters received with four receive interrupts taken, the test program passed after 71.9 ms of simulated time; 0 timing violations (0 at asynchronous first stages, 0 elsewhere); 99.08 % of path delays annotated; the converters' glitch monitor on all six macros: 0 runts, 0 input changes while the clock was high, 0 glitches.
+
+These four runs used the bench of an earlier commit of this tree with 17m's routed netlist and delays; at the fast
+corner the memory blocks take their release's minimum-wire delays ("The memory blocks' input pins", below).
 
 **A program upload over the host link with delays, slow corner: PASS:** the host's stream completes over the link,
 `flash: no image`, the uploaded program passes; no timing violation (98.04 % of path delays annotated: this run
@@ -192,11 +200,12 @@ takes the memory blocks as models).
   macros at transistor level (MATCH) and the memory block was compared at block level (MATCH); whether to say so in
   the submission notes or rerun the precheck's LVS with the netlists is to be decided.
 - **Not simulated:** with delays, the RTC tick crossings and the watchdog (with delays the debug port at both
-  corners and the host-link upload have passed; UART2 receive, the interrupts and the data-memory checks were still
-  running: "Runs made during the review", above); ESD at the analog pads (estimated from a reduced simulation in
+  corners, the host-link upload, the interrupts (slow corner), UART2 receive (fast corner) and the data-memory
+  check at both corners have passed: "Runs made during the review", above); ESD at the analog pads (estimated from a reduced simulation in
   the ninth round: a bare chip about human-body class 1A to 1B for pads 12, 13, 16, 17, 14 and 15, not measured;
   this item first said that a 2 kV discharge was marginal); digital noise
-  reaching the converters (estimated at 0.15-0.35 LSB); the converters' linearity and calibration at chip level at
+  reaching the converters (estimated at 0.15-0.35 LSB; corrected by a first simulation in the ninth round:
+  "Corrections from the ninth round", item 16); the converters' linearity and calibration at chip level at
   corners with real pads and supplies; whether a real FTDI adapter restarts the host link after the chip stops its
   clock. Nothing has run on an FPGA or on silicon.
 - The last round's reviews:
@@ -223,7 +232,9 @@ takes the memory blocks as models).
     latch at tt 27 C and ff 100 C. At the slow-cold corner (ss -40 C) the margin is nearly gone: the latches are lost
     at a 0.8 V sag under the largest imbalance assumed, where the reset fires again for sags of 1 ms or longer but
     not for 10 us (0 to 0.25 V between the two bands: not resolved by the models); both supplies sagging together
-    stays safe there too. So: never leave the 1.8 V off while 3.3 V is on. The rule: both supplies on and off
+    stays safe there too. (Superseded in the ninth round: at a tight simulator tolerance and without an added
+    imbalance no latch is lost there, nor in any sag the reset misses at the corners run: "The ninth round", the
+    third pad check.) So: never leave the 1.8 V off while 3.3 V is on. The rule: both supplies on and off
     together; after
     any dip of 3.3 V, both off until 3.3 V is below 0.5 V (this also resets the processor, which a shallow sag does
     not); the RESET pad never reaches the pads.
@@ -244,8 +255,7 @@ takes the memory blocks as models).
 
 ## The ninth round (11 Dec, after the submission)
 
-Nineteen reviews (the two of the thin-switch converters and the two of the fill share an entry each) and the
-coordinator's runs, after the layout had gone to the shuttle. Each entry says what was
+The reviews below (where two or more reviews checked one question they share an entry) and the coordinator's runs, after the layout had gone to the shuttle. Each entry says what was
 checked, by what kind of evidence, the result and what remains. None found a reason to resubmit; nothing changed in
 the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
 
@@ -277,7 +287,8 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   before and after, byte-identical where unchanged; the final `of_firstday` passes at gate level; no input of the
   build changed (the build's state check against the built commit).
 - **The corners left out** (circuit simulation of the frame's reset cell and pad). At `sf` -40 C (fast NMOS) the
-  reset misses every 1 ms sag of 3.3 V that stays at 0.65 V or above. Its first estimate of a window in which a
+  reset misses every 1 ms sag of 3.3 V that stays at 0.65 V or above (superseded in part by the third pad check,
+  below: at a tight tolerance it misses 0.70 V and fires at 0.65 V). Its first estimate of a window in which a
   pad's latch is lost with 1.8 V off was narrowed by the second check (below). The reset's release against the
   3.3 V ramp: 2.855 V or above for a 10 ms ramp at every corner run, 2.02 V for a 100 ms ramp (ff 100 C) (`BOARD.md`
   S12). Two gaps in the chip-level mixed-signal bench were closed for the corner runs: the converters' supply value
@@ -304,7 +315,8 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   (QFN 9 / 1). The record's "clamp reference only" was wrong (Corrections, item 1, above). Ready for 17m's package
   (about 14 minutes).
 - **The capacitance of the shuttle's real fill, and hold with it net by net:** the paragraph below this list.
-- **The pad-latch window, second check.** Without the first check's push current and with the PDK's mismatch
+- **The pad-latch window, second check** (superseded by the third check, below: the losses it found came from the
+  simulator's default minimum conductance). Without the first check's push current and with the PDK's mismatch
   models and at a tighter simulator tolerance (reltol 1e-4), the window at `sf` -40 C narrows to long sags: a 100 ms
   sag to 0.70 V lost the output enable in 1 of 15 samples; 1 ms sags to 0.75 V and every 10 us sag kept it; a pin is driven only if three latch groups go wrong
   together (estimated 0.3-4 % a pad). Looked up: the pad library's guide requires hold before the 1.8 V supply is
@@ -333,12 +345,21 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   each, until the FIFO is full, before any program can write 0x11C (`BOARD.md` T5 and U1). And a fault the first
   probe patch had introduced (a failed read inside the flash start left the probe's access setting slowed for the
   rest of the session): fixed, and checked in both.
-- **The seam between the logic and the converters with the logic's delays** (a review still being written when
-  this was). Two gate-level runs of 10 Dec with the routed netlist's delays at both corners had converted on all six
+- **The seam between the logic and the converters with the logic's delays** (the review finished after this
+  entry was first written; its findings close the entry). Two gate-level runs of 10 Dec with the routed netlist's delays at both corners had converted on all six
   converters (the macros as behavioural models) with a glitch monitor on their controls, and passed: no runt, no
   control change while a comparator decided, no glitch (read from the runs' summaries). Not yet with delays: a
   calibration, the second peripheral's zero and lift, `adc_samplediv` 4, and any run with the transistor-level
   macros.
+  Its findings: by construction every control the logic drives into a macro is launched by the one edge on which
+  the comparator starts its reset, and the decision is read half a converter clock later (about 400 ns on the board
+  at `adc_clkdiv` 4). Static timing at the seam: the 170 control pins keep 8.1-12.2 ns of slack against their
+  15 ns budget. The order "controls change after the comparator's clock falls" is held by delay only (at least
+  0.70 ns fast and 2.37 ns slow in the delay runs), not by a constraint (`TODO.md`). Crosstalk at the macro pins:
+  98 glitches within the tool's default threshold, the worst 754 mV on a trim line; the review's "an occasional
+  one-trim-step error" was corrected by the crosstalk review (below). At unit delay with a 50 ns clock the
+  first-day program and four divider pairs pass on all six converters. The long runs with delays (a calibration,
+  the dividers) are running ("Open at the end of the ninth round").
 - **The audit of the round.** Every coordinator pass line and most reviewers' claims re-checked against their
   files; 25 load-bearing assumptions looked up (17 confirmed; 2 refuted as applied, the corner letters and
   "exponent 40 is conservative"; 6 not checked). Found: the `sar_macro` README's wear sentence rested on the
@@ -353,6 +374,106 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   exposed; a field cable needs a surge clamp at the connector. A 2 kV discharge onto `vccd2` peaks at 2.5 V
   (simulated). CDM was not quantified, and the PDK's latch-up rules were never run on the macros. Rules: `BOARD.md`
   A1, A2, A3, A9, S12 and "Handling the analog pins".
+- **The chip's supply current, and its second check** (never estimated before: the PDK's liberty energies and
+  leakage, the power tool with recorded activity, SPICE of the macro and the pad). The second check corrected the
+  first: the memory blocks' clock wiring (22.9 pF a block, a lower bound) had been left out, so the four blocks draw
+  about 6.0 mA at 10 MHz and `vccd1` is about 8.6-9.2 mA in every running state (estimated; `BOARD.md`, "Supply
+  current"); the bring-up window is 7-11.5 mA. The supply-drop rerun with the corrected charge: the coordinator's
+  runs, below. Committed after the second check.
+- **The memory blocks' input hold with the shuttle's fill inside them, and its second check** (the block's released
+  gate netlist and parasitics with each net's capacitance scaled by the fill measured inside these blocks; the second
+  check pin by pin across the block boundary): no reason to resubmit; the paragraph after "The shuttle's fill and
+  the record's timing", below.
+- **The pad-latch window, third check** (the pad and the frame's reset simulated together, at a tight simulator
+  tolerance: reltol 1e-4 with abstol and gmin 1e-13). No sag that the reset misses loses a latch in the model: at
+  `sf` -40 C nominal devices hold at every depth (the reset re-arms at 0.70 V for 1 ms sags, not 0.65 V); 30
+  mismatch samples hold through a 100 ms sag to 0.70 V, and the second check's losses (1 of 15, 7 of 15) return when
+  only gmin is put back to its default 1e-12 S (a simulator artefact); at `ss` -40 C 10 us sags to 0.85-0.75 V escape
+  the reset with every latch held. 1.8 V falling to 0 V with 3.3 V steady leaves every latch at its full state; a
+  floating 1.8 V rail stays within microvolts of 0 V, and a late 1.8 V rewrites the latches to their tied state. The
+  reset's release against the ramp is unchanged at the tight tolerance. Looked up (twice): the pad library's guide
+  says that no supply will be grounded while another is active and that floating one is OK, and it asks for the
+  hold mode before the 1.8 V is removed, which the frame ties off. `BOARD.md` S12 now rests on the library's
+  documented use, with each simulated number's tolerance; supervisor levels proposed. Not run: the Monte Carlo at
+  a still lower gmin, the 1 ms Monte Carlo at the tight tolerance, a second simulator.
+- **Crosstalk at the converter macros' pins** (the tool's noise analysis with timing windows on the sign-off
+  database; the comparator's schematic in ngspice with estimated wiring; a first estimate). It corrects the seam
+  review's crosstalk item: the worst glitch (754 mV) is a dip on a trim bit that is high, whose switch stays on; the
+  threshold moves by at most 0.02 mV (0.08 mV on the largest trim bit). The real sensitivity is a low trim bit lifted within about -0.5 to +1.5 ns of
+  the comparator's clock edge: the comparator's own clock lifts some at every decision (0.03-0.07 LSB, systematic,
+  taken out by the calibration) and the debug-clock nets by up to 206 mV while a probe clocks the debug port (0.17 LSB
+  when aligned): `BOARD.md` C6. On the board's 10 MHz clock nothing outside the converters switches within 24 ns of a
+  decision; at 20 MHz the latest logic would (`BOARD.md` T1). With the shuttle's fill the chip-wide glitch
+  violations go from 133 to 119-132, and no clock, reset, set or latch pin is a victim. Sign-off timing does include
+  crosstalk delta delay (hold increments up to -0.148 ns), against a comment in the sign-off scripts (`TODO.md`).
+  Not simulated: the extracted macro with a glitch source; the first peripheral's comparator.
+- **The public bug history of every borrowed part** (51 known issues across 16 parts, each tested against 17m's
+  netlist and flow): none both applies to 17m and is uncovered at a level that threatens a function. The PDK's
+  reported issue that the hold-fix delay cells' library timing is optimistic does not reproduce on our version
+  (cells extracted from the PDK's own layouts: 0.96-1.08 times their library delay, slower where they differ: safe
+  for hold). A second reported issue does (a loaded `clkbuf_16` 13-25 % slower in the library than extracted, the
+  clock gate only 3-8 %: up to about 50 ps of skew error), bounded by the coordinator's run (below). Rule F9's
+  wording corrected. The hold margin against published practice: 17m signs off at 0.25 ns / 5 % (the open flow's
+  defaults) and repairs to 0.30 ns; projects on this shuttle raised theirs to 0.25-0.7 ns after hold failures.
+- **Latch-up, and its second check** (never checked by any deck on this chip; estimates).
+  `sar_macro_zg4`'s p+ input diodes on pads 10, 11, 22 and 23 have no closed guard ring; by the PDK's vertical-PNP
+  model, used beyond the current up to which it is characterised, 67-88 % of an overdrive current goes into the
+  shared substrate, not into `vccd2`, entering 19-22 um from the core's diffusions at both macros. With A9's 10 kohm
+  latch-up is implausible at every pin; without it, or in a 100 mA pin test, the first estimate could not rule it
+  out (no substrate model). No latch-up rule ran anywhere: the sign-off deck and the
+  shuttle's decks have none, and the precheck's optional Magic check was skipped; Magic's full check, run on the
+  macros, gives 504 tap-distance markers in each of `sar_macro` and `sar_macro_hv` (decap strips 15-20 um from a
+  p-tap, far from the pins); `sar_macro_zg4` has no such marker. The core's taps: every point of a cell within 6.9 um of one.
+  Rules: `BOARD.md` A9 (the latch-up protection on those pins), S1 (never `vccd2` off with `vccd1` on).
+  The second check (the layout measured again; a three-dimensional resistor model of the substrate): the first
+  estimate left out a contacted p-tap strip 3 um wide on the converters' ground along the macro's whole core-facing
+  edge, 3.6 um from the diode, which with the rings of the n+ input diodes takes about 90 % of the injected hole
+  current; the rise under the nearest logic is then about 5 mV per mA (2-16 mV over the model's variants, nearly
+  independent of the unknown bulk resistivity), so about 100 mA would be needed to lift it 0.5 V, against 6-11 mA in
+  the fault and pin-test cases: the hole path is not expected to trigger the logic. Open: the electron injection from
+  the diode's own n-well once that well is pulled toward ground (`vccd2` held at 0 V with `vccd1` on, or a large pin
+  current), not modelled; the PDK's PNP model is characterised only up to about 0.2 mA for this diode. So A9's 10 kohm
+  stays, with narrower wording; S1 gains "never `vccd2` at 0 V while `vccd1` is on, one bench channel for both"; A1
+  gains the rule for a sensor line that can be shorted to 12 V or 24 V (its clamp pumps the shared 1.8 V rail).
+- **What the reference system's own community has published** (its code hosting's history and project pages): no
+  bring-up report, errata or measured result of the reference's silicon was found. Since the reference's taped-out
+  version its system RTL changed by +1,392 / -367 lines in 12 files: only the host-link master and the debug monitor
+  in 17m are byte-identical to what was taped out. Found: an interrupted upload over the host link leaves the
+  monitor deaf until the owed bytes arrive or RESET is pressed (the reference's maintainers met it on their bench
+  and added an optional time-out after our version); the monitor's input rules were in no document; the FT232H's
+  regulator erratum. All in `BOARD.md` section 2 ("The debug monitor's input rules") and F12.
+- **Noise from the logic into the converters through the substrate and the supplies** (never analysed before; a
+  first estimate). The extracted `sar_macro_hv` on the board bench with its ground shifted by 50 mV exactly at every
+  comparator edge: the comparison moves by at most 1.5 mV (0.11 LSB) at the ends of the scale and 0.24 mV at a zero
+  input, because the on-die reference follows the local ground (48.7 of the 50 mV); 20 mV of ringing at the
+  package's 25 MHz: at most 3.2 mV; no code changed in nine runs. The error acts as a gain error, the same at every
+  decision: expected 0.01-0.1 % of gain and under 0.03 LSB of offset. No macro has a deep n-well; all six share the
+  p-substrate. Asleep against busy and the on-chip zero are almost blind to this mechanism (the error vanishes at
+  mid-scale); the test that shows it compares code transitions near both ends of the scale at 10 MHz with dividers
+  4 / 8 against 5 MHz with 2 / 4. Board rule: one ground plane (`BOARD.md` S13, estimated). Not simulated: the other
+  two macro kinds; no substrate extraction exists for this PDK in our flow.
+- **The supply drop at the board's clock** (the power tool's dynamic analysis rerun on the routed layout at a 100 ns
+  period with the full charge, 0.90 nC a cycle; the package model driven by its current). Every dynamic run before
+  it had used a 20 ns period, five times the board's rate, and the runs at the recorded activity carried the logic at
+  68 % of its charge. At 10 MHz: worst instance 80.9 mV (a memory block; 79.3 mV at standard cells), `vccd1` at least
+  1.741 V, `vssd1` bounce 34.4 mV, no instance over 90 mV; about 1.63-1.65 V at the worst cell with the package, about
+  1.60 V for under a nanosecond with a resonant 8-9 nH loop. The memory pins' hold loses 0.02-0.04 ns to this droop
+  (the blocks' drop exceeds their launching registers' by 0-16 mV). Estimates (vectorless with recorded activity, a
+  lumped package model); item 1 above, `BOARD.md` T1 and "Supply current".
+- **The audit of the round's second half** (the later reports' claims and the coordinator's statements against
+  their files): found the corrected-charge supply-drop run logged as "0 violations" (the coordinator's runs, below)
+  and the committed S12 text reversed by the third pad check; listed the committed sentences that later reports make
+  wrong (among corrections 10-23); confirmed in the RTL that the flash read block sends the byte that ends a quad
+  continuous-read mode (F9). Its own estimate of the lowest supply at the corrected charge (about 1.57 V) was
+  overtaken by the run at the board's clock (above).
+- **The memory blocks' input race made to happen in simulation** (a third method beside the two static checks): a
+  test program that stores changing data on consecutive cycles catches the race (with one block's internal clock
+  forced 3 ns late it reports 513 wrong words while the other blocks pass; unit delay); a lost race shows as wrong
+  data, never as an unknown value. Two corrections: the existing march tests do catch the 1 -> 0 direction (the
+  data pins return to 0 after each write), and the fast-corner delay runs time the memory blocks at their release's
+  minimum-wire delays, about 0.3 ns easier for this race than the sign-off's cold view. The delay sweep that measures
+  the margin: the paragraph on the memory pins, below.
+- **Two checks of these documents' changes** (each sentence against the report it cites, before commit).
 - **The coordinator's runs:**
   - The full memory screen through the real debug tool (the shipped screen, all 9 kbyte, on the routed netlist):
     0 of 5 blocks bad; the control, one stuck bit forced in the data memory: that block bad (4 mismatches), 1 of 5.
@@ -361,7 +482,19 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   - Two chip-level mixed-signal runs of 17m with the analog side at corners, the macros extracted from the final
     GDS: ss -40 C with `vccd2` at 1.60 V and ff 125 C at 1.95 V, **the digital netlist at unit delay**. Both pass
     (18 printed codes checked, worst 0.02 LSB at the pads). They corner the analog side only. The two calibration
-    runs at the same corners followed on the same lane (not finished when this was written).
+    runs at the same corners followed on the same lane: both pass (25 checks passed, 0 failed, 11 of 11 program
+    lines each): all four corner runs pass.
+  - The data-memory check with delays at both corners (the memory blocks as gate netlists with their own timing
+    files; at the fast corner their release's minimum-wire delays, about 0.3 ns easier for the memory pins' hold race
+    than the sign-off's cold view; without fill): PASS ("Runs made during the review").
+  - The supply drop rerun with the memory blocks' corrected clock charge (0.60 nC a cycle, recorded activity), at
+    the 20 ns analysis period of every earlier run: `vccd1` at least 1.696 V; the worst instance, drop and bounce
+    together, 143.0 mV, a memory block (114.1 mV at 0.46 nC); the worst clock cell 137.7 mV. First logged as "0
+    violations", which was the ground net's line: on `vccd1` 310,157 grid nodes (not instances) were under the
+    analysis's 1.71 V. Superseded by the run at the board's clock ("The supply drop at the board's clock", above).
+  - The bounding hold case for the clock-buffer mismatch (the delay cells derated to 0.80 early and `clkbuf_16` to
+    0.85): no hold check fails in any of the five hold views; worst +0.127 ns (cold) and +0.108 ns (typical: the
+    reset synchronisers' removal check); no end point under +0.1 ns.
 
 **The shuttle's fill and the record's timing.** MEASURED on the shuttle's integrated layout of the first
 submission (the layout, not silicon: an extraction of 37 windows of 60 x 60 um with and without their fill, each
@@ -398,6 +531,35 @@ For the input checks blanket factors are not a bound in either direction (+0.119
 against +0.187 ns at the less dense area's blanket one). To check when the shuttle returns 17m's integrated layout:
 the factors on 17m's own fill (the check suite, above).
 
+**The memory blocks' input pins with the fill inside the blocks** (added 11 Dec). Hold with the fill is closed
+between registers (above); the memory blocks' input pins were checked separately, twice (the block's released gate
+netlist and parasitics, each net's capacitance scaled by the fill factors measured inside these blocks on the first
+submission's integrated layout; the second check pin by pin across the block boundary, reproducing the flow's
+per-pin memory report exactly; the figures below are the second check's). No register-to-register hold path inside a
+block can fail: every tight check starts at an input pin. At the worst pins (one expansion RAM's data-in bit 31 and
+the low instruction block's address bit 0, ff -40 C 1.95 V) the physical hold margin, without the sign-off's 0.5 ns
+memory-pin allowance, is +0.60 ns with the realistic fill, +0.43 ns with the pessimistic fill and +0.35 ns with the
+pessimistic fill and the chip's memory clock branch slowed alone; with 5 % on-chip variation inside the block as
+well, +0.44 / +0.27 / +0.19 ns. It reaches zero only with four pessimisms stacked (the block's max-wire corner, the
+pessimistic fill and 10 % variation both inside the block and on the chip side: -0.01 ns). Against the sign-off's
+allowance the slack is +0.095 ns (realistic), -0.067 ns (pessimistic: 31 data and 6 address pins under 0) and
+-0.152 ns (pessimistic with the clock branch slowed): in the pessimistic case the fill inside the blocks uses the
+whole 0.5 ns, which was introduced on 19 Nov for a different cross-corner race, not sized for fill. The other
+corners keep more (typical +0.87 ns after the allowance, realistic fill). The supply droop at the board's clock and full
+charge costs 0.02-0.04 ns more (the blocks' drop exceeds their launching registers' by 0-16 mV): +0.40 ns with the
+pessimistic fill, +0.15 to +0.16 ns with the pessimistic fill, the clock branch slowed and 5 % variation inside the
+block, +0.08 to +0.12 ns with every droop pessimism stacked; zero only if the fill on the blocks' clock trunk adds
+about 2.1-2.4 times the measured worst-percentile capacitance (estimates; the board cannot reach the corner's 1.95 V,
+which moves every figure up). The march tests catch only the 1 -> 0 direction of this race (the data pins return to 0
+after each write): the bring-up plan has a back-to-back alternating-data write test (step 11, cold and at the
+highest logic supply in step 21). To measure when the shuttle returns 17m's integrated layout: the fill factors
+inside the memory blocks on 17m's own fill. A third method: a test program that stores changing data on
+consecutive cycles was shown to catch the race at unit delay (one block's internal clock forced 3 ns late: 513 wrong
+words); the delay sweep that makes that clock later step by step at the fast corner (about an hour a step; read
+against the minimum-wire block, about 0.3 ns easier than the cold view, so the first failing step is expected near
++1.0 to +1.2 ns) is running:
+[RESULT OF THE MEMORY-RACE SIMULATION: TO BE FILLED IN]
+
 **Corrections from the ninth round** (to the review's working record and to these documents):
 1. "+10 % wire capacitance is a pessimistic bound for the shuttle's fill" (the working record) is wrong for long nets
    in sparse areas (above).
@@ -419,6 +581,58 @@ the factors on 17m's own fill (the check suite, above).
 9. `BOARD.md` U1's "a chip with no program converts 16 times after a reset and stops" holds only with every
    converter healthy, and not after a warm reset that finds `rtc_prescale` lowered (32 conversions of each
    converter while the boot ROM runs): U1, T5.
+10. The pad-latch window (item 4; "The last round's reviews"): the third check found no latch lost in any sag that
+    the reset misses. "Can, rarely, upset a latch" (`BOARD.md` S12) and the counts 1 of 15 / 7 of 15 came from the
+    simulator's default minimum conductance; the slow-cold "margin nearly gone" came from an added push current. At
+    `sf` -40 C the reset re-arms at 0.70 V at the tight tolerance, not 0.65 V. The finding in three steps: the first
+    check's window came from an added push current, the second check's losses from the default minimum conductance,
+    the third check (0 of 30 mismatch samples lost; the losses return with that conductance alone) is what stands:
+    no simulation of the pad's schematic netlist shows a latch lost in a sag the reset misses. The netlists carry no
+    layout leakage, so this is no proof for silicon: S12 rests on the library's documented use, not on a simulation.
+11. Every pad deck of rounds 5 to 9 modelled "1.8 V off" as 0 V; the pad library's guide says a supply is never
+    grounded while another is active and that floating one is OK. A floating rail sits within microvolts of 0 V in
+    the model, so the decks stand; the rules now say "absent (off or floating)".
+12. The second pad check's "1 ms sags to 0.75 V, 0 of 40 samples" was 0 of 10 (the 40 are at 0.70 V).
+13. An overdrive of pads 10, 11, 22 and 23 does not go mostly "into `vccd2`": 67-88 % goes into the substrate and out
+    through the ground pins (`BOARD.md` A9, S12 and "Handling the analog pins"). That 67-88 % uses the PDK's PNP
+    model beyond the current up to which it is characterised, and the latch-up review's "no p-type guard ring round
+    the diode and none round the macro" left out a contacted p-tap strip along the macro's core-facing edge, 3.6 um
+    from the diode, which its second check found decisive for the hole path (the ninth round, "Latch-up"). The ESD review's
+    distance from logic for pads 10 and 11 counted logic cells only: decap and fill diffusion is about 21-22 um away.
+    The PDK's latch-up rules are not only in Magic's tech file: SkyWater's public layer table documents a 6 um
+    tap-to-diffusion default (15 um inside the low-tap-density marker); Magic implements only the 15 um rule.
+14. The seam review's "an occasional one-trim-step error" from crosstalk at the macros' pins was wrong in kind (the
+    crosstalk review).
+15. The comment in the sign-off scripts (`signoff/timing_margins.tcl`) that the extraction has no coupling and that
+    crosstalk delay is not credibly modelled is wrong: coupling is extracted (up to 59 fF a pair) and sign-off
+    timing includes crosstalk delta delay. Listed in `TODO.md`; the file is a build input and is not changed.
+16. The first round's estimate of digital noise at the converters (0.15-0.35 LSB) assumed a board-referred reference;
+    the on-die reference follows the local ground, so the effect is 3-10 times smaller (a first estimate). The
+    asleep-against-busy check (`BOARD.md` step 14, `BRINGUP_PLAN_11DEC.md` step 19) is almost blind to it: both
+    now give the review's test at the code transitions.
+17. Rule F9 said that nothing on the chip ends a continuous-read mode; the flash read block sends the byte that ends
+    the quad one (the boot ROM sends none; the rule stands).
+18. The first check of the memory pins' hold with fill was optimistic by 0.05-0.17 ns (it compared the block's
+    min-wire netlist with the max-wire model of the cold view): the second check's figures are above.
+19. The supply drop and the supply current, in three steps. The first supply-current estimate left out the memory
+    blocks' clock wiring (4.6 mA for the four blocks, not about 6.0). Item 1's 78.1 mV and 1.678 V carried 0.42 nC a
+    cycle; the coordinator's rerun at 0.60 nC of memory charge read 143.0 mV (114.1 mV at 0.46 nC) and was first
+    logged as "0 violations" (the ground net's line; on `vccd1` 310,157 grid nodes were under 1.71 V), from which an
+    audit estimated the lowest supply at about 1.57 V. Every one of those runs used a 20 ns analysis period (50 MHz),
+    and the recorded-activity runs carried 68 % of the logic's charge. What stands now: at the board's 100 ns with
+    the full 0.90 nC, 80.9 mV on the die, no instance over 90 mV, about 1.63-1.65 V at the worst cell with the
+    package (1.60 V for under a nanosecond with an 8-9 nH loop): an estimate from a vectorless analysis with recorded
+    activity and a lumped package model, measured on no board. The counts "342,209" (item 1) and "310,157" are grid
+    nodes, not instances.
+20. `BOARD.md` T1's "the worst cell stays at about 1.62-1.68 V" at a program's activity: about 1.63-1.65 V at the
+    full charge and the board's clock (item 19), about 1.60 V only with a resonant loop.
+21. The memory pins' hold: "a march test cannot show this race" was too strong (the data pins return to 0 after
+    each write, so the marches catch the 1 -> 0 direction), and the margin quoted with "every credible pessimism"
+    carried a 60 mV droop; with the droop at the board's clock the stacked case is +0.08 to +0.12 ns (the paragraph on
+    the memory pins, above).
+22. The fast-corner delay runs ("Runs made during the review") time the memory blocks at their release's
+    minimum-wire delays: they are not the memory pins' worst case.
+23. `TODO.md`'s closed item on the supply figures quoted 1.62-1.68 V: corrected with item 19.
 
 **Closed in the ninth round:**
 - Hold with the shuttle's fill, net by net: met between registers as predicted for 17m (above). What remains: the
@@ -427,21 +641,35 @@ the factors on 17m's own fill (the check suite, above).
   checked on 17m's own fill when its integrated layout returns.
 - The software README's route "load a program without a flash" in the real debug tool (above).
 - The logging program's fixes and the probe procedures' flash-read fix: committed after their second check.
+- The chip's supply current: estimated and checked a second time (`BOARD.md`, "Supply current"); measured only at
+  bring-up.
+- With delays: the interrupts (slow corner), UART2 receive (fast corner) and the data-memory check (both
+  corners); the chip-level calibration runs at both analog corners.
+- The supply drop at the board's clock and the full charge (an estimate; correction 19).
+- The second check of the latch-up estimate (`BOARD.md` A9, S1, A1).
 
 **Open at the end of the ninth round:**
 - The seam between the logic and the converters with the logic's delays for a calibration, the second
-  peripheral's zero and lift and `adc_samplediv` 4, and with the transistor-level macros (plain conversions passed
-  with delays against the macros' behavioural models, above).
-- The checks of 17m's returned integrated layout (the suite, the frame's nets, the fill factors): when it arrives.
+  peripheral's zero and lift and `adc_samplediv` 4: the long runs at both corners are running; with the
+  transistor-level macros: not run (plain conversions passed with delays against the macros' behavioural models,
+  above).
+- The memory pins' hold: the delay sweep that makes the block's internal clock later until a write corrupts
+  (running; the paragraph on the memory pins, above).
+- The capacitance of the shuttle's fill by a second, field-solver-class extractor: both hold conclusions with fill
+  rest on the factors one extractor measured.
+- The electron path of the latch-up estimate (not modelled; `BOARD.md` A9) and a pin-level latch-up test (on
+  silicon only).
+- The checks of 17m's returned integrated layout (the suite, the frame's nets, the fill factors, the fill inside
+  the memory blocks): when it arrives.
 - The soak that would show the thin oxide's real limit (`BOARD.md` step 14): on silicon only.
-- No figure for the chip's supply current (`BOARD.md` section 5, item 11).
+- The chip's supply current is an estimate (`BOARD.md`, "Supply current"): measured only at bring-up.
 
 ## Bring-up tests that follow
 
 `BRINGUP_PLAN_11DEC.md` is the plan in one ordered list of 23 steps. It merges `BOARD.md` section 4, step 14 and
 the first-day checklist: the supplies at plug-in; the 3.3 V current before and
 after the LED pin is driven; `vccd2`'s current with every converter off as the chip's baseline; each analog pin's
-leakage at 0.9 V before a sensor is connected; converter 0 against 1 (and 2 against 3) at 0.30 and 1.75 V; the same
-input with the processor idle and busy; the memory check at 10 MHz while lowering `vccd1` in 25 mV steps, and the
+leakage at 0.9 V before a sensor is connected; converter 0 against 1 (and 2 against 3) at 0.30 and 1.75 V; the
+converters' code transitions at two clock rates (digital noise); the memory check at 10 MHz while lowering `vccd1` in 25 mV steps, and the
 memory screen hot and cold; a soak of converters 0 / 2 with converter 3 as the control; the host link with a real
 adapter; a timer counting pad 30; single step, breakpoints and a lockup through the debug probe.
