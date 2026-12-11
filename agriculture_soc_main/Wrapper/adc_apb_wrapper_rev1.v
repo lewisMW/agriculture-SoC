@@ -35,7 +35,13 @@
 // Register map (byte offsets from the peripheral base) — keep in sync with
 // software/.../sensing_ip.h:
 //   0x004 status        (RO) [1:0]=FIFO [3:2]=ADC [4]=fifo-drop [5]=rtc-intr
-//                            [6]=ADC conversion timeout (FIX-2), [31:7] = 0
+//                            [6]=ADC conversion timeout (FIX-2)
+//                            [7]=the last read of measurement_lo found the FIFO
+//                            empty: what it returned (0) is not a sample. Set
+//                            and cleared only by a read of 0x00C (set: the
+//                            FIFO was empty; cleared: a sample was read),
+//                            cleared also by fifo_clear and by reset; reading
+//                            status does not change it. [31:8] = 0
 //   0x008 measurement_hi(RO) upper sample bits (0: at most 4 x 8 bits)
 //   0x00C measurement_lo(RO) sample: ADC instance i in [8i+7:8i], all from the
 //                            same capture (a disabled instance's lane is 0);
@@ -137,6 +143,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     // file with every switch at 0 (Makefile: equiv-prep, lec).
     parameter INST_RST_STRETCH = 1,  // [fix switch] a converter's reset is held long enough to be taken
     parameter PRESCALE_SYSRST = 1,  // [fix switch] rtc_prescale is reset by the system reset too
+    parameter STATUS_EMPTY_RD = 1,  // [fix switch] status bit 7: the last sample read found the FIFO empty
     parameter ADC_CLK_DIV_MAX = 255                 // slowest ADC clock (same unit as
                                                     // ADC_CLK_DIV) the conversion
                                                     // timeout must allow for
@@ -456,6 +463,29 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
         end
     end
 
+    // >>> added: status bit 7 (STATUS_EMPTY_RD = 1), the last read of measurement_lo
+    // found the FIFO empty. An empty FIFO reads 0, which is also a code a
+    // converter can give; this bit tells the two apart after the read. It changes
+    // only at a read of measurement_lo (the same access and the same fifo_empty
+    // that decide the pop above), at fifo_clear and at reset: a read of the
+    // status register, by a program or by a debugger's memory window, has no
+    // effect on it.
+    wire st_empty_rd;
+    generate
+        if (STATUS_EMPTY_RD != 0) begin : g_st_empty_rd
+            reg empty_rd;
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn)        empty_rd <= 1'b0;
+                else if (fifo_clear) empty_rd <= 1'b0;
+                else if (read_enable && (PADDR == MEASUREMENT_LO_ADDR)) empty_rd <= fifo_empty;
+            end
+            assign st_empty_rd = empty_rd;
+        end else begin : g_no_st_empty_rd
+            assign st_empty_rd = 1'b0;
+        end
+    endgenerate
+    // <<< added
+
     // --------------------------------------------------------------------------
     // Status register update: reflects FIFO status and ADC data validity
     // --------------------------------------------------------------------------
@@ -470,6 +500,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
             status_reg[4]    <= err_fifo_full;            // last sample dropped (FIFO full)
             status_reg[5]    <= ctrl_intr_flag;           // RTC interrupt pending
             status_reg[6]    <= err_adc_timeout;          // last conversion timed out (FIX-2)
+            status_reg[7]    <= st_empty_rd;              // last read of measurement_lo: FIFO empty
             // <<< added
         end
     end
