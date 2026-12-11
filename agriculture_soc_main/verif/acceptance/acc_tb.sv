@@ -207,6 +207,8 @@ module acc_tb #(
         end
         s_q = `ACC_AFE.sample;
     end
+    longint unsigned t_lsample_rise = 0; logic ls_q = 1'b0;   // the logic's own sample (sarlogic), for FSM-STALE-2's reach check
+    always @(posedge PCLK) begin if (`ACC_ADC.inst_sample[0] === 1'b1 && ls_q !== 1'b1) t_lsample_rise = cycle; ls_q = `ACC_ADC.inst_sample[0]; end
     always @(posedge `ACC_AFE.clk) begin
         n_cmp++;
         if (`ACC_AFE.sample === 1'b1) n_cmp_sampling++;
@@ -1474,7 +1476,7 @@ module acc_tb #(
             #1 release `ACC_ADC.en;
             while (`ACC_ADC.en === 1'b1) @(posedge PCLK);
             t_off = cycle;
-            restarted = (t_sample_rise + 12 >= t_off) && (t_sample_rise <= t_off);
+            restarted = (t_lsample_rise + 12 >= t_off) && (t_lsample_rise <= t_off);
             wr(A_TRIG, 32'h1);                     // trigger again at once
             rd(A_STATUS, st);
             tmo = st[6];
