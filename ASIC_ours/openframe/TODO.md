@@ -140,6 +140,9 @@ the table). **Owed again, every box, on the first build of this tree that is to 
       +0.080 ns), so not a failure; but no record says whether the target was relaxed or the shortfall
       accepted. Origin: audit of 9 Dec (observation on round 1's R1-1.2). Bears on build 7: yes (as built).
       Settles it: one line from the project lead (accepted for build 7, or the target kept for later builds).
+      (11 Dec: not so on 17m, the layout submitted: every hold view of its chain passes at +0.164 ns or more, the
+      functional typical view the worst, so the 0.10 ns target is met; hold with the shuttle's fill is in
+      `REVIEW_11DEC.md`, the ninth round. The line is owed only for a later build of build 7's tree.)
 - [x] **Stream-out** (`signoff/run_stream_out.sh`): every master found, the
       four macros' GDS merged, every macro pin reached. (Build 7: PASS, "database of commit a829971".)
 - [x] **Pegasus DRC** before and after fill (`../Cadence/signoff/run_chip_drc.sh`,
@@ -192,7 +195,12 @@ the table). **Owed again, every box, on the first build of this tree that is to 
       only through met2 and add nothing. The array's owner has been told in #163.
       **9 Dec: the shuttle operator's answer, relayed by the project lead: antenna
       violations up to ten times the limit are acceptable. This item is 9.6 times
-      (35,973 against 3,748): just inside.**
+      (35,973 against 3,748): just inside.** (11 Dec: build 7's figures. On 17m, the layout
+      submitted, all three macro kinds join a contacted p-tap to the same plane, so the net
+      carries 184-188 um2 of diffusion and its limit is 75,748-77,290: the chain's macro
+      antenna check finds 0 nets over the limit and 0 known items (met2 35,973 against
+      75,748). Antenna is not on the foundry's published list of acceptance checks, whose
+      one antenna row is for the top via: the shuttle's answer above is the yardstick.)
 - [x] **The memory blocks' own antenna violations: a known risk, not ours to
       repair (8 Dec, review round 4, antenna-1).** The pre-built DFFRAM blocks
       carry violations inside them: at met1 84 items over 400 (worst 819), met2 9
@@ -203,7 +211,10 @@ the table). **Owed again, every box, on the first build of this tree that is to 
       them counted per block, so that a new one fails. **Answered 9 Dec (the shuttle
       operator, relayed by the project lead): up to ten times the limit is
       acceptable, and these blocks are used on the operator's own chips. Build 7's
-      worst is 4.5 times (met3, 1,802 against 400).**
+      worst is 4.5 times (met3, 1,802 against 400).** (11 Dec: 17m carries the released
+      `DFFRAM512x32` only: 27 recorded items, worst 1.79 times its limit (met1, 400 without
+      diffusion), all as recorded; the judge's factor of 2 is ours, the shuttle's ten times
+      the yardstick.)
 - [x] **Scan** (`signoff/run_scan_check.sh`), **the reset structure**
       (`signoff/reset_struct_check.py`) and **the ADC through scan**
       (`signoff/run_adc_scan_test.sh`). (Build 7: PASS, PASS, PASS; chains of 107,
@@ -263,6 +274,11 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
       4 macro-2, ledger-7). Bears on build 7: yes, converters 1 and 3; on this tree also the second peripheral's
       `sar_macro_zg` (more 5 V NMOS drawn the same way, review of `sar_macro_g`). Settles it: the shuttle operator's
       returned files (README, "Open questions to the shuttle operator"), not an e-mail (the project lead, 9 Dec).
+      (11 Dec: the foundry's public tables mark the HVNTM mask as created by CAD for the 5 V n-FET, a drawn layer
+      being only OR-ed with it, and the open PDK's own pad and RF n-FET cells draw none: leave the layout as it is,
+      the operator's files being the formal confirmation (`REVIEW_11DEC.md`, "Open"). By their text the hvntm
+      rules of the foundry's acceptance list would flag the thick-oxide n-FETs of those pad cells as well: they
+      apply to the created layer, not to drawn data.)
 - [x] **The kick at the start of every sampling** (hardening: the macro-timing study of 9 Dec; reviews of
       `sar_macro_zb` C2 and `sar_macro_zg` F1). Bears on build 7: yes, both kinds. No flow fix (decided 9 Dec by
       the round's coordinator: the timing at the pins is not the cause); written 9 Dec in the macros' README and
@@ -272,6 +288,9 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
 - [ ] **LU.2 by the letter: 504 decoupling fingers per macro on `vssa` stand 15.85 um from a substrate tap
       against 15 um** (latch-up and ESD review, finding 3). Our own top cell's. Bears on build 7: yes, as built
       (judged a small practical risk). Settles it: split the rows or shorten the fingers in the next macro export.
+      (11 Dec, 17m: the same 504 in each `sar_macro` and `sar_macro_hv`, four placements; none in `sar_macro_zg4`.
+      The foundry's published list of acceptance checks has no latch-up or tap-distance row and no shuttle deck
+      codes one: not a rejection item; the rating stands. `REVIEW_11DEC.md`, the ninth round.)
 - [ ] **The 5 V PMOS of the bootstrapped switch sit 0.18 um inside their well against hvdifftap.17's 0.33 um**;
       `sar_macro`'s boosted wells lack `hvi` (hvnwell.11 by the letter) (latch-up and ESD review, finding 5).
       Teammates' cell, in every thick-oxide kind. Bears on build 7 and this tree: yes, as built. Settles it: a
@@ -283,7 +302,20 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
 - [ ] **Tap ties on the left and right sides of build 7's macro kinds: none within 13 um** (latch-up and ESD
       review, finding 6). Closed in the guard-strip kinds (`zs`, `zbs`, `zg2`); build 7 as built, and this tree's
       `sar_macro_zg` as delivered; in `sar_macro_z`/`_zg` the zero switches also stand about 30 um nearer the
-      logic. Settles it: the guard strips in a later macro.
+      logic. Settles it: the guard strips in a later macro. (11 Dec: not on the foundry's acceptance list; the
+      next build's list in "After the review of 11 Dec" asks a perimeter p-tap ring round every macro.)
+- [ ] **`sar_macro`'s boosted wells against the foundry's rules** (the second half of the 5 V PMOS item above;
+      11 Dec, review of the tracker's items against the foundry's acceptance list). The four n-wells of each
+      `sar_macro`'s bootstrapped switches (eight on 17m) are on the boosted node, up to about 3.7 V while sampling
+      (simulated in earlier rounds: 3.5-3.7 V), with no `hvi`; their thin-oxide p+ sits 0.18 um inside the well on
+      three sides (measured on 17m's macro GDS), the spacing drawn for a 1.8 V well. The foundry's n-well rules say
+      every n-well above 1.8 V is enclosed by `hvi`, but check it only in a latch-up run that takes the high-voltage
+      nets from the designer (hvnwell.11): the rule is not on the published acceptance list, and no geometric deck
+      can see it (no marker or text on these wells): not expected to be a rejection item (the foundry's own screen
+      is not public). Electrically the well-to-substrate junction is far from breakdown (16.8 V in the PDK's diode
+      model): no junction risk; whether 0.18 um leaves margin to the p+ at up to about 3.7 V was not simulated.
+      Rated LOW (the review of the tracker, 11 Dec). Bears on 17m: yes, as built (converters 0 and 2). Settles it:
+      nothing for 17m; `hvi` over these wells with 0.33 um round the p+ in a later macro.
 - [x] **The offset moves with the input common mode** (round 3 adc-comp-9; accepted in the round-4 ledger
       only). Written 9 Dec: `BOARD.md` U6.
 - [x] **The stale-sample guard needs each converter's `valid` at its first synchroniser flop within half a
@@ -296,20 +328,32 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
 - [ ] **GPIO 7 carries the host link's clock during conversions** (R1-4.4; accepted as the sign of life, its
       effect on the converters never judged). Bears on build 7: yes. Settles it: a coupling estimate (pad 7 is
       on the right edge with pair 1, five pads away), a mixed-signal run with an aggressor, or the bench check
-      in `BOARD.md` section 5 item 9.
+      in `BOARD.md` section 5 item 9. (11 Dec, 17m: the clock runs only while a host on the link has data or
+      room, and is no sign of life; with no host it is still: `BOARD.md` section 5 item 9. Its effect on the
+      converters is still not estimated; the ninth round's substrate and supply estimate does not cover a pad.)
 - [ ] **No gate-level test of the trim registers 0x130-0x140, and no gate-level run at ss -40 C** (round 4
       evidence-3, ledger-4). Bears on build 7: yes, low (equivalence carries the RTL benches to the netlist).
       Settles it: `of_adc_dither` at gate level on build 7's netlist (a run was started on 9 Dec: write its
-      result here).
-- [ ] **`rtc_prescale` 0 or 1: does a read of the FIRST peripheral's RTC time complete?** (hardening, review of
+      result here). (Written 11 Dec: that run passed on 9 Dec on build 7's routed netlist at unit delay,
+      `of_adc_dither` 19 of 19, all 40 trim pin bits seen at 0 and at 1, the calibration result at 0x134 equal to
+      the codes on the pins; the program alone misses most tied trim bits, the bench's trim-pin watch names each,
+      and the runner does not yet turn the watch's verdict into an exit code. Not run on 17m's netlist. Still
+      none: a gate-level run at ss -40 C.)
+- [x] **`rtc_prescale` 0 or 1: does a read of the FIRST peripheral's RTC time complete?** (hardening, review of
       the second peripheral, C1: the second's read is bounded on this tree, 673aa7f; the first's was never tried).
       Bears on build 7 and this tree: possibly (firmware only; `BOARD.md` T5's floor of 16 meanwhile). Settles it:
       the RTL run on build 7 started on 9 Dec; its result goes into both trees' `BOARD.md` T5 and here.
+      **Settled 9 Dec, written here 11 Dec:** the RTL run on build 7 found no hang at 16, 2, 1 or 0 (66 reads, the
+      longest stall 13 clocks, a forced-hang control caught), but that RTC's alarm fires every time only at 16
+      (about half the time at 2, never at 1 or 0): the floor of 16 stands, `BOARD.md` T5 on every chip.
 - [ ] **The ADC scan test cannot tell the lanes apart** (round 4 evidence-1, its scan half: `tb_adc_scan.v`
       loads the same code into every lane, so a swap of a pair's converters passes). Not build 7's silicon; a
       test gap. Settles it: a code per lane in the bench, with a swapped control that fails.
 - [ ] **The firmware test suite in the mixed-signal flow ran at the typical corner only** (round 4 ams-2; the
       calibration was run at ss 100 C and ff -40 C, the suite was not). Settles it: the suite at those corners.
+      (11 Dec, 17m: plain conversions and the calibration passed at chip level with the analog side at ss -40 C,
+      `vccd2` 1.60 V, and at ff 125 C, 1.95 V, the digital netlist at unit delay (`REVIEW_11DEC.md`, "Runs made
+      during the review"); the rest of the suite was not run at corners.)
 - [ ] **The analog team's review of b8aa07a** (the SAR logic leaves its three states with no exit), committed
       "for the logic's author to review": no record of that review (round 4, FIXLIST A5). Bears on build 7: yes
       (process; the change is proven by reachability, equivalence and the regression). Settles it: the
@@ -367,7 +411,11 @@ whether it bears on build 7 (the layout submitted) and on this tree, and what wo
 - [ ] **`max_fanout` is not judged** (round 4 evidence-6; build 7's `sta.out` reports it unjudged). Optional.
 - [ ] **The DRC step ends non-zero on every build** (round 4 physev-6: after fill `x.prBndry` grows from 34 to
       304 results, judged by reading classes). Settles it: classify by layer and cell so that the step passes on
-      the known classes and fails on a new one.
+      the known classes and fails on a new one. (11 Dec, 17m: 68 markers (hierarchical) before fill, all inside
+      standard cells, the memory blocks or the connection blocks, none in our routing or macros; the chain's
+      class step sorts them by rule and cell, three known classes, and passes. Their li and licon classes are
+      rules of the foundry's acceptance list by name, drawn by the kit's own standard cells and by the memory
+      block's release, not by us.)
 - [ ] **No baseline of the flow logs' accepted warnings** (R1-F2): a new warning would pass unseen. The DRC and
       antenna known lists are counted (since 8 Dec). Settles it: a counted list per log, or a decision to drop it.
 - [ ] **The GDS-shaping scripts after the chain (`stream_out.tcl`, `cf_relabel_gds.py`, `make_cf_project.sh`)
@@ -622,7 +670,14 @@ directory (a check run into an old one can report the old result).
       layout fails met1 almost everywhere). **9 Dec, the project lead's decision:**
       not asked by e-mail; to be checked against the filled chip and its checks
       that the operator returns after the submission (README, "Open questions to
-      the shuttle operator", says what to look for).
+      the shuttle operator", says what to look for). (11 Dec, 17m: the shuttle's
+      density checks emulated on 17m with their fill pass, poly at most 33.6 %,
+      diffusion at least 31.3 %, whole-chip met1 38 % or more; our own fill's
+      whole-chip shortfall does not bear on the submission, their fill replaces
+      it. The foundry's published acceptance list has no minimum-density row; its
+      only density rows, maximum density under the waffle-drop marker, apply to
+      700 um windows at least 30 % covered by it, and 17m's most blocked window is
+      25.7 %. Still to be seen: the returned integrated layout.)
       Their knowledge base says
       their fill honours the fill-block layers the macro carries (65/98 to
       72/98), density is checked on the filled chip, the blocked area counts,
@@ -678,6 +733,11 @@ directory (a check run into an old one can report the old result).
       team to judge. (Accepted for users: `BOARD.md` U1 puts sensors on the
       thick-oxide converters 1 and 3 and says the lifetime is not known; no answer
       from the switch's owner is recorded. Bears on build 7: converters 0 and 2.)
+      (11 Dec: the same on 17m, converters 0 and 2. The lifetime is now estimated, not known: `BOARD.md` U1
+      gives the envelope in which converters 0 and 2 may run, a reading rate per pin voltage at
+      `adc_samplediv` 4 with `vccd2` from the 1.8 V regulator, on an assumed oxide limit and wear-out law
+      (`REVIEW_11DEC.md`, the ninth round). Still no answer from the switch's owner. The same switch's
+      boosted wells carry no `hvi`: the item on `sar_macro`'s boosted wells, above.)
 - [x] The switch on the `bootstrap-sw` branch after its commit of 24 Nov
       (086c4aa): the same geometry as the team's switch of 15 Nov (flat XOR
       0 um2 on every layer), which the macro has with the via-stack change
@@ -813,7 +873,11 @@ These change the layout, so they come before the final sign-off run.
       4.2 mV on vssd1 at 41.5 mW, twice that with every current doubled, against
       a 90 mV limit; largest wire current 6 % of the technology's DC limit
       (`signoff/run_ir_drop.sh`). Not covered: inside the macros, dynamic drop,
-      RMS and peak current limits.
+      RMS and peak current limits. (11 Dec, 17m: the dynamic drop at the board's
+      10 MHz, worst instance 80.9 mV on the die, and the signal and clock nets
+      against their current limits, worst 31 % of the DC limit at 125 C and the
+      20 MHz constraint, single-cut vias with no published RMS limit:
+      `REVIEW_11DEC.md`, the ninth round. Still not covered: inside the macros.)
 - [x] **IR drop on the ADC's supplies:** (settled: the rail check with the
       measured currents on build 7, above; round 4 modelled the ground bounce at a
       decision with the macros' decoupling: about 0.02 mV) `vssd2` reaches the macro over about
@@ -835,11 +899,21 @@ These change the layout, so they come before the final sign-off run.
       data memory, on the netlist with the memories as gates, at every corner.
       The memory test and the flash boot pass there at slow, typical and fast;
       this would aim at the paths that failed hold in the 19 Nov layout.
+      (11 Dec, 17m: its data memory is flip-flops, not a memory block; the data-memory check passed with
+      delays at both corners (`REVIEW_11DEC.md`, "Runs made during the review"). For the four memory
+      blocks a bring-up test of the input race (back-to-back writes and reads of every word, with controls
+      that fail) was written in the ninth round and corrected by a second check; at unit delay the corrected
+      version passes in its short form on all four blocks; a delay sweep of its first version passed its first
+      step (`REVIEW_11DEC.md`, the paragraph on the memory pins). It is not yet in the tree.)
 - [ ] **Power.** 41.5 mW at 33.33 MHz, typical (the 19 Nov layout; not measured
       again at the 50 ns constraint): 18 mW of logic and 24 mW of
       memory, whose latch arrays clock a gate per byte every cycle. The memory
       blocks' libraries carry no power data, so the tools report 18 mW. Not
-      measured at 10 MHz or with the clock gated.
+      measured at 10 MHz or with the clock gated. (11 Dec, 17m: estimated at the board's 10 MHz,
+      `BOARD.md` section 1, "Supply current": about 8.6-9.2 mA on `vccd1` in every running state,
+      about two thirds of it the memory blocks' clock trees, which no power report sees; about
+      1 uA at 25 C with the clock stopped, from the libraries. Not measured; an idle processor
+      not simulated.)
 - [x] **Process antennas in the pad-ring flow.** It has the OpenFrame flow's
       antenna settings; a full run went from 86 violations after routing to
       none with the diodes.
@@ -993,11 +1067,14 @@ submitted; none of the review's findings did.
 - [x] **The shuttle operator's answer on "special created layers" rule 1** (12 hierarchical markers, all coincident
       n-well / low-threshold-implant edges in the sampling switches): waived by the shuttle's reviewer on 11 Dec.
       The high-voltage implant check must still pass: we draw no `hvntm`, so 0 markers are expected. The prepared
-      fix (the n-well grown in four p-FET cells) is kept, not needed.
+      fix (the n-well grown in four p-FET cells) is kept, not needed. (The foundry's own rule for this geometry,
+      lvtn.10, excludes coincident edges by its text: no exposure at the foundry either.)
 - [ ] **Whether `hvntm` is generated** for the thick-oxide n-FETs at mask making. Bears on 17m: yes (converters 1
-      and 3 and the second peripheral's two). Settled by the operator's answer.
+      and 3 and the second peripheral's two). Settled by the operator's answer. (The foundry's public tables already
+      say it is: the item on the 5 V NMOS without `hvntm`, above.)
 - [ ] **The precheck's LVS takes the converter macros and the memory blocks as abstracts:** say so in the
-      submission notes, or rerun it with the netlists (about 1.7 h). To decide with the project lead.
+      submission notes, or rerun it with the netlists (about 1.7 h). To decide with the project lead. (Known since
+      5 Dec: "Notes for ChipFoundry's reviewer", in "Submission" above, has the line for it.)
 - [ ] **The hand-over package's evidence files** (outside this repository) over-read some runs and give the supply
       figures of the wrong feed points: correct them (the review's errata list).
 - [x] **The supply figures at the measured activity** with the charge reconciled, and the package resonance
@@ -1009,7 +1086,12 @@ submitted; none of the review's findings did.
 - [ ] **Not simulated with delays:** the SWD clock domain, the RTC tick crossings, UART2 receive, the host-link
       upload, interrupts, the watchdog. **Not simulated at all:** single step, breakpoints, watchpoints and a lockup
       seen by the debugger; ESD at the analog pads; digital noise at the converters; a real FTDI adapter restarting
-      the stopped host link. Bring-up tests in `BOARD.md` step 14.
+      the stopped host link. Bring-up tests in `BOARD.md` step 14. (Changed 11 Dec, later: with delays the debug
+      port at both corners, the host-link upload and the interrupts at the slow corner and UART2 receive at the
+      fast corner have passed; single step, breakpoints, a watchpoint and a lockup ran through the real debug
+      tool at unit delay; ESD at the analog pads and digital noise at the converters were estimated, the latter
+      with a first simulation (`REVIEW_11DEC.md`, "Open" and the ninth round). Still not with delays: the RTC
+      tick crossings and the watchdog; not simulated: a real FTDI adapter.)
 - [x] **The software of 11 Dec** (applied with these documents): `sensing_adc_inst_reset()` in `sw/sensing_adc.h`
       and the OpenOCD procedure `of_adc_inst_reset` hold `adc_inst_rst` (`BOARD.md` F4); `sensing_init(period, 1)` is
       a one-shot calibration of converters 1 and 3, and `sensing_calibrate(mask)` is new (C2); `flashprog.py` refuses
@@ -1025,7 +1107,10 @@ submitted; none of the review's findings did.
       feed points only; a per-layer XOR of every macro in the chain (the `macrogds` step compares no geometry); the
       memory block's own LVS and the wrapper-against-frame pin checks in the chain; the LVS's joins by name
       reported; glitch analysis in the fast corners and maximum transition in the slow-cold corner in the sign-off
-      timing; the 60 um reference plate under pad 15 split; the comments that call pads 36 / 37 the flash's IO2 /
+      timing; the 60 um reference plate under pad 15 split (60 x 60 um on met3, the one piece of 17m above the
+      shuttle's 30 um recommendation for metal inside the die and below its 100 um "high risk"; no rule checks it,
+      the foundry found such plates on another run by inspection: worth a line in the notes to the shuttle); the
+      comments that call pads 36 / 37 the flash's IO2 /
       IO3, call `adc_inst_rst` "safe at any time" or give 512-byte expansion RAMs corrected; the gate-level runner's
       stale-image and endless-wait cases; `flashprog.py` to accept revision A's J10.3 as a strap-pin name;
       `of_memscreen` to write byte lanes; the relabel step to keep the placement boundary a box; the dynamic supply scripts' memory
