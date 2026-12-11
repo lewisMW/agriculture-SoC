@@ -2681,7 +2681,9 @@ each was judged in a review or a ledger, one line each here so that the next rea
 - ChipFoundry asks for no solid metal wider than 30 um anywhere in the die (their
   article on large metal polygons; above 100 um they call it high risk). No design
   rule checks this. The rings, stripes and straps drawn by this flow are at most
-  24 um wide. In the ADC macro the largest solid square is 6.9 um (met3), and
+  24 um wide but one: on build 17m a 60 x 60 um met3 plate on the reference net
+  under pad 15, a stripe of that net (above the 30 um and below the 100 um; to be
+  split on the next build: `TODO.md`). In the ADC macro the largest solid square is 6.9 um (met3), and
   4.8 um on met2, since the new capacitor array of 20 Nov (the 76 um square of
   solid met2 in the earlier array is gone); the macros of 994ffbc and the memory
   blocks have not been measured.

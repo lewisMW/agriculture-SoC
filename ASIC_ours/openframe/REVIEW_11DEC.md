@@ -358,8 +358,12 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   0.70 ns fast and 2.37 ns slow in the delay runs), not by a constraint (`TODO.md`). Crosstalk at the macro pins:
   98 glitches within the tool's default threshold, the worst 754 mV on a trim line; the review's "an occasional
   one-trim-step error" was corrected by the crosstalk review (below). At unit delay with a 50 ns clock the
-  first-day program and four divider pairs pass on all six converters. The long runs with delays (a calibration,
-  the dividers) are running ("Open at the end of the ninth round").
+  first-day program and four divider pairs pass on all six converters. The long runs with delays (changed 11 Dec,
+  later): the first-day program (calibrations of converters 1 and 3 and of the second peripheral's two) passed at
+  the slow corner by every criterion; at the fast corner the program passed (its 16 result lines equal the
+  unit-delay reference, 0 timing violations) but the glitch monitor counted two data glitches on one trim line, so
+  the run fails by its criterion S3 (the coordinator's runs and "The trim-line pulse at a calibration's start",
+  below). The divider program's runs at both corners are running.
 - **The audit of the round.** Every coordinator pass line and most reviewers' claims re-checked against their
   files; 25 load-bearing assumptions looked up (17 confirmed; 2 refuted as applied, the corner letters and
   "exponent 40 is conservative"; 6 not checked). Found: the `sar_macro` README's wear sentence rested on the
@@ -466,10 +470,84 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   wrong (among corrections 10-23); confirmed in the RTL that the flash read block sends the byte that ends a quad
   continuous-read mode (F9). Its own estimate of the lowest supply at the corrected charge (about 1.57 V) was
   overtaken by the run at the board's clock (above).
-- **The memory blocks' input race made to happen in simulation** (a third method beside the two static checks): a
-  test program that stores changing data on consecutive cycles catches the race (with one block's internal clock
-  forced 3 ns late it reports 513 wrong words while the other blocks pass; unit delay); a lost race shows as wrong
-  data, never as an unknown value. Two corrections: the existing march tests do catch the 1 -> 0 direction (the
+- **The capacitance of the shuttle's fill by a second route, and hold re-timed with it** (one reviewer; not checked
+  a second time). The open PDK's own fill generator, run as its script runs it, matches the shuttle's real fill in
+  kind on four windows of the first submission's returned layout, at 88-93 % of its density (it leaves out squares
+  that would cross its window): MEASURED; the shuttle's knowledge base says only that the shuttle fills the whole
+  chip at integration, not with which tool. Its fill was put on 17m in seven
+  windows (one of them in a memory channel) and within 15 um of every segment of the two clock trunks' first two
+  levels and of the four memory blocks' clock nets, extracted as floating fill with the sign-off-class extractor
+  (the integrated Quantus of the record's second extraction, which without fill reproduces that extraction's hold
+  and set-up exactly) and re-timed. MEASURED with the generated fill: clock level 1 x1.33 / x1.30, level 2 x1.06 / x1.08, the memory clock
+  nets x1.35 / 1.17 / 1.26 / 1.61; in the cold view the memory pins lose 0.057 ns of hold (0.085 ns had been
+  charged for this term), the inputs from the pads 0.056 ns (0.144 ns slow-cold, with +0.43 ns left), the register
+  classes 0.011-0.032 ns. Inside the memory block (its released layout with the generator's fill: met1 2.8 %, met2
+  14.8 %, met3 36.4 %, met4 41.8 %, in line with the shuttle's real fill measured inside the blocks) the clock trunk
+  is almost unexposed on met1 and partly exposed on met2: its factor is about 1.03-1.08, an ESTIMATE from the
+  measured exposure and calculated increments, not a layout extraction (the earlier cases took 1.23 and 1.46). The
+  memory-pin margins with these figures: the paragraph on the memory pins, below. The trunk's first two levels add
+  0.056 ns of clock delay at the capture flops (cold), not the 0.29 ns once given (correction 25); levels 3-9 were
+  not filled. On the one memory clock net that runs alone through open area three methods disagree (a field
+  calculation x1.31, Magic on the same synthetic geometry x1.44-1.49, the extractor on the real net x1.61), so the
+  review's earlier "Magic is about 2 x high" holds against the field calculation only (correction 24); the margins
+  rest on the direct re-timing.
+- **Which markers of the open rule tools on the macros and the memory block are the tools' own** (each foundry
+  quantity measured by hand at the markers; the tools' artefacts and the lessons here). Thirteen of Magic's message
+  classes on our macros are artefacts: deleting only the fill-block shapes that the macros draw at the shuttle's
+  request (42-90 a macro) removes those 13 with every other count unchanged (Magic reads those layers
+  as obstructions that erase the taps under them); another class is Magic reading the n+ diodes' substrate contacts
+  as taps (all enclosed by 0.200 um or more), and three lie wholly on continuous metal. The legacy KLayout deck's
+  markers are edge pairs at distance 0, fill-block shapes read as metal, an obsolete rule and rules coded wider than
+  the foundry's text. Unresolved (LOW): `sar_macro_zg4`'s input-diode cell draws four 10 x 2 um
+  well and substrate contacts on the diffusion layer where the foundry's layer definitions call for the tap layer;
+  read as taps they pass every tap rule, no foundry rule was found that covers the choice, and no electrical effect
+  is expected (that the two layers make the same mask is inferred, not checked). The memory block: Magic's full set
+  on two clips holding 75 of its 107 cell types: every marker within 1 um of a clip's cut edge, none inside; the
+  other 32 types and the whole block not run. Lessons for the chain (`TODO.md`): a Magic judge must strip the
+  fill-block layers first, and the open KLayout deck's floating-metal check runs only with its back-end switch on.
+- **The next-build tracker against the record** (its about 300 items): eleven items settled or overtaken but never
+  written in (among them the trim registers at gate level, the RTC prescaler's floor, two antenna items whose
+  figures on 17m are far inside the shuttle's yardstick, build 7's hold shortfall, the runs not yet made with
+  delays, the supply figures, GPIO 7's "sign of life"): written in (`TODO.md`). The same staleness in `BOARD.md`
+  section 5, item 10, and in the README's sentence that the flow's stripes are at most 24 um wide (the 60 um plate
+  on the reference net under pad 15 is one): corrected. New as an item: `sar_macro`'s boosted n-wells (four a
+  macro, eight on the chip), at up to about 3.7 V while sampling, with their thin-oxide p+ 0.18 um inside the well, the
+  spacing for a 1.8 V well: no junction risk (the PDK's diode model breaks down at 16.8 V); the margin at the p+
+  edge not simulated: LOW, no silicon change (`BOARD.md` U1).
+- **The trim-line pulse at a calibration's start** (the seam's fast-corner delay run; a FIRST estimate, not checked
+  a second time: the routed netlist's cone and its delay file, the gates at transistor level from the open cells,
+  the comparator's schematic in ngspice). Each converter's trim outputs are combinational after their last
+  registers (the calibration's value OR its mask): at a calibration's start, whenever the trim held its top bit (after
+  any reset, and after a calibration that kept it), one input of the MSB trim gate falls while the other rises on the
+  same edge, a two-input hazard that only a register removes; on the second
+  peripheral's converter 0 a hold-fix delay cell on one path gives the 0.232 ns dip the run saw, reproduced exactly
+  from the delay file. Both pulses were at the start of a calibration (the two calibrations of one trigger), each a
+  dip of a high trim line in the comparator's reset, about 400 ns before the next decision in the bench: harmless
+  (the next decision moved by less than 15 uV, simulated). What the simulator hid: the same node drives the low twin
+  line, whose lift the simulator filtered (the pulse was shorter than the next gate's delay). At transistor level (one
+  converter's gates swept) a lift starts to matter at a skew of about 0.22-0.25 ns at ff -40 C (0.33-0.36 ns tt,
+  0.62-0.65 ns ss), and the six converters' skews at ff are 0.16-0.22 ns: possible on some dies at the fast corner. In `sar_macro_zg4` an off trim
+  capacitor's plate floats; a lift ties it to ground again and moves the next decision by about 24 mV to more than
+  30 mV (schematic simulation; no published source either way). On this chip that decision is the first of the 7
+  votes on the MSB trim bit, so a calibration would end about one trim step (2.2-2.6 mV) off, only when that bit is
+  marginal (estimated); nothing during conversions. The first peripheral's macros were not simulated for this. The criterion was right
+  to fail the run and too strict as worded: an amended criterion and a structural check for the bench (`TODO.md`).
+  Bring-up: `BOARD.md` C7, the plan's step 15.
+- **The memory blocks' input race made to happen in simulation, and the second check of its test program** (a
+  third method beside the two static checks): a test program that stores changing data on consecutive cycles
+  catches the write-side race (with one block's internal clock forced 3 ns late it reports 513 wrong words while the
+  other blocks pass; unit delay); a lost race shows as wrong data, never as an unknown value. The second check found
+  that this first version could pass a chip that loses the race: with data alternating by word parity, a late
+  output register that takes a word differing in any address bit but the lowest returns the same value; the last
+  word of each burst never saw 0 -> 1 (the idle bus is 0); and a dead or racing expansion RAM would make it hang or
+  overwrite its own code (read from the code). The corrected version writes every word with its own address and
+  reads the block back in bursts, repeats the bursts shifted by four words, and tests the instruction memory only
+  after both expansion RAMs pass: every word but the last then sees both directions at every bit, and every address
+  bit changes both ways between back-to-back reads except the top one, which only rises. Its image (about 2.3
+  kbyte) reaches into the instruction memory's upper block, so a chip whose upper block fails on reads cannot run
+  it. At unit delay its controls behave as designed and it passes on all four blocks in its short form (the
+  coordinator's runs, below). It is not yet in the tree. Two corrections: the existing march tests do catch the
+  1 -> 0 direction (the
   data pins return to 0 after each write), and the fast-corner delay runs time the memory blocks at their release's
   minimum-wire delays, about 0.3 ns easier for this race than the sign-off's cold view. The delay sweep that measures
   the margin: the paragraph on the memory pins, below.
@@ -495,6 +573,23 @@ the layout. The rules they changed are marked "11 Dec" in `BOARD.md`.
   - The bounding hold case for the clock-buffer mismatch (the delay cells derated to 0.80 early and `clkbuf_16` to
     0.85): no hold check fails in any of the five hold views; worst +0.127 ns (cold) and +0.108 ns (typical: the
     reset synchronisers' removal check); no end point under +0.1 ns.
+  - The seam with the logic's delays, the first-day program (calibrations of converters 1 and 3 and of the second
+    peripheral's two; about 26 ms simulated a run): slow corner PASS by every criterion, 0 data glitches; fast
+    corner: the program passed (its 16 result lines equal the unit-delay reference), 0 timing violations, every
+    control change 0.70 ns or more after a comparator-clock fall and 198 ns or more before the next rise, but the
+    glitch monitor counted 2 data glitches on the second peripheral's converter 0's trim bus: FAIL by criterion S3
+    ("The trim-line pulse at a calibration's start", above). The divider program at both corners: running.
+  - The memory-race delay sweep (the race test's first version; fast corner; the memory blocks as gate netlists
+    with their release's minimum-wire delays; each step makes the blocks' internal clock that much later): step
+    +0 ns passed (the paragraph on the memory pins, below); steps +1.0 and +1.5 ns running.
+  - The race test's corrected version at unit delay: with the upper instruction block's worst slice's write clocks
+    forced 3 ns late it reports that block as failing, at a word of that slice that read all ones for all zeros,
+    and ends with a failure line (the control's criterion met; the runner's verdict reads FAIL because the program
+    fails by design); with an expansion RAM's data delayed 3 ns inside the block instead it reports that block
+    passed and ends with its pass line; its short form on all four blocks: runner PASS with the five pass lines; its
+    full form: the first run stopped at the run's own simulated-time limit (30 ms) after three of the four blocks
+    had passed, before the upper instruction block (a limit of the run, not a failure); rerun with a longer limit:
+    running.
 
 **The shuttle's fill and the record's timing.** MEASURED on the shuttle's integrated layout of the first
 submission (the layout, not silicon: an extraction of 37 windows of 60 x 60 um with and without their fill, each
@@ -517,8 +612,10 @@ in any of the 12 hold views with every net at its median factor (worst +0.119 ns
 or at its upper factor (worst +0.036 ns, the same kind). Between registers of the system clock hold keeps at least
 +0.27 ns (median factors) and +0.20 ns in an adversarial case (each path's capture-only clock branch at its upper
 factor, the rest unscaled). The fill's effect sits on the system clock's trunk, which runs from pad 38 through the
-sparse part of the user area (with every clock net at its upper factor the clock arrives 0.35 ns later, about
-0.29 ns of it on the trunk): it cancels between registers of that clock and shows only where the launch does not
+sparse part of the user area (with every clock net at its upper factor the clock arrives 0.35 ns later; the
+"about 0.29 ns of it on the trunk" first given here was a median that included a cycle slip: with the real fill the
+trunk's first two levels add about 0.06 ns cold, correction 25): it cancels between registers of that clock and
+shows only where the launch does not
 come through the same trunk. There, in the adversarial case or with a further 10 % derate, 26 end points reach zero
 (worst -0.081 ns, slow-cold): 10 pad inputs, asynchronous signals into two-flop synchronisers or static straps (the
 host link's mode strap, TEST, port and header pins), and 16 on the debug-clock crossing, which the constraints time
@@ -529,7 +626,13 @@ adapter's output hold taken as 0) and +2.7 ns (the flash; about 100 ns by the re
 margin. Scan capture (test mode only) keeps +0.038 ns in the adversarial case (S11: patterns at room temperature).
 For the input checks blanket factors are not a bound in either direction (+0.119 ns at the median per-net factors
 against +0.187 ns at the less dense area's blanket one). To check when the shuttle returns 17m's integrated layout:
-the factors on 17m's own fill (the check suite, above).
+the factors on 17m's own fill (the check suite, above). A second route (added 11 Dec, later; one reviewer, not
+checked a second time: the PDK's own fill generator, validated on the first submission's returned layout, and the
+sign-off-class extractor; the entry in the list above) re-timed 17m with the generated fill on the clock trunk's
+first two levels, the memory clock nets and seven windows: the register classes lose 0.011-0.032 ns, the inputs
+from the pads 0.056 ns and the memory pins 0.057 ns in the cold view (MEASURED); the adversarial register case is
+about +0.26 ns, against +0.20 ns above (an ESTIMATE: the core's leaves measured 1.000-1.015 with the generated fill in
+the dense windows, against the 1.16 upper factor used above). Clock levels 3-9 were not filled.
 
 **The memory blocks' input pins with the fill inside the blocks** (added 11 Dec). Hold with the fill is closed
 between registers (above); the memory blocks' input pins were checked separately, twice (the block's released gate
@@ -558,7 +661,31 @@ consecutive cycles was shown to catch the race at unit delay (one block's intern
 words); the delay sweep that makes that clock later step by step at the fast corner (about an hour a step; read
 against the minimum-wire block, about 0.3 ns easier than the cold view, so the first failing step is expected near
 +1.0 to +1.2 ns) is running:
-[RESULT OF THE MEMORY-RACE SIMULATION: TO BE FILLED IN]
+(added 11 Dec, later) the first step, +0 ns, passed; the sweep's file holds, in its own words:
+`MEMRACE step +0 ns: PASS | program: mr xl ok ;mr xh ok ;mr il ok ;mr ih ok ;memrace ok ; | latch margin w240 b31: margin 3.327 ns;margin 3.550 ns; |       TIMING_JUDGE: 0 violations, 0 at asynchronous first stages, 0 elsewhere: PASS | sdf named in log 6 x | VERDICT sw_d0: PASS (the runner passed)`
+(the monitor watches word 240, bit 31 of one expansion RAM). Steps +1.0 and +1.5 ns are running. Two limits: the
+bench's fast corner times the blocks at their minimum-wire delays, about 0.31 ns easier for this race than the
+sign-off's cold view, with no fill and no derate; and the swept program is the race test's first version, which the
+second check corrected (above): the sweep's result stands for that version, and for the corrected test it would
+have to be run again with it.
+
+**The margins by case** (added 11 Dec, later; the one statement of them: the physical hold margin at the worst
+memory pin, ff -40 C 1.95 V, without the sign-off's 0.5 ns allowance; the first four rows charge the chip-level fill
+term at 0.085 ns and the fill inside the block at 0.17 ns (realistic) or 0.33 ns (pessimistic), 0.72 ns per unit of
+the block's clock-trunk factor):
+
+| Case | Margin | Kind | Source |
+|---|---|---|---|
+| Realistic fill inside the block (trunk x1.23) | +0.60 ns | timed, with fill factors measured on the first submission's real fill | the second check, above |
+| Pessimistic fill inside the block (trunk x1.46) | +0.43 ns | the same | the same |
+| The same, the chip's memory clock branch slowed alone and 5 % variation inside the block | +0.19 ns | the same | the same |
+| The same with the supply droop at the board's clock and full charge, every droop pessimism stacked | +0.08 to +0.12 ns | estimate | above; correction 21 |
+| The last row with the second route's fill: the chip-level term 0.057 ns (MEASURED with the generated fill; about 0.06 ns allowing for its 88-93 % density), the block's trunk x1.03-1.08 (ESTIMATED from its measured exposure to the generated fill, not a layout extraction), so 0.02-0.06 ns inside the block | about +0.37 to +0.45 ns | estimate | the second route (one reviewer, not checked a second time) |
+
+The second route's own report gives about +0.34 to +0.42 ns for the last row: it starts from the audit's version of
+the fourth row (+0.04 to +0.09 ns), which takes the larger droop of the supply analysis at the 20 ns period instead
+of the board's clock; the droop is the only difference. Zero would need the block's trunk factor at about 1.5. The
+delay sweep above measures the race directly and uses none of these factors.
 
 **Corrections from the ninth round** (to the review's working record and to these documents):
 1. "+10 % wire capacitance is a pessimistic bound for the shuttle's fill" (the working record) is wrong for long nets
@@ -633,6 +760,25 @@ against the minimum-wire block, about 0.3 ns easier than the cold view, so the f
 22. The fast-corner delay runs ("Runs made during the review") time the memory blocks at their release's
     minimum-wire delays: they are not the memory pins' worst case.
 23. `TODO.md`'s closed item on the supply figures quoted 1.62-1.68 V: corrected with item 19.
+24. "Magic's floating-fill figure is about 2 x high" (the second route's first part, in the review's working record)
+    holds only against that review's own field calculation: on the one memory clock net that runs alone through open
+    area the field calculation gives x1.31, Magic on the same synthetic geometry x1.44-1.49 and the sign-off-class
+    extractor on the real net x1.61. The margins with fill rest on the direct re-timing, not on that ratio.
+25. "About 0.29 ns of it on the trunk" (the fill paragraph, above: the per-net prediction's figure at the end of the
+    clock's first level) was the median of four pins, one of which had slipped a whole 50 ns cycle; their minimum,
+    +76 ps, agrees with the wire's own arithmetic (R x dC / 2 = +61-62 ps). With the real fill the trunk's first two
+    levels add 0.056 ns cold and 0.144 ns slow-cold at the capture flops (measured; levels 3-9 not filled).
+26. The two pulses of the seam's fast-corner delay run were first logged as lying at a calibration's first
+    comparator-clock fall and right after its end, and as "harmless by its timing": both are at the start of a
+    calibration (the two calibrations of one trigger), each a dip of a high trim line, harmless as such; the hazard
+    behind them can also lift the low twin line on a die where the skew is large enough, which the simulator would
+    not show, and that lift is not harmless in `sar_macro_zg4` ("The trim-line pulse at a calibration's start": a
+    first estimate).
+27. The race test "catches the race" (above) held for the write side with one block's clock late: its first version
+    could pass a chip that loses the read-side race or the 0 -> 1 direction at a burst's last word, and would hang
+    on a dead expansion RAM (the second check; corrected). The bring-up plan's step 11 asked for back-to-back reads of
+    word pairs whose addresses differ in every bit: two loads reach a block three cycles apart, not back to back
+    (simulated), so the step now describes the corrected test.
 
 **Closed in the ninth round:**
 - Hold with the shuttle's fill, net by net: met between registers as predicted for 17m (above). What remains: the
@@ -647,15 +793,31 @@ against the minimum-wire block, about 0.3 ns easier than the cold view, so the f
   corners); the chip-level calibration runs at both analog corners.
 - The supply drop at the board's clock and the full charge (an estimate; correction 19).
 - The second check of the latch-up estimate (`BOARD.md` A9, S1, A1).
+- With delays: a calibration of four converters at the slow corner, passed by every criterion (the
+  coordinator's runs; at the fast corner: the trim-line pulse, open below).
+- The fill's capacitance by a second route on 17m: the register classes, the inputs from the pads and the memory
+  pins re-timed with the PDK's generated fill (one reviewer; clock levels 3-9 and the memory block's trunk open,
+  below).
+- The race test's second check: its corrections, its two controls and its short form on all four blocks, at unit
+  delay (the program is not yet in the tree).
+- The tracker's stale items, written into `TODO.md`.
 
 **Open at the end of the ninth round:**
-- The seam between the logic and the converters with the logic's delays for a calibration, the second
-  peripheral's zero and lift and `adc_samplediv` 4: the long runs at both corners are running; with the
-  transistor-level macros: not run (plain conversions passed with delays against the macros' behavioural models,
-  above).
-- The memory pins' hold: the delay sweep that makes the block's internal clock later until a write corrupts
-  (running; the paragraph on the memory pins, above).
-- The capacitance of the shuttle's fill by a second, field-solver-class extractor: both hold conclusions with fill
+- The seam between the logic and the converters with the logic's delays for the second peripheral's zero and lift
+  and `adc_samplediv` 4: the divider program's runs at both corners are running; with the transistor-level macros:
+  not run (plain conversions and a calibration ran with delays against the macros' behavioural models, above).
+- The trim-line hazard at a calibration's start: a first estimate, not checked a second time (only one converter's
+  gates swept at transistor level, without extracted wiring or on-chip variation; the first peripheral's macros not
+  simulated for a floating trim plate). Bring-up: `BOARD.md` C7.
+- The memory pins' hold: the delay sweep's steps +1.0 and +1.5 ns (running; step +0 passed: the paragraph on the
+  memory pins, above), and the sweep with the corrected race test; the corrected test's full form (its first run
+  stopped at the run's own time limit after three of the four blocks had passed; the rerun is running) and its
+  commit; the memory block's internal clock trunk by a layout extraction with the generated fill (its factor is an
+  estimate).
+- Clock levels 3-9 of the system clock with the real fill (the second route filled levels 1 and 2 only; a ready run
+  of about 15 minutes).
+- The capacitance of the shuttle's fill by a field solver on the real layout (changed 11 Dec, later: a second,
+  sign-off-class extractor has re-timed 17m with the PDK's generated fill, above, one reviewer); without that, both hold conclusions with fill
   rest on the factors one extractor measured.
 - The electron path of the latch-up estimate (not modelled; `BOARD.md` A9) and a pin-level latch-up test (on
   silicon only).

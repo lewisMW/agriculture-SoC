@@ -1149,4 +1149,28 @@ submitted; none of the review's findings did.
         1e-13 resolves the pads' latches, the defaults do not);
       - the seam with the logic's delays (slow and fast) and the glitch monitor bound for a calibration, the second
         peripheral's zero and lift and `adc_samplediv` 4 (the gate-level runs with delays so far used the macros'
-        behavioural models and plain conversions), and a mixed-signal run of the seam with the logic's delays.
+        behavioural models and plain conversions), and a mixed-signal run of the seam with the logic's delays
+        (11 Dec, later: a calibration has run with delays: passed at the slow corner; at the fast corner the glitch
+        criterion failed: the next two items);
+      - every macro-facing control registered: the trim lines (today the calibration's value OR its mask, after the
+        last registers) and `sample` from registers whose outputs reach the macro pins through buffers only, the trim
+        override's selection before that register; hold-fix delay cells kept off the functional branch of a net that
+        feeds an analog pin (on the scan branch instead); and in the next macro a defined voltage for an off trim
+        capacitor's plate, which floats today (the seam-glitch review, a first estimate: a two-input hazard at every
+        calibration's start whose hidden half may bias a calibration by about one trim step on some dies: `BOARD.md` C7);
+      - in the gate-level bench, the seam's glitch criterion S3 amended: a lift (low, high, low) of any switch-enable
+        line (a trim bit, `sample`, `samplep`, `samplez`) fails the run at any time; a dip (high, low,
+        high) of a trim or sample line, or a glitch of a bit control, lying wholly in the comparator clock's low phase
+        at least 0.2 ns after its fall and 185 ns before the next rise, is reported with its polarity, line and step,
+        not failed (any other glitch fails as today); the glitch monitor to print the line's level before the pulse; and a structural check beside it:
+        every macro-facing pin whose cone back to the last registers holds two or more registers that change on one
+        edge, listed with the skew at the gate where they meet and the polarity it would produce, a possible lift of
+        a low switch line reported as a finding whatever the simulation shows (the gate-level simulator drops pulses
+        shorter than a gate's delay, so it hides hazards near that limit);
+      - a Magic rule judge in the chain that deletes the fill-block layers first (Magic reads them as obstructions
+        that erase the taps under them: on our macros 13 of its message classes vanish with them and nothing else changes)
+        and lists the diode-band and continuous-metal classes as classified; the open KLayout deck's floating-metal
+        check run with its back-end switch on (the check sits inside the back-end block and checks nothing without
+        it); `sar_macro_zg4`'s input-diode cell's four well and substrate contacts moved from the diffusion layer to
+        the tap layer, then its LVS and Magic rerun (an unresolved low item: read as taps they pass every tap rule; no
+        foundry rule found that covers the layer choice).
