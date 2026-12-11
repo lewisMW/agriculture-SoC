@@ -16,22 +16,26 @@
 # a diffusion is n+ or p+ by its implant, whatever device it belongs to.
 #
 # Each cell matching `cells` (default: the GDS's top cell) is checked flat,
-# by itself. Distance is measured as the layout tool does: the tap grown by
-# `limit` with square corners must cover the diffusion. Reported per cell:
+# by itself. Distance is measured as the open layout tool's rule measures it:
+# from the centre of a tap's CONTACT (a tap without a contact ties nothing),
+# grown with square corners in steps of 0.84 um (LU.2; the wells are cut out
+# after each step) or 1.27 um (LU.3; cut back to the wells after each step),
+# so the reach never crosses from one well into another. Reported per cell:
 # the source/drain pieces (diffusion without the gates) with a part beyond the
-# limit, their area beyond it, the whole diffusions they belong to, the worst
-# distance (found by growing the taps until everything is covered, to 0.005 um)
-# and the first boxes.
+# limit, the diffusion area beyond it, the whole diffusions they belong to,
+# the farthest point's straight-line distance from a contact's centre (to
+# 0.005 um) and the first boxes.
 #
 # `known` states the pieces a cell is known to have (the team's two ADC
-# macros: 504 decoupling-finger ends each, at 15.85 um); the cell then passes
+# macros: 504 decoupling-finger ends each, 15.85 um from the tap's edge); the cell then passes
 # only with EXACTLY that count, so both a new far diffusion and a silent
 # change of the known ones fail. Exit status 0 only on TAP_DISTANCE: PASS.
 #
 # -rd selftest=1 is the control (no file needed): an n+ diffusion reaching
 # 20 um from its tap must be reported and one reaching 14 um must not; the
 # same for a p+ diffusion in a well; a tap without a contact does not count;
-# a tap in another well does not count.
+# a tap in another well does not count; 15.10 um from the contact's centre is
+# reported and 14.95 um is not. The controls always use the 15 um limit.
 # =====================================================================
 import re
 import sys
@@ -51,66 +55,77 @@ def say(s):
     lines.append(s)
 
 
-def check(layout, cell, limit):
-    """Returns (LU.2 far pieces, LU.3 far pieces) as lists of (region beyond, whole count, worst distance)."""
-    um = layout.dbu
+CONTACT_HALF = 0.085     # half a tap contact (0.17 um): the rule is written from the contact's centre
+
+
+def reach(contacts, limit, step, um, keep=None, block=None):
+    """The area within `limit` of a tap contact's centre, grown in steps as the open layout tool's rule
+    does: after each step the reach is cut back to the well (keep) or cut off by the wells (block),
+    so it never jumps from one well to another, nor across a well."""
     U = lambda v: int(round(v / um))
+    total = limit - CONTACT_HALF
+    r = contacts
+    done = 0.0
+    while done < total - 1e-9:
+        s = min(step, total - done)
+        r = r.sized(U(s), U(s), 2)
+        if block is not None:
+            r = r - block
+        if keep is not None:
+            r = r & keep
+        r = r.merged()
+        done += s
+    return r
+
+
+def check(layout, cell, limit):
+    """Returns {rule: (source/drain pieces beyond, diffusion beyond, whole diffusions, worst distance)} and counts."""
+    um = layout.dbu
 
     def R(l, d):
         i = layout.find_layer(l, d)
         return pya.Region(cell.begin_shapes_rec(i)).merged() if i is not None else pya.Region()
-    nw = R(64, 20); diff = R(65, 20); tap = R(65, 44); poly = R(66, 20); licon = R(66, 44)
+    nw = R(64, 20); dnw = R(64, 18); diff = R(65, 20); tap = R(65, 44); poly = R(66, 20); licon = R(66, 44)
     nsdm = R(93, 44); psdm = R(94, 20)
-    ctap = tap.interacting(licon)                        # only a contacted tap ties anything
     res = {}
-    # LU.2: n+ diffusion outside wells against p+ taps outside wells
-    nd = ((diff & nsdm) - nw).merged(); ptap = ((ctap & psdm) - nw).merged()
-    res["LU.2"] = far(nd, poly, [(nd, ptap)], limit, um)
-    # LU.3: p+ diffusion in a well against the n+ taps of that well
-    pd = ((diff & psdm) & nw).merged(); ntap = ((ctap & nsdm) & nw).merged()
-    pairs = []
-    if not pd.is_empty():
-        for w in nw.interacting(pd).each():
-            wr = pya.Region(w)
-            pairs.append((pd & wr, ntap & wr))
-    res["LU.3"] = far(pd, poly, pairs, limit, um)
-    return res, (nd.count(), ptap.count(), pd.count(), ntap.count())
+    # LU.2: n+ diffusion outside wells against the contacts of p+ taps outside wells; 0.84 um steps, wells cut off
+    nd = ((diff & nsdm) - nw).merged(); pcon = (licon & ((tap & psdm) - nw)).merged()
+    res["LU.2"] = far(nd, poly, pcon, reach(pcon - dnw, limit, 0.84, um, block=nw + dnw), um)
+    # LU.3: p+ diffusion in a well against the contacts of n+ taps in wells; 1.27 um steps, kept inside the well
+    pd = ((diff & psdm) & nw).merged(); ncon = (licon & (tap & nsdm & nw)).merged()
+    res["LU.3"] = far(pd, poly, ncon, reach(ncon, limit, 1.27, um, keep=nw), um)
+    return res, (nd.count(), pcon.count(), pd.count(), ncon.count(), dnw.count())
 
 
-def far(alld, poly, pairs, limit, um):
+def far(alld, poly, contacts, covered, um):
     U = lambda v: int(round(v / um))
-    beyond = pya.Region()
-    for d, t in pairs:
-        beyond += d - t.sized(U(limit), U(limit), 2)
-    beyond = beyond.merged()
+    beyond = (alld - covered).merged()
     pieces = (beyond - poly).merged()                    # source/drain pieces, as the layout tool counts them
     whole = alld.interacting(beyond) if not beyond.is_empty() else pya.Region()
     worst = None
-    if not beyond.is_empty():                            # grow the taps until all is covered
-        lo, hi = limit, limit
-        def left(v):
-            r = pya.Region()
-            for d, t in pairs:
-                r += d - t.sized(U(v), U(v), 2)
-            return not r.is_empty()
-        untapped = any(t.is_empty() and not d.is_empty() for d, t in pairs)
-        if untapped:
+    if not beyond.is_empty():                            # straight-line distance from a contact's centre
+        if contacts.is_empty():
             worst = float("inf")
         else:
-            while left(hi) and hi < 4000:
+            lo = 0.0; hi = 16.0
+            left = lambda v: not (beyond - contacts.sized(U(v), U(v), 2)).is_empty()
+            while left(hi) and hi < 8000:
                 hi *= 2
             while hi - lo > 0.005:
                 mid = (lo + hi) / 2.0
                 if left(mid): lo = mid
                 else: hi = mid
-            worst = round(hi / 0.005) * 0.005
+            worst = round((hi + CONTACT_HALF) / 0.005) * 0.005
     return pieces, beyond, whole, worst
 
 
 def report(name, res, counts, limit, um, known):
     bad = 0
-    say("%s: n+ diffusions outside wells %d, contacted substrate taps %d; p+ diffusions in wells %d, contacted well taps %d"
+    say("%s: n+ diffusions outside wells %d, substrate-tap contacts %d; p+ diffusions in wells %d, well-tap contacts %d"
         % (name, counts[0], counts[1], counts[2], counts[3]))
+    if counts[4]:
+        say("  note: %d deep n-well shape(s): a substrate tap inside a deep well's pocket is not counted for diffusions outside it,"
+            " and diffusions inside a pocket are judged against the taps outside it (stricter than the rule)" % counts[4])
     total = 0
     for rule in ("LU.2", "LU.3"):
         pieces, beyond, whole, worst = res[rule]
@@ -118,8 +133,9 @@ def report(name, res, counts, limit, um, known):
         if n == 0 and beyond.is_empty():
             say("  %s: every diffusion within %.2f um of a tap" % (rule, limit))
             continue
-        say("  %s: %d source/drain pieces beyond %.2f um (%.3f um2 of diffusion beyond it, gates included) in %d diffusions; worst distance %s um"
-            % (rule, n, limit, beyond.area() * um * um, whole.count(), "no tap at all" if worst == float("inf") else "%.3f" % worst))
+        say("  %s: %d source/drain pieces beyond %.2f um (%.3f um2 of diffusion beyond it, gates included) in %d diffusions; "
+            "farthest point %s from a tap contact's centre (straight line)"
+            % (rule, n, limit, beyond.area() * um * um, whole.count(), "has no tap at all" if worst == float("inf") else "%.3f um" % worst))
         for p in list(beyond.each())[:8]:
             say("      %s" % p.bbox().to_dtype(um))
     if known is None:
@@ -156,15 +172,17 @@ def run_controls():
     # F: p+ in a well with NO tap of its own, 2 um from another well's tap: must fail LU.3
     box(64, 20, -1, 499, 3, 502); tapat(0, 500, True); box(64, 20, 5, 499, 9, 502); diffat(6, 500, 8, 500.5, False)
     cases.append(("p+ in a well without its own tap", pya.DBox(6, 500, 8, 500.5), "LU.3", True))
-    res, counts = check(ly, c, LIMIT)
+    # G, H: n+ ending 15.10 um and 14.95 um from the contact's centre (x = 0.25): reported / not reported
+    tapat(0, 600, False); diffat(1.5, 600, 15.35, 600.5, True); cases.append(("n+ ending 15.10 um from the contact", pya.DBox(1.5, 600, 15.35, 600.5), "LU.2", True))
+    tapat(0, 700, False); diffat(1.5, 700, 15.2, 700.5, True); cases.append(("n+ ending 14.95 um from the contact", pya.DBox(1.5, 700, 15.2, 700.5), "LU.2", False))
+    res, counts = check(ly, c, 15.0)
     ok = True
     for name, b, rule, must in cases:
         hit = not (res[rule][1] & pya.Region(b.to_itype(ly.dbu))).is_empty()
         good = hit == must
         ok = ok and good
-        say("  control %-36s %s: %s (%s)" % (name, rule, "reported" if hit else "not reported", "as it must" if good else "WRONG"))
-    w = res["LU.2"][3]
-    say("  worst LU.2 distance over the controls: %s (C's nearest contacted tap is 100 um away)" % w)
+        say("  control %-38s %s: %s (%s)" % (name, rule, "reported" if hit else "not reported", "as it must" if good else "WRONG"))
+    say("  farthest LU.2 point over the controls: %s um from a contact's centre (control C's nearest contact is 100 um away)" % res["LU.2"][3])
     say("SELFTEST: %s" % ("PASS" if ok else "FAIL"))
     return ok
 
