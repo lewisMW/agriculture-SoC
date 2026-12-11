@@ -48,8 +48,11 @@
 // sample pin driven by the logic as in the submitted build): A1 is then not
 // judged on the sample pin, nor on the second peripheral's samplep / samplez
 // behind it, which move at the comparator clock's edge as they always did (the
-// sample pins' edges are counted and printed); every other check stands, A1 on
-// the trim lines included. The summary line is then
+// sample pins' edges are counted and printed). A2 IS judged on them, with a
+// tracker of their own: each of their moves comes half a PCLK or more before
+// the next decision (in the submitted logic a whole ADC clock half period).
+// A3, A4, A5 (the pin's sampling window is the logic's) and Z1, Z2 stand as in
+// the other mode; A1 and A2 on the trim lines too. The summary line is then
 // "=== SAR_ADC_SEAM[trim-only]: ..." (make seam-trim, seam2nd-trim).
 //
 // Run:  make -C agriculture_soc_main/ADC seam seam2nd seam-neg seam-trim seam2nd-trim
@@ -142,6 +145,7 @@ module sar_adc_seam_tb;
 
     // ---- the smallest times of a divider pair --------------------------------
     real m_fall2ctl, m_ctl2dec, m_sfall2dec, m_word2srise, m_sfall2word, m_win, m_shift;
+    real m_samp2dec = 1.0e12;            // trim-only: an unregistered sample-kind pin's move to the next decision (whole run)
     task automatic clear_min();
         m_fall2ctl = 1.0e12; m_ctl2dec = 1.0e12; m_sfall2dec = 1.0e12; m_word2srise = 1.0e12;
         m_sfall2word = 1.0e12; m_win = 1.0e12; m_shift = 1.0e12;
@@ -157,6 +161,9 @@ module sar_adc_seam_tb;
             realtime t_lrise = -1.0, t_lfall = -1.0;
             bit      ctl_pend = 1'b0, sfall_pend = 1'b0, word_pend = 1'b0, seen_fall = 1'b0;
             string   last_pin = "";
+            realtime t_sctl = -1.0;            // trim-only: the last move of an unregistered sample-kind pin
+            bit      sctl_pend = 1'b0;
+            string   last_spin = "";
             wire [4:0] ta = p_trima[5*g +: 5], tb = p_trimb[5*g +: 5];
             wire [7:0] cp = p_ctlp[8*g +: 8],  cn = p_ctln[8*g +: 8];
             wire [4:0] want_a = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : l_trimb[5*g +: 5];
@@ -172,13 +179,21 @@ module sar_adc_seam_tb;
                     t_ctl = $realtime; ctl_pend = 1'b1; last_pin = pin;
                 end
             endtask
+            // trim-only: sample, samplep, samplez are driven by the logic as in the submitted build. They move at
+            // the comparator clock's falling edge, so A1 does not apply to them; A2 does (below, at the decision).
+            task automatic sample_moved(input string pin);
+                if (mon_on && rstn === 1'b1) begin
+                    n_sample_unreg++;
+                    t_sctl = $realtime; sctl_pend = 1'b1; last_spin = pin;
+                end
+            endtask
             logic sq = 1'b0, lq = 1'b0, cq = 1'b0;
             logic [4:0] taq = 5'd31, tbq = 5'd0;
             logic [7:0] cpq = 8'h00, cnq = 8'hFF;
             always @(p_sample[g]) if (p_sample[g] !== sq) begin
                 sq = p_sample[g];
                 if (!TRIM_ONLY) ctl_moved("sample");
-                else if (mon_on && rstn === 1'b1) n_sample_unreg++;
+                else sample_moved("sample");
                 if (mon_on && rstn === 1'b1) begin
                     if (p_sample[g] === 1'b1) begin
                         t_srise = $realtime;
@@ -238,6 +253,12 @@ module sar_adc_seam_tb;
                               $sformatf("converter %0d: a control moved %0.1f ns before the decision: under half a PCLK", g, $realtime - t_ctl));
                         m_ctl2dec = min2(m_ctl2dec, $realtime - t_ctl);
                     end
+                    if (sctl_pend) begin        // trim-only: A2 on the unregistered sample-kind pins
+                        sctl_pend = 1'b0;
+                        check(($realtime - t_sctl) >= HALF - EPS, "A2",
+                              $sformatf("converter %0d: %s moved %0.1f ns before the decision: under half a PCLK", g, last_spin, $realtime - t_sctl));
+                        m_samp2dec = min2(m_samp2dec, $realtime - t_sctl);
+                    end
                     if (sfall_pend) begin
                         sfall_pend = 1'b0;
                         m_sfall2dec = min2(m_sfall2dec, $realtime - t_sfall);
@@ -259,12 +280,14 @@ module sar_adc_seam_tb;
             always @(p_samplep[g]) if (p_samplep[g] !== pq) begin
                 pq = p_samplep[g];
                 if (!TRIM_ONLY) ctl_moved("samplep");
+                else sample_moved("samplep");
                 if (p_samplep[g] === 1'b1) saw_p = 1'b1;
                 if (p_samplep[g] === 1'b0) t_pfall = $realtime;
             end
             always @(p_samplez[g]) if (p_samplez[g] !== zq) begin
                 zq = p_samplez[g];
                 if (!TRIM_ONLY) ctl_moved("samplez");
+                else sample_moved("samplez");
                 if (p_samplez[g] === 1'b1) saw_z = 1'b1;
                 if (p_samplez[g] === 1'b0) t_zfall = $realtime;
             end
@@ -441,11 +464,11 @@ module sar_adc_seam_tb;
         check(`CORE0.n_glift_bad == 0 && `CORE1.n_glift_bad == 0 && `CORE0.n_zboth == 0 && `CORE1.n_zboth == 0, "Z2",
               $sformatf("the model counted a broken rule: lift %0d / %0d, both enables %0d / %0d",
                         `CORE0.n_glift_bad, `CORE1.n_glift_bad, `CORE0.n_zboth, `CORE1.n_zboth));
-        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1", n_sample_unreg);
+        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1; judged by A2 (smallest time to the next decision %0.1f ns)", n_sample_unreg, m_samp2dec);
         if (TRIM_ONLY) $display("=== SAR_ADC_SEAM_2ND[trim-only]: %0d PASSED, %0d FAILED ===", np, nf);
         else           $display("=== SAR_ADC_SEAM_2ND: %0d PASSED, %0d FAILED ===", np, nf);
 `else
-        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1", n_sample_unreg);
+        if (TRIM_ONLY) $display("    trim-only: %0d edges of the sample pins, driven by the logic as in the submitted build, not judged by A1; judged by A2 (smallest time to the next decision %0.1f ns)", n_sample_unreg, m_samp2dec);
         if (TRIM_ONLY) $display("=== SAR_ADC_SEAM[trim-only]: %0d PASSED, %0d FAILED ===", np, nf);
         else           $display("=== SAR_ADC_SEAM: %0d PASSED, %0d FAILED ===", np, nf);
 `endif
