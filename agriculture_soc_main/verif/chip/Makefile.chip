@@ -1,0 +1,50 @@
+# -----------------------------------------------------------------------------
+# verif/chip/Makefile.chip - checks of the logic added after the review of
+# build 17m, beside the team's flow (verif/signoff.py, verif/cov), which is not
+# changed. Run from Wrapper/:
+#
+#   make -f ../verif/chip/Makefile.chip sva
+#       the three benches of the fixes (fix_benches.mk: rstpulse, prescale,
+#       flags) and the directed bench chip_fix_dir_tb.sv (dir), built with
+#       chip_fix_assertions.sv bound into the wrapper and --assert. Pass: each
+#       bench's own "N PASSED, 0 FAILED" line, no "CHIP-SVA" line (an assertion that failed), and
+#       "=== CHIP-FIX-COV: n of n cover points hit ===": every cover point of
+#       chip_fix_assertions.sv hit by at least one of the four benches
+#       (chip_cov_union.py).
+#   make -f ../verif/chip/Makefile.chip one BENCH=flags|rstpulse|prescale|dir [WRAP_RTL=<file>] [CHIP_TAG=<name>]
+#       one bench (run_mutations_chip.py builds each changed wrapper with it)
+#
+# The Makefile's settings apply (SENS_CFG, WRAP_RTL, BUILD_ROOT). Set
+# BUILD_ROOT: the build directories and the run logs go under it.
+# -----------------------------------------------------------------------------
+include ../verif/block_tb.mk
+
+CHIP_DIR   = $(VERIF)chip
+CHIP_SVA   = $(CHIP_DIR)/chip_fix_assertions.sv
+CHIP_TAG  ?= chip
+BENCH     ?= flags
+CHIP_BENCHES = rstpulse prescale flags dir
+TOP_rstpulse = sens_rstpulse_tb
+TOP_prescale = sens_prescale_rst_tb
+TOP_flags    = sens_flags_tb
+TOP_dir      = chip_fix_dir_tb
+SRC_rstpulse = ./sens_rstpulse_tb.sv
+SRC_prescale = ./sens_prescale_rst_tb.sv
+SRC_flags    = ./sens_flags_tb.sv
+SRC_dir      = $(CHIP_DIR)/chip_fix_dir_tb.sv
+DEF_flags    = -DFL_MIRROR
+CHIP_LOG   = $(OBJ)/run_$(CHIP_TAG)_$(BENCH).log
+
+.PHONY: sva one
+one:
+	@mkdir -p $(OBJ)
+	@$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) $(RTC_INC) $(DEF_$(BENCH)) --assert \
+	    --Mdir $(OBJ)/obj_$(CHIP_TAG)_$(BENCH) --top $(TOP_$(BENCH)) -o V$(CHIP_TAG)_$(BENCH) \
+	    $(SRC_$(BENCH)) $(SENS_DUT) $(CHIP_SVA) > $(OBJ)/build_$(CHIP_TAG)_$(BENCH).log 2>&1 \
+	    || (tail -30 $(OBJ)/build_$(CHIP_TAG)_$(BENCH).log; false)
+	-@$(OBJ)/obj_$(CHIP_TAG)_$(BENCH)/V$(CHIP_TAG)_$(BENCH) > $(CHIP_LOG) 2>&1
+	@python3 $(CHIP_DIR)/chip_cov_union.py --lines $(CHIP_LOG)
+
+sva:
+	@for b in $(CHIP_BENCHES); do $(MAKE) --no-print-directory -f $(CHIP_DIR)/Makefile.chip one BENCH=$$b || exit 1; done
+	@python3 $(CHIP_DIR)/chip_cov_union.py $(foreach b,$(CHIP_BENCHES),$(OBJ)/run_$(CHIP_TAG)_$(b).log)
