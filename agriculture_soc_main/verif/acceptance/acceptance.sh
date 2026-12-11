@@ -109,6 +109,7 @@ done
 # The configurations (see the header). Both files of a pair declare the same
 # module: a build reads exactly one of them.
 declare -A KNOWN_WHY=() KNOWN_PAT=()
+CFG_DEFS=""    # set below for ref2026 only: a value exported by the caller must not reach the other configurations
 case "$CONFIG" in
     present)
         CFG_FSM="$AGRI/FSM/wrapper_control.v"; CFG_WRAP="$AGRI/Wrapper/adc_apb_wrapper_rev1.v"
