@@ -45,7 +45,7 @@ QUAD_FILES = $(ADC_FILES) ./tb/sar_adc_quad_tb.sv
 IVERILOG ?= iverilog
 VVP      ?= vvp
 
-.PHONY: all cal div quad model macro-model macro-var macro-var-lawneg powerup cal2nd cal2nd-neg cal2nd-cmneg cal2nd-lawneg cal2nd-swapneg clean
+.PHONY: all cal div quad model macro-model macro-var macro-var-lawneg powerup cal2nd cal2nd-neg cal2nd-cmneg cal2nd-lawneg cal2nd-swapneg seam seam2nd seam-neg clean
 
 all:
 	$(call tb_run,sar_adc_tb,sar_adc_tb,$(TB_FILES),,)
@@ -138,6 +138,36 @@ cal2nd-swapneg: cal2nd
 	   if grep -q '^FAIL .*ZC1 converter 0 ' $(OBJ)/cal2nd_swapneg.log && grep -q '^FAIL .*ZC1 converter 1 ' $(OBJ)/cal2nd_swapneg.log; then \
 	     echo "cal2nd-swapneg: the kinds exchanged in the bench FAIL as they must: $$(grep '^FAIL .*ZC1 converter' $(OBJ)/cal2nd_swapneg.log | sed 's/ (.*: / /' | tr '\n' ';')"; \
 	   else echo "cal2nd-swapneg: the bench did not fail ZC1 on both converters with the kinds exchanged (see $(OBJ)/cal2nd_swapneg.log)"; false; fi; fi
+
+# The seam to the macros (tb/sar_adc_seam_tb.sv): when each control pin of each macro
+# moves, against the comparator's decision edge and the sampling edges, at ADC clock
+# dividers 1, 2, 4, 8, 37, 255 and sampling dividers 0, 1, 255 (A1-A8; the second
+# peripheral's samplep / samplez / lift: Z1, Z2).
+#   seam      sar_adc, four converters      "=== SAR_ADC_SEAM: <n> PASSED, 0 FAILED ==="
+#   seam2nd   sar_adc_2nd, two converters   "=== SAR_ADC_SEAM_2ND: <n> PASSED, 0 FAILED ==="
+#   seam-neg  the control: both built WITHOUT the pin registers (PIN_REG=0: the pins
+#             driven as before the registers existed) must FAIL A1 on sample and on a
+#             trim line, by name
+# The structural half of the same check (one flop behind every control pin, on a
+# block-level netlist): syn/seam_cone_genus.tcl and syn/seam_cone.py.
+SEAM_FILES  = $(ADC_FILES) ./tb/sar_adc_seam_tb.sv
+SEAM2_FILES = $(ADC_FILES) ./sar_adc_2nd.v ./tb/sar_adc_seam_tb.sv
+seam:
+	$(call tb_run,sar_adc_seam,sar_adc_seam_tb,$(SEAM_FILES),,)
+seam2nd:
+	$(call tb_run,sar_adc_seam_2nd,sar_adc_seam_tb,$(SEAM2_FILES),-DSEAM_2ND,)
+seam-neg:
+	@mkdir -p $(OBJ)
+	@$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) -GPIN_REG=0 --Mdir $(OBJ)/obj_sar_adc_seam_neg --top sar_adc_seam_tb \
+	    -o Vsar_adc_seam_neg $(SEAM_FILES) > $(OBJ)/build_seam_neg.log 2>&1 || { tail -30 $(OBJ)/build_seam_neg.log; false; }
+	@$(RUN_LIMITED) $(VERILATOR) $(VL_COMMON) $(TB_DEFS) -DSEAM_2ND -GPIN_REG=0 --Mdir $(OBJ)/obj_sar_adc_seam_2nd_neg --top sar_adc_seam_tb \
+	    -o Vsar_adc_seam_2nd_neg $(SEAM2_FILES) > $(OBJ)/build_seam_2nd_neg.log 2>&1 || { tail -30 $(OBJ)/build_seam_2nd_neg.log; false; }
+	@for v in sar_adc_seam_neg sar_adc_seam_2nd_neg; do \
+	   $(OBJ)/obj_$$v/V$$v > $(OBJ)/$$v.log 2>&1; \
+	   if grep -q '^FAIL .* A1 converter [0-9] sample ' $(OBJ)/$$v.log && grep -q '^FAIL .* A1 converter [0-9] trim[ab] ' $(OBJ)/$$v.log \
+	      && ! grep -q ' 0 FAILED ===' $(OBJ)/$$v.log; then \
+	     echo "seam-neg $$v: the logic without the pin registers FAILS as it must: $$(grep -m1 '^FAIL .* A1 converter [0-9] trim' $(OBJ)/$$v.log | cut -c1-150); $$(tail -1 $(OBJ)/$$v.log)"; \
+	   else echo "seam-neg $$v: the bench did not fail A1 on sample and on a trim line (see $(OBJ)/$$v.log)"; exit 1; fi; done
 
 # Power-up and reset with every flop and latch starting X: sarlogic without its
 # initial block (stripped into the build directory; the RTL keeps it), the
