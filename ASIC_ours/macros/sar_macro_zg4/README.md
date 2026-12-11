@@ -105,6 +105,10 @@ instance at each level:
   core → `sar_zg4`. Every connection is kept on re-pointing (17 at the comparator, 36 at each macro);
   schCheck 0 errors (the inherited 2 warnings).
 
+`analog/cadence/pv/macro/sar_macro_zg4_rules.il` then adds the rectangles of the two foundry-rule repairs (section
+"Foundry-rule repairs" below): one n-well rectangle in `sarg_dly`, ten n-well and 25 hvi rectangles in each macro's
+top cell. It is run after `sar_macro_zg4.il` (which overwrites the macros' cells) and can be run again.
+
 Before it draws, the generator checks what it assumes (the pair's names, master, W, L, places and
 gate-contact sides; the li1 shapes it patches, by net and box). `R3_NEG=1` builds the scratch negative control
 `comparator_binwx` (the W 2 µm low-threshold pair in the layout only).
@@ -135,6 +139,40 @@ perimeter term, about 3 fF a 4 × 4 µm unit), and which part depends on the dat
 of cells that differ only at the comparator differ by up to about 17 fF between a top plate and one bit's
 bottom plate (up to 0.6 % of that bit); conversions do not show it (the same codes to 0.1 µV on a hybrid with
 the other cell's netlist), but a sub-LSB comparison of two cells is made on a hybrid netlist.
+
+## Foundry-rule repairs (11 December 2026, after build 17m)
+
+The PDK's 5 V device cells break two of the foundry's published rules at their default settings, and neither the
+PDK's rule deck nor the shuttle's open decks report them (the review of 11 Dec found both by measurement):
+**difftap.17** (a p+ diffusion under the thick-oxide marker lies at least 0.33 µm inside its n-well; the 5 V p-FET cell
+draws 0.18 µm on its gate-end edge: 16 devices a macro, 6 in our delay cell `sarg_dly`, 10 in the five bootstrapped
+switches) and **difftap.22** (a p+ body tap under the marker is enclosed by it by at least 0.18 µm; the 5 V n-FET cell
+draws the tap with an edge on the marker's edge: 25 taps a macro, all in the switches).
+
+`sar_macro_zg4_rules.il` repairs both with ADDED rectangles only: one n-well rectangle in `sarg_dly` (our cell), ten
+n-well and 25 hvi rectangles in the top cell of each macro (the switch is a teammate's cell and the device cells are
+the PDK's: neither is edited). Each rectangle reaches back into material that is already there, so the mask gains a
+strip of 1.69 × 0.15 µm of n-well a device and 0.18 µm of hvi along each tap edge (1.69 or 3.16 µm long).
+
+| What (both cells unless said) | Result |
+|---|---|
+| Flattened XOR against build 17m's macro, layer by layer (44 layers) | n-well +16 strips (4.056 µm²), hvi +25 strips (8.928 µm²); nothing removed; no other layer; every text where it was; `_r` the exact mirror |
+| The same against the layout checked on the whole chip on 11 Dec (the contingency) | no difference on any layer |
+| The two rules measured on the layout | 16 and 25 places before, 0 and 0 after |
+| The PDK's Pegasus deck with the high-voltage rules corrected and coincident edges counted (a copy of the deck) | `hvdifftap.17` 16 and `hvdifftap.22` 25 results before, none after; every other count the same (the 17 density / fill items and the waived lvtn item) |
+| The same deck with the four further corrections of the 11 Dec deck review | 49 results before and after, the same classes |
+| The open KLayout deck, every switch on; the shuttle precheck's own front-end, back-end, off-grid, pin-label and zero-area scripts | 0 before and after |
+| Magic's full rule set, fill-block layers removed from a copy | the 178 well markers gone; the other four classes (the diode cells' contacts, three wide-metal spacing classes: known artefacts) count for count |
+| Pegasus LVS from the library as the flow runs it, and the delivered GDS against the delivered CDL | MATCH and Extraction Clean, 0 stamping conflicts |
+| Magic extraction and netgen against the delivered CDL | circuits match uniquely, pin lists equivalent, no property errors |
+| Extracted device lists, both flows, against build 17m's macro | identical (659 and 1543 device lines; only net names of the grown wells differ) |
+| What each strip could come too close to | another n-well: more than 5 µm; n+ outside the wells 0.74 µm (rule 0.43); hvi to another hvi polygon 4.5 µm (0.70), to thin-oxide diffusion 2.6 µm (0.18); no strip over a gate, a diffusion or an implant edge; the n-well strips cross 0.075 µm² of gate-end poly a device (field poly, no device) |
+| LEF, timing libraries, Verilog model, CDL | not regenerated: the export reproduces all 14 files with only the date line differing |
+
+One further rule concerns this macro and is NOT repaired in these files: the six 5 V wells of `sarg_dly` are on `vdda`
+(1.8 V) together with the thin-oxide wells (hvnwell.10; no deck codes it). The foundry's exemption is a text `lv_net`
+on the text layer over the net's li1; `analog/cadence/pv/macro/lvnet_tag.py` adds it to a copy of the GDS (six texts,
+no shape). Whether the tagged file is used is decided at integration.
 
 ## Reliability notes (11 December 2026, the review of build 17m)
 
@@ -188,6 +226,7 @@ From `analog/cadence/pv`, after `sar_macro_zg2` exists (`../sar_macro_zg2/README
 
 ```
 MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zg4.il     # comparator_binw, sar_zg4, sar_macro_zg4, _r
+virtuoso -nograph -replay macro/sar_macro_zg4_rules.il                    # the two foundry-rule repairs (sarg_dly, both macros)
 ./run_lvs.sh sar_adc sar_macro_zg4 --blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv     # and _r
 ./run_drc.sh sar_adc sar_macro_zg4
 ./netlist_spectre.sh sar_adc sar_macro_zg4 runs/sar_macro_zg4.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
