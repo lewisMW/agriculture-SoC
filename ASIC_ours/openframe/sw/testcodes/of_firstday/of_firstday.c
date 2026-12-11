@@ -2,8 +2,10 @@
  * of_firstday.c -- the first day's sequence on build 17m, step by step as BOARD.md prescribes it, as one
  * program to keep as the template for a sensing program. One line a step on UART2 (38,400 baud, F3):
  *   1  adc_inst_en = 0b1010 FIRST (U1: converters 1 and 3, the thick-oxide switch)
- *   2  polling paused on both peripherals, the converters stopped (F1, T4); rtc_prescale written (it survives
- *      a warm reset: a program before this one may have changed it)
+ *   2  polling paused on both peripherals, the converters stopped (F1, T4); rtc_prescale written, at every
+ *      start (on 17m it survives a warm reset: a program before this one may have changed it; from build 18
+ *      every system reset puts it back to 5,000,000 and a program that wants another value writes it again
+ *      after each reset, which is what this write is: the program never resets the chip itself)
  *   3  converters 1 and 3 calibrated ONCE with their inputs held equal (C1-C3 and "Calibrating the first
  *      peripheral's converters 1 and 3"): adc_clkdiv 32, the pair's changeover switch at the bias, 0.3 s,
  *      sensing_calibrate(0xA); each code checked against the end stops 0 and 31 (C3)
@@ -24,6 +26,16 @@
  * zero, near code 128). The waits (0.3 s, 80 ms) are BOARD.md's for section 3's network. OF_FIRSTDAY_SIM: the
  * simulation's build (no waits, a fast RTC tick, the lines on the stream port, ends the simulation); run it with
  * every converter's inputs held equal (XADD='+sar_macro_mode=2 +sar_macro_vdc=0 +sar_macro_vcm=1.3').
+ * IN A SIMULATION ALWAYS BUILD IT WITH OF_FIRSTDAY_SIM. Without it this is the board's program: its lines
+ * come on UART2 and its waits are real (step 3 reads the status register 1,500,000 times before it calibrates;
+ * step 5 waits three RTC seconds of 10,000,000 clock cycles each). The bench (sim/run_gl_sim.sh: 10 million
+ * clock cycles in such a run) ends it after the line of step 2 with "no end of test", on the logic of build
+ * 17m and of build 18 alike (run on both, 11 Dec): that is the bench's limit, not a failure of the chip. With
+ * sim/run_gl_sim.sh:
+ *   SW_DEFS=OF_FIRSTDAY_SIM XRUN_OPTS='+sar_macro_mode=2 +sar_macro_vdc=0 +sar_macro_vcm=1.3' SMALL_SW=1 RTL=1
+ *   MAKE_ARGS=PROJ_SW_DIR=<this tree>/ASIC_ours/openframe/sw/testcodes sim/run_gl_sim.sh - <run directory> of_firstday
+ * (RTL: "firstday ok" and "** TEST PASSED **" after 10.4 ms of simulated time, half a minute; at gate level give
+ * the netlist's directory in place of "-" and leave RTL=1 out).
  */
 #ifdef CORTEX_M0
 #include "CMSDK_CM0.h"

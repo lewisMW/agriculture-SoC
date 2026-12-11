@@ -28,6 +28,9 @@
   `define ACC_ADC dut.u_adc
 `endif
 `define ACC_AFE `ACC_ADC.u_afe
+// ACC_REF2026 (acceptance.sh --config ref2026): the wrapper under test is the 2026 reference
+// file, which has neither the two status flags (bits 8:7) nor the system reset of rtc_prescale;
+// the three checks that expect them expect the reference behaviour there (FIX_LOGIC = 0).
 
 module acc_tb #(
     parameter int AW = 16,     // PADDR width: 16 as in the nanosoc chip, 12 in the open SoC
@@ -90,6 +93,11 @@ module acc_tb #(
     // ------------------------------------------------------------ bookkeeping
     string       tname = "none";
     bit          verbose = 0;
+`ifdef ACC_REF2026
+    localparam bit FIX_LOGIC = 1'b0;     // the 2026 reference wrapper (see the top of the file)
+`else
+    localparam bit FIX_LOGIC = 1'b1;
+`endif
     int unsigned n_pass = 0, n_fail = 0;
     longint unsigned cycle = 0;
     always @(posedge PCLK) cycle <= cycle + 1;
@@ -207,6 +215,8 @@ module acc_tb #(
         end
         s_q = `ACC_AFE.sample;
     end
+    longint unsigned t_lsample_rise = 0; logic ls_q = 1'b0;   // the logic's own sample (sarlogic), for FSM-STALE-2's reach check
+    always @(posedge PCLK) begin if (`ACC_ADC.inst_sample[0] === 1'b1 && ls_q !== 1'b1) t_lsample_rise = cycle; ls_q = `ACC_ADC.inst_sample[0]; end
     always @(posedge `ACC_AFE.clk) begin
         n_cmp++;
         if (`ACC_AFE.sample === 1'b1) n_cmp_sampling++;
@@ -434,7 +444,9 @@ module acc_tb #(
         rd_chk("MEASUREMENT_HI ignores a write", A_MEAS_HI, 32'h0);
         wr(A_MEAS_LO, 32'hFFFF_FFFF);
         rd_chk("MEASUREMENT_LO ignores a write (FIFO still empty)", A_MEAS_LO, 32'h0);
-        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, 32'h0);
+        // (bit 7: the read of the empty FIFO just made, the one status flag a read of 0x00C sets;
+        //  the 2026 reference wrapper has no such bit)
+        rd_chk("STATUS still empty after writes to read-only registers", A_STATUS, FIX_LOGIC ? 32'h0000_0080 : 32'h0);
         // write-only registers read 0
         wr(A_FCLR, 32'hFFFF_FFFF);
         rd_chk("FIFO_CLEAR reads 0 after a write", A_FCLR, 32'h0);
@@ -764,7 +776,7 @@ module acc_tb #(
         chk_eq("STATUS[3:2] = 00 when the ADC is idle", 32'h0, {30'h0, d[3:2]});
         wr(A_CLKDIV, R_CLKDIV);
         drain_quiet();
-        chk_eq("STATUS[31:7] read 0", 32'h0, d & 32'hFFFF_FF80);
+        chk_eq("STATUS[31:9] read 0", 32'h0, d & 32'hFFFF_FE00);
     endtask
 
     // ---- FIFO full and empty, order, drop flag, clear --------------------
@@ -892,6 +904,7 @@ module acc_tb #(
         sys_reset();
         chk(IRQ === 1'b0, "a system reset clears IRQ", "0", $sformatf("%b", IRQ));
         rd_chk("a system reset clears IRQ_ENABLE", A_IRQEN, 32'h0);
+        fast_tick();                       // a system reset puts rtc_prescale back to its reset value
         // an autonomous sample raises IRQ (the CPU sleeps between polls)
         wr(A_IRQEN, 32'h1);
         wr(A_ALARM, 32'd1);
@@ -1037,6 +1050,14 @@ module acc_tb #(
         sys_reset(20);
         tr = cycle;
         chk(IRQ === 1'b0, "system reset: IRQ low", "0", $sformatf("%b", IRQ));
+        if (FIX_LOGIC) begin
+            chk_eq("system reset: RTC_PRESCALE pin back to its reset value", R_PRESC, RTC_PRESCALE);
+            rd_chk("system reset: RTC_PRESCALE back to its reset value (reset by the system reset too)", A_PRESC, R_PRESC);
+            fast_tick();                   // as a program does that wants another tick
+        end else begin                     // the 2026 reference wrapper: reset by nPOR only
+            chk_eq("system reset: RTC_PRESCALE pin kept (the reference wrapper)", P, RTC_PRESCALE);
+            rd_chk("system reset: RTC_PRESCALE kept (the reference wrapper: reset by nPOR only)", A_PRESC, P);
+        end
         rd_chk("system reset: STATUS",        A_STATUS,  32'h0);
         rd_chk("system reset: MEASUREMENT_LO (FIFO emptied)", A_MEAS_LO, 32'h0);
         rd_chk("system reset: PLL_CONTROL",   A_PLL,     32'h0);
@@ -1047,8 +1068,8 @@ module acc_tb #(
         rd_chk("system reset: IRQ_ENABLE",    A_IRQEN,   32'h0);
         rd_chk("system reset: RTC_ALARM_OFF", A_ALARM,   R_ALARM);
         rd_chk("system reset: RTC_CTRL (polling back on)", A_RTCCTRL, 32'h1);
-        rd_chk("system reset: RTC_PRESCALE kept (reset by nPOR only)", A_PRESC, P);
-        chk_eq("system reset: RTC_PRESCALE pin kept", P, RTC_PRESCALE);
+        rd_chk("system reset: RTC_PRESCALE as written again after the reset", A_PRESC, P);
+        chk_eq("system reset: RTC_PRESCALE pin follows", P, RTC_PRESCALE);
         rd(A_RTCDR, t2);
         chk_eq("system reset: the RTC time is kept", t1, t2);
         cyc(3 * SEC + 75 - int'(cycle - tr));
@@ -1317,6 +1338,7 @@ module acc_tb #(
             @(posedge CLK1HZ);
             cyc(dly);
             sys_reset(4);
+            fast_tick();                   // a system reset puts rtc_prescale back to its reset value
             // after the reset the period is the default 5 s: nothing may come
             // in the first 3 s (a duplicate of the alarm just served would)
             wait_sample(3 * SEC, w, got);
@@ -1468,7 +1490,7 @@ module acc_tb #(
             #1 release `ACC_ADC.en;
             while (`ACC_ADC.en === 1'b1) @(posedge PCLK);
             t_off = cycle;
-            restarted = (t_sample_rise + 12 >= t_off) && (t_sample_rise <= t_off);
+            restarted = (t_lsample_rise + 12 >= t_off) && (t_lsample_rise <= t_off);
             wr(A_TRIG, 32'h1);                     // trigger again at once
             rd(A_STATUS, st);
             tmo = st[6];
@@ -1737,7 +1759,7 @@ module acc_tb #(
             n_ops++;
             if (r < 22) begin                                   // STATUS
                 rd(A_STATUS, st);
-                if (st[31:7] != 0 || st[1:0] == 2'b11) begin
+                if (st[31:9] != 0 || st[1:0] == 2'b11) begin
                     n_bad_st++;
                     if (n_bad_st <= 3) $display("NOTE %s: STATUS 0x%08h", tname, st);
                 end
@@ -1846,6 +1868,7 @@ module acc_tb #(
                 wr(A_PRESC, P);
             end else begin                                    // system reset
                 sys_reset(1 + rnd() % 20);
+                wr(A_PRESC, P);
                 rd(A_RTCDR, b);
                 if (b < a) begin
                     n_back++;

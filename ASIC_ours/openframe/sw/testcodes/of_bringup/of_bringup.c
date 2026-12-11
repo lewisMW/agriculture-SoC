@@ -22,6 +22,14 @@
  *   lanes 0 / 2 not 0, 3: no sample from the second, 4: the LED pin did not follow).
  * OF_BRINGUP_SIM (simulation only, SW_DEFS=OF_BRINGUP_SIM): blinks four times quickly, then prints the verdict on
  * the host link's stream port, as the test programs do, and ends the simulation.
+ * IN A SIMULATION ALWAYS BUILD IT WITH OF_BRINGUP_SIM. Without it this is the board's program: it blinks for ever
+ * (a count of 1,000,000 between two changes of the LED), nothing ends the simulation, and the bench
+ * (sim/run_gl_sim.sh) stops it at its time limit with "no end of test" and no verdict, on any logic: that is the
+ * bench's limit, not a failure of the chip. The program uses neither the RTC nor rtc_prescale. With
+ * sim/run_gl_sim.sh:
+ *   SW_DEFS=OF_BRINGUP_SIM SMALL_SW=1 RTL=1 MAKE_ARGS=PROJ_SW_DIR=<this tree>/ASIC_ours/openframe/sw/testcodes
+ *   sim/run_gl_sim.sh - <run directory> of_bringup
+ * (RTL: "bringup ok" on UART2 and "** TEST PASSED **" after 16.1 ms of simulated time, under a minute).
  */
 #ifdef CORTEX_M0
 #include "CMSDK_CM0.h"

@@ -311,7 +311,7 @@ module wrap_sva #(
 
     // reserved status bits read 0
     a_status_reserved: assert property (@(posedge PCLK) disable iff (!PRESETn)
-        status_reg[31:7] == 25'd0)     // [6] = ADC timeout (FIX-2)
+        status_reg[31:9] == 23'd0)     // [6] = ADC timeout (FIX-2); [7], [8] = empty read, trigger dropped
         else $error("status_reg reserved bits set: 0x%08h", status_reg);
 
     // FIX-3: RTCCR.start is set-only at the wrapper - a firmware RTCCR write

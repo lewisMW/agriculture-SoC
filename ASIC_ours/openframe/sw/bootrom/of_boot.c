@@ -17,9 +17,13 @@
  *      waits until UART2 has sent the last line: a program that sets UART2 up
  *      again in its first instructions would cut it.
  *
- * The flash is the development board's (GPIO 39-42, 36, 37), read through port
- * pins: P1[8] CSB, P1[9] CLK, P1[10] IO0 (to the flash), P1[11] IO1 (from it),
- * P1[13]/P1[14] IO2/IO3 (held high: write-protect and hold are active low).
+ * The flash is the development board's (GPIO 39-42), read through port
+ * pins: P1[8] CSB, P1[9] CLK, P1[10] IO0 (to the flash), P1[11] IO1 (from it).
+ * P1[13]/P1[14] (GPIO 36, 37) are driven high while the flash is read, but on
+ * the development board they are NOT the flash's IO2/IO3: they reach only the
+ * header pins J10.5 and J10.4 (BOARD.md, section 2), which read high during the
+ * ROM's flash reads. (The names FL_IO2 / FL_IO3 below are from a board that
+ * wires a flash's write-protect and hold there: high keeps both inactive.)
  * Plain SPI, mode 0, commands 0xAB (wake from power-down) and 0x03 (read).
  *
  * Flash contents, from address 0, words little-endian (mkflashimg.py):

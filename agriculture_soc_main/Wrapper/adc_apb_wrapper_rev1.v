@@ -35,7 +35,19 @@
 // Register map (byte offsets from the peripheral base) — keep in sync with
 // software/.../sensing_ip.h:
 //   0x004 status        (RO) [1:0]=FIFO [3:2]=ADC [4]=fifo-drop [5]=rtc-intr
-//                            [6]=ADC conversion timeout (FIX-2), [31:7] = 0
+//                            [6]=ADC conversion timeout (FIX-2)
+//                            [7]=the last read of measurement_lo found the FIFO
+//                            empty: what it returned (0) is not a sample. Set
+//                            and cleared only by a read of 0x00C (set: the
+//                            FIFO was empty; cleared: a sample was read),
+//                            cleared also by fifo_clear and by reset; reading
+//                            status does not change it.
+//                            [8]=the last trigger (a write of adc_trigger or the
+//                            RTC's alarm) was not taken: it came while a
+//                            capture was under way and was dropped. Set by a
+//                            trigger that is dropped, cleared by a trigger that
+//                            is taken, by fifo_clear and by reset; reading
+//                            status does not change it. [31:9] = 0
 //   0x008 measurement_hi(RO) upper sample bits (0: at most 4 x 8 bits)
 //   0x00C measurement_lo(RO) sample: ADC instance i in [8i+7:8i], all from the
 //                            same capture (a disabled instance's lane is 0);
@@ -109,7 +121,13 @@
 // s = adc_samplediv or c when 0) before changing these registers or the inputs,
 // or reading 0x130 / 0x134 (sens_quiet_tb.sv; the firmware's
 // sensing_adc_wait_quiet()).
-// adc_inst_en and adc_inst_rst may change at any time (lane 0 while inactive).
+// adc_inst_en and adc_inst_rst: change them only as the board rule says (polling
+// paused and the converters stopped, as for the registers above). A converter
+// disabled or put in reset DURING a capture reads 0 in that sample only while
+// another converter is still active; if it was the last active one, the capture
+// ends in the conversion time-out (status bit 6) and stores nothing.
+// adc_inst_rst written as a pulse is taken: the wrapper holds it for the
+// converters (INST_RST_STRETCH).
 //
 // NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;
 // agriculture_soc_main/ADC/extra_adc_instances.md); a FIFO entry holds all
@@ -131,6 +149,14 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
                                                     // reset (adc_samplediv)
     parameter [31:0] RTC_PRESCALE_RESET = 32'd5_000_000,  // rtc_prescale at reset:
                                                     // 1 Hz from a 10 MHz PCLK
+    // The switches of the fixes made after the review of build 17m, one a fix.
+    // 1 (the default, the chip): the fix is in. 0: the logic as it was, which is
+    // adc_apb_wrapper_rev2.v's: the equivalence runs against that file build this
+    // file with every switch at 0 (Makefile: equiv-prep, lec).
+    parameter INST_RST_STRETCH = 1,  // [fix switch] a converter's reset is held long enough to be taken
+    parameter PRESCALE_SYSRST = 1,  // [fix switch] rtc_prescale is reset by the system reset too
+    parameter STATUS_EMPTY_RD = 1,  // [fix switch] status bit 7: the last sample read found the FIFO empty
+    parameter STATUS_TRIG_DROP = 1,  // [fix switch] status bit 8: the last trigger was not taken
     parameter ADC_CLK_DIV_MAX = 255                 // slowest ADC clock (same unit as
                                                     // ADC_CLK_DIV) the conversion
                                                     // timeout must allow for
@@ -200,7 +226,8 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     reg [1:0]            irq_enable_reg;    // interrupt enables: [0] sample ready, [1] FIFO full
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_en_reg; // ADC instance enables (reset all 1)
     reg [NUM_ADC_INSTANCES-1:0] adc_inst_rst_reg; // ADC instance resets (level, reset 0)
-    wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_reg; // in captures
+    wire [NUM_ADC_INSTANCES-1:0] adc_inst_rst_hold; // what the converters get: the register, held (below)
+    wire [NUM_ADC_INSTANCES-1:0] adc_inst_act = adc_inst_en_reg & ~adc_inst_rst_hold; // in captures
     reg [5*NUM_ADC_INSTANCES-1:0] trima_ovr_reg; // trim override codes, instance i in [5i+4:5i]
     reg [5*NUM_ADC_INSTANCES-1:0] trimb_ovr_reg;
     reg [NUM_ADC_INSTANCES-1:0]   trim_ovr_reg;  // trim override enables (reset 0)
@@ -449,6 +476,65 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
         end
     end
 
+    // >>> added: status bit 7 (STATUS_EMPTY_RD = 1), the last read of measurement_lo
+    // found the FIFO empty. An empty FIFO reads 0, which is also a code a
+    // converter can give; this bit tells the two apart after the read. It changes
+    // only at a read of measurement_lo (the same access and the same fifo_empty
+    // that decide the pop above), at fifo_clear and at reset: a read of the
+    // status register, by a program or by a debugger's memory window, has no
+    // effect on it.
+    // Status bit 8 (STATUS_TRIG_DROP = 1), the last trigger was not taken. The
+    // state machine takes a trigger in its idle state only and drops any other
+    // without a sign. Whether it is idle is followed here from what it exports
+    // (m_state: its states in five groups): a trigger taken, then fifo_full in
+    // the next cycle (full: one more cycle and idle again; else the capture),
+    // adc_en high for the whole capture, and in the cycle adc_en has fallen
+    // fifo_write_en (the sample's cycle; with fifo_full one more cycle) or not
+    // (the time-out's cycle). m_state is idle in exactly the cycles the state
+    // machine is (sens_flags_tb compares the two in every cycle).
+    wire st_trig_drop;
+    generate
+        if (STATUS_TRIG_DROP != 0) begin : g_st_trig_drop
+            localparam [2:0] M_IDLE = 3'd0, M_PRE = 3'd1, M_FAIL = 3'd2, M_RUN = 3'd3, M_FULL = 3'd4;
+            reg [2:0] m_state;
+            reg       trig_drop;
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn) begin
+                    m_state   <= M_IDLE;
+                    trig_drop <= 1'b0;
+                end else begin
+                    case (m_state)
+                        M_IDLE:  if (sample_trig) m_state <= M_PRE;
+                        M_PRE:   m_state <= fifo_full ? M_FAIL : M_RUN;
+                        M_RUN:   if (!adc_en) m_state <= (fifo_write_en && fifo_full) ? M_FULL : M_IDLE;
+                        default: m_state <= M_IDLE;   // M_FAIL and M_FULL (one cycle each), and the unused codes
+                    endcase
+                    if (fifo_clear)       trig_drop <= 1'b0;
+                    else if (sample_trig) trig_drop <= (m_state != M_IDLE);
+                end
+            end
+            assign st_trig_drop = trig_drop;
+        end else begin : g_no_st_trig_drop
+            assign st_trig_drop = 1'b0;
+        end
+    endgenerate
+
+    wire st_empty_rd;
+    generate
+        if (STATUS_EMPTY_RD != 0) begin : g_st_empty_rd
+            reg empty_rd;
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn)        empty_rd <= 1'b0;
+                else if (fifo_clear) empty_rd <= 1'b0;
+                else if (read_enable && (PADDR == MEASUREMENT_LO_ADDR)) empty_rd <= fifo_empty;
+            end
+            assign st_empty_rd = empty_rd;
+        end else begin : g_no_st_empty_rd
+            assign st_empty_rd = 1'b0;
+        end
+    endgenerate
+    // <<< added
+
     // --------------------------------------------------------------------------
     // Status register update: reflects FIFO status and ADC data validity
     // --------------------------------------------------------------------------
@@ -463,6 +549,8 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
             status_reg[4]    <= err_fifo_full;            // last sample dropped (FIFO full)
             status_reg[5]    <= ctrl_intr_flag;           // RTC interrupt pending
             status_reg[6]    <= err_adc_timeout;          // last conversion timed out (FIX-2)
+            status_reg[7]    <= st_empty_rd;              // last read of measurement_lo: FIFO empty
+            status_reg[8]    <= st_trig_drop;             // last trigger not taken (dropped)
             // <<< added
         end
     end
@@ -522,7 +610,8 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     end
 
     // ADC instance enables (sar_adc inst_en): a disabled instance takes no part
-    // in a capture and its lane of the sample reads 0. Change only while idle.
+    // in a capture and its lane of the sample reads 0. Change only while idle
+    // (the header: disabling the last active one during a capture times it out).
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_inst_en_reg <= {NUM_ADC_INSTANCES{1'b1}};
         else if (write_enable && strb0 && (PADDR == ADC_INST_EN_ADDR)) adc_inst_en_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
@@ -532,12 +621,58 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     // at the next ADC clock edge), level: bit i holds instance i's
     // sarlogic in reset until it is cleared. Meanwhile the instance takes no
     // part in captures (as if disabled). Its calibration trim is lost: run a
-    // calibration of it after the release. Safe at any time; an instance put
-    // in reset during a capture reads 0 in that sample.
+    // calibration of it after the release. Change it as the header says; an
+    // instance put in reset during a capture reads 0 in that sample while another
+    // instance is still active (the last active one: the capture times out).
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_inst_rst_reg <= {NUM_ADC_INSTANCES{1'b0}};
         else if (write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR)) adc_inst_rst_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
     end
+
+    // The reset the converters get (INST_RST_STRETCH = 1). sarlogic takes it only
+    // at a rising edge of the ADC clock, whose period is up to 2 x 255 PCLK
+    // cycles, so a bit written and cleared at once was missed at most phases.
+    // Here a bit that goes to 1 is kept for the converters (rst_keep) until
+    // 2 x max(adc_clkdiv, adc_samplediv) + 4 PCLK cycles have passed since it
+    // rose (a divider register at 0 counts as what it selects): one whole ADC
+    // clock period and more, at any phase. A write of a divider register inside
+    // that time starts the count again with the new value, so the period that
+    // is counted is always the one the ADC clock has. A bit held by the program
+    // for that long (the firmware's sensing_adc_inst_reset()) is not held
+    // longer: the converter leaves reset with the register, as before. 0x124
+    // reads the register (what was written), not the held value; the trim
+    // read-back (0x130 / 0x134: 31 / 0) shows the reset for as long as the
+    // converter has it. One counter for the peripheral: a bit that rises while
+    // another is kept holds both for the new count.
+    generate
+        if (INST_RST_STRETCH != 0) begin : g_rst_stretch
+            localparam integer RST_DIV_PARAM = (ADC_CLK_DIV < 1) ? 1 : ADC_CLK_DIV;
+            wire [7:0] rst_div_c = (adc_clkdiv_reg == 8'd0) ? RST_DIV_PARAM[7:0] : adc_clkdiv_reg;
+            wire [7:0] rst_div_m = (adc_samplediv_reg > rst_div_c) ? adc_samplediv_reg : rst_div_c;
+            wire [9:0] rst_need  = {1'b0, rst_div_m, 1'b0} + 10'd4;       // 6 .. 514
+            reg  [9:0] rst_cnt;
+            reg  [NUM_ADC_INSTANCES-1:0] rst_keep;
+            wire       rst_wr   = write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR);
+            wire [NUM_ADC_INSTANCES-1:0] rst_set = rst_wr ? (PWDATA[NUM_ADC_INSTANCES-1:0] & ~adc_inst_rst_reg)
+                                                          : {NUM_ADC_INSTANCES{1'b0}};   // bits that rise
+            wire       rst_div_wr = write_enable && strb0 &&
+                                    ((PADDR == ADC_CLKDIV_ADDR) || (PADDR == ADC_SAMPLEDIV_ADDR));
+            wire       rst_done = (rst_cnt >= rst_need);
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn) begin
+                    rst_cnt  <= 10'd0;
+                    rst_keep <= {NUM_ADC_INSTANCES{1'b0}};
+                end else begin
+                    if ((|rst_set) || ((|rst_keep) && rst_div_wr)) rst_cnt <= 10'd0;
+                    else if ((|rst_keep) && !rst_done)             rst_cnt <= rst_cnt + 10'd1;
+                    rst_keep <= rst_set | (rst_keep & ~{NUM_ADC_INSTANCES{rst_done & ~rst_div_wr}});
+                end
+            end
+            assign adc_inst_rst_hold = adc_inst_rst_reg | rst_keep;
+        end else begin : g_rst_plain
+            assign adc_inst_rst_hold = adc_inst_rst_reg;
+        end
+    endgenerate
 
     // Trim override (sar_adc trim_ovr_en, trima_ovr, trimb_ovr): with bit i of
     // adc_trim_ovr set, instance i's macro takes these codes instead of its
@@ -578,9 +713,22 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
 
     // RTC tick prescaler. The divider is outside (it also has to exist where
     // this block is used with an external CLK1HZ). Reset by nPOR like the RTC
-    // itself, not by PRESETn: a system reset must not change the tick's rate.
-    always @(posedge PCLK or negedge nPOR) begin
-        if (!nPOR) rtc_prescale_reg <= RTC_PRESCALE_RESET;
+    // itself, and (PRESCALE_SYSRST = 1) by PRESETn as well: polling and the
+    // converters' enables come back at every system reset, so a small prescale
+    // left by a program made every converter convert at that rate while the
+    // boot ROM ran. The RTC's time and the divider's count are still reset by
+    // nPOR alone: the time is kept through a system reset, only the tick's rate
+    // returns to its reset value (a program that wants another writes it again).
+    wire prescale_rstn;
+    generate
+        if (PRESCALE_SYSRST != 0) begin : g_prescale_sysrst
+            assign prescale_rstn = nPOR & PRESETn;
+        end else begin : g_prescale_por
+            assign prescale_rstn = nPOR;
+        end
+    endgenerate
+    always @(posedge PCLK or negedge prescale_rstn) begin
+        if (!prescale_rstn) rtc_prescale_reg <= RTC_PRESCALE_RESET;
         else if (write_enable && (PADDR == RTC_PRESCALE_ADDR)) rtc_prescale_reg <= strb_merge(rtc_prescale_reg, PWDATA, PSTRB);
     end
     assign RTC_PRESCALE = rtc_prescale_reg;
@@ -768,7 +916,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
         .inst_en   (adc_inst_en_reg),
-        .inst_rst  (adc_inst_rst_reg),
+        .inst_rst  (adc_inst_rst_hold),
         .trim_ovr_en (trim_ovr_reg),
         .trima_ovr (trima_ovr_reg),
         .trimb_ovr (trimb_ovr_reg),
@@ -790,7 +938,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
         .clk_div    (adc_clkdiv_reg),
         .sample_div (adc_samplediv_reg),
         .inst_en    (adc_inst_en_reg),
-        .inst_rst   (adc_inst_rst_reg),
+        .inst_rst   (adc_inst_rst_hold),
         .trim_ovr_en (trim_ovr_reg),
         .trima_ovr  (trima_ovr_reg),
         .trimb_ovr  (trimb_ovr_reg),

@@ -9,6 +9,8 @@
 #   CELL.gds   stream of the layout; every subcell renamed CELL__<name> so
 #              nothing collides with the standard-cell/SRAM/IO GDS (or with
 #              another variant)
+#              ; then the layout-rule rectangles of the macro's own top
+#              cell, if macro_rule_shapes.py lists any for the cell
 #   CELL.lef   CLASS BLOCK abstract: pins, OBS on li1..met5, antenna areas
 #              (gate and diffusion per pin, and the macro's own metal and cut
 #              area on each pin per layer, traced from the GDS by antenna.py)
@@ -97,8 +99,18 @@ for CELL in "${CELLS[@]}"; do
     -layerMap "$LAYERMAP" -case preserve -convertPin geometryAndText \
     -logFile strmout.log -summaryFile strmout.sum > /dev/null 2>&1 \
     || { tail -20 strmout.log; die "strmout failed (see $RUN/strmout.log)"; }
-  klayout -b -r "$SCRIPT_DIR/gds_prefix.py" -rd src="$CELL.raw.gds" -rd dst="$OUT/$CELL.gds" \
+  klayout -b -r "$SCRIPT_DIR/gds_prefix.py" -rd src="$CELL.raw.gds" -rd dst="$CELL.prefixed.gds" \
     -rd top="$CELL" -rd prefix="$PREFIX" | tee gds_prefix.log
+  # layout-rule rectangles of the macro's own top cell (macro_rule_shapes.py:
+  # the table and the reason are there); a cell without an entry is copied
+  # unchanged. Where rectangles were added, the two rules are measured on the
+  # result and the export stops if either is still broken.
+  python3 "$SCRIPT_DIR/macro_rule_shapes.py" --cell "$CELL" --src "$CELL.prefixed.gds" --dst "$OUT/$CELL.gds" \
+    | tee rule_shapes.log
+  if grep -q "rectangles" rule_shapes.log; then
+    klayout -b -r "$SCRIPT_DIR/macro_rule_check.py" -rd gds="$OUT/$CELL.gds" -rd cell="$CELL" | tee rule_check.log \
+      || die "$CELL: a thick-oxide enclosure rule is still broken after macro_rule_shapes.py (see $RUN/rule_check.log)"
+  fi
 
   echo ">>> [3/4] antenna trace of the GDS (antenna.py) ..."
   klayout -b -r "$SCRIPT_DIR/antenna.py" -rd gds="$OUT/$CELL.gds" -rd cell="$CELL" \

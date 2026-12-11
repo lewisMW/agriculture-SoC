@@ -369,8 +369,8 @@ def make_sar_adc():
             "    wire            aux_hold = |aux_pend;\n"
             "    assign inst_go = {NADC{en & ~aux_hold}} & inst_act &\n", 1))
     for i, k, sample, head, ind in (
-            (0, k0, "        .sample    (inst_sample[0]),\n", "`ifdef SAR_ADC_2ND_MIRROR_0\n", "    "),
-            (1, k1, "                .sample    (inst_sample[1]),\n", "`ifdef SAR_ADC_2ND_MIRROR_1\n", "            ")):
+            (0, k0, "        .sample    (mac_sample[0]),      // from its pin register\n", "`ifdef SAR_ADC_2ND_MIRROR_0\n", "    "),
+            (1, k1, "                .sample    (mac_sample[1]),      // from its pin register\n", "`ifdef SAR_ADC_2ND_MIRROR_1\n", "            ")):
         if not (EXTRA[k0] or EXTRA[k1]):
             break
         # (these substitutions act on the text the list above has already made)
@@ -386,6 +386,9 @@ def make_sar_adc():
                  "// edge while they differ from the bit. So they change only between two edges\n"
                  "// at which sample is low, and samplep and samplez are never high together, not\n"
                  "// for a gate delay either. Reset: both 0 (neither switch closes, and no start).\n"
+                 "// sample here is mac_sample[@I@] (sar_adc.v, \"Pin registers\"): with PIN_REG_SAMPLE = 0,\n"
+                 "// the build's setting, sarlogic's own sample output as before the pin registers;\n"
+                 "// with 1, the sample pin's own register. samplep / samplez are one AND behind it.\n"
                  "reg  afe@I@_selp, afe@I@_selz;\n"
                  "wire afe@I@_zero = aux[@ZB@];\n"
                  "always @(posedge sar_clk or negedge rstn) begin\n"
@@ -398,8 +401,8 @@ def make_sar_adc():
                  "    end\n"
                  "end\n"
                  "assign aux_pend[@I@] = inst_act[@I@] & ((afe@I@_selz ^ afe@I@_zero) | ~(afe@I@_selp ^ afe@I@_zero));\n"
-                 "wire afe@I@_samplep = inst_sample[@I@] & afe@I@_selp;\n"
-                 "wire afe@I@_samplez = inst_sample[@I@] & afe@I@_selz;\n")
+                 "wire afe@I@_samplep = mac_sample[@I@] & afe@I@_selp;\n"
+                 "wire afe@I@_samplez = mac_sample[@I@] & afe@I@_selz;\n")
             pins = "    .samplep   (afe@I@_samplep),\n" + ind + "    .samplez   (afe@I@_samplez),\n"
             what.append(["converter %d's macro has the pins samplep and samplez: aux[%d] is its zero" % (i, zb),
                          "bit, taken into the flops afe%d_selp / afe%d_selz (samplep = sample & selp," % (i, i),
@@ -434,6 +437,15 @@ def make_sar_adc():
                  "// still through every sampling and conversion. Reset: selp, selz 0 (neither\n"
                  "// switch closes, and no start), lift 00. With the zero bit 0 and lift 00 the\n"
                  "// macro is sar_macro_hv behind one more switch a side.\n"
+                 "// sample here is mac_sample[@I@] (sar_adc.v, \"Pin registers\"): with PIN_REG_SAMPLE = 0,\n"
+                 "// the build's setting, it is sarlogic's own sample output, as before the pin\n"
+                 "// registers, and the macro's sample pin is that net; with 1 it is the sample\n"
+                 "// pin's own register. Either way samplep / samplez are ONE AND behind the net\n"
+                 "// that drives the sample pin, so that both enables still fall one\n"
+                 "// gate after sample (flops of their own on the same edge would leave the order\n"
+                 "// to clock skew and routing). The AND cannot make a pulse: its other input, selp\n"
+                 "// or selz, moves only on an edge where this converter waits, at least a whole\n"
+                 "// sar_clk period away from any edge of sample.\n"
                  "reg  afe@I@_selp, afe@I@_selz;\n"
                  "wire afe@I@_zero = aux[@ZB@];\n"
                  "always @(posedge sar_clk or negedge rstn) begin\n"
@@ -445,8 +457,8 @@ def make_sar_adc():
                  "        afe@I@_selz <=  afe@I@_zero;\n"
                  "    end\n"
                  "end\n"
-                 "wire afe@I@_samplep = inst_sample[@I@] & afe@I@_selp;\n"
-                 "wire afe@I@_samplez = inst_sample[@I@] & afe@I@_selz;\n"
+                 "wire afe@I@_samplep = mac_sample[@I@] & afe@I@_selp;\n"
+                 "wire afe@I@_samplez = mac_sample[@I@] & afe@I@_selz;\n"
                  "reg  [1:0] afe@I@_lift;\n"
                  "always @(posedge sar_clk or negedge rstn) begin\n"
                  "    if (!rstn)              afe@I@_lift <= 2'b00;\n"

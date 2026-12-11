@@ -205,17 +205,25 @@ module accelerator_subsystem #(
 
 // Power-on reset for the RTC: the system's PORESETn, which the reset pin and
 // power-on assert and a system reset (the processor's or a debugger's
-// SYSRESETREQ, the watchdog, lockup) does not. The RTC, its tick divider and the
-// tick's prescale register are reset by it alone, so the time is kept, and keeps
-// running, through a system reset.
+// SYSRESETREQ, the watchdog, lockup) does not. The RTC and its tick divider are
+// reset by it alone, so the time is kept, and keeps running, through a system
+// reset. The tick's prescale register (in the peripheral) is reset by it and by
+// the system reset as well: the tick's rate returns to its reset value at every
+// system reset, and a program that wants another writes the register again.
 wire nPOR = PORESETn;
 
 // ~1 Hz tick for the RTC, divided from HCLK.
 // Half period of the tick in clock cycles: the sensing peripheral's rtc_prescale
-// register (0x22C), whose reset value is for the real clock. A value of 0 or 1
-// toggles every cycle. Programs that count RTC seconds in simulation write a
-// small value first.
+// register (0x22C), whose reset value is for the real clock. A value under 16
+// counts as 16 (rtc_prescale_eff below). Programs that count RTC seconds in
+// simulation write a small value first.
 wire [31:0] rtc_prescale;
+// The tick's half period is never under 16 clock cycles: a register value below
+// 16 counts as 16 here (the register itself reads what was written). The RTC
+// controls need at least 32 clock cycles between two changes of the time (board
+// rule T5): at 0 or 1 the second peripheral's time was not reliable and its
+// alarm stopped. 16 and above: the tick as before, in every cycle.
+wire [31:0] rtc_prescale_eff = (rtc_prescale < 32'd16) ? 32'd16 : rtc_prescale;
 wire        sensing_irq;
 reg  [31:0] clk1hz_ctr;
 reg         clk1hz_reg;
@@ -223,7 +231,7 @@ always @(posedge HCLK or negedge nPOR) begin
    if (~nPOR) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= 1'b0;
-   end else if ({1'b0, clk1hz_ctr} + 33'd1 >= {1'b0, rtc_prescale}) begin
+   end else if ({1'b0, clk1hz_ctr} + 33'd1 >= {1'b0, rtc_prescale_eff}) begin
       clk1hz_ctr <= 32'd0;
       clk1hz_reg <= ~clk1hz_reg;
    end else begin
