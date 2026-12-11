@@ -190,10 +190,15 @@ away within about 0.4 to 0.5 us, so the stress is shorter there (the codes stay 
 the supply. For comparison: the comparator's input pair 2.46 V for 100 to 200 ns a conversion (about a millionth
 of the damage, by a power law), the bit drivers' oxides 2.27 to 2.55 V for a few ns (the kick's 2.8 V above is
 drain to source), the switch turning on 3.37 V for 6 to 7 ns at its drain edge. **No lifetime can be stated:** no
-SKY130 oxide-breakdown figure is published. An estimate over four decades of spread: 100 ppm of these devices broken
-after weeks to years of back-to-back conversion near the top of the range; at one conversion a second, or at the
-chip's reset polling rate, not within any realistic lifetime (unless the oxide's ten-year limit were as low
-as the models' 1.95 V range: then months to years). The board rule is `../../openframe/BOARD.md` U1.
+SKY130 oxide-breakdown figure is published. **Lifetime: see `../../openframe/BOARD.md` U1**, the envelope by pin
+voltage and rate (`adc_samplediv` 4; both pins at or below 0.90 V: at most 1,000 readings a second; at or below
+1.30 V: at most 10 a second; a pin up to 1.8 V: at most one reading a minute). Outside it the estimate spans decades
+(changed 11 Dec: this said that one conversion a second, or the chip's reset polling rate, wore nothing out "within
+any realistic lifetime"; that held only for a power-law exponent of 40, and here the stress lies above the oxide's
+assumed ten-year limit, so the steeper law, 48, is the pessimistic one): at one conversion a second with a pin at
+1.8 V, about 10 years (tt) to 1.5 years (ff -40 C) to 100 ppm of one device on a 2.2 V limit with the exponent 48,
+78 to 380 years with 40; at the reset polling rate, 25 to 3.6 years on the same limit with 48. Estimates on an
+unpublished limit; the soak of `../../openframe/BOARD.md` step 14 narrows them.
 
 **What a breakdown does.** At the drain side with a low resistance (5 kohm or less; an estimated 10 to 25 % of
 breakdowns) the switch's gate sits at 0.7 to 1.2 V in hold, which is also the state when the converter is switched

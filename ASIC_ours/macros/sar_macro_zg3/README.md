@@ -1,5 +1,9 @@
 # sar_macro_zg3: sar_macro_zg2 with a low-threshold comparator input pair (an OPTION)
 
+Corner names (`tt`, `ss`, `ff`, `fs`, `sf`) are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (`../../openframe/BOARD.md`, "Corner
+names"; added 11 Dec).
+
 `sar_macro_zg3` is `sar_macro_zg2` (`../sar_macro_zg2/README.md`) with ONE change: the comparator's input
 pair (the two transistors whose gates are the top plates, W 1 µm L 0.3 µm) is the PDK's low-threshold device
 `nfet_01v8_lvt` instead of `nfet_01v8`, at the same places, sizes and wiring. Everything else is

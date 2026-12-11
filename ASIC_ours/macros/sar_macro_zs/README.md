@@ -1,5 +1,9 @@
 # sar_macro_zs: sar_macro_z with substrate tie strips on its two open sides
 
+Corner names (`tt`, `ss`, `ff`, `fs`, `sf`) are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (`../../openframe/BOARD.md`, "Corner
+names"; added 11 Dec).
+
 `sar_macro_z` (`../sar_macro_z/README.md`) with two bars of substrate tie on the
 macro's own ground, `vssa`, one down each side of the circuit. No device is
 added and no pin: the outline (293.795 × 569.32 µm), the 36 pins and their

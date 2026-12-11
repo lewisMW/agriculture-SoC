@@ -1,5 +1,9 @@
 # sar_macro_zg: the ADC macro with the on-chip zero and the common-mode lift
 
+Corner names (`tt`, `ss`, `ff`, `fs`, `sf`) are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (`../../openframe/BOARD.md`, "Corner
+names"; added 11 Dec).
+
 `sar_macro_zg` is the two improved converter macros of December 2026 in one
 cell: the on-chip zero of `sar_macro_z` (three more of the analog team's
 thick-oxide switches in series with the inputs, so that the converter can be

@@ -44,7 +44,9 @@ Round 3's runs unless a cell says round 2 (`../sar_macro_zg3/README.md`, `../sar
 comparators alone are the extracted cells (`comparator_bin`, `comparator_binl`, `comparator_binw`, each
 extracted on its own); "macro" rows are the extracted macros. Monte Carlo: all of the PDK's mismatch
 multipliers of the device types present (the low-threshold model's own four included), tt 27 °C unless said.
-Negative thresholds read high.
+Negative thresholds read high. Corner names are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (measured on single devices,
+`../sar_macro_z/README.md`; changed 11 Dec).
 
 | | `sar_macro_zg2` (`comparator_bin`) | `sar_macro_zg3` (`comparator_binl`) | `sar_macro_zg4` (`comparator_binw`) |
 |---|---|---|---|

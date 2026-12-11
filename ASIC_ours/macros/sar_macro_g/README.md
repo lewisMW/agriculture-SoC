@@ -12,7 +12,10 @@ mirrored cell.
 
 The comparator has an n-channel input pair on the sampled top plates. Below an
 input common mode of about 0.65 V it is slow, and below about 0.60 V it does
-not decide at the worst corner (fs, −40 °C). A ground-referred sensor on
+not decide at the worst corner (fs, −40 °C; corner names here are the sections
+of the PDK's ngspice library, whose first letter is the PMOS: `fs` is SLOW NMOS
+with fast PMOS, `sf` fast NMOS with slow PMOS; measured on single devices,
+`../sar_macro_z/README.md`, changed 11 Dec). A ground-referred sensor on
 `sar_macro` or `sar_macro_hv` therefore needs the other input biased at 1.2 V
 or more and a slow ADC clock (`BOARD.md`). With the lift, both inputs may sit
 at ground at the normal clock.

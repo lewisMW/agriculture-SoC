@@ -1,5 +1,9 @@
 # sar_macro_s: the ADC macro with single-ended modes
 
+Corner names (`tt`, `ss`, `ff`, `fs`, `sf`) are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (`../../openframe/BOARD.md`, "Corner
+names"; added 11 Dec).
+
 `sar_macro_s` is `sar_macro_g` (the macro with a common-mode lift made on the
 core's own capacitor arrays, `../sar_macro_g/README.md`) with two
 **single-ended modes** in place of the quarter lift. In them the N array is

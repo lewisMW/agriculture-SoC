@@ -1,5 +1,9 @@
 # sar_macro_zg2: sar_macro_zg with helper drivers for the top bits
 
+Corner names (`tt`, `ss`, `ff`, `fs`, `sf`) are the sections of the PDK's ngspice library, whose first letter is
+the PMOS: `fs` is SLOW NMOS with fast PMOS, `sf` fast NMOS with slow PMOS (`../../openframe/BOARD.md`, "Corner
+names"; added 11 Dec).
+
 `sar_macro_zg2` is `sar_macro_zg` (`../sar_macro_zg/README.md`: the on-chip
 zero and the common-mode lift in one macro) with the capacitor arrays' three
 largest bits driven harder, against the plates' excursion at the start of

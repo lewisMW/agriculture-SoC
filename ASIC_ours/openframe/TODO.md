@@ -984,16 +984,16 @@ These change the layout, so they come before the final sign-off run.
 
 ## After the review of 11 Dec (build 17m, the layout submitted)
 
-Origin: `REVIEW_11DEC.md` (the review's rounds 1-5). "Bears on 17m" says whether the item could change the layout
+Origin: `REVIEW_11DEC.md` (the review's rounds 1-9). "Bears on 17m" says whether the item could change the layout
 submitted; none of the review's findings did.
 
 - [x] `BOARD.md` described the second peripheral's converters as `sar_macro_zg2`, the memories of the builds before,
       GPIO 7 as the sign of life and a pulse of `adc_inst_rst`; README and this file named build 7 as submitted.
       Corrected on 11 Dec, documents only (rule 4 above).
-- [ ] **The shuttle operator's answer on "special created layers" rule 1** (12 hierarchical markers, all coincident
-      n-well / low-threshold-implant edges in the sampling switches). Bears on 17m: yes, if they ask for a change.
-      Settled by their answer; the prepared fix (the n-well grown in four p-FET cells) costs about four hours of
-      checks and the precheck.
+- [x] **The shuttle operator's answer on "special created layers" rule 1** (12 hierarchical markers, all coincident
+      n-well / low-threshold-implant edges in the sampling switches): waived by the shuttle's reviewer on 11 Dec.
+      The high-voltage implant check must still pass: we draw no `hvntm`, so 0 markers are expected. The prepared
+      fix (the n-well grown in four p-FET cells) is kept, not needed.
 - [ ] **Whether `hvntm` is generated** for the thick-oxide n-FETs at mask making. Bears on 17m: yes (converters 1
       and 3 and the second peripheral's two). Settled by the operator's answer.
 - [ ] **The precheck's LVS takes the converter macros and the memory blocks as abstracts:** say so in the
@@ -1029,3 +1029,24 @@ submitted; none of the review's findings did.
       stale-image and endless-wait cases; `flashprog.py` to accept revision A's J10.3 as a strap-pin name;
       `of_memscreen` to write byte lanes; the relabel step to keep the placement boundary a box; the dynamic supply scripts' memory
       waveform with `-sticky`; the shuttle's precheck pulls its latest checker at every run (not repeatable).
+- [ ] **For the next build, from the review's ninth round** (`REVIEW_11DEC.md`, "The ninth round"; none changes 17m):
+      - double-cut vias and wider routes (a non-default rule) on the clock trunks: every signal and clock net of
+        17m uses single-cut vias and minimum-width wires, and 421 nets carry more RMS current than one cut's DC
+        limit at the 20 MHz constraint (174 at the board's 10 MHz);
+      - fill-aware timing: per-net capacitance factors for the shuttle's fill (5-47 % by area, 84 % on the worst
+        net), hold fixing with a fill allowance, and the transition limits checked with fill (21 pins over the
+        slow-cold limit without fill, 743 with it by per-net factors, worst 1.21 times the limit);
+      - fill blocks over the memory blocks, or timing models of the memory blocks with the fill inside (the
+        shuttle's fill adds 7-10 % to their internal wires, which their models leave out);
+      - the supply-drop sources at the real feed points, the 16 ohm frame strap at each core supply pad's middle
+        port included;
+      - guard rings round `sar_macro_zg4`'s input diodes (an unringed p+ diode into `vccd2`, about 18 um from logic
+        at pads 22 and 23), and the PDK's latch-up rules (Magic's tech file) run on every macro;
+      - a secondary clamp or series element at the reference inputs (behind the pad's 150 ohm the bit drivers'
+        whole channel follows the pin);
+      - the bench gaps closed in the review's copies, put in the tree: the converters' supply value and the connect
+        rules' supply per corner in the chip-level mixed-signal bench; a tighter simulator tolerance for the pad
+        decks (all but the second pad-latch check ran at reltol 1e-3);
+      - the seam with the logic's delays (slow and fast) and the glitch monitor bound for a calibration, the second
+        peripheral's zero and lift and `adc_samplediv` 4 (the gate-level runs with delays so far used the macros'
+        behavioural models and plain conversions), and a mixed-signal run of the seam with the logic's delays.
