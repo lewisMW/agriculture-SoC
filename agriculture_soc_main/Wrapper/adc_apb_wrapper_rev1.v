@@ -121,7 +121,13 @@
 // s = adc_samplediv or c when 0) before changing these registers or the inputs,
 // or reading 0x130 / 0x134 (sens_quiet_tb.sv; the firmware's
 // sensing_adc_wait_quiet()).
-// adc_inst_en and adc_inst_rst may change at any time (lane 0 while inactive).
+// adc_inst_en and adc_inst_rst: change them only as the board rule says (polling
+// paused and the converters stopped, as for the registers above). A converter
+// disabled or put in reset DURING a capture reads 0 in that sample only while
+// another converter is still active; if it was the last active one, the capture
+// ends in the conversion time-out (status bit 6) and stores nothing.
+// adc_inst_rst written as a pulse is taken: the wrapper holds it for the
+// converters (INST_RST_STRETCH).
 //
 // NUM_ADC_INSTANCES (1..4) converters sample together as one unit (sar_adc;
 // agriculture_soc_main/ADC/extra_adc_instances.md); a FIFO entry holds all
@@ -606,7 +612,8 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     end
 
     // ADC instance enables (sar_adc inst_en): a disabled instance takes no part
-    // in a capture and its lane of the sample reads 0. Change only while idle.
+    // in a capture and its lane of the sample reads 0. Change only while idle
+    // (the header: disabling the last active one during a capture times it out).
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_inst_en_reg <= {NUM_ADC_INSTANCES{1'b1}};
         else if (write_enable && strb0 && (PADDR == ADC_INST_EN_ADDR)) adc_inst_en_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
@@ -616,8 +623,9 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     // at the next ADC clock edge), level: bit i holds instance i's
     // sarlogic in reset until it is cleared. Meanwhile the instance takes no
     // part in captures (as if disabled). Its calibration trim is lost: run a
-    // calibration of it after the release. Safe at any time; an instance put
-    // in reset during a capture reads 0 in that sample.
+    // calibration of it after the release. Change it as the header says; an
+    // instance put in reset during a capture reads 0 in that sample while another
+    // instance is still active (the last active one: the capture times out).
     always @(posedge PCLK or negedge PRESETn) begin
         if (!PRESETn) adc_inst_rst_reg <= {NUM_ADC_INSTANCES{1'b0}};
         else if (write_enable && strb0 && (PADDR == ADC_INST_RST_ADDR)) adc_inst_rst_reg <= PWDATA[NUM_ADC_INSTANCES-1:0];
