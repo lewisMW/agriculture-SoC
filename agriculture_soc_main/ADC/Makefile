@@ -148,8 +148,9 @@ cal2nd-swapneg: cal2nd
 #   seam-neg  the control: both built WITHOUT the pin registers (PIN_REG=0: the pins
 #             driven as before the registers existed) must FAIL A1 on sample and on a
 #             trim line, by name
-# The structural half of the same check (one flop behind every control pin, on a
-# block-level netlist): syn/seam_cone_genus.tcl and syn/seam_cone.py.
+# The structural half of the same check (one flop behind every registered control
+# pin, on a block-level netlist or the routed chip's): syn/seam_cone_genus.tcl and
+# syn/seam_cone.py (--trim-only for the chip's setting, --pins for the count).
 SEAM_FILES  = $(ADC_FILES) ./tb/sar_adc_seam_tb.sv
 SEAM2_FILES = $(ADC_FILES) ./sar_adc_2nd.v ./tb/sar_adc_seam_tb.sv
 seam:
@@ -157,6 +158,8 @@ seam:
 seam2nd:
 	$(call tb_run,sar_adc_seam_2nd,sar_adc_seam_tb,$(SEAM2_FILES),-DSEAM_2ND,)
 # The trim-only build (sar_adc's PIN_REG_SAMPLE = 0, PIN_REG_TRIM = 1): the bench's PIN_REG_S = 0.
+# THIS IS WHAT THE CHIP BUILDS (sar_adc.v's defaults): seam-trim and seam2nd-trim are its gate; seam and
+# seam2nd set both registers themselves and describe a build with the sample register in.
 #   seam-trim, seam2nd-trim   "=== SAR_ADC_SEAM[trim-only]: <n> PASSED, 0 FAILED ===" (SAR_ADC_SEAM_2ND[trim-only])
 seam-trim:
 	$(call tb_run,sar_adc_seam_trim,sar_adc_seam_tb,$(SEAM_FILES),-GPIN_REG_S=0,)
