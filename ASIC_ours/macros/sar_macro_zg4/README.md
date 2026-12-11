@@ -11,9 +11,13 @@ ring, its gate contacts and every gate wire where they were. A flattened XOR of 
 comparator's NMOS row): the pair's longer diffusion, poly, contacts and implants, its lvtn, and three li1
 patches on nets the pair already met. It drops into the place of `sar_macro_zg2`.
 
-**Status (11 December 2026): both converters of the second sensing peripheral of build 17m, the layout submitted.**
-The review of 11 Dec found the cell in the chip identical to this directory's GDS (a per-layer XOR: 44 layers, none
-differing), traced every pin's meaning in the transistor netlist against the RTL, the behavioural model and the
+**Status (11 December 2026, evening): both converters of the second sensing peripheral of build 17m, the layout
+submitted. The two GDS files of this directory are that cell PLUS the foundry-rule repairs made afterwards for the next
+build (n-well +16 strips, hvi +25 strips a cell, nothing else: section "Foundry-rule repairs"); the LEF, the timing
+libraries, the Verilog model and the CDL are build 17m's files, unchanged. The repaired GDS has passed its own checks
+(that section's table) but no build and no independent check yet.**
+The review of 11 Dec found the cell in the chip identical to the GDS this directory held at build 17m (a per-layer
+XOR: 44 layers, none differing), traced every pin's meaning in the transistor netlist against the RTL, the behavioural model and the
 routed netlist, and ran the chip's routed netlist with this macro, schematic and extracted from the final GDS, in
 both of the second peripheral's places: each converter reads its own pad pair against pad 14's reference (codes
 exact; the macros' known gain taken out for the extracted run). Its independent review before the build gave a
@@ -194,8 +198,9 @@ no shape). Whether the tagged file is used is decided at integration.
 
 The sign-off chain's `macrogds` step checks the fill-block layers, the cell-name prefixes (every cell under the
 macro carries its prefix) and the count and kinds of placements. It compares no geometry: a stale or edited macro
-GDS would pass it. For build 17m an independent per-layer XOR of the chip's cells against this directory's GDS found
-no difference (the review of 11 Dec); a later build should add that XOR to the chain.
+GDS would pass it. For build 17m an independent per-layer XOR of the chip's cells against the GDS this directory held
+at that build found no difference (the review of 11 Dec); a later build should add that XOR to the chain, and against
+build 17m's macro it must show exactly the rule repairs' strips (section "Foundry-rule repairs").
 
 ## Not proven
 
