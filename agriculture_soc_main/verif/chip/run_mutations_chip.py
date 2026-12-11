@@ -51,7 +51,7 @@ MUTS = [
     ("follower_idle", "a_follower_busy", "flags", "the follower goes back to idle when a capture starts",
      "M_PRE:   m_state <= fifo_full ? M_FAIL : M_RUN;", "M_PRE:   m_state <= fifo_full ? M_FAIL : M_IDLE;"),
     ("follower_code", "a_follower_codes", "flags", "the follower leaves a refused trigger through an unused code",
-     "M_FAIL:  m_state <= M_IDLE;", "M_FAIL:  m_state <= 3'd5;"),
+     "default: m_state <= M_IDLE;", "default: m_state <= 3'd5;"),
     ("status_bit", "a_status_flags", "flags", "the empty-read flag is put into status bit 9",
      "status_reg[7]    <= st_empty_rd;", "status_reg[9]    <= st_empty_rd;"),
     ("prescale_por", "a_prescale_sysrst", "prescale", "rtc_prescale is reset by the power-on reset only",

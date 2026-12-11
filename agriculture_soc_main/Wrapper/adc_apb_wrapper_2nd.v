@@ -545,10 +545,8 @@ module adc_apb_wrapper_2nd #(
                     case (m_state)
                         M_IDLE:  if (sample_trig) m_state <= M_PRE;
                         M_PRE:   m_state <= fifo_full ? M_FAIL : M_RUN;
-                        M_FAIL:  m_state <= M_IDLE;
                         M_RUN:   if (!adc_en) m_state <= (fifo_write_en && fifo_full) ? M_FULL : M_IDLE;
-                        M_FULL:  m_state <= M_IDLE;
-                        default: m_state <= M_IDLE;
+                        default: m_state <= M_IDLE;   // M_FAIL and M_FULL (one cycle each), and the unused codes
                     endcase
                     if (fifo_clear)       trig_drop <= 1'b0;
                     else if (sample_trig) trig_drop <= (m_state != M_IDLE);
