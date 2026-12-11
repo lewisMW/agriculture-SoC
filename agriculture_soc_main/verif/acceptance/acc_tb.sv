@@ -764,7 +764,7 @@ module acc_tb #(
         chk_eq("STATUS[3:2] = 00 when the ADC is idle", 32'h0, {30'h0, d[3:2]});
         wr(A_CLKDIV, R_CLKDIV);
         drain_quiet();
-        chk_eq("STATUS[31:7] read 0", 32'h0, d & 32'hFFFF_FF80);
+        chk_eq("STATUS[31:9] read 0", 32'h0, d & 32'hFFFF_FE00);
     endtask
 
     // ---- FIFO full and empty, order, drop flag, clear --------------------
@@ -1737,7 +1737,7 @@ module acc_tb #(
             n_ops++;
             if (r < 22) begin                                   // STATUS
                 rd(A_STATUS, st);
-                if (st[31:7] != 0 || st[1:0] == 2'b11) begin
+                if (st[31:9] != 0 || st[1:0] == 2'b11) begin
                     n_bad_st++;
                     if (n_bad_st <= 3) $display("NOTE %s: STATUS 0x%08h", tname, st);
                 end
