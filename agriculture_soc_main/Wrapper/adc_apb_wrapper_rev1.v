@@ -41,7 +41,13 @@
 //                            and cleared only by a read of 0x00C (set: the
 //                            FIFO was empty; cleared: a sample was read),
 //                            cleared also by fifo_clear and by reset; reading
-//                            status does not change it. [31:8] = 0
+//                            status does not change it.
+//                            [8]=the last trigger (a write of adc_trigger or the
+//                            RTC's alarm) was not taken: it came while a
+//                            capture was under way and was dropped. Set by a
+//                            trigger that is dropped, cleared by a trigger that
+//                            is taken, by fifo_clear and by reset; reading
+//                            status does not change it. [31:9] = 0
 //   0x008 measurement_hi(RO) upper sample bits (0: at most 4 x 8 bits)
 //   0x00C measurement_lo(RO) sample: ADC instance i in [8i+7:8i], all from the
 //                            same capture (a disabled instance's lane is 0);
@@ -144,6 +150,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     parameter INST_RST_STRETCH = 1,  // [fix switch] a converter's reset is held long enough to be taken
     parameter PRESCALE_SYSRST = 1,  // [fix switch] rtc_prescale is reset by the system reset too
     parameter STATUS_EMPTY_RD = 1,  // [fix switch] status bit 7: the last sample read found the FIFO empty
+    parameter STATUS_TRIG_DROP = 1,  // [fix switch] status bit 8: the last trigger was not taken
     parameter ADC_CLK_DIV_MAX = 255                 // slowest ADC clock (same unit as
                                                     // ADC_CLK_DIV) the conversion
                                                     // timeout must allow for
@@ -470,6 +477,44 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
     // that decide the pop above), at fifo_clear and at reset: a read of the
     // status register, by a program or by a debugger's memory window, has no
     // effect on it.
+    // Status bit 8 (STATUS_TRIG_DROP = 1), the last trigger was not taken. The
+    // state machine takes a trigger in its idle state only and drops any other
+    // without a sign. Whether it is idle is followed here from what it exports
+    // (m_state: its states in five groups): a trigger taken, then fifo_full in
+    // the next cycle (full: one more cycle and idle again; else the capture),
+    // adc_en high for the whole capture, and in the cycle adc_en has fallen
+    // fifo_write_en (the sample's cycle; with fifo_full one more cycle) or not
+    // (the time-out's cycle). m_state is idle in exactly the cycles the state
+    // machine is (sens_flags_tb compares the two in every cycle).
+    wire st_trig_drop;
+    generate
+        if (STATUS_TRIG_DROP != 0) begin : g_st_trig_drop
+            localparam [2:0] M_IDLE = 3'd0, M_PRE = 3'd1, M_FAIL = 3'd2, M_RUN = 3'd3, M_FULL = 3'd4;
+            reg [2:0] m_state;
+            reg       trig_drop;
+            always @(posedge PCLK or negedge PRESETn) begin
+                if (!PRESETn) begin
+                    m_state   <= M_IDLE;
+                    trig_drop <= 1'b0;
+                end else begin
+                    case (m_state)
+                        M_IDLE:  if (sample_trig) m_state <= M_PRE;
+                        M_PRE:   m_state <= fifo_full ? M_FAIL : M_RUN;
+                        M_FAIL:  m_state <= M_IDLE;
+                        M_RUN:   if (!adc_en) m_state <= (fifo_write_en && fifo_full) ? M_FULL : M_IDLE;
+                        M_FULL:  m_state <= M_IDLE;
+                        default: m_state <= M_IDLE;
+                    endcase
+                    if (fifo_clear)       trig_drop <= 1'b0;
+                    else if (sample_trig) trig_drop <= (m_state != M_IDLE);
+                end
+            end
+            assign st_trig_drop = trig_drop;
+        end else begin : g_no_st_trig_drop
+            assign st_trig_drop = 1'b0;
+        end
+    endgenerate
+
     wire st_empty_rd;
     generate
         if (STATUS_EMPTY_RD != 0) begin : g_st_empty_rd
@@ -501,6 +546,7 @@ module adc_apb_wrapper_rev2 #(  // [changed] the module name of today's wrapper
             status_reg[5]    <= ctrl_intr_flag;           // RTC interrupt pending
             status_reg[6]    <= err_adc_timeout;          // last conversion timed out (FIX-2)
             status_reg[7]    <= st_empty_rd;              // last read of measurement_lo: FIFO empty
+            status_reg[8]    <= st_trig_drop;             // last trigger not taken (dropped)
             // <<< added
         end
     end
