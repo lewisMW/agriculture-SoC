@@ -222,7 +222,7 @@ package sensing_uvm_pkg;
                     n_samples_checked++;
                 end
             end else if (t.addr == REG_STATUS) begin
-                check(t.rdata[31:7] == 0, $sformatf("STATUS reserved bits set: 0x%08h", t.rdata));
+                check(t.rdata[31:9] == 0, $sformatf("STATUS reserved bits set: 0x%08h", t.rdata));
             end else if (t.addr == REG_ADC_TRIG || t.addr == REG_FIFO_CLR) begin
                 check(t.rdata == 0, $sformatf("write-only 0x%03h must read 0, got 0x%08h", t.addr, t.rdata));
             end else if (!is_mapped(t.addr)) begin

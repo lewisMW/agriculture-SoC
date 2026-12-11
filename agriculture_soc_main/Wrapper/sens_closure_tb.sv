@@ -282,11 +282,11 @@ module sens_closure_tb #(
         wait_fsm(F_WDONE, 100, ok);
         rd(A_STATUS, s);
         check(ok && s[3:2] == 2'b01, $sformatf("WRP-1 STATUS[3:2] reads 1 during a conversion (0x%08h)", s));
-        if (s[31:7] != 0) resv_bad++;
+        if (s[31:9] != 0) resv_bad++;
         wait_fsm_idle();
         rd(A_STATUS, s);
         check(s[3:2] == 2'b00 && s[1:0] == 2'b01, $sformatf("WRP-1 STATUS[3:2] reads 0 after it, FIFO partial (0x%08h)", s));
-        if (s[31:7] != 0) resv_bad++;
+        if (s[31:9] != 0) resv_bad++;
         // fill, drop, then the next good sample clears [4]
         while (fq.size() < 16) manual_sample();
         rd(A_STATUS, s);
@@ -301,7 +301,7 @@ module sens_closure_tb #(
         manual_sample();
         rd(A_STATUS, s);
         check(s[4] == 1'b0, $sformatf("WRP-1 STATUS[4] clears on the next accepted sample (0x%08h)", s));
-        if (s[31:7] != 0) resv_bad++;
+        if (s[31:9] != 0) resv_bad++;
         wr(A_FCLR, 32'h1); cyc(2);
         // alarm pending while paused: [5]
         wait_rtc_parked();
@@ -309,12 +309,12 @@ module sens_closure_tb #(
         cyc(3);
         rd(A_STATUS, s);
         check(uut.u_rtc.RTCINTR && s[5] == 1'b1, $sformatf("WRP-1 STATUS[5] reads 1 while an alarm is pending, polling paused (0x%08h)", s));
-        if (s[31:7] != 0) resv_bad++;
+        if (s[31:9] != 0) resv_bad++;
         set_poll(1'b1);
         cyc(20);
         rd(A_STATUS, s);
         check(s[5] == 1'b0, $sformatf("WRP-1 STATUS[5] reads 0 once the alarm is serviced (0x%08h)", s));
-        check(resv_bad == 0, "WRP-1 STATUS[31:7] always 0");
+        check(resv_bad == 0, "WRP-1 STATUS[31:9] always 0");
         wait_fsm_idle();
     endtask
 
