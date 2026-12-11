@@ -118,6 +118,39 @@
 // on, its result is neither used nor visible here (mac_trima/mac_trimb show the
 // override).
 //
+// Pin registers (the macros' sample, trima and trimb pins). sarlogic makes
+// these three combinationally after its flops (trima = trim_val | trim_mask,
+// sample decoded from three state bits), and the override mux below adds a
+// level. Two flops that change in opposite directions on one edge (trim_val
+// falls and trim_mask rises in bit 4 at a calibration's start; all three state
+// bits flip from sSample to sCal) can then put a short pulse on a line that
+// logically stands still, and no choice of gates removes that. So each of
+// these pins is driven by a flop of its own, AFTER the override mux, and by
+// nothing else:
+//   mac_trima_q_reg[5i+4:5i], mac_trimb_q_reg[5i+4:5i], mac_sample_q_reg[i]
+//   (11 flops a converter), on the RISING edge of clk, reset by rstn to what
+//   the pins show in reset (trima 31, trimb 0, sample 0).
+// Why this edge. sar_clk toggles on the FALLING edge of clk and sarlogic moves
+// on sar_clk's rising edge, so the next rising edge of clk comes half a clk
+// period later: sar_clk is high there (clkc = ~sar_clk & en low: the
+// comparator in reset), and it is half a clk period or more before sar_clk
+// falls (the decision), for every half period N >= 1. So every decision sees
+// the same values as before, each pin now changes half a clk period AFTER the
+// comparator clock falls (not at the same instant, by gate delay), and the
+// sampling window is as long as before, half a clk period later at both ends.
+// The divider still reads sarlogic's own sample (unchanged), and the read-back
+// (mac_trima, mac_trimb) is the registers' output: the codes on the pins.
+// ctlp/ctln are NOT registered: they are flop outputs behind one OR (a pulse
+// on a driven bottom plate settles; and half a clk period less would be taken
+// from every bit's settling time). sample falls half a clk period after the
+// edge into sConv and the bit controls first move a whole sar_clk period after
+// that edge (sarlogic sets the MSB trial on ENTERING sSample), so the plates
+// are still sampled with the MSB trial word; at the start of a sampling the
+// words are reset half a clk period BEFORE the switch closes (it used to be
+// the same instant).
+// PIN_REG_TRIM / PIN_REG_SAMPLE = 0 take a half back out (the pins are then
+// driven as before the registers existed); the chip builds with both 1.
+//
 // Clocking (constraints in sar_adc.sdc)
 //   - sar_clk comes from ONE flop, toggled every N cycles of clk, on the
 //     FALLING edge of clk. N is set at run time:
@@ -202,6 +235,8 @@ module sar_adc #(
     parameter CLK_DIV  = 4, // clk cycles per sar_clk half period (>= 1) when the
                             // clk_div port is 0
     parameter DIV_BITS = 8, // width of clk_div, sample_div and the divider
+    parameter PIN_REG_TRIM   = 1, // 1: the macros' trima/trimb pins come from flops (header, "Pin registers")
+    parameter PIN_REG_SAMPLE = 1, // 1: the macros' sample pin comes from a flop
     parameter NUM_ADC_INSTANCES = 1 // converters, 1..4 (see the header)
 )(
 `ifdef SAR_ADC_PG
@@ -322,12 +357,35 @@ module sar_adc #(
     wire [NADC-1:0]   inst_comp;               // the macros' latch_out
 
     // The codes each macro gets: sarlogic's, crossed (header), or the override
+    wire [5*NADC-1:0] mac_trima_d, mac_trimb_d;   // in front of the pin registers
     generate
         for (g = 0; g < NADC; g = g + 1) begin : g_trim
-            assign mac_trima[5*g +: 5] = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : inst_trimb[5*g +: 5];
-            assign mac_trimb[5*g +: 5] = trim_ovr_en[g] ? trimb_ovr[5*g +: 5] : inst_trima[5*g +: 5];
+            assign mac_trima_d[5*g +: 5] = trim_ovr_en[g] ? trima_ovr[5*g +: 5] : inst_trimb[5*g +: 5];
+            assign mac_trimb_d[5*g +: 5] = trim_ovr_en[g] ? trimb_ovr[5*g +: 5] : inst_trima[5*g +: 5];
         end
     endgenerate
+
+    // The pin registers (header, "Pin registers"): the macros' trima, trimb and
+    // sample pins, each from a flop of its own on the rising edge of clk, after
+    // the override mux. Reset: what the pins show in reset (sarlogic's trima 0
+    // and trimb 31, crossed; sample 0). Nothing but buffers may stand between
+    // one of these flops and its pin.
+    reg  [5*NADC-1:0] mac_trima_q, mac_trimb_q;
+    reg  [NADC-1:0]   mac_sample_q;
+    always @(posedge clk or negedge rstn) begin
+        if (!rstn) begin
+            mac_trima_q  <= {5*NADC{1'b1}};
+            mac_trimb_q  <= {5*NADC{1'b0}};
+            mac_sample_q <= {NADC{1'b0}};
+        end else begin
+            mac_trima_q  <= mac_trima_d;
+            mac_trimb_q  <= mac_trimb_d;
+            mac_sample_q <= inst_sample;
+        end
+    end
+    assign mac_trima = (PIN_REG_TRIM != 0) ? mac_trima_q : mac_trima_d;
+    assign mac_trimb = (PIN_REG_TRIM != 0) ? mac_trimb_q : mac_trimb_d;
+    wire [NADC-1:0] mac_sample = (PIN_REG_SAMPLE != 0) ? mac_sample_q : inst_sample;  // the macros' sample pins
 
     // ------------------------------------------------------------------------
     // Instance 0: SAR state machine
@@ -377,7 +435,7 @@ module sar_adc #(
 `endif
         .vp        (vinp[0]),            // pair 0
         .vn        (vinn[0]),
-        .sample    (inst_sample[0]),
+        .sample    (mac_sample[0]),      // from its pin register
         .clk       (inst_clkc[0]),
         .ctlp      (inst_ctlp[7:0]),
         .ctln      (inst_ctln[7:0]),
@@ -444,7 +502,7 @@ module sar_adc #(
 `endif
                 .vp        (vinp[0]),            // pair 0
                 .vn        (vinn[0]),
-                .sample    (inst_sample[1]),
+                .sample    (mac_sample[1]),      // from its pin register
                 .clk       (inst_clkc[1]),
                 .ctlp      (inst_ctlp[15:8]),
                 .ctln      (inst_ctln[15:8]),
@@ -466,7 +524,7 @@ module sar_adc #(
 `endif
                 .vp        (vinp[1]),            // pair 1
                 .vn        (vinn[1]),
-                .sample    (inst_sample[2]),
+                .sample    (mac_sample[2]),      // from its pin register
                 .clk       (inst_clkc[2]),
                 .ctlp      (inst_ctlp[23:16]),
                 .ctln      (inst_ctln[23:16]),
@@ -488,7 +546,7 @@ module sar_adc #(
 `endif
                 .vp        (vinp[1]),            // pair 1
                 .vn        (vinn[1]),
-                .sample    (inst_sample[3]),
+                .sample    (mac_sample[3]),      // from its pin register
                 .clk       (inst_clkc[3]),
                 .ctlp      (inst_ctlp[31:24]),
                 .ctln      (inst_ctln[31:24]),
