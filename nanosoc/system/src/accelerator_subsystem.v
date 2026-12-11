@@ -205,9 +205,11 @@ module accelerator_subsystem #(
 
 // Power-on reset for the RTC: the system's PORESETn, which the reset pin and
 // power-on assert and a system reset (the processor's or a debugger's
-// SYSRESETREQ, the watchdog, lockup) does not. The RTC, its tick divider and the
-// tick's prescale register are reset by it alone, so the time is kept, and keeps
-// running, through a system reset.
+// SYSRESETREQ, the watchdog, lockup) does not. The RTC and its tick divider are
+// reset by it alone, so the time is kept, and keeps running, through a system
+// reset. The tick's prescale register (in the peripheral) is reset by it and by
+// the system reset as well: the tick's rate returns to its reset value at every
+// system reset, and a program that wants another writes the register again.
 wire nPOR = PORESETn;
 
 // ~1 Hz tick for the RTC, divided from HCLK.
