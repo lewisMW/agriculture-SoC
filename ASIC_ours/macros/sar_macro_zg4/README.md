@@ -13,9 +13,10 @@ patches on nets the pair already met. It drops into the place of `sar_macro_zg2`
 
 **Status (11 December 2026, evening): both converters of the second sensing peripheral of build 17m, the layout
 submitted. The two GDS files of this directory are that cell PLUS the foundry-rule repairs made afterwards for the next
-build (n-well +16 strips, hvi +25 strips a cell, nothing else: section "Foundry-rule repairs"); the LEF, the timing
-libraries, the Verilog model and the CDL are build 17m's files, unchanged. The repaired GDS has passed its own checks
-(that section's table) but no build and no independent check yet.**
+build: the foundry-rule repairs (n-well +16 strips, hvi +25 strips a cell: section "Foundry-rule repairs") and a closed
+p+ substrate ring round each input clamp's p+ diode (tap, p+ implant, contacts and li1: section "Clamp guard rings");
+no other layer differs. The LEF, the timing libraries, the Verilog model and the CDL are build 17m's files, unchanged.
+The changed GDS has passed its own checks (those sections' tables) but no build and no independent check yet.**
 The review of 11 Dec found the cell in the chip identical to the GDS this directory held at build 17m (a per-layer
 XOR: 44 layers, none differing), traced every pin's meaning in the transistor netlist against the RTL, the behavioural model and the
 routed netlist, and ran the chip's routed netlist with this macro, schematic and extracted from the final GDS, in
@@ -112,6 +113,7 @@ instance at each level:
 `analog/cadence/pv/macro/sar_macro_zg4_rules.il` then adds the rectangles of the two foundry-rule repairs (section
 "Foundry-rule repairs" below): one n-well rectangle in `sarg_dly`, ten n-well and 25 hvi rectangles in each macro's
 top cell. It is run after `sar_macro_zg4.il` (which overwrites the macros' cells) and can be run again.
+`sar_macro_zg4_rings.il` adds the clamp rings (section "Clamp guard rings") in the same way, independently of it.
 
 Before it draws, the generator checks what it assumes (the pair's names, master, W, L, places and
 gate-contact sides; the li1 shapes it patches, by net and box). `R3_NEG=1` builds the scratch negative control
@@ -158,6 +160,8 @@ n-well and 25 hvi rectangles in the top cell of each macro (the switch is a team
 the PDK's: neither is edited). Each rectangle reaches back into material that is already there, so the mask gains a
 strip of 1.69 × 0.15 µm of n-well a device and 0.18 µm of hvi along each tap edge (1.69 or 3.16 µm long).
 
+(The table was measured on the GDS with these repairs alone, before the clamp rings were added.)
+
 | What (both cells unless said) | Result |
 |---|---|
 | Flattened XOR against build 17m's macro, layer by layer (44 layers) | n-well +16 strips (4.056 µm²), hvi +25 strips (8.928 µm²); nothing removed; no other layer; every text where it was; `_r` the exact mirror |
@@ -177,6 +181,34 @@ One further rule concerns this macro and is NOT repaired in these files: the six
 (1.8 V) together with the thin-oxide wells (hvnwell.10; no deck codes it). The foundry's exemption is a text `lv_net`
 on the text layer over the net's li1; `analog/cadence/pv/macro/lvnet_tag.py` adds it to a copy of the GDS (six texts,
 no shape). Whether the tagged file is used is decided at integration.
+
+## Clamp guard rings (11 December 2026, after build 17m)
+
+With an input pulled above `vdda` the clamp's p+ diode (the PDK's `diode_pd2nw_05v5`, in an n-well on `vdda`) injects
+current into the substrate through its well; the review of 11 Dec found the well tapped on two sides only (the n+
+diode's own p-tap ring 2.1 µm to one side, the macro's edge strip 3.4 µm to another). `sar_macro_zg4_rings.il` closes
+the ring: three legs of p+ tap 0.5 µm wide round each of the two wells (west, east and the side towards the other
+clamp), 0.545 to 0.59 µm from the well, running into the n+ diode's existing p-tap ring (the fourth side). Their li1
+joins that ring's li1, so the new taps are on `vssa` through the contacts and metal already there. Added shapes only,
+in the macro's top cell: nothing is moved, no metal, no device, no pin.
+
+The other ring of the usual pair, an n-well collector on `vdda` round the n+ diode, does NOT fit and is not drawn: the
+two diodes are 2.095 µm apart, and an n-well leg (0.84 µm) with its spacing to the p+ diode's well (1.27 µm) and to the
+p-tap ring (0.13 µm) needs 2.24 µm. The rings do nothing for an input driven while `vccd2` is unpowered: the board
+rule (`BOARD.md` A1, A9) stays as it is.
+
+| What (both cells) | Result |
+|---|---|
+| Flattened XOR against the GDS with the rule repairs alone | tap +35.07 µm² (two U shapes), p+ implant +52.23 µm², contacts +138 (3.9882 µm²), li1 +35.07 µm²; nothing removed; no other layer; `_r` the exact mirror |
+| Measured on the GDS | each p+ diode's well inside a closed p-tap polygon (not closed before) carrying 173 contacts, 69 of them new; new tap to the well 0.545 µm (rule 0.13), to other diffusion 0.725 µm (0.27); new p+ implant to n+ implant 0.475 µm (0.38); new li1 to other li1 0.725 µm (0.17); new contacts to existing ones 0.34 µm (0.17); no metal1 contact added |
+| The corrected Pegasus decks, the open KLayout deck with every switch on, the precheck's own scripts, Magic's full rule set on a copy without the fill-block layers | the counts of the GDS with the rule repairs alone: nothing new |
+| Pegasus LVS from the library and on the delivered GDS against the delivered CDL; Magic extraction and netgen | MATCH and Extraction Clean, 0 stamping conflicts; circuits match uniquely, pin lists equivalent, no property errors |
+| Extracted device lists, both flows, against build 17m's macro | identical |
+| LEF, timing libraries, Verilog model, CDL | not regenerated: the export reproduces all 14 files with only the date line differing |
+
+Not re-run: the parasitic extraction and the simulations. No device changes and no shape on a signal net; the nearest
+pin-net li1 is 0.9 µm from the new li1 over 1.8 µm (estimated at a few hundredths of a femtofarad; not extracted). What the ring gains on silicon
+cannot be put in numbers here (no substrate model).
 
 ## Reliability notes (11 December 2026, the review of build 17m)
 
@@ -200,7 +232,8 @@ The sign-off chain's `macrogds` step checks the fill-block layers, the cell-name
 macro carries its prefix) and the count and kinds of placements. It compares no geometry: a stale or edited macro
 GDS would pass it. For build 17m an independent per-layer XOR of the chip's cells against the GDS this directory held
 at that build found no difference (the review of 11 Dec); a later build should add that XOR to the chain, and against
-build 17m's macro it must show exactly the rule repairs' strips (section "Foundry-rule repairs").
+build 17m's macro it must show exactly the rule repairs' strips and the clamp rings' shapes (sections "Foundry-rule
+repairs" and "Clamp guard rings").
 
 ## Not proven
 
@@ -232,6 +265,7 @@ From `analog/cadence/pv`, after `sar_macro_zg2` exists (`../sar_macro_zg2/README
 ```
 MACRO_DIR=$PWD/macro virtuoso -nograph -replay macro/sar_macro_zg4.il     # comparator_binw, sar_zg4, sar_macro_zg4, _r
 virtuoso -nograph -replay macro/sar_macro_zg4_rules.il                    # the two foundry-rule repairs (sarg_dly, both macros)
+virtuoso -nograph -replay macro/sar_macro_zg4_rings.il                    # the p+ ring round each clamp's p+ diode (both macros)
 ./run_lvs.sh sar_adc sar_macro_zg4 --blackbox sarcta__C0 --blackbox sarcta__C0b --sch-views schematic_hv     # and _r
 ./run_drc.sh sar_adc sar_macro_zg4
 ./netlist_spectre.sh sar_adc sar_macro_zg4 runs/sar_macro_zg4.sch.scs spectre cmos_sch cmos.sch schematic_hv schematic veriloga
